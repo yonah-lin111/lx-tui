@@ -24,9 +24,20 @@ pub fn render(
     let layout = compute_list_layout(panel_rect, panel.show_hidden)?;
 
     render_breadcrumbs(buf, layout.breadcrumb_row, panel);
-    render_top_buttons(buf, layout.hidden_btn, layout.refresh_btn, panel.show_hidden);
+    render_top_buttons(
+        buf,
+        layout.hidden_btn,
+        layout.refresh_btn,
+        panel.show_hidden,
+    );
     if let Some(y) = layout.divider1_y {
-        paint_divider(buf, layout.list_area.x.max(layout.breadcrumb_row.x), panel_rect.right().saturating_sub(1), y, focused);
+        paint_divider(
+            buf,
+            layout.list_area.x.max(layout.breadcrumb_row.x),
+            panel_rect.right().saturating_sub(1),
+            y,
+            focused,
+        );
     }
 
     let cursor = layout
@@ -34,7 +45,13 @@ pub fn render(
         .and_then(|row| render_search_row(buf, row, panel, focused));
 
     if let Some(y) = layout.divider2_y {
-        paint_divider(buf, layout.breadcrumb_row.x, panel_rect.right().saturating_sub(1), y, focused);
+        paint_divider(
+            buf,
+            layout.breadcrumb_row.x,
+            panel_rect.right().saturating_sub(1),
+            y,
+            focused,
+        );
     }
 
     render_list_body(buf, layout.list_area, panel);
@@ -51,13 +68,23 @@ fn render_breadcrumbs(buf: &mut Buffer, area: Rect, panel: &FilesPanel) {
         return;
     }
     let Some(dir) = panel.current_dir.as_ref() else {
-        buf.set_stringn(area.x, area.y, ft::FILES_LOADING, usize::from(area.width), style::muted());
+        buf.set_stringn(
+            area.x,
+            area.y,
+            ft::FILES_LOADING,
+            usize::from(area.width),
+            style::muted(),
+        );
         return;
     };
     let rects = visible_breadcrumb_rects(area, dir);
     let crumbs = dir.breadcrumbs();
     let truncated_left = rects.len() < crumbs.len();
-    let sep = if dir.style() == PathStyle::Windows { "\\" } else { "/" };
+    let sep = if dir.style() == PathStyle::Windows {
+        "\\"
+    } else {
+        "/"
+    };
 
     if truncated_left && area.width >= 2 {
         buf.set_stringn(area.x, area.y, "…", 1, style::muted());
@@ -87,7 +114,13 @@ fn render_top_buttons(buf: &mut Buffer, hidden_btn: Rect, refresh_btn: Rect, sho
         } else {
             (ft::FILES_BTN_HIDDEN_OFF, style::muted())
         };
-        buf.set_stringn(hidden_btn.x, hidden_btn.y, label, usize::from(hidden_btn.width), st);
+        buf.set_stringn(
+            hidden_btn.x,
+            hidden_btn.y,
+            label,
+            usize::from(hidden_btn.width),
+            st,
+        );
     }
     if refresh_btn.width > 0 {
         buf.set_stringn(
@@ -119,7 +152,13 @@ fn render_search_row(
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    buf.set_stringn(area.x, area.y, "> ", usize::from(area.width).min(2), style::muted());
+    buf.set_stringn(
+        area.x,
+        area.y,
+        "> ",
+        usize::from(area.width).min(2),
+        style::muted(),
+    );
     let input_x = area.x.saturating_add(2);
     let input_w = usize::from(area.right().saturating_sub(input_x));
     if input_w == 0 {
@@ -127,7 +166,13 @@ fn render_search_row(
     }
     let text = panel.filter.text();
     if text.is_empty() {
-        buf.set_stringn(input_x, area.y, ft::FILES_SEARCH_PLACEHOLDER, input_w, style::muted());
+        buf.set_stringn(
+            input_x,
+            area.y,
+            ft::FILES_SEARCH_PLACEHOLDER,
+            input_w,
+            style::muted(),
+        );
         return focused.then_some((input_x, area.y));
     }
     // 水平滑动视口：保证光标始终落在可见宽度内。
@@ -177,7 +222,13 @@ fn render_list_body(buf: &mut Buffer, area: Rect, panel: &FilesPanel) {
     }
     if let FolderStage::Failed(err) = &panel.stage {
         let msg = err.display_message();
-        buf.set_stringn(area.x + 1, area.y, &msg, usize::from(area.width.saturating_sub(2)), style::error());
+        buf.set_stringn(
+            area.x + 1,
+            area.y,
+            &msg,
+            usize::from(area.width.saturating_sub(2)),
+            style::error(),
+        );
         return;
     }
     let total = panel.visible_row_count();
@@ -231,7 +282,13 @@ fn render_list_body(buf: &mut Buffer, area: Rect, panel: &FilesPanel) {
         match row_kind {
             FilesRow::Parent => {
                 let st = merge_row_style(style::directory(), base_bg);
-                buf.set_stringn(area.x + 1, y, "↩ ..", usize::from(content_w.saturating_sub(1)), st);
+                buf.set_stringn(
+                    area.x + 1,
+                    y,
+                    "↩ ..",
+                    usize::from(content_w.saturating_sub(1)),
+                    st,
+                );
             }
             FilesRow::Entry(entry_idx) => {
                 let Some(entry) = panel.entries.get(entry_idx) else {
@@ -241,7 +298,15 @@ fn render_list_body(buf: &mut Buffer, area: Rect, panel: &FilesPanel) {
                     FileEntryKind::Drive => ("▤ ", "", style::directory()),
                     FileEntryKind::Directory => ("▸ ", "/", style::directory()),
                     FileEntryKind::SymlinkDir => ("↪ ", "/", style::directory()),
-                    FileEntryKind::File => ("  ", "", if entry.is_hidden { style::muted() } else { style::text() }),
+                    FileEntryKind::File => (
+                        "  ",
+                        "",
+                        if entry.is_hidden {
+                            style::muted()
+                        } else {
+                            style::text()
+                        },
+                    ),
                     FileEntryKind::SymlinkFile => ("↪ ", "", style::muted()),
                 };
                 let size_str = entry.size.map(format_file_size).unwrap_or_default();
@@ -282,7 +347,13 @@ fn render_status_row(buf: &mut Buffer, area: Rect, panel: &FilesPanel) {
     } else {
         format!("{count} items")
     };
-    buf.set_stringn(area.x + 1, area.y, &status, usize::from(area.width.saturating_sub(2)), style::muted());
+    buf.set_stringn(
+        area.x + 1,
+        area.y,
+        &status,
+        usize::from(area.width.saturating_sub(2)),
+        style::muted(),
+    );
 }
 
 fn merge_row_style(fg: Style, row_bg: Option<Style>) -> Style {

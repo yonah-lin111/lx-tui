@@ -80,7 +80,10 @@ fn list_view_renders_breadcrumbs_search_parent_entries_and_truncation() {
         })
         .expect("draw");
 
-    assert!(cursor.is_some(), "focused list view must return search cursor");
+    assert!(
+        cursor.is_some(),
+        "focused list view must return search cursor"
+    );
     let crumb_row = row_text(&terminal, 1);
     assert!(crumb_row.contains("repo"));
     let search_row = row_text(&terminal, 3);

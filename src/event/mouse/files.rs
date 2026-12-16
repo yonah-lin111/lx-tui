@@ -42,17 +42,17 @@ pub(crate) fn handle_files_mouse_down_left(
             }
         }
         Some(FilesHit::SearchInput { col_offset }) => {
-            let char_idx = char_index_at_col(state.files_panel.filter.text(), usize::from(col_offset));
+            let char_idx =
+                char_index_at_col(state.files_panel.filter.text(), usize::from(col_offset));
             state.files_panel.filter.set_cursor(char_idx);
             state.files_panel.search_drag = true;
             *dirty = true;
         }
         Some(FilesHit::ListRow(idx)) => {
             let now = Instant::now();
-            let is_double = state
-                .files_panel
-                .row_click
-                .is_some_and(|(prev, at)| prev == idx && now.duration_since(at) <= DOUBLE_CLICK_WINDOW);
+            let is_double = state.files_panel.row_click.is_some_and(|(prev, at)| {
+                prev == idx && now.duration_since(at) <= DOUBLE_CLICK_WINDOW
+            });
             state.files_panel.selected = idx;
             let visible = geometry::list_visible_rows(panel, state.files_panel.show_hidden);
             update::files::ensure_selected_visible(state, visible);
@@ -65,10 +65,14 @@ pub(crate) fn handle_files_mouse_down_left(
             *dirty = true;
         }
         Some(FilesHit::Scrollbar { track_row }) => {
-            if let Some(layout) = geometry::compute_list_layout(panel, state.files_panel.show_hidden) {
+            if let Some(layout) =
+                geometry::compute_list_layout(panel, state.files_panel.show_hidden)
+            {
                 let total = state.files_panel.visible_row_count();
                 let visible = usize::from(layout.list_area.height);
-                if let Some(sb) = scrollbar::layout(layout.list_area, total, visible, state.files_panel.scroll) {
+                if let Some(sb) =
+                    scrollbar::layout(layout.list_area, total, visible, state.files_panel.scroll)
+                {
                     if let Some(grab) = scrollbar::thumb_grab_offset(&sb, track_row) {
                         state.files_panel.scroll_drag = Some(grab);
                     } else {

@@ -147,7 +147,14 @@ pub(crate) fn spawn_local_list(
             }
         }
 
-        if !batch.is_empty() && tx.send(FilesIoEvent::Part { ticket, entries: batch }).is_err() {
+        if !batch.is_empty()
+            && tx
+                .send(FilesIoEvent::Part {
+                    ticket,
+                    entries: batch,
+                })
+                .is_err()
+        {
             return;
         }
         let _ = tx.send(FilesIoEvent::Done {
@@ -166,9 +173,7 @@ async fn read_local_entry(dent: tokio::fs::DirEntry) -> FileEntry {
 
     let (kind, size, modified_secs, is_dummy) = if is_symlink {
         let target_meta = tokio::fs::metadata(dent.path()).await.ok();
-        let is_dir = target_meta
-            .as_ref()
-            .is_some_and(std::fs::Metadata::is_dir);
+        let is_dir = target_meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
         let kind = if is_dir {
             FileEntryKind::SymlinkDir
         } else {

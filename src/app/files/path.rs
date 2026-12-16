@@ -146,7 +146,9 @@ impl FilesPath {
                     Self::Posix(format!("{p}/{clean}"))
                 }
             }
-            Self::WindowsDrives => Self::parse(name, PathStyle::Windows).unwrap_or(Self::WindowsDrives),
+            Self::WindowsDrives => {
+                Self::parse(name, PathStyle::Windows).unwrap_or(Self::WindowsDrives)
+            }
             Self::Windows(p) => {
                 let clean = name.trim_matches(|c| c == '/' || c == '\\');
                 if clean.is_empty() {

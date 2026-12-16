@@ -41,10 +41,7 @@ pub(crate) struct FilesRemotePool {
 
 impl FilesRemotePool {
     /// 获取池中已存活且配置未变的连接句柄。
-    pub(crate) async fn get_alive(
-        &self,
-        host: &RemoteHostConfig,
-    ) -> Option<ResolvedRemoteExec> {
+    pub(crate) async fn get_alive(&self, host: &RemoteHostConfig) -> Option<ResolvedRemoteExec> {
         let sig = host_config_signature(host);
         let mut guard = self.inner.lock().await;
         if let Some(entry) = guard.get(&host.id) {
@@ -85,9 +82,9 @@ impl FilesRemotePool {
             cols: 80,
             rows: 24,
         };
-        let outcome = connect_ssh(target, 0, |_| {}).await.map_err(|err| {
-            FilesError::RemoteDisconnected(err.short_reason())
-        })?;
+        let outcome = connect_ssh(target, 0, |_| {})
+            .await
+            .map_err(|err| FilesError::RemoteDisconnected(err.short_reason()))?;
         let Some(handle) = outcome.session.exec_handle() else {
             return Err(FilesError::RemoteDisconnected(
                 "ssh session closed immediately".to_string(),

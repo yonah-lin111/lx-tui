@@ -145,10 +145,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_streaming_list_loads_temp_dir_and_preview() {
-        let base = std::env::temp_dir().join(format!(
-            "lx-tui-files-test-{}",
-            std::process::id()
-        ));
+        let base = std::env::temp_dir().join(format!("lx-tui-files-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("sub")).expect("mkdir");
         std::fs::write(base.join("hello.rs"), "fn main() {}\n").expect("write");

@@ -18,10 +18,7 @@ fn posix_path_parse_parent_join_and_breadcrumbs() {
     let p = FilesPath::parse("/Users/yonah//projects/", PathStyle::Posix).expect("parse posix");
     assert_eq!(p, FilesPath::Posix("/Users/yonah/projects".into()));
     assert!(!p.is_top_root());
-    assert_eq!(
-        p.parent(),
-        Some(FilesPath::Posix("/Users/yonah".into()))
-    );
+    assert_eq!(p.parent(), Some(FilesPath::Posix("/Users/yonah".into())));
     assert_eq!(
         FilesPath::Posix("/Users".into()).parent(),
         Some(FilesPath::Posix("/".into()))
@@ -91,7 +88,10 @@ fn lru_cache_enforces_dir_count_and_total_entry_limits() {
     assert_eq!(cache.len(), FILES_LRU_MAX_DIRS);
     assert!(
         cache
-            .get(&FolderCacheKey::new("local", FilesPath::Posix("/dir0".into())))
+            .get(&FolderCacheKey::new(
+                "local",
+                FilesPath::Posix("/dir0".into())
+            ))
             .is_none(),
         "oldest directory must be evicted"
     );

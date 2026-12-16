@@ -4,9 +4,9 @@ use std::time::Instant;
 
 use crate::app::effects::Effect;
 use crate::app::files::{
-    CachedFolder, FilePreviewState, FilesIoEvent, FilesListRequest, FilesPath,
-    FilesPreviewRequest, FilesRow, FilesScope, FilesViewMode, FolderCacheKey, FolderStage,
-    PreviewContent, compare_entries, decode_preview_bytes,
+    CachedFolder, FilePreviewState, FilesIoEvent, FilesListRequest, FilesPath, FilesPreviewRequest,
+    FilesRow, FilesScope, FilesViewMode, FolderCacheKey, FolderStage, PreviewContent,
+    compare_entries, decode_preview_bytes,
 };
 use crate::app::state::{AppState, FocusedContainer, RightTab};
 
@@ -83,7 +83,9 @@ pub fn sync_active_workspace(state: &mut AppState, force_reload: bool) -> bool {
         return !same_workspace;
     }
 
-    if !force_reload && !state.files_panel.dirty_on_show && state.files_panel.stage != FolderStage::Idle
+    if !force_reload
+        && !state.files_panel.dirty_on_show
+        && state.files_panel.stage != FolderStage::Idle
     {
         return false;
     }
@@ -386,8 +388,7 @@ pub fn apply_io_event(state: &mut AppState, event: FilesIoEvent) -> bool {
                     .workspace_memory
                     .insert(key, resolved_dir.clone());
             }
-            let cache_key =
-                FolderCacheKey::new(state.files_panel.scope.scope_key(), resolved_dir);
+            let cache_key = FolderCacheKey::new(state.files_panel.scope.scope_key(), resolved_dir);
             state.files_panel.lru.insert(
                 cache_key,
                 CachedFolder {
@@ -445,9 +446,7 @@ fn request_load_dir(state: &mut AppState, dir: Option<FilesPath>, force_reload: 
     let scope = state.files_panel.scope.clone();
     let scope_key = scope.scope_key();
 
-    if !force_reload
-        && let Some(target_dir) = dir.clone()
-    {
+    if !force_reload && let Some(target_dir) = dir.clone() {
         let key = FolderCacheKey::new(scope_key.clone(), target_dir.clone());
         if let Some(cached) = state.files_panel.lru.get(&key).cloned() {
             let stale = cached.is_stale();
@@ -811,7 +810,11 @@ mod tests {
         state.files_panel.recompute_filter();
 
         // 输入搜索词过滤
-        assert!(handle_command(&mut state, FilesCommand::SearchInput('a'), 10));
+        assert!(handle_command(
+            &mut state,
+            FilesCommand::SearchInput('a'),
+            10
+        ));
         assert_eq!(state.files_panel.filter.text(), "a");
         assert_eq!(state.files_panel.filtered_indices.len(), 1);
 

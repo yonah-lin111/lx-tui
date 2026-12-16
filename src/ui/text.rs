@@ -6,6 +6,7 @@ pub mod chat;
 pub mod compact;
 pub mod connect;
 pub mod detail;
+pub mod files;
 pub mod hooks;
 pub mod hybrid;
 pub mod inventory;
@@ -20,7 +21,6 @@ mod steer;
 pub mod todo;
 mod tooltip;
 pub mod web;
-pub mod files;
 mod workspace;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};

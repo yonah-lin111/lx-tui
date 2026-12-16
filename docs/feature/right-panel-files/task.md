@@ -1,7 +1,7 @@
 # 右侧容器新增 `Files` Tab — 执行任务清单 (`task.md`)
 
 - **关联设计**：[`design.md`](design.md)
-- **当前状态**：**待用户审核确认（确认后按 T1 → T9 顺序实施）**
+- **当前状态**：**已完成 T1–T9 全部实现、单元测试与三端远端实机测试（待用户确认是否合并至 `dev`）**
 - **硬性规范约束**：
   1. 所有新增及修改的生产代码文件严格 **`< 1000` 行**（单测文件建议 `≤ 1000` 行，按 `tests.rs` 独立挂载）；
   2. 生产代码严禁 `unwrap()` / `expect()`，错误统一 `Result` 传播；日志统一 `tracing`；
@@ -23,7 +23,7 @@
 | **T6** | UI 文案与右侧 `Files` 面板渲染（列表 + 预览） | `src/ui/text/files.rs`, `src/ui/right_panel/mod.rs`, `src/ui/right_panel/files/*.rs` | ~680 | 已完成 |
 | **T7** | 鼠标点击、双击、右键菜单、悬停与滚轮交互 | `src/event/mouse/files.rs`, `src/event/mouse/{press,hover,wheel}.rs`, `src/app/overlay/` | ~360 | 已完成 |
 | **T8** | 单元测试全覆盖（路径/LRU/模糊/远端解析/UI） | `src/app/files/tests.rs`, `src/remote/files.rs`, `src/ui/right_panel/files/tests.rs` | ~550 | 已完成 |
-| **T9** | 三端真实远端主机集成测试与全量门禁校验 | `tests/remote_files_live.rs`（`win-box` / `mac-deploy` / `yonha-ubuntu`） | ~220 | 待执行 |
+| **T9** | 三端真实远端主机集成测试与全量门禁校验 | `tests/remote_files_live.rs`（`win-box` / `mac-deploy` / `yonha-ubuntu`） | ~220 | 已完成 |
 
 ---
 
