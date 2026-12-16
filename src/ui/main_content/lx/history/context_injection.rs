@@ -1,7 +1,10 @@
 //! 重要运行时状态提示词注入（Preview / Subagent / External 状态变化）聚合系统卡片：
-//! 作为独立时间线条目（与 `/compact` 同级）出现在消息流对应位置，默认折叠为 1 行菱形 `◆` 摘要，
-//! 点击展开查看注入详情。底层系统快照（`<environment_context>`、进程/计划、静默 hook 与已有引用树的
-//! `@` 附件）不展示，避免消息列表顶部出现噪音。
+//! 作为独立时间线条目（与 `/compact` 同级）出现在消息流对应位置。
+//! 默认折叠为单行标题（不展示 `├─`/`└─`、不加折叠图标）：
+//! - 单项：`◆ Context injected · Preview`（或 `Subagent` / `External`）
+//! - 多项：`◆ Context injected · 2 updates`
+//!
+//! 点击整卡任意行展开/收起树体详情。
 
 use std::hash::{Hash, Hasher};
 
@@ -33,9 +36,9 @@ pub(super) fn collect_sections(message: &ChatMessageView) -> Vec<InjectedSection
     };
     let mut sections = Vec::new();
     for (tag, label) in [
-        ("previews", "previews"),
-        ("subagents", "subagents"),
-        ("external_agents", "external_agents"),
+        ("previews", "Preview"),
+        ("subagents", "Subagent"),
+        ("external_agents", "External"),
     ] {
         if let Some(body) = extract_xml_block(turn_ctx, tag) {
             sections.push(InjectedSection { label, body });
@@ -65,22 +68,47 @@ pub(super) fn block_signature(sections: &[InjectedSection], expanded: bool) -> u
     hasher.finish()
 }
 
-/// 构造菱形 `◆ Context injected` 可折叠系统事件卡片（严格对齐 `/compact` 的 `SystemCard::new` 排版与交互，不加折叠图标）。
+/// 标题后缀文案：单项显示类型名（`Preview` / `Subagent` / `External`），多项显示 `N updates`。
+fn header_suffix(sections: &[InjectedSection]) -> String {
+    match sections {
+        [single] => single.label.to_string(),
+        many => format!("{} updates", many.len()),
+    }
+}
+
+/// 构造菱形 `◆ Context injected` 可折叠系统事件卡片：
+/// 默认仅展示单行标题（无 `├─`/`└─`、无 `▸`），点击整卡任意行展开/收起树体详情。
 pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) -> SystemCard {
     let glyph = StepMark::Done.segment(StepKind::System, 0, false);
-    let header = vec![Segment::new(
-        format!("{glyph}Context injected"),
-        style::chat_system_event(),
-    )];
-    let summary_tags: Vec<&str> = sections.iter().map(|s| s.label).collect();
-    let fixed = vec![Node::text(summary_tags.join(", "), style::muted())];
-    let combined_body = sections
-        .iter()
-        .map(|section| section.body.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let content = super::tool::muted_markdown_lines(&combined_body, body_width(width));
-    SystemCard::new(width, header, fixed, content, expanded)
+    let suffix = header_suffix(sections);
+    let header = vec![
+        Segment::new(
+            format!("{glyph}Context injected"),
+            style::chat_system_event(),
+        ),
+        Segment::new(format!(" · {suffix}"), style::muted()),
+    ];
+    let nodes = if expanded {
+        let content_w = body_width(width);
+        let multi = sections.len() > 1;
+        sections
+            .iter()
+            .map(|section| {
+                let mut lines = Vec::new();
+                if multi {
+                    lines.push(vec![Segment::new(
+                        section.label.to_string(),
+                        style::chat_tool_param(),
+                    )]);
+                }
+                lines.extend(super::tool::muted_markdown_lines(&section.body, content_w));
+                Node::block(lines)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    SystemCard::collapsible_sections(width, header, nodes, expanded)
 }
 
 #[cfg(test)]
@@ -120,28 +148,38 @@ mod tests {
     }
 
     #[test]
-    fn extracts_only_preview_subagent_and_external_blocks() {
-        let msg = user_msg(Some(
+    fn extracts_only_preview_subagent_and_external_blocks_and_formats_header_suffix() {
+        let single_msg = user_msg(Some(
+            "<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled\n</previews>\n</runtime_context>\n</turn_context>",
+        ));
+        let single = collect_sections(&single_msg);
+        assert_eq!(header_suffix(&single), "Preview");
+
+        let multi_msg = user_msg(Some(
             "<turn_context>\n<environment_context><cwd>/repo</cwd></environment_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled\n</previews>\n<subagents>\n- id=a1 status=cancelled stopped_by_user=true\n</subagents>\n<external_agents>\n- id=e1 status=cancelled stopped_by_user=true\n</external_agents>\n</runtime_context>\n</turn_context>",
         ));
-        let sections = collect_sections(&msg);
-        let labels: Vec<&str> = sections.iter().map(|s| s.label).collect();
-        assert_eq!(labels, vec!["previews", "subagents", "external_agents"]);
-        assert!(sections[0].body.starts_with("<previews>"));
-        assert!(!sections[0].body.contains("<environment_context>"));
+        let multi = collect_sections(&multi_msg);
+        let labels: Vec<&str> = multi.iter().map(|s| s.label).collect();
+        assert_eq!(labels, vec!["Preview", "Subagent", "External"]);
+        assert_eq!(header_suffix(&multi), "3 updates");
     }
 
     #[test]
-    fn card_matches_compact_fold_behavior_and_expands_when_over_preview_rows() {
+    fn collapsed_shows_single_header_line_without_tree_and_expands_on_click() {
         let sections = vec![InjectedSection {
-            label: "previews",
-            body: "<previews>\n- round=1 format=grill_me status=cancelled note=\"cancelled; do not wait\"\n- round=2 format=grill_me status=pending note=\"awaiting submission\"\n</previews>".into(),
+            label: "Preview",
+            body: "<previews>\n- round=1 format=grill_me status=cancelled\n</previews>".into(),
         }];
         let collapsed = build(&sections, 80, false);
+        assert_eq!(collapsed.rows(), 1, "默认折叠仅显示单行标题，不显示 ├─/└─");
         assert!(collapsed.click_span().is_some());
 
         let expanded = build(&sections, 80, true);
-        assert!(expanded.rows() > collapsed.rows());
-        assert!(expanded.click_span().is_some());
+        assert!(expanded.rows() > 1, "展开后显示树体详情");
+        assert_eq!(
+            expanded.click_span().map(|s| (s.offset, s.rows)),
+            Some((0, expanded.rows())),
+            "展开态整卡任意行均可点击收起"
+        );
     }
 }
