@@ -247,6 +247,25 @@ fn restrict_dir_permissions_impl(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// 枚举本机可用磁盘驱动器（仅 Windows 返回 `["C:\\", ...]`；POSIX 返回空）。
+pub fn list_local_drives() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut drives = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).exists() {
+                drives.push(root);
+            }
+        }
+        drives
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
 /// 原生复制命令的等待上限；超时终止，避免剪贴板被占用时无限阻塞。
 const NATIVE_COPY_TIMEOUT: Duration = Duration::from_secs(2);
 
