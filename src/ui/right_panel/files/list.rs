@@ -29,7 +29,12 @@ pub fn render(
     focused: bool,
 ) -> Option<(u16, u16)> {
     let fav_count = panel.scoped_favorites().len();
-    let layout = compute_list_layout(panel_rect, panel.show_hidden, panel.favorites_open, fav_count)?;
+    let layout = compute_list_layout(
+        panel_rect,
+        panel.show_hidden,
+        panel.favorites_open,
+        fav_count,
+    )?;
 
     render_breadcrumbs(buf, layout.breadcrumb_row, panel);
     render_top_buttons(

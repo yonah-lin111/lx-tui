@@ -210,8 +210,10 @@ pub fn activate_list_selected(state: &mut AppState) -> bool {
         }
         if !state.files_panel.scope.is_remote()
             && let Some(Ok(expanded)) = crate::platform::expand_tilde_path(&exact_target_raw)
-            && let Some(parsed) =
-                FilesPath::parse(&expanded.to_string_lossy(), state.files_panel.scope.path_style())
+            && let Some(parsed) = FilesPath::parse(
+                &expanded.to_string_lossy(),
+                state.files_panel.scope.path_style(),
+            )
         {
             return navigate_to(state, parsed);
         }
@@ -540,8 +542,7 @@ pub fn apply_io_event(state: &mut AppState, event: FilesIoEvent) -> bool {
                     .workspace_memory
                     .insert(key, resolved_dir.clone());
             }
-            let cache_key =
-                FolderCacheKey::new(state.files_panel.scope.scope_key(), resolved_dir);
+            let cache_key = FolderCacheKey::new(state.files_panel.scope.scope_key(), resolved_dir);
             state.files_panel.lru.insert(
                 cache_key,
                 CachedFolder {
@@ -628,9 +629,7 @@ fn request_load_dir(state: &mut AppState, dir: Option<FilesPath>, force_reload: 
     let scope = state.files_panel.scope.clone();
     let scope_key = scope.scope_key();
 
-    if !force_reload
-        && let Some(target_dir) = dir.clone()
-    {
+    if !force_reload && let Some(target_dir) = dir.clone() {
         let key = FolderCacheKey::new(scope_key.clone(), target_dir.clone());
         if let Some(cached) = state.files_panel.lru.get(&key).cloned() {
             let stale = cached.is_stale();

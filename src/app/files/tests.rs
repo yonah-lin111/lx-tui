@@ -255,8 +255,5 @@ fn parse_search_query_splits_abs_tilde_windows_relative_and_plain_words() {
 
     assert_eq!(choose_recursive_depth(&FilesPath::Posix("/".into())), 1);
     assert_eq!(choose_recursive_depth(&FilesPath::Windows("C:/".into())), 1);
-    assert_eq!(
-        choose_recursive_depth(&cwd_posix),
-        FILES_SEARCH_MAX_DEPTH
-    );
+    assert_eq!(choose_recursive_depth(&cwd_posix), FILES_SEARCH_MAX_DEPTH);
 }

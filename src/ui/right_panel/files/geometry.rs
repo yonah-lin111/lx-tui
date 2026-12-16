@@ -122,40 +122,43 @@ pub fn compute_list_layout(
         )
     };
 
-    let (list_area, favorites_divider, favorites_close_btn, favorites_area) =
-        if favorites_open && avail_list_area.height >= MIN_LIST_ROWS_WITH_FAV + 2 {
-            let max_fav_body = avail_list_area
-                .height
-                .saturating_sub(MIN_LIST_ROWS_WITH_FAV + 1)
-                .min(FAVORITES_MAX_ROWS);
-            let desired_body = u16::try_from(favorites_count.max(1))
-                .unwrap_or(FAVORITES_MAX_ROWS)
-                .clamp(2, max_fav_body.max(1));
-            let fav_body_h = desired_body.min(max_fav_body);
-            let list_h = avail_list_area
-                .height
-                .saturating_sub(fav_body_h + 1);
-            let upper = Rect::new(avail_list_area.x, avail_list_area.y, avail_list_area.width, list_h);
-            let div_y = upper.bottom();
-            let divider = Rect::new(avail_list_area.x, div_y, avail_list_area.width, 1);
-            let close_w =
-                u16::try_from(UnicodeWidthStr::width(ft::FILES_FAVORITES_CLOSE)).unwrap_or(3);
-            let close_btn = (divider.width > close_w + 4).then_some(Rect::new(
-                divider.right().saturating_sub(close_w),
-                div_y,
-                close_w,
-                1,
-            ));
-            let fav_area = Rect::new(
-                avail_list_area.x,
-                div_y + 1,
-                avail_list_area.width,
-                fav_body_h,
-            );
-            (upper, Some(divider), close_btn, Some(fav_area))
-        } else {
-            (avail_list_area, None, None, None)
-        };
+    let (list_area, favorites_divider, favorites_close_btn, favorites_area) = if favorites_open
+        && avail_list_area.height >= MIN_LIST_ROWS_WITH_FAV + 2
+    {
+        let max_fav_body = avail_list_area
+            .height
+            .saturating_sub(MIN_LIST_ROWS_WITH_FAV + 1)
+            .min(FAVORITES_MAX_ROWS);
+        let desired_body = u16::try_from(favorites_count.max(1))
+            .unwrap_or(FAVORITES_MAX_ROWS)
+            .clamp(2, max_fav_body.max(1));
+        let fav_body_h = desired_body.min(max_fav_body);
+        let list_h = avail_list_area.height.saturating_sub(fav_body_h + 1);
+        let upper = Rect::new(
+            avail_list_area.x,
+            avail_list_area.y,
+            avail_list_area.width,
+            list_h,
+        );
+        let div_y = upper.bottom();
+        let divider = Rect::new(avail_list_area.x, div_y, avail_list_area.width, 1);
+        let close_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_FAVORITES_CLOSE)).unwrap_or(3);
+        let close_btn = (divider.width > close_w + 4).then_some(Rect::new(
+            divider.right().saturating_sub(close_w),
+            div_y,
+            close_w,
+            1,
+        ));
+        let fav_area = Rect::new(
+            avail_list_area.x,
+            div_y + 1,
+            avail_list_area.width,
+            fav_body_h,
+        );
+        (upper, Some(divider), close_btn, Some(fav_area))
+    } else {
+        (avail_list_area, None, None, None)
+    };
 
     Some(FilesListLayout {
         breadcrumb_row,

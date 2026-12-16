@@ -28,7 +28,7 @@
 | **T11** | 跨目录路径直达 + 本地/远端有界递归搜索后端 | `src/remote/files.rs`, `src/event/files/{search,mod}.rs`, `src/event/mod.rs` | ~420 | 已完成 |
 | **T12** | 路径跳转、收藏栏命令与完整右键菜单更新层 | `src/app/update/files.rs`, `src/app/overlay/mod.rs`, `src/app/update/menu/mod.rs`, `src/input/files.rs` | ~360 | 已完成 |
 | **T13** | Prompt 风格 Hover 配色、跨目录命中与底部收藏抽屉渲染 | `src/ui/right_panel/files/{geometry,list,favorites,mod}.rs`, `src/ui/text/files.rs` | ~420 | 已完成 |
-| **T14** | 单击 `..` 返回、收藏栏鼠标交互、单测与三端实机验证 | `src/event/mouse/files.rs`, `tests/remote_files_live.rs` | ~280 | 待执行 |
+| **T14** | 单击 `..` 返回、收藏栏鼠标交互、单测与三端实机验证 | `src/event/mouse/files.rs`, `tests/remote_files_live.rs` | ~280 | 已完成 |
 
 ---
 

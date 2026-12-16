@@ -289,8 +289,7 @@ fn clamp_favorites(state: &mut AppState) {
         state.files_panel.favorites_selected = 0;
         state.files_panel.favorites_scroll = 0;
     } else {
-        state.files_panel.favorites_selected =
-            state.files_panel.favorites_selected.min(total - 1);
+        state.files_panel.favorites_selected = state.files_panel.favorites_selected.min(total - 1);
         state.files_panel.favorites_scroll = state.files_panel.favorites_scroll.min(total - 1);
     }
 }

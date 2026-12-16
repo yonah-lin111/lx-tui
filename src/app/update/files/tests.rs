@@ -165,7 +165,11 @@ fn keyboard_commands_filter_backspace_parent_path_jump_and_favorites() {
     state.files_panel.recompute_filter();
 
     // 输入搜索词过滤
-    assert!(handle_command(&mut state, FilesCommand::SearchInput('a'), 10));
+    assert!(handle_command(
+        &mut state,
+        FilesCommand::SearchInput('a'),
+        10
+    ));
     assert_eq!(state.files_panel.filter.text(), "a");
     assert_eq!(state.files_panel.filtered_indices.len(), 1);
 
@@ -191,7 +195,11 @@ fn keyboard_commands_filter_backspace_parent_path_jump_and_favorites() {
     assert!(add_selected_to_favorites(&mut state));
     assert_eq!(state.files_panel.scoped_favorites().len(), 1);
     assert!(state.files_panel.favorites_dirty);
-    assert!(handle_command(&mut state, FilesCommand::ToggleFavorites, 10));
+    assert!(handle_command(
+        &mut state,
+        FilesCommand::ToggleFavorites,
+        10
+    ));
     assert!(state.files_panel.favorites_open);
     assert_eq!(state.files_panel.sub_focus, FilesSubFocus::Favorites);
 

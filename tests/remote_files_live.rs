@@ -189,5 +189,31 @@ async fn live_yonha_ubuntu_browse_large_dir_and_binary_preview() {
         "expected binary preview for /bin/ls, got {decoded:?}"
     );
 
+    // 3. 有界递归搜索测试 (/etc, depth=2)
+    let (_cancel_tx2, cancel_rx2) = watch::channel(false);
+    let (tx2, mut rx2) = mpsc::unbounded_channel::<FilesIoEvent>();
+    lx_tui::remote::files::stream_remote_recursive_search(
+        3,
+        &handle,
+        host.os,
+        session.windows_shell(),
+        &FilesPath::Posix("/etc".into()),
+        2,
+        false,
+        cancel_rx2,
+        &tx2,
+    )
+    .await;
+    drop(tx2);
+    let mut rec_hits = 0usize;
+    while let Some(ev) = rx2.recv().await {
+        if let FilesIoEvent::SearchPart { hits, .. } = ev {
+            rec_hits += hits.len();
+        }
+    }
+    println!("[yonha-ubuntu] recursive /etc (depth=2) -> {rec_hits} hits");
+    assert!(rec_hits > 0);
+    assert!(rec_hits <= lx_tui::app::files::FILES_SEARCH_MAX_ENTRIES);
+
     session.shutdown().await;
 }

@@ -59,10 +59,7 @@ pub enum FilesSearchRequestMode {
         resolved_dir: Option<FilesPath>,
     },
     /// 当前目录向下有界递归搜索（深度 ≤ `max_depth`，上限 `FILES_SEARCH_MAX_ENTRIES`）。
-    Recursive {
-        root: FilesPath,
-        max_depth: u8,
-    },
+    Recursive { root: FilesPath, max_depth: u8 },
 }
 
 /// 待事件层泵取的搜索请求载荷。

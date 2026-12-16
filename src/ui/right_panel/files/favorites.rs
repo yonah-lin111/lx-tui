@@ -122,12 +122,12 @@ pub fn render(
         let name_x = area.x.saturating_add(prefix_w);
         if name_x < area.x + content_w {
             let avail = usize::from((area.x + content_w).saturating_sub(name_x));
-            let name_display = if rec.is_dir && !rec.name.ends_with('/') && !rec.name.ends_with('\\')
-            {
-                format!("{}/", rec.name)
-            } else {
-                rec.name.clone()
-            };
+            let name_display =
+                if rec.is_dir && !rec.name.ends_with('/') && !rec.name.ends_with('\\') {
+                    format!("{}/", rec.name)
+                } else {
+                    rec.name.clone()
+                };
             let name_w = UnicodeWidthStr::width(name_display.as_str());
             buf.set_stringn(name_x, y, &name_display, avail, base);
             if name_w + 2 < avail {
