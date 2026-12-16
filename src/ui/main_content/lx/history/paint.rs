@@ -92,6 +92,8 @@ pub(crate) enum BlockSource {
     Recap { message_index: usize },
     /// 消息尾部的 `/usage` 系统事件卡片。
     Usage { message_index: usize },
+    /// 用户消息上方的提示词注入汇总系统事件卡片。
+    ContextInjection { message_index: usize },
     /// 消息内的汇报块（第 `index` 份）。
     Report { message_index: usize, index: usize },
     /// 助手消息末尾的附件引用树。

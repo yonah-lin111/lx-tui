@@ -396,22 +396,32 @@ impl Builder<'_> {
         let message = &source.messages[message_index];
         let start = self.rows;
         let mut blocks = Vec::new();
+        let is_user =
+            message.role == "user" && message.shell.is_none() && message.reports.is_empty();
+        if is_user {
+            self.context_injection(source, message_index, message, &mut blocks);
+        }
+        let bubble_start = self.rows;
         if !message.reports.is_empty() {
             // 汇报行：不画用户气泡，逐条画汇报块（块间空行只在这里累加）。
             self.reports(source, message_index, message, &mut blocks);
             self.usage_card_tail(source, message_index, message, &mut blocks);
         } else if let Some(shell) = &message.shell {
-            self.shell(source, message_index, message, shell, start, &mut blocks);
+            self.shell(
+                source,
+                message_index,
+                message,
+                shell,
+                bubble_start,
+                &mut blocks,
+            );
             self.usage_card_tail(source, message_index, message, &mut blocks);
         } else {
             self.steps(source, message_index, message, &mut blocks);
             self.tail(source, message_index, message, &mut blocks);
         }
-        // 汇报行不是用户气泡：置顶行与用户底色据此跳过它。
-        let is_user =
-            message.role == "user" && message.shell.is_none() && message.reports.is_empty();
         Arc::make_mut(&mut self.snapshot.messages)[message_index] = MessageRows {
-            start,
+            start: bubble_start,
             end: self.rows,
             is_user,
         };
@@ -425,6 +435,55 @@ impl Builder<'_> {
                 .map(|message| message.id.clone()),
             blocks,
         });
+    }
+
+    /// 用户消息上方的提示词注入汇总卡（`<turn_context>` / 静默 hook / `@` 引用展开块）。
+    fn context_injection(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
+        let sections = super::context_injection::collect_sections(message, source);
+        if sections.is_empty() {
+            return;
+        }
+        let expanded = source
+            .chat
+            .detail_is_expanded(&message.id, "context_injection");
+        let start = self.rows;
+        let width = self.width;
+        let key = BlockKey {
+            message_index,
+            step_index: super::cache::CONTEXT_INJECTION_SLOT_BLOCK,
+            width,
+            sig: super::context_injection::block_signature(&sections, expanded),
+        };
+        let block = self.block(
+            key,
+            BlockSource::ContextInjection { message_index },
+            start,
+            || BlockPaint::SystemEvent {
+                card: Arc::new(super::context_injection::build(&sections, width, expanded)),
+            },
+        );
+        self.rows += block.rows;
+        if let BlockPaint::SystemEvent { card } = &*block.paint
+            && let Some(span) = card.click_span()
+        {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::ContextInjection {
+                    message_id: message.id.clone(),
+                },
+                card_start: start.saturating_add(span.offset),
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
+                clickable: true,
+            });
+        }
+        blocks.push(block);
+        self.spacer();
     }
 
     /// 汇报块：一条消息可有多份，逐条一个块。

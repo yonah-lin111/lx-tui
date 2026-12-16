@@ -843,6 +843,9 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
         history::CardKind::Usage { message_id } => CardTarget::Usage {
             message_id: message_id.clone(),
         },
+        history::CardKind::ContextInjection { message_id } => CardTarget::ContextInjection {
+            message_id: message_id.clone(),
+        },
         history::CardKind::Report {
             message_id,
             agent_id,

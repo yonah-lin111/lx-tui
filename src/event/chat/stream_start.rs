@@ -122,6 +122,7 @@ pub(super) fn start_stream(
         draft_text_for_hook,
         synthetic_report_for_hook,
         config_root_for_hook,
+        injected_blocks_for_view,
     ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
@@ -378,6 +379,7 @@ pub(super) fn start_stream(
             draft_text,
             synthetic_report,
             config_root,
+            skill_blocks,
         )
     };
     state
@@ -475,16 +477,23 @@ pub(super) fn start_stream(
         return true;
     };
     // 冻结本轮增量上下文：同步写入 DB 与内存视图，后续第 N+1 轮按同一份字节回放。
-    if let Some(pane) = state.pane_mut_anywhere(key.pane)
-        && let Some(user_msg) = pane
+    if let Some(pane) = state.pane_mut_anywhere(key.pane) {
+        if let Some(user_msg) = pane
             .lx
             .chat
             .messages
             .iter_mut()
             .rev()
             .find(|message| message.id == user_message_id)
-    {
-        user_msg.turn_context = turn_context.clone();
+        {
+            user_msg.turn_context = turn_context.clone();
+        }
+        if !injected_blocks_for_view.is_empty() {
+            pane.lx
+                .chat
+                .injected_blocks
+                .insert(user_message_id.clone(), injected_blocks_for_view);
+        }
     }
     if let Some(database) = persistence.database()
         && let Err(error) = database.set_user_message_turn_context(

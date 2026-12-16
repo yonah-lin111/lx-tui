@@ -581,14 +581,7 @@ pub fn load_runtime_ai_or_empty(ai_path: &Path) -> Result<AiSettings, AiConfigEr
 }
 
 /// 判断 `defaultModel` / `titleSummary` 是否指向一个已连接的预设模型。
-pub(crate) fn is_connected_preset_selection(
-    connect: &ConnectSettings,
-    selection: &ModelSelection,
-) -> bool {
-    is_connected_preset_selection_with_env(connect, selection, |name| std::env::var(name).ok())
-}
-
-/// 可注入环境变量版本的 [`is_connected_preset_selection`]。
+/// 可注入环境变量版本的预设选择校验。
 pub(crate) fn is_connected_preset_selection_with_env<F>(
     connect: &ConnectSettings,
     selection: &ModelSelection,

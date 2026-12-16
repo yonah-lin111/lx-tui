@@ -168,7 +168,8 @@ pub(super) fn draw_legacy(
         | BlockSource::CwdSwitch { .. }
         | BlockSource::HookGroup { .. }
         | BlockSource::Recap { .. }
-        | BlockSource::Usage { .. } => {}
+        | BlockSource::Usage { .. }
+        | BlockSource::ContextInjection { .. } => {}
         BlockSource::LiveHooks => {
             if let Some(hooks) = history.hooks {
                 super::super::hook_event::draw_live_runs(

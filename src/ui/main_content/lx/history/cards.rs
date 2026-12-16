@@ -49,6 +49,8 @@ pub enum CardKind {
     Recap { message_id: String },
     /// 消息尾部 `/usage` 系统事件卡（按消息 ID 定位）。
     Usage { message_id: String },
+    /// 用户消息上方的提示词注入汇总卡（按用户消息 ID 定位）。
+    ContextInjection { message_id: String },
     /// 子 agent 汇报块：整块可点击展开/折叠正文。
     Report {
         message_id: String,

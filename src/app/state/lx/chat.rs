@@ -263,6 +263,9 @@ pub struct LxChat {
     pub retry: Option<RetryStatus>,
     /// 用户显式切换过的 thinking 块（消息索引, part 索引, 是否展开）；覆盖流中自动展开。
     pub thinking_toggled: Vec<(usize, usize, bool)>,
+    /// 本进程活跃轮次发给模型的附加注入块（`<user_references>` / `<skill>` / `<remote_reference>` 等），
+    /// 按用户消息 ID 索引，仅用于消息列表菱形卡片展开查看原文（不落库，重启后由附件重建）。
+    pub injected_blocks: std::collections::HashMap<String, Vec<String>>,
     /// 当前轮开始时刻（毫秒；来自 `begin_turn` 落库时间），用于在线计算本轮耗时。
     pub turn_started_at_ms: Option<i64>,
     /// 历史视图滚动偏移（跟随底部时忽略）。
@@ -433,6 +436,7 @@ impl LxChat {
             status: ChatStatus::default(),
             retry: None,
             thinking_toggled: Vec::new(),
+            injected_blocks: std::collections::HashMap::new(),
             turn_started_at_ms: None,
             history_scroll: 0,
             viewport_top: None,
@@ -534,6 +538,7 @@ impl LxChat {
         self.input_tokens_reset();
         self.set_session_cost_usd(0.0);
         self.thinking_toggled.clear();
+        self.injected_blocks.clear();
         self.turn_started_at_ms = None;
         self.turn_elapsed_ms = None;
         self.reset_loading_display();
