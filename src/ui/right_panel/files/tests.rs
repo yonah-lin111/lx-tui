@@ -191,6 +191,18 @@ fn favorites_drawer_renders_below_list_and_hover_uses_prompt_selection_style() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(all_rows.contains("[fav]"));
+    assert!(all_rows.contains("[R]"));
     assert!(all_rows.contains("favorites"));
     assert!(all_rows.contains("/repo/src"));
+    // 面包屑不得出现双斜杠 `//repo`
+    let top_row = row_text(&terminal, 1);
+    assert!(!top_row.contains("//"), "breadcrumb must not double-slash: {top_row}");
+    // `items` 状态行必须位于 `favorites` 分割线的上一行
+    let items_y = (0..area.height)
+        .find(|&y| row_text(&terminal, y).contains("items"))
+        .expect("items row");
+    let fav_y = (0..area.height)
+        .find(|&y| row_text(&terminal, y).contains("favorites"))
+        .expect("favorites divider");
+    assert_eq!(items_y + 1, fav_y, "items row must sit directly above favorites divider");
 }

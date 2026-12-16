@@ -16,7 +16,7 @@ pub const FILES_DRIVES_ROOT: &str = "Drives";
 pub const FILES_BTN_FAVORITES: &str = "[fav]";
 pub const FILES_BTN_HIDDEN_ON: &str = "[H*]";
 pub const FILES_BTN_HIDDEN_OFF: &str = "[H]";
-pub const FILES_BTN_REFRESH: &str = "[↻]";
+pub const FILES_BTN_REFRESH: &str = "[R]";
 pub const FILES_BTN_BACK: &str = "←";
 pub const FILES_BTN_COPY: &str = "[Copy]";
 

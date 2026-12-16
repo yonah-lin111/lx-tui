@@ -78,19 +78,27 @@ pub fn compute_list_layout(
     };
     let refresh_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_BTN_REFRESH)).unwrap_or(3);
     let hidden_w = u16::try_from(UnicodeWidthStr::width(hidden_label)).unwrap_or(3);
-    let fav_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_BTN_FAVORITES)).unwrap_or(3);
+    let fav_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_BTN_FAVORITES)).unwrap_or(5);
 
-    let refresh_x = inner.right().saturating_sub(refresh_w);
+    // 顶栏左右统一 1 列对称内边距
+    let right_edge = inner.right().saturating_sub(1);
+    let left_edge = inner.x.saturating_add(1).min(right_edge);
+
+    let refresh_x = right_edge.saturating_sub(refresh_w);
     let hidden_x = refresh_x.saturating_sub(hidden_w + 1);
     let fav_x = hidden_x.saturating_sub(fav_w + 1);
 
-    let refresh_btn = Rect::new(refresh_x, inner.y, refresh_w.min(inner.width), 1);
-    let hidden_btn = if hidden_x > inner.x {
+    let refresh_btn = if right_edge > inner.x && refresh_x >= left_edge {
+        Rect::new(refresh_x, inner.y, refresh_w, 1)
+    } else {
+        Rect::ZERO
+    };
+    let hidden_btn = if refresh_btn.width > 0 && hidden_x >= left_edge {
         Rect::new(hidden_x, inner.y, hidden_w, 1)
     } else {
         Rect::ZERO
     };
-    let fav_btn = if hidden_btn.width > 0 && fav_x > inner.x {
+    let fav_btn = if hidden_btn.width > 0 && fav_x >= left_edge {
         Rect::new(fav_x, inner.y, fav_w, 1)
     } else {
         Rect::ZERO
@@ -100,65 +108,68 @@ pub fn compute_list_layout(
         fav_btn.x
     } else if hidden_btn.width > 0 {
         hidden_btn.x
-    } else {
+    } else if refresh_btn.width > 0 {
         refresh_btn.x
+    } else {
+        right_edge
     };
-    let crumb_w = right_limit.saturating_sub(inner.x).saturating_sub(1);
-    let breadcrumb_row = Rect::new(inner.x, inner.y, crumb_w, 1);
+    let crumb_w = right_limit.saturating_sub(left_edge).saturating_sub(1);
+    let breadcrumb_row = Rect::new(left_edge, inner.y, crumb_w, 1);
 
     let divider1_y = (inner.height > 1).then_some(inner.y + 1);
     let search_row = (inner.height > 2).then_some(Rect::new(inner.x, inner.y + 2, inner.width, 1));
     let divider2_y = (inner.height > 3).then_some(inner.y + 3);
 
-    let (avail_list_area, status_row) = if inner.height <= 4 {
-        (Rect::ZERO, None)
-    } else if inner.height == 5 {
-        (Rect::new(inner.x, inner.y + 4, inner.width, 1), None)
-    } else {
-        let list_h = inner.height - 5;
-        (
-            Rect::new(inner.x, inner.y + 4, inner.width, list_h),
-            Some(Rect::new(inner.x, inner.bottom() - 1, inner.width, 1)),
-        )
-    };
+    // 底部区域切分：状态行（`N items`）始终紧贴文件列表下方；收藏抽屉展开时位于状态行之下。
+    let body_top = inner.y.saturating_add(4);
+    let body_h = inner.height.saturating_sub(4);
 
-    let (list_area, favorites_divider, favorites_close_btn, favorites_area) = if favorites_open
-        && avail_list_area.height >= MIN_LIST_ROWS_WITH_FAV + 2
-    {
-        let max_fav_body = avail_list_area
-            .height
-            .saturating_sub(MIN_LIST_ROWS_WITH_FAV + 1)
-            .min(FAVORITES_MAX_ROWS);
-        let desired_body = u16::try_from(favorites_count.max(1))
-            .unwrap_or(FAVORITES_MAX_ROWS)
-            .clamp(2, max_fav_body.max(1));
-        let fav_body_h = desired_body.min(max_fav_body);
-        let list_h = avail_list_area.height.saturating_sub(fav_body_h + 1);
-        let upper = Rect::new(
-            avail_list_area.x,
-            avail_list_area.y,
-            avail_list_area.width,
-            list_h,
-        );
-        let div_y = upper.bottom();
-        let divider = Rect::new(avail_list_area.x, div_y, avail_list_area.width, 1);
-        let close_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_FAVORITES_CLOSE)).unwrap_or(3);
-        let close_btn = (divider.width > close_w + 4).then_some(Rect::new(
-            divider.right().saturating_sub(close_w),
-            div_y,
-            close_w,
-            1,
-        ));
-        let fav_area = Rect::new(
-            avail_list_area.x,
-            div_y + 1,
-            avail_list_area.width,
-            fav_body_h,
-        );
-        (upper, Some(divider), close_btn, Some(fav_area))
-    } else {
-        (avail_list_area, None, None, None)
-    };
+    let (list_area, status_row, favorites_divider, favorites_close_btn, favorites_area) =
+        if body_h == 0 {
+            (Rect::ZERO, None, None, None, None)
+        } else if favorites_open && body_h >= MIN_LIST_ROWS_WITH_FAV + 3 {
+            let max_fav_body = body_h
+                .saturating_sub(MIN_LIST_ROWS_WITH_FAV + 2)
+                .min(FAVORITES_MAX_ROWS);
+            let desired_body = u16::try_from(favorites_count.max(1))
+                .unwrap_or(FAVORITES_MAX_ROWS)
+                .clamp(2, max_fav_body.max(1));
+            let fav_body_h = desired_body.min(max_fav_body);
+            let list_h = body_h.saturating_sub(fav_body_h + 2);
+            let upper = Rect::new(inner.x, body_top, inner.width, list_h);
+            let status_y = upper.bottom();
+            let status = Rect::new(inner.x, status_y, inner.width, 1);
+            let div_y = status_y + 1;
+            let divider = Rect::new(inner.x, div_y, inner.width, 1);
+            let close_w =
+                u16::try_from(UnicodeWidthStr::width(ft::FILES_FAVORITES_CLOSE)).unwrap_or(3);
+            // `[x]` 右侧保留 1 列 `─`，与左侧 `─ favorites` 对称
+            let close_btn = (divider.width > close_w + 5).then_some(Rect::new(
+                divider.right().saturating_sub(close_w + 1),
+                div_y,
+                close_w,
+                1,
+            ));
+            let fav_area = Rect::new(inner.x, div_y + 1, inner.width, fav_body_h);
+            (upper, Some(status), Some(divider), close_btn, Some(fav_area))
+        } else if body_h == 1 {
+            (
+                Rect::new(inner.x, body_top, inner.width, 1),
+                None,
+                None,
+                None,
+                None,
+            )
+        } else {
+            let list_h = body_h - 1;
+            (
+                Rect::new(inner.x, body_top, inner.width, list_h),
+                Some(Rect::new(inner.x, inner.bottom() - 1, inner.width, 1)),
+                None,
+                None,
+                None,
+            )
+        };
 
     Some(FilesListLayout {
         breadcrumb_row,
@@ -184,8 +195,10 @@ pub fn compute_preview_layout(panel: Rect) -> Option<FilesPreviewLayout> {
     }
     let back_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_BTN_BACK)).unwrap_or(1) + 2;
     let copy_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_BTN_COPY)).unwrap_or(6);
-    let back_btn = Rect::new(inner.x, inner.y, back_w.min(inner.width), 1);
-    let copy_x = inner.right().saturating_sub(copy_w);
+    let left_edge = inner.x.saturating_add(1).min(inner.right());
+    let right_edge = inner.right().saturating_sub(1);
+    let back_btn = Rect::new(left_edge, inner.y, back_w.min(right_edge.saturating_sub(left_edge)), 1);
+    let copy_x = right_edge.saturating_sub(copy_w);
     let copy_btn = if copy_x > back_btn.right() {
         Rect::new(copy_x, inner.y, copy_w, 1)
     } else {
@@ -240,9 +253,12 @@ pub fn visible_breadcrumb_rects(area: Rect, dir: &FilesPath) -> Vec<(String, Fil
     if truncated_left {
         x = x.saturating_add(2);
     }
-    let mut out = Vec::with_capacity(kept.len());
-    for (i, (label, path, w)) in kept.into_iter().enumerate() {
-        if i > 0 {
+    let mut out: Vec<(String, FilesPath, Rect)> = Vec::with_capacity(kept.len());
+    for (label, path, w) in kept.into_iter() {
+        if let Some((prev_label, _, _)) = out.last()
+            && !prev_label.ends_with('/')
+            && !prev_label.ends_with('\\')
+        {
             x = x.saturating_add(1);
         }
         let avail = usize::from(area.right().saturating_sub(x));
@@ -344,7 +360,8 @@ pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Fi
             if let Some(search) = layout.search_row
                 && search.contains(pos)
             {
-                let col_offset = column.saturating_sub(search.x.saturating_add(2));
+                // 左侧保留 1 列内边距 + `> `（共 3 列）
+                let col_offset = column.saturating_sub(search.x.saturating_add(3));
                 return Some(FilesHit::SearchInput { col_offset });
             }
             if let Some(close) = layout.favorites_close_btn

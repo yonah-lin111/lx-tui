@@ -48,7 +48,7 @@ pub fn render(
     if let Some(y) = layout.divider1_y {
         paint_divider(
             buf,
-            layout.breadcrumb_row.x,
+            panel_rect.x.saturating_add(1),
             panel_rect.right().saturating_sub(1),
             y,
             focused,
@@ -63,7 +63,7 @@ pub fn render(
     if let Some(y) = layout.divider2_y {
         paint_divider(
             buf,
-            layout.breadcrumb_row.x,
+            panel_rect.x.saturating_add(1),
             panel_rect.right().saturating_sub(1),
             y,
             focused,
@@ -120,9 +120,12 @@ fn render_breadcrumbs(buf: &mut Buffer, area: Rect, panel: &FilesPanel) {
     let last_idx = rects.len().saturating_sub(1);
     for (idx, (label, _, rect)) in rects.iter().enumerate() {
         if idx > 0 {
-            let sep_x = rect.x.saturating_sub(1);
-            if sep_x >= area.x && sep_x < area.right() {
-                buf.set_stringn(sep_x, area.y, sep, 1, style::muted());
+            let prev_label = &rects[idx - 1].0;
+            if !prev_label.ends_with('/') && !prev_label.ends_with('\\') {
+                let sep_x = rect.x.saturating_sub(1);
+                if sep_x >= area.x && sep_x < area.right() {
+                    buf.set_stringn(sep_x, area.y, sep, 1, style::muted());
+                }
             }
         }
         let st = if idx == last_idx {
@@ -197,18 +200,19 @@ fn render_search_row(
     panel: &FilesPanel,
     focused: bool,
 ) -> Option<(u16, u16)> {
-    if area.width == 0 || area.height == 0 {
+    if area.width <= 1 || area.height == 0 {
         return None;
     }
+    let prompt_x = area.x.saturating_add(1);
     buf.set_stringn(
-        area.x,
+        prompt_x,
         area.y,
         "> ",
-        usize::from(area.width).min(2),
+        usize::from(area.right().saturating_sub(prompt_x)).min(2),
         style::muted(),
     );
-    let input_x = area.x.saturating_add(2);
-    let input_w = usize::from(area.right().saturating_sub(input_x));
+    let input_x = prompt_x.saturating_add(2);
+    let input_w = usize::from(area.right().saturating_sub(1).saturating_sub(input_x));
     if input_w == 0 {
         return None;
     }
@@ -358,7 +362,7 @@ fn render_list_body(buf: &mut Buffer, area: Rect, panel: &FilesPanel, list_focus
         };
         match row_kind {
             FilesRow::Parent => {
-                buf.set_stringn(body_x, y, "↩ ..", usize::from(body_w), accent);
+                buf.set_stringn(body_x, y, "◂ ..", usize::from(body_w), accent);
             }
             FilesRow::Entry(entry_idx) => {
                 let Some(entry) = panel.entries.get(entry_idx) else {
@@ -419,11 +423,11 @@ fn paint_item_row(
     dir_fg: Style,
 ) {
     let (icon, suffix, name_st) = match kind {
-        FileEntryKind::Drive => ("▤ ", "", dir_fg),
+        FileEntryKind::Drive => ("▪ ", "", dir_fg),
         FileEntryKind::Directory => ("▸ ", "/", dir_fg),
-        FileEntryKind::SymlinkDir => ("↪ ", "/", dir_fg),
+        FileEntryKind::SymlinkDir => ("@ ", "/", dir_fg),
         FileEntryKind::File => ("  ", "", if is_hidden { muted } else { base }),
-        FileEntryKind::SymlinkFile => ("↪ ", "", muted),
+        FileEntryKind::SymlinkFile => ("@ ", "", muted),
     };
     let size_str = size.map(format_file_size).unwrap_or_default();
     let size_w = u16::try_from(UnicodeWidthStr::width(size_str.as_str())).unwrap_or(0);
