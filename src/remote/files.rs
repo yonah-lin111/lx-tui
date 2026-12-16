@@ -13,8 +13,8 @@ use russh::client;
 use tokio::sync::{mpsc, watch};
 
 use crate::app::files::{
-    FILES_CHUNK_SIZE, FILES_MAX_DIR_ENTRIES, FILES_PREVIEW_MAX_BYTES, FileEntry, FileEntryKind,
-    FilesError, FilesIoEvent, FilesPath, PathStyle,
+    FILES_CHUNK_SIZE, FILES_MAX_DIR_ENTRIES, FILES_PREVIEW_MAX_BYTES, FILES_SEARCH_MAX_ENTRIES,
+    FileEntry, FileEntryKind, FilesError, FilesIoEvent, FilesPath, PathStyle, SearchHit,
 };
 use crate::config::remote::RemoteOs;
 
@@ -28,6 +28,8 @@ pub const REMOTE_FILES_TIMEOUT: Duration = Duration::from_secs(8);
 pub const REMOTE_FILES_MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 /// 单次远端文件预览超时上限（6s）。
 pub const REMOTE_PREVIEW_TIMEOUT: Duration = Duration::from_secs(6);
+/// 单次远端有界递归搜索超时上限（3s）。
+pub const REMOTE_SEARCH_TIMEOUT: Duration = Duration::from_secs(3);
 /// 远端 Base64 预览输出上限（65537 字节 Base64 约 88 KiB，预留 128 KiB）。
 const REMOTE_PREVIEW_BASE64_CAP: usize = 128 * 1024;
 /// 流式分批最大刷新间隔。
@@ -70,6 +72,7 @@ pub fn build_windows_browse_command(
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n",
             "$raw = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{root_b64}')).Trim();\n",
             "if ([string]::IsNullOrEmpty($raw)) {{ $raw = $HOME }};\n",
+            "if ($raw -eq '~') {{ $raw = $HOME }} elseif ($raw.StartsWith('~/') -or $raw.StartsWith('~\\')) {{ $raw = Join-Path $HOME $raw.Substring(2) }};\n",
             "if ($raw -match '^[A-Za-z]:$') {{ $raw = $raw + '\\' }};\n",
             "if (-not (Test-Path -LiteralPath $raw -PathType Container)) {{ exit 2 }};\n",
             "$di = [System.IO.DirectoryInfo]::new($raw);\n",
@@ -137,6 +140,7 @@ pub fn build_posix_browse_command(dir: Option<&str>, limit: usize) -> String {
         concat!(
             "root=$1; lim=$2; ",
             "[ -n \"$root\" ] || root=$HOME; ",
+            "case \"$root\" in '~') root=$HOME;; '~/'*) root=\"$HOME/${{root#~/}}\";; esac; ",
             "[ -n \"$root\" ] || root=/; ",
             "[ -e \"$root\" ] || exit 2; ",
             "[ -d \"$root\" ] || exit 2; ",
@@ -496,6 +500,294 @@ pub async fn read_remote_file_preview(
             Some(2) => Err(format!("File not found: {}", path.display())),
             Some(13) => Err(format!("Permission denied: {}", path.display())),
             _ => Ok(out.stdout),
+        }
+    }
+}
+
+/// 构造 Windows 有界子目录 BFS 搜索命令（深度 ≤ `max_depth`，上限 `limit + 1`）。
+pub fn build_windows_recursive_search_command(
+    shell: WindowsShellKind,
+    root: &str,
+    max_depth: u8,
+    limit: usize,
+    include_hidden: bool,
+) -> String {
+    let exe = shell.executable().unwrap_or("powershell.exe");
+    let root_b64 = BASE64.encode(root.trim().as_bytes());
+    let depth = max_depth.max(1);
+    let cap = limit.saturating_add(1).max(2);
+    let inc_hid = if include_hidden { "$true" } else { "$false" };
+    let script = format!(
+        concat!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n",
+            "$raw = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{root_b64}')).Trim();\n",
+            "if ($raw -match '^[A-Za-z]:$') {{ $raw = $raw + '\\' }};\n",
+            "if (-not (Test-Path -LiteralPath $raw -PathType Container)) {{ exit 2 }};\n",
+            "$di = [System.IO.DirectoryInfo]::new($raw);\n",
+            "$rootFull = $di.FullName.TrimEnd('\\','/');\n",
+            "if ($rootFull -match '^[A-Za-z]:$') {{ $rootFull = $rootFull + '\\' }};\n",
+            "[Console]::Out.WriteLine(\"ROOT`t$($rootFull -replace '\\\\','/')\");\n",
+            "$q = [System.Collections.Generic.Queue[object]]::new();\n",
+            "$q.Enqueue(@($rootFull, '', 0));\n",
+            "$n = 0; $lim = {cap}; $maxD = {depth}; $incHid = {inc_hid};\n",
+            "while ($q.Count -gt 0 -and $n -lt $lim) {{\n",
+            "  $cur = $q.Dequeue(); $dir = $cur[0]; $rel = $cur[1]; $d = [int]$cur[2];\n",
+            "  try {{\n",
+            "    foreach ($it in [System.IO.DirectoryInfo]::new($dir).EnumerateFileSystemInfos()) {{\n",
+            "      if ($n -ge $lim) {{ break }};\n",
+            "      $attrs = $it.Attributes;\n",
+            "      $isDir = (($attrs -band [System.IO.FileAttributes]::Directory) -ne 0);\n",
+            "      $isLink = (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0);\n",
+            "      $isHid = ((($attrs -band [System.IO.FileAttributes]::Hidden) -ne 0) -or $it.Name.StartsWith('.'));\n",
+            "      if (-not $incHid -and $isHid) {{ continue }};\n",
+            "      $p = if ($rel) {{ \"$rel/$($it.Name)\" }} else {{ $it.Name }};\n",
+            "      $kind = if ($isLink -and $isDir) {{ 'LD' }} elseif ($isLink) {{ 'LF' }} elseif ($isDir) {{ 'D' }} else {{ 'F' }};\n",
+            "      $size = if ($isDir) {{ '-' }} else {{ try {{ [string]$it.Length }} catch {{ '-' }} }};\n",
+            "      $h = if ($isHid) {{ '1' }} else {{ '0' }};\n",
+            "      $esc = $p.Replace('\\', '\\\\').Replace(\"`t\", '\\t').Replace(\"`r\", '\\r').Replace(\"`n\", '\\n');\n",
+            "      [Console]::Out.WriteLine(\"$kind`t$size`t-`t$h`t$esc\");\n",
+            "      $n++;\n",
+            "      if ($isDir -and -not $isLink -and ($d + 1 -lt $maxD)) {{ $q.Enqueue(@($it.FullName, $p, $d + 1)) }};\n",
+            "    }}\n",
+            "  }} catch {{ continue }};\n",
+            "}}"
+        ),
+        root_b64 = root_b64,
+        cap = cap,
+        depth = depth,
+        inc_hid = inc_hid,
+    );
+    let encoded = encode_powershell_utf16le(&script);
+    format!("{exe} -NoProfile -NonInteractive -EncodedCommand {encoded}")
+}
+
+/// 构造 POSIX 有界子目录 BFS 搜索命令（`python3 os.scandir` BFS 优先 + `find -maxdepth` 兜底）。
+pub fn build_posix_recursive_search_command(
+    root: &str,
+    max_depth: u8,
+    limit: usize,
+    include_hidden: bool,
+) -> String {
+    let escaped_root = posix_single_quote(root.trim());
+    let depth = max_depth.max(1);
+    let cap = limit.saturating_add(1).max(2);
+    let hid_flag = if include_hidden { "1" } else { "0" };
+    let py_script = concat!(
+        "import os,sys\n",
+        "from collections import deque\n",
+        "root=sys.argv[1]; max_d=int(sys.argv[2]); lim=int(sys.argv[3]); inc_h=(sys.argv[4]=='1')\n",
+        "def esc(s): return s.replace('\\\\','\\\\\\\\').replace('\\t','\\\\t').replace('\\r','\\\\r').replace('\\n','\\\\n')\n",
+        "q=deque([(root,'',0)]); n=0\n",
+        "while q and n<lim:\n",
+        " dpath,rel,d=q.popleft()\n",
+        " try: it=os.scandir(dpath)\n",
+        " except OSError: continue\n",
+        " with it:\n",
+        "  for e in it:\n",
+        "   if n>=lim: break\n",
+        "   hid=e.name.startswith('.')\n",
+        "   if not inc_h and hid: continue\n",
+        "   is_link=e.is_symlink()\n",
+        "   try: is_dir=e.is_dir(follow_symlinks=False)\n",
+        "   except OSError: is_dir=False\n",
+        "   p=f'{rel}/{e.name}' if rel else e.name\n",
+        "   kind=('LD' if is_dir else 'LF') if is_link else ('D' if is_dir else 'F')\n",
+        "   size='-'\n",
+        "   if not is_dir:\n",
+        "    try: size=str(e.stat(follow_symlinks=False).st_size)\n",
+        "    except OSError: pass\n",
+        "   sys.stdout.write(f'{kind}\\t{size}\\t-\\t{\"1\" if hid else \"0\"}\\t{esc(p)}\\n')\n",
+        "   n+=1\n",
+        "   if n%200==0: sys.stdout.flush()\n",
+        "   if is_dir and not is_link and d+1<max_d: q.append((e.path,p,d+1))\n",
+        "sys.stdout.flush()\n"
+    );
+    let inner = format!(
+        concat!(
+            "root=$1; maxd=$2; lim=$3; inch=$4; ",
+            "[ -d \"$root\" ] || exit 2; ",
+            "abs=$(cd \"$root\" 2>/dev/null && pwd -P) || exit 13; ",
+            "printf 'ROOT\\t%s\\n' \"$abs\"; ",
+            "if command -v python3 >/dev/null 2>&1; then ",
+            "python3 -c {py} \"$abs\" \"$maxd\" \"$lim\" \"$inch\"; exit $?; ",
+            "fi; ",
+            "find \"$abs\" -mindepth 1 -maxdepth \"$maxd\" 2>/dev/null | head -n \"$lim\" | while IFS= read -r full; do ",
+            "rel=\"${{full#$abs/}}\"; ",
+            "[ -d \"$full\" ] && k=D || k=F; ",
+            "printf '%s\\t-\\t-\\t0\\t%s\\n' \"$k\" \"$rel\"; ",
+            "done"
+        ),
+        py = posix_single_quote(py_script),
+    );
+    format!(
+        "/bin/sh -c {} _ {} {} {} {}",
+        posix_single_quote(&inner),
+        escaped_root,
+        depth,
+        cap,
+        hid_flag
+    )
+}
+
+/// 远端路径直达单层搜索（支持 `~`、绝对路径、盘符路径）。
+pub async fn stream_remote_path_search(
+    ticket: u64,
+    handle: &client::Handle<SshClientHandler>,
+    os: Option<RemoteOs>,
+    windows_shell: Option<WindowsShellKind>,
+    raw_dir: &str,
+    cancel: watch::Receiver<bool>,
+    tx: &mpsc::UnboundedSender<FilesIoEvent>,
+) {
+    let is_windows = os == Some(RemoteOs::Windows) || windows_shell.is_some();
+    let style = if is_windows {
+        PathStyle::Windows
+    } else {
+        PathStyle::Posix
+    };
+    let command = if is_windows {
+        let shell = windows_shell.unwrap_or(WindowsShellKind::WindowsPowerShell);
+        build_windows_browse_command(shell, Some(raw_dir), FILES_SEARCH_MAX_ENTRIES)
+    } else {
+        build_posix_browse_command(Some(raw_dir), FILES_SEARCH_MAX_ENTRIES)
+    };
+    stream_remote_search_common(ticket, handle, &command, style, cancel, tx).await;
+}
+
+/// 远端有界子目录 BFS 搜索。
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_remote_recursive_search(
+    ticket: u64,
+    handle: &client::Handle<SshClientHandler>,
+    os: Option<RemoteOs>,
+    windows_shell: Option<WindowsShellKind>,
+    root: &FilesPath,
+    max_depth: u8,
+    include_hidden: bool,
+    cancel: watch::Receiver<bool>,
+    tx: &mpsc::UnboundedSender<FilesIoEvent>,
+) {
+    let Some(native) = root.as_native_str() else {
+        let _ = tx.send(FilesIoEvent::SearchDone {
+            ticket,
+            resolved_dir: Some(root.clone()),
+            truncated: false,
+        });
+        return;
+    };
+    let is_windows = os == Some(RemoteOs::Windows) || windows_shell.is_some();
+    let style = if is_windows {
+        PathStyle::Windows
+    } else {
+        PathStyle::Posix
+    };
+    let command = if is_windows {
+        let shell = windows_shell.unwrap_or(WindowsShellKind::WindowsPowerShell);
+        build_windows_recursive_search_command(
+            shell,
+            &native,
+            max_depth,
+            FILES_SEARCH_MAX_ENTRIES,
+            include_hidden,
+        )
+    } else {
+        build_posix_recursive_search_command(
+            &native,
+            max_depth,
+            FILES_SEARCH_MAX_ENTRIES,
+            include_hidden,
+        )
+    };
+    stream_remote_search_common(ticket, handle, &command, style, cancel, tx).await;
+}
+
+async fn stream_remote_search_common(
+    ticket: u64,
+    handle: &client::Handle<SshClientHandler>,
+    command: &str,
+    style: PathStyle,
+    cancel: watch::Receiver<bool>,
+    tx: &mpsc::UnboundedSender<FilesIoEvent>,
+) {
+    let mut resolved_dir: Option<FilesPath> = None;
+    let mut batch: Vec<SearchHit> = Vec::with_capacity(200);
+    let mut total = 0usize;
+    let mut truncated = false;
+    let mut last_flush = Instant::now();
+
+    let result = exec_stream_lines(
+        handle,
+        command,
+        REMOTE_SEARCH_TIMEOUT,
+        REMOTE_FILES_MAX_OUTPUT_BYTES,
+        cancel,
+        |line| {
+            let Some(parsed) = parse_remote_browse_line(line) else {
+                return ControlFlow::Continue(());
+            };
+            match parsed {
+                RemoteBrowseLine::Root(raw_root) => {
+                    resolved_dir = FilesPath::parse(&raw_root, style);
+                }
+                RemoteBrowseLine::Entry(entry) => {
+                    if total >= FILES_SEARCH_MAX_ENTRIES {
+                        truncated = true;
+                        return ControlFlow::Break(());
+                    }
+                    let base = resolved_dir.as_ref();
+                    let full_path = base
+                        .map(|b| b.join(&entry.name))
+                        .unwrap_or_else(|| FilesPath::Posix(entry.name.clone()));
+                    let leaf_name = entry
+                        .name
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&entry.name)
+                        .to_string();
+                    batch.push(SearchHit {
+                        rel_path: entry.name,
+                        full_path,
+                        name: leaf_name,
+                        kind: entry.kind,
+                        size: entry.size,
+                        is_hidden: entry.is_hidden,
+                    });
+                    total += 1;
+                    if batch.len() >= 200 || last_flush.elapsed() >= STREAM_FLUSH_INTERVAL {
+                        let _ = tx.send(FilesIoEvent::SearchPart {
+                            ticket,
+                            hits: std::mem::take(&mut batch),
+                        });
+                        last_flush = Instant::now();
+                    }
+                }
+            }
+            ControlFlow::Continue(())
+        },
+    )
+    .await;
+
+    if !batch.is_empty() {
+        let _ = tx.send(FilesIoEvent::SearchPart {
+            ticket,
+            hits: batch,
+        });
+    }
+
+    match result {
+        Ok(summary) if summary.cancelled => {}
+        Ok(summary) => {
+            let _ = tx.send(FilesIoEvent::SearchDone {
+                ticket,
+                resolved_dir,
+                truncated: truncated || summary.truncated_bytes,
+            });
+        }
+        Err(err) => {
+            let _ = tx.send(FilesIoEvent::SearchFail {
+                ticket,
+                error: format!("{err:?}"),
+            });
         }
     }
 }

@@ -3,6 +3,7 @@
 mod local;
 mod preview;
 pub(crate) mod remote;
+mod search;
 
 use std::collections::HashMap;
 
@@ -31,6 +32,7 @@ impl ActiveTask {
 pub(crate) struct FilesBrowserManager {
     active_list: Option<ActiveTask>,
     active_preview: Option<ActiveTask>,
+    active_search: Option<ActiveTask>,
     remote_pool: FilesRemotePool,
     tx: mpsc::UnboundedSender<FilesIoEvent>,
     rx: mpsc::UnboundedReceiver<FilesIoEvent>,
@@ -48,6 +50,7 @@ impl FilesBrowserManager {
         Self {
             active_list: None,
             active_preview: None,
+            active_search: None,
             remote_pool: FilesRemotePool::default(),
             tx,
             rx,
@@ -113,6 +116,51 @@ impl FilesBrowserManager {
                 handle,
             });
         }
+
+        if let Some(req) = state.files_panel.take_pending_search() {
+            if let Some(prev) = self.active_search.take() {
+                prev.cancel_and_abort();
+            }
+            let (cancel_tx, cancel_rx) = watch::channel(false);
+            let (host_cfg, existing) = match &req.scope {
+                FilesScope::Local => (None, None),
+                FilesScope::Remote { host_id, os, .. } => (
+                    state.remote_config.host(host_id).cloned(),
+                    find_existing_pane_exec(state, sessions, host_id, *os),
+                ),
+            };
+            let handle = search::spawn_search(
+                req,
+                host_cfg,
+                existing,
+                self.remote_pool.clone(),
+                cancel_rx,
+                self.tx.clone(),
+            );
+            self.active_search = Some(ActiveTask {
+                cancel: cancel_tx,
+                handle,
+            });
+        }
+
+        // 收藏列表变更时原子持久化到 files_favorites.json
+        if state.files_panel.favorites_dirty {
+            state.files_panel.favorites_dirty = false;
+            if let Err(err) =
+                crate::config::files_favorites::save_favorites(&state.files_panel.favorites)
+            {
+                tracing::warn!(%err, "failed to save files_favorites.json");
+            }
+        }
+    }
+
+    /// 跨目录搜索防抖检查：到期时触发实际搜索请求。
+    pub(crate) fn tick_debounce(&mut self, state: &mut AppState, now: std::time::Instant) {
+        if let Some(due) = state.files_panel.search_debounce_at
+            && now >= due
+        {
+            crate::app::update::files::fire_debounced_search(state);
+        }
     }
 
     /// 异步等待下一条 `FilesIoEvent`（供主事件循环 `tokio::select!` 零轮询唤醒）。
@@ -131,6 +179,9 @@ impl FilesBrowserManager {
             prev.cancel_and_abort();
         }
         if let Some(prev) = self.active_preview.take() {
+            prev.cancel_and_abort();
+        }
+        if let Some(prev) = self.active_search.take() {
             prev.cancel_and_abort();
         }
         self.remote_pool.shutdown_all().await;

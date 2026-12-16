@@ -315,11 +315,86 @@ pub fn ensure_selected_visible(state: &mut AppState, visible_rows: usize) {
     }
 }
 
-/// 顶部模糊搜索框输入变更后重算过滤并归零选中行。
+/// 顶部模糊搜索框输入变更后重算过滤并按需安排跨目录搜索防抖。
 pub fn on_filter_changed(state: &mut AppState) -> bool {
+    use crate::app::files::{
+        FILES_PATH_DEBOUNCE, FILES_RECURSIVE_DEBOUNCE, FilesSearchQuery,
+    };
     state.files_panel.selected = 0;
     state.files_panel.scroll = 0;
     state.files_panel.recompute_filter();
+
+    match state.files_panel.parsed_search_query() {
+        FilesSearchQuery::Empty => {
+            state.files_panel.clear_cross_dir_search();
+        }
+        FilesSearchQuery::PathBrowse { .. } => {
+            state.files_panel.search_error = None;
+            state.files_panel.recompute_search_filter();
+            state.files_panel.search_debounce_at = Some(Instant::now() + FILES_PATH_DEBOUNCE);
+        }
+        FilesSearchQuery::Recursive { .. } => {
+            state.files_panel.search_error = None;
+            state.files_panel.recompute_search_filter();
+            state.files_panel.search_debounce_at = Some(Instant::now() + FILES_RECURSIVE_DEBOUNCE);
+        }
+    }
+    true
+}
+
+/// 跨目录搜索防抖到期：构造并排队 `FilesSearchRequest`。
+pub fn fire_debounced_search(state: &mut AppState) -> bool {
+    use crate::app::files::{
+        FilesSearchQuery, FilesSearchRequest, FilesSearchRequestMode, choose_recursive_depth,
+    };
+    state.files_panel.search_debounce_at = None;
+    let parsed = state.files_panel.parsed_search_query();
+    let mode = match parsed {
+        FilesSearchQuery::Empty => return false,
+        FilesSearchQuery::PathBrowse {
+            raw_dir,
+            resolved_dir,
+            ..
+        } => {
+            // 若目标目录与上次已解析目录一致且已有命中，无需重复发起 SSH/磁盘请求
+            if resolved_dir.is_some()
+                && state.files_panel.search_resolved_dir == resolved_dir
+                && !state.files_panel.search_hits.is_empty()
+                && !state.files_panel.search_loading
+            {
+                state.files_panel.recompute_search_filter();
+                return true;
+            }
+            FilesSearchRequestMode::PathBrowse {
+                raw_dir,
+                resolved_dir,
+            }
+        }
+        FilesSearchQuery::Recursive { query } => {
+            let Some(root) = state.files_panel.current_dir.clone() else {
+                return false;
+            };
+            let max_depth = choose_recursive_depth(&root);
+            let _ = query;
+            FilesSearchRequestMode::Recursive { root, max_depth }
+        }
+    };
+
+    let ticket = state.files_panel.alloc_ticket();
+    state.files_panel.active_search_ticket = ticket;
+    state.files_panel.search_hits.clear();
+    state.files_panel.filtered_search_indices.clear();
+    state.files_panel.search_loading = true;
+    state.files_panel.search_truncated = false;
+    state.files_panel.search_error = None;
+    let include_hidden =
+        state.files_panel.show_hidden || state.files_panel.filter.text().trim().starts_with('.');
+    state.files_panel.pending_search = Some(FilesSearchRequest {
+        ticket,
+        scope: state.files_panel.scope.clone(),
+        mode,
+        include_hidden,
+    });
     true
 }
 

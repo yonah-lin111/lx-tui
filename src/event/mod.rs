@@ -177,6 +177,7 @@ async fn run_loop(
     let mut remote_mgr = remote::RemoteConnectManager::new();
     let mut remote_mention_mgr = remote_mention::RemoteMentionScanManager::default();
     let mut files_browser = files::FilesBrowserManager::new();
+    state.files_panel.favorites = crate::config::files_favorites::load_favorites_or_default();
     let mut events = EventStream::new();
     let mut dirty = true;
     let mut last_draw = Instant::now();
@@ -512,6 +513,7 @@ async fn run_loop(
         commands::pump_mention_scan(state, &sessions, &mut remote_mention_mgr, &sender);
         commands::pump_docs_mention_scan(state, &sender);
         commands::pump_lx_mention_scan(state, &sender);
+        files_browser.tick_debounce(state, Instant::now());
         files_browser.pump(state, &sessions);
         let git_now = Instant::now();
         update::retry_git_queries(state, git_now);
@@ -660,6 +662,9 @@ async fn run_loop(
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
         if let Some(at) = chat::hybrid::next_idle_reap_deadline(&chat_streams) {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
+        if let Some(at) = state.files_panel.search_debounce_at {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
 
