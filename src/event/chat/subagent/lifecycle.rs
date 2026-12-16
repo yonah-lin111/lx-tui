@@ -354,7 +354,11 @@ pub(crate) fn stop_subagents_by_user(
         // 但不会再因为“被停止的目标结束了”而结算或继续派活。
         streams.notify_user_stop(&record.agent_id);
         let nickname = record.nickname.as_deref().unwrap_or(&record.agent_id);
-        streams.queue_mid_turn_state_update(
+        let _ = super::super::record_or_queue_user_state_update(
+            state,
+            streams,
+            persistence,
+            pane,
             session_id,
             super::super::MidTurnStateUpdate::SubagentStopped(format!(
                 "- path={} id={} nickname={} role={} status=stopped stopped_by_user=true note=\"stopped by user; do not resume or send input unless the user asks\"",

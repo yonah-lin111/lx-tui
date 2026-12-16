@@ -367,6 +367,43 @@ impl Database {
         }
         self.ensure_cwd_switch_allows_move()?;
         self.ensure_preview_submit_message_column()?;
+        self.ensure_context_injection_standalone_columns()?;
+        Ok(())
+    }
+
+    /// 幂等修复早期 v54 库：若 `agent_context_injection` 缺少 `sequence` 列则重建为支持独立 `sequence` 的结构。
+    fn ensure_context_injection_standalone_columns(&mut self) -> Result<()> {
+        let needs_rebuild = {
+            let transaction = self.write_transaction()?;
+            !column_exists(&transaction, "agent_context_injection", "sequence")?
+        };
+        if !needs_rebuild {
+            return Ok(());
+        }
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(
+            r#"CREATE TABLE agent_context_injection_new (
+                   id            TEXT PRIMARY KEY,
+                   session_id    TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
+                   message_id    TEXT REFERENCES agent_message(external_id) ON DELETE CASCADE,
+                   position      INTEGER CHECK (position IS NULL OR position >= 0),
+                   sequence      INTEGER CHECK (sequence IS NULL OR sequence >= 0),
+                   content       TEXT NOT NULL,
+                   created_at_ms INTEGER NOT NULL,
+                   UNIQUE(message_id, position)
+               );
+               INSERT INTO agent_context_injection_new (id, session_id, message_id, position, sequence, content, created_at_ms)
+                   SELECT id, session_id, message_id, position, NULL, content, created_at_ms
+                   FROM agent_context_injection;
+               DROP TABLE agent_context_injection;
+               ALTER TABLE agent_context_injection_new RENAME TO agent_context_injection;
+               CREATE INDEX IF NOT EXISTS idx_agent_context_injection_session
+                   ON agent_context_injection(session_id, message_id, position);
+               CREATE INDEX IF NOT EXISTS idx_agent_context_injection_seq
+                   ON agent_context_injection(session_id, sequence);"#,
+        )?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.commit()?;
         Ok(())
     }
 

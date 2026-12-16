@@ -384,6 +384,13 @@ pub enum DaemonEvent {
         model: Option<ModelSelection>,
         started_at_ms: i64,
     },
+    /// 空闲或轮末独立上下文注入落盘/合并（通知客户端立即展示或更新末尾 `◆ Context injected` 卡片）。
+    StandaloneContextInjectionUpserted {
+        session_id: String,
+        id: String,
+        sequence: i64,
+        content: String,
+    },
     /// 轮中工具边界上下文注入（如主 Agent 运行中用户手动停止 Subagent/External 或取消 Preview）。
     ContextInjectionAppended {
         session_id: String,

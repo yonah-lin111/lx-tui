@@ -244,6 +244,15 @@ impl Persistence {
             .is_some_and(|target| target.lx.chat.set_session_title(session_title));
         // 检查点、模型/权限切换列表随会话一起回填（渲染与撤销都依赖它）。
         let checkpoints_changed = update::set_compact_checkpoints(state, pane, &checkpoints);
+        let standalone_injections = self
+            .with_db(|db| db.load_standalone_context_injections(workspace, session_id))
+            .unwrap_or_default();
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.chat.standalone_context_injections = standalone_injections
+                .iter()
+                .map(crate::app::state::lx::chat::StandaloneContextInjectionView::from)
+                .collect();
+        }
         let switches_changed = update::set_model_switches(state, pane, &switches);
         let permission_switches = self
             .with_db(|db| db.permission_switches(workspace, session_id))

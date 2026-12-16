@@ -101,6 +101,17 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
         hash.write_i64(seq);
     }
     hash.write_usize(source.messages.len());
+    hash.write_usize(source.standalone_context_injections.len());
+    for item in source.standalone_context_injections {
+        hash.write_str(&item.id);
+        hash.write_i64(item.sequence);
+        hash.write_str(&item.content);
+        hash.write_u8(u8::from(
+            source
+                .chat
+                .detail_is_expanded(&item.id, "context_injection"),
+        ));
+    }
     hash.write_usize(source.notices.len());
     hash.write_usize(source.checkpoints.len());
     for (index, message) in source.messages.iter().enumerate() {

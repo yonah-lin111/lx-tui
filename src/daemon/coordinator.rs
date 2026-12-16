@@ -497,6 +497,24 @@ impl SessionCoordinator {
         });
     }
 
+    /// 广播空闲/轮末独立上下文注入卡片落盘或合并，客户端立即在消息列表末尾展示。
+    pub fn emit_standalone_context_injection(
+        &self,
+        session_id: &str,
+        id: String,
+        sequence: i64,
+        content: String,
+    ) {
+        self.inner
+            .bus
+            .publish(DaemonEvent::StandaloneContextInjectionUpserted {
+                session_id: session_id.to_string(),
+                id,
+                sequence,
+                content,
+            });
+    }
+
     /// 推送轮中工具边界上下文注入并同步写入内存投影与 SSE 总线。
     pub fn apply_context_injection(
         &self,

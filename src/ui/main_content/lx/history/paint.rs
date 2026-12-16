@@ -94,6 +94,8 @@ pub(crate) enum BlockSource {
     Usage { message_index: usize },
     /// 用户消息上方的提示词注入汇总系统事件卡片。
     ContextInjection { message_index: usize },
+    /// 空闲/轮末独立时间线上下文注入系统事件卡片。
+    StandaloneContextInjection { index: usize },
     /// 消息内的汇报块（第 `index` 份）。
     Report { message_index: usize, index: usize },
     /// 助手消息末尾的附件引用树。

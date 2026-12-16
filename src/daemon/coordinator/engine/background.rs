@@ -41,6 +41,18 @@ pub(super) fn handle_background_control(
                 });
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
             persistence.pump(state);
+            if let Some(latest) = state
+                .pane_anywhere(pane)
+                .and_then(|p| p.lx.chat.standalone_context_injections.last())
+                .cloned()
+            {
+                coordinator.emit_standalone_context_injection(
+                    &session_id,
+                    latest.id,
+                    latest.sequence,
+                    latest.content,
+                );
+            }
             coordinator.emit_external_agent_updated(&session_id, &notify_id);
         }
         BackgroundControlRequest::CancelExternal { agent_id } => {
@@ -66,6 +78,18 @@ pub(super) fn handle_background_control(
             let _ = chat::apply_subagent_effects(state, streams, persistence);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
             persistence.pump(state);
+            if let Some(latest) = state
+                .pane_anywhere(bound_pane.unwrap_or(root_pane))
+                .and_then(|p| p.lx.chat.standalone_context_injections.last())
+                .cloned()
+            {
+                coordinator.emit_standalone_context_injection(
+                    &session_id,
+                    latest.id,
+                    latest.sequence,
+                    latest.content,
+                );
+            }
             coordinator.emit_subagent_updated(&session_id, "");
         }
         BackgroundControlRequest::StopProcess { process_session_id } => {

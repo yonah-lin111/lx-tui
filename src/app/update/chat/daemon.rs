@@ -486,6 +486,26 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             sync_open_history_live_statuses(state);
             true
         }
+        DaemonEvent::StandaloneContextInjectionUpserted {
+            session_id,
+            id,
+            sequence,
+            content,
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    changed |= target.lx.chat.upsert_standalone_context_injection(
+                        crate::app::state::lx::chat::StandaloneContextInjectionView {
+                            id: id.clone(),
+                            sequence,
+                            content: content.clone(),
+                        },
+                    );
+                }
+            }
+            changed
+        }
         DaemonEvent::ContextInjectionAppended {
             session_id,
             assistant_message_id,

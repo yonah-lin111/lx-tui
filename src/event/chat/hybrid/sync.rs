@@ -169,7 +169,11 @@ pub(crate) fn handle_stop_external_agents(
         streams.hybrid.pending_resumes.remove(&id);
         streams.hybrid.user_stopped.insert(id.clone());
         streams.notify_user_stop(&id);
-        streams.queue_mid_turn_state_update(
+        let _ = super::super::record_or_queue_user_state_update(
+            state,
+            streams,
+            persistence,
+            pane,
             session_id,
             super::super::MidTurnStateUpdate::ExternalStopped(format!(
                 "- id={id} status=stopped stopped_by_user=true note=\"stopped by user; do not resume or send input unless the user asks\""
@@ -186,7 +190,11 @@ pub(crate) fn handle_stop_external_agents(
         let cwd = handle.cwd.clone();
         handle.interrupted_by_user = true;
         streams.hybrid.user_stopped.insert(id.clone());
-        streams.queue_mid_turn_state_update(
+        let _ = super::super::record_or_queue_user_state_update(
+            state,
+            streams,
+            persistence,
+            pane,
             session_id,
             super::super::MidTurnStateUpdate::ExternalStopped(format!(
                 "- id={id} provider={provider} status=stopped stopped_by_user=true note=\"stopped by user; do not resume or send input unless the user asks\" cwd={cwd}"

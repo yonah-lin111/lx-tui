@@ -36,7 +36,7 @@ pub use compact::{
     COMPACT_ACTIVE, COMPACT_REVERTED, CompactCheckpoint, CompactCommit, CompactCommitted,
     CompactKind, CompactRevert,
 };
-pub use context_injection::ContextInjectionRecord;
+pub use context_injection::{ContextInjectionRecord, StandaloneContextInjectionRecord};
 pub use favorite::SessionFavoriteState;
 pub use fork::{ForkedChatSession, copy_session_images};
 pub use hooks::{HookContextRecord, HookEventDetail, HookEventInsert, HookEventRecord};
@@ -967,7 +967,8 @@ pub(crate) fn next_session_sequence(transaction: &Connection, session_id: &str) 
         SELECT sequence FROM agent_model_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_permission_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_cwd_switch WHERE session_id = ?1 UNION ALL \
-        SELECT sequence FROM agent_hook_event WHERE session_id = ?1)";
+        SELECT sequence FROM agent_hook_event WHERE session_id = ?1 UNION ALL \
+        SELECT sequence FROM agent_context_injection WHERE session_id = ?1 AND sequence IS NOT NULL)";
     transaction
         .query_row(SQL, params![session_id], |row| row.get(0))
         .map_err(DbError::from)

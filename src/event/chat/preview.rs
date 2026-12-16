@@ -316,7 +316,11 @@ pub(crate) fn cancel_by_call(
         false
     };
     if let Some((sid, round_index, format)) = cancelled_info {
-        streams.queue_mid_turn_state_update(
+        let _ = super::record_or_queue_user_state_update(
+            state,
+            streams,
+            persistence,
+            pane_id,
             &sid,
             super::MidTurnStateUpdate::PreviewCancelled(format!(
                 "- round={round_index} format={format} status=cancelled note=\"cancelled; do not wait for submission\""

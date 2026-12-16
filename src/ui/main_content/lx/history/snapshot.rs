@@ -61,6 +61,7 @@ pub(crate) enum SnapEntryKind {
     LiveHooks,
     /// 重要状态提示词注入（Preview / Subagent / External）独立时间线条目。
     ContextInjection(usize),
+    StandaloneContextInjection(usize),
 }
 
 /// 快照里的一个块：起止行 + 绘制数据。
@@ -216,6 +217,9 @@ pub(crate) fn build(
             TimelineEntry::LiveHooks => builder.live_hooks(source),
             TimelineEntry::ContextInjection(message_index) => {
                 builder.context_injection_entry(source, *message_index)
+            }
+            TimelineEntry::StandaloneContextInjection(index) => {
+                builder.standalone_context_injection_entry(source, *index)
             }
             TimelineEntry::Message(message_index) => builder.message(source, *message_index),
         }
@@ -479,6 +483,57 @@ impl Builder<'_> {
             end: self.rows,
             kind: SnapEntryKind::ContextInjection(message_index),
             id: Some(message.id.clone()),
+            blocks: vec![block],
+        });
+    }
+
+    /// 空闲/轮末独立持久化上下文注入条目（与 `/compact` 同级，按 `sequence` 落位）。
+    fn standalone_context_injection_entry(&mut self, source: HistorySource<'_>, index: usize) {
+        let Some(item) = source.standalone_context_injections.get(index) else {
+            return;
+        };
+        let sections = super::context_injection::collect_sections_from_text(&item.content);
+        if sections.is_empty() {
+            return;
+        }
+        let expanded = source
+            .chat
+            .detail_is_expanded(&item.id, "context_injection");
+        let start = self.rows;
+        let width = self.width;
+        let key = BlockKey {
+            message_index: index,
+            step_index: super::cache::STANDALONE_CONTEXT_INJECTION_SLOT_BLOCK,
+            width,
+            sig: super::context_injection::block_signature(&sections, expanded),
+        };
+        let block = self.block(
+            key,
+            BlockSource::StandaloneContextInjection { index },
+            start,
+            || BlockPaint::SystemEvent {
+                card: Arc::new(super::context_injection::build(&sections, width, expanded)),
+            },
+        );
+        self.rows += block.rows;
+        if let BlockPaint::SystemEvent { card } = &*block.paint
+            && let Some(span) = card.click_span()
+        {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::ContextInjection {
+                    message_id: item.id.clone(),
+                },
+                card_start: start.saturating_add(span.offset),
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
+                clickable: true,
+            });
+        }
+        self.snapshot.entries.push(SnapEntry {
+            start,
+            end: self.rows,
+            kind: SnapEntryKind::StandaloneContextInjection(index),
+            id: Some(item.id.clone()),
             blocks: vec![block],
         });
     }

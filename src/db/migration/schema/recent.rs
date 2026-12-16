@@ -609,13 +609,14 @@ pub(in crate::db::migration) const SCHEMA_V46_HOOK_EVENT_DETAIL: &str = r#"
 ALTER TABLE agent_hook_event ADD COLUMN detail_json TEXT;
 "#;
 
-/// v54：轮中工具边界上下文注入表（只增表，不改旧表；级联跟随 `agent_message` 清理）。
+/// v54：上下文注入时间线表（同时支持轮中工具边界内联 `message_id+position` 与空闲/轮末独立 `sequence`）。
 pub(in crate::db::migration) const SCHEMA_V54_CONTEXT_INJECTION: &str = r#"
 CREATE TABLE IF NOT EXISTS agent_context_injection (
     id            TEXT PRIMARY KEY,
     session_id    TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
-    message_id    TEXT NOT NULL REFERENCES agent_message(external_id) ON DELETE CASCADE,
-    position      INTEGER NOT NULL CHECK (position >= 0),
+    message_id    TEXT REFERENCES agent_message(external_id) ON DELETE CASCADE,
+    position      INTEGER CHECK (position IS NULL OR position >= 0),
+    sequence      INTEGER CHECK (sequence IS NULL OR sequence >= 0),
     content       TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
     UNIQUE(message_id, position)
@@ -623,4 +624,7 @@ CREATE TABLE IF NOT EXISTS agent_context_injection (
 
 CREATE INDEX IF NOT EXISTS idx_agent_context_injection_session
     ON agent_context_injection(session_id, message_id, position);
+
+CREATE INDEX IF NOT EXISTS idx_agent_context_injection_seq
+    ON agent_context_injection(session_id, sequence);
 "#;
