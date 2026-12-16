@@ -19,7 +19,7 @@ use crate::ui::style;
 mod code_block;
 pub(crate) mod diagram;
 mod hang_prefix;
-mod highlight;
+pub(crate) mod highlight;
 mod incremental;
 mod inline;
 mod table;
