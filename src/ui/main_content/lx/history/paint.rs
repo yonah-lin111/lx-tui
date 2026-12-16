@@ -767,7 +767,7 @@ fn draw_ref_lines(
             ),
             crate::db::chat::MessageAttachmentKind::Remote => (
                 crate::ui::text::agent::USER_REF_REMOTE_PREFIX,
-                style::user_ref_external(),
+                style::user_ref_remote(),
             ),
         };
         let (tag_text, sep_text) = kind_prefix

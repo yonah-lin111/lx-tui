@@ -514,11 +514,19 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     assert_eq!(markdown_marker().fg, muted().fg);
     assert!(markdown_marker().add_modifier.contains(Modifier::DIM));
 
-    // 提及与三类 refer 各自一色（与 prompt 设计文档一致）。
+    // 提及与各类 refer 各自一色（Remote / MCP / Skill / Subagent / External 互不撞色）。
     assert_eq!(markdown_file_mention().fg, Some(Color::Yellow));
     assert_eq!(markdown_refer_file().fg, Some(Color::LightGreen));
     assert_eq!(markdown_refer_folder().fg, Some(Color::Indexed(208)));
     assert_eq!(markdown_refer_image().fg, Some(Color::LightMagenta));
+    assert_eq!(markdown_refer_skill().fg, Some(Color::Yellow));
+    assert_eq!(markdown_refer_mcp().fg, Some(Color::Cyan));
+    assert_eq!(markdown_refer_subagent().fg, Some(Color::LightBlue));
+    assert_eq!(markdown_refer_external().fg, Some(Color::Indexed(141)));
+    assert_eq!(markdown_refer_remote().fg, Some(Color::Indexed(204)));
+    assert_ne!(markdown_refer_remote().fg, markdown_refer_mcp().fg);
+    assert_ne!(markdown_refer_remote().fg, markdown_refer_file().fg);
+    assert_eq!(user_ref_remote().fg, markdown_refer_remote().fg);
     assert_eq!(markdown_short_ref().fg, Some(Color::Indexed(141)));
 
     // 模板块预设字段标签：8 个字段各一种 ANSI/256 前景、不铺背景、两两不同、无 truecolor、不加粗。

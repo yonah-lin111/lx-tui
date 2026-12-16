@@ -389,6 +389,41 @@ pub fn markdown_refer_image() -> Style {
         .add_modifier(Modifier::UNDERLINED)
 }
 
+/// `@[refer-skill](path)` Skill 引用：Yellow 下划线。
+pub fn markdown_refer_skill() -> Style {
+    Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::UNDERLINED)
+}
+
+/// `@[refer-mcp](server)` MCP 引用：Cyan 下划线。
+pub fn markdown_refer_mcp() -> Style {
+    Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::UNDERLINED)
+}
+
+/// `@[refer-subagent](target)` Subagent 引用：LightBlue 下划线。
+pub fn markdown_refer_subagent() -> Style {
+    Style::default()
+        .fg(Color::LightBlue)
+        .add_modifier(Modifier::UNDERLINED)
+}
+
+/// `@[refer-external](target)` External Agent 引用：柔紫（Indexed 141）下划线。
+pub fn markdown_refer_external() -> Style {
+    Style::default()
+        .fg(Color::Indexed(141))
+        .add_modifier(Modifier::UNDERLINED)
+}
+
+/// `@[refer-remote](host_id)` Remote 主机引用：珊瑚粉（Indexed 204）下划线，与 MCP/File 等明确区分。
+pub fn markdown_refer_remote() -> Style {
+    Style::default()
+        .fg(Color::Indexed(204))
+        .add_modifier(Modifier::UNDERLINED)
+}
+
 /// 模板块预设字段的 256 色前景表（单一来源）。
 fn template_field_color(kind: TemplateFieldKind) -> Color {
     match kind {
@@ -446,6 +481,11 @@ pub fn user_ref_subagent() -> Style {
 /// 用户消息下方的 External Agent 引用树分支标签色（无下划线）。
 pub fn user_ref_external() -> Style {
     Style::default().fg(Color::Indexed(141))
+}
+
+/// 用户消息下方的 Remote 主机引用树分支标签色（珊瑚粉，无下划线）。
+pub fn user_ref_remote() -> Style {
+    Style::default().fg(Color::Indexed(204))
 }
 
 /// 助手生成图片右侧原图下载按钮的下载中状态色（黄色）。
