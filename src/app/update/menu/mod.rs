@@ -993,6 +993,18 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             perform_delete_page(state, workspace, owner, page);
             focus_prompt_when_editor(state);
         }
+        (Some(MenuCommand::CopyPath), OverlayTarget::FilesPanel) => {
+            super::files::copy_path(state, None);
+        }
+        (Some(MenuCommand::FilesRefresh), OverlayTarget::FilesPanel) => {
+            super::files::refresh_current(state);
+        }
+        (
+            Some(MenuCommand::FilesShowHidden | MenuCommand::FilesHideHidden),
+            OverlayTarget::FilesPanel,
+        ) => {
+            super::files::toggle_hidden(state);
+        }
         (Some(command), target)
             if matches!(
                 target,

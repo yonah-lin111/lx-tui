@@ -506,6 +506,24 @@ fn request_load_dir(state: &mut AppState, dir: Option<FilesPath>, force_reload: 
     });
 }
 
+/// 打开右侧 `Files` 面板右键上下文菜单（Copy Path / Refresh / Show or Hide Hidden）。
+pub fn open_context_menu(state: &mut AppState, anchor: (u16, u16)) {
+    use crate::app::overlay::{Menu, MenuCommand, Overlay, OverlayTarget};
+    let hidden_cmd = if state.files_panel.show_hidden {
+        MenuCommand::FilesHideHidden
+    } else {
+        MenuCommand::FilesShowHidden
+    };
+    state.overlay = Some(Overlay::Menu(Menu {
+        target: OverlayTarget::FilesPanel,
+        anchor,
+        commands: vec![MenuCommand::CopyPath, MenuCommand::FilesRefresh, hidden_cmd],
+        selected: 0,
+        confirming: false,
+        scroll: None,
+    }));
+}
+
 /// `RightTab::Files` 失活时是否处于可用状态辅助。
 pub fn ensure_files_synced_on_tab_open(state: &mut AppState) {
     if state.right_tab == RightTab::Files {

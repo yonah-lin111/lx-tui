@@ -752,6 +752,10 @@ pub(crate) fn open_right_click_menu(
     if let Some(opened) = super::mouse::docs::open_docs_right_click_menu(state, view, column, row) {
         return opened;
     }
+    if let Some(opened) = super::mouse::files::open_files_right_click_menu(state, view, column, row)
+    {
+        return opened;
+    }
     // 底部 recent 抽屉区域：右键一律吞掉，不穿透打开上方树/页列表/编辑器菜单。
     if ui::right_panel::prompt::frame::prompt_recent_contains(view.right_panel, state, column, row)
     {

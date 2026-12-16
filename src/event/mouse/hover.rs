@@ -449,6 +449,15 @@ pub(crate) fn handle_mouse_moved(
     if update::set_todo_scope_hover(state, todo_scope_hover) {
         *dirty = true;
     }
+    super::files::handle_files_hover(
+        state,
+        view.right_panel,
+        hovering_toast,
+        view.compact,
+        mouse.column,
+        mouse.row,
+        dirty,
+    );
     // 提示词树/页列表悬停：仅树视图或页视图且在文本区内；指针离开即清空。
     let prompt_main = ui::right_panel::prompt::frame::prompt_main_rect(view.right_panel, state);
     let tree_hover =

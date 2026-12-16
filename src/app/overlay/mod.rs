@@ -509,6 +509,8 @@ pub enum OverlayTarget {
         pane: PaneId,
         raw_range: std::ops::Range<usize>,
     },
+    /// 右侧 `Files` 磁盘浏览器面板右键菜单目标。
+    FilesPanel,
 }
 
 /// 菜单命令；文案由 `ui/text.rs` 按命令映射，app 层不持有用户可见字符串。
@@ -637,6 +639,12 @@ pub enum MenuCommand {
     CopyRemoteTarget,
     /// 主区域窗格右键：断开当前远程 SSH 连接并恢复本地终端（行内二次确认）。
     DisconnectRemote,
+    /// 右侧 Files 面板右键：强制刷新当前目录。
+    FilesRefresh,
+    /// 右侧 Files 面板右键：显示隐藏文件。
+    FilesShowHidden,
+    /// 右侧 Files 面板右键：隐藏隐藏文件。
+    FilesHideHidden,
 }
 
 impl MenuCommand {
