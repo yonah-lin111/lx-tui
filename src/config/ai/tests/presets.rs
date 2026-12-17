@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::presets::*;
+pub use super::super::presets::*;
 use super::{ModelConfig, ModelTransport, ProviderTransport};
 
 #[test]

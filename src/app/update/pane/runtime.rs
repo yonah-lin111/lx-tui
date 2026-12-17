@@ -509,5 +509,4 @@ pub fn set_terminal_scroll(state: &mut AppState, pane: PaneId, offset: usize) ->
 }
 
 #[cfg(test)]
-#[path = "runtime_tests.rs"]
 mod tests;

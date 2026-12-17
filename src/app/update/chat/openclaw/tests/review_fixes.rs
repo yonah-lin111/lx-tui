@@ -14,7 +14,7 @@ use crate::openclaw::{
 };
 use crate::ui::text;
 
-use super::tests::{automation_state, gw_event, local_event};
+use super::super::tests::{automation_state, gw_event, local_event};
 
 fn type_str(state: &mut AppState, text: &str) {
     for ch in text.chars() {
@@ -29,7 +29,7 @@ fn openclaw_toast_escalates_to_global_above_modal_and_stays_in_pane_without_moda
         pane,
         OpenClawTaskTab::Tasks,
     )));
-    super::show_openclaw_toast(&mut state, pane, ToastKind::Danger, "rpc failed");
+    super::super::show_openclaw_toast(&mut state, pane, ToastKind::Danger, "rpc failed");
     let global = state.toast.as_ref().expect("global toast");
     assert_eq!(global.message, "rpc failed");
     assert!(global.anchor.is_none(), "模态下必须升为全局顶部 toast");
@@ -40,7 +40,7 @@ fn openclaw_toast_escalates_to_global_above_modal_and_stays_in_pane_without_moda
 
     state.overlay = None;
     state.toast = None;
-    super::show_openclaw_toast(&mut state, pane, ToastKind::Default, "pane toast");
+    super::super::show_openclaw_toast(&mut state, pane, ToastKind::Default, "pane toast");
     let pane_toast = state
         .pane_anywhere(pane)
         .expect("pane")
@@ -137,7 +137,7 @@ fn removed_gateway_is_excluded_from_ordering_and_reconciled_out_of_panes() {
     state
         .openclaw
         .prune_unconfigured_gateways(&state.openclaw_config);
-    super::reconcile_removed_openclaw_gateways(&mut state);
+    super::super::reconcile_removed_openclaw_gateways(&mut state);
 
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(target.lx.openclaw.selected_gateway, LOCAL_GATEWAY_ID);
@@ -254,7 +254,7 @@ fn resume_host_panel_uses_live_connection_state_and_refreshes_on_connection_chan
         OpenClawConnStatus::Disconnected(OpenClawDisconnectReason::NetworkError {
             detail: "offline".into(),
         });
-    assert!(super::session::open_openclaw_resume_hosts(
+    assert!(super::super::session::open_openclaw_resume_hosts(
         &mut state, pane, None
     ));
     {
@@ -328,7 +328,7 @@ fn resume_host_panel_uses_live_connection_state_and_refreshes_on_connection_chan
         panel.window = crate::app::state::PanelWindow::new(lab_index);
     }
     assert!(
-        super::super::slash::apply_slash_enter(&mut state, pane),
+        super::super::super::slash::apply_slash_enter(&mut state, pane),
         "实时已连接时回车必须放行"
     );
     assert!(state.effects.iter().any(|e| matches!(

@@ -891,6 +891,4 @@ pub fn sync_all_bound_agent_titles(state: &mut AppState, workspace: usize) -> bo
 }
 
 #[cfg(test)]
-mod binding_tests;
-#[cfg(test)]
-mod sync_tests;
+mod tests;

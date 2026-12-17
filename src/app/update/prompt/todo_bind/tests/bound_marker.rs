@@ -8,7 +8,7 @@ use crate::app::update::{apply_prompt_tree, edit_prompt_item, open_temp_prompt};
 use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 use crate::db::{PromptPageRecord, PromptRecord, PromptTodoBinding, PromptTodoPageBinding};
 
-use super::{build_todo_chooser_items_for_tab, set_current_page_todo_binding};
+use super::super::{build_todo_chooser_items_for_tab, set_current_page_todo_binding};
 
 fn todo_record(id: &str, text: &str, group_id: Option<&str>, order: i64) -> TodoRecord {
     let mut rec = TodoRecord::new_on(

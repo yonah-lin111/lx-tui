@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use super::connect::*;
-use super::presets::{all_presets, default_models_for_preset, find_preset};
+pub use super::super::connect::*;
+use super::super::presets::{all_presets, default_models_for_preset, find_preset};
 use super::{
     AiSettings, ModelConfig, ModelLimit, ModelSelection, ProviderConfig, ProviderOptions,
     ProviderTransport, load_ai, save_ai,

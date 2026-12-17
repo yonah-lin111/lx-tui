@@ -919,3 +919,4 @@ fn chooser_enter_on_placeholder_consumes_newline_without_editing_prompt() {
     assert_eq!(wt_state.prompt.cursor(), before_cursor);
     assert!(wt_state.prompt.worktree_chooser_open());
 }
+mod bound_marker;

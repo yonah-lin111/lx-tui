@@ -1404,3 +1404,8 @@ fn outgoing_message_rewrites_refer_skill_and_mcp_while_keeping_local_chips() {
         "Use skill \"ego-browser\" (/home/.openclaw/skills/ego-browser/SKILL.md) with MCP server \"github\" and @[refer-subagent](lily) on @[refer-file](src/main.rs)"
     );
 }
+mod history;
+mod multi_host;
+mod regression;
+mod review_fixes;
+mod tasks;

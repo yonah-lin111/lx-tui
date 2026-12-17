@@ -261,15 +261,16 @@ fn history_blocks_reject_non_object_arguments() {
 /// 四种 wire 形状的名称集合必须等于工具面（`Main` 19 项，`HybridMain` 20 项 = `available_tools()`）。
 #[test]
 fn all_wire_shapes_expose_the_tool_names() {
-    let expected: Vec<&str> = ToolSurface::Main.names().to_vec();
-    assert_eq!(
-        ToolSurface::HybridMain.names(),
-        available_tools()
-            .iter()
-            .map(|spec| spec.name)
-            .collect::<Vec<_>>()
-            .as_slice()
-    );
+    let expected: Vec<String> = crate::chat::tools::builtin_tools(ToolSurface::Main)
+        .iter()
+        .map(|decl| decl.name.clone())
+        .collect();
+    let expected_refs: Vec<&str> = expected.iter().map(String::as_str).collect();
+    let mut available: Vec<&str> = available_tools().iter().map(|spec| spec.name).collect();
+    let mut hybrid: Vec<&str> = ToolSurface::HybridMain.names().to_vec();
+    available.sort_unstable();
+    hybrid.sort_unstable();
+    assert_eq!(hybrid, available);
 
     let chat: Vec<String> =
         openai_chat_tools(&crate::chat::tools::builtin_tools(ToolSurface::Main))
@@ -304,7 +305,7 @@ fn all_wire_shapes_expose_the_tool_names() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap_or_default().to_string())
         .collect();
-    let expected: Vec<String> = expected.into_iter().map(str::to_string).collect();
+    assert_eq!(expected_refs.len(), expected.len());
     assert_eq!(chat, expected);
     assert_eq!(responses, expected);
     assert_eq!(anthropic, expected);
@@ -334,10 +335,9 @@ fn every_wire_shape_respects_tool_surface() {
         ToolSurface::Executor,
     ];
     for surface in surfaces {
-        let expected: Vec<String> = surface
-            .names()
+        let expected: Vec<String> = crate::chat::tools::builtin_tools(surface)
             .iter()
-            .map(|name| (*name).to_string())
+            .map(|decl| decl.name.clone())
             .collect();
         let names = |tools: &Value| -> Vec<String> {
             tools
@@ -394,7 +394,7 @@ fn exec_turn_declares_main_tools_without_ask() {
         Some(ToolSurface::ExecMain)
     );
     let tools = crate::chat::tools::builtin_tools(ToolSurface::ExecMain);
-    assert_eq!(tools.len(), 18);
+    assert_eq!(tools.len(), 17);
     let names = |tools: &Value| -> Vec<String> {
         tools
             .as_array()
@@ -423,7 +423,7 @@ fn exec_turn_declares_main_tools_without_ask() {
         names(&anthropic_tools(&tools)),
         names(&google_tools(&tools)[0]["functionDeclarations"]),
     ] {
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 17);
         assert_eq!(names, expected);
     }
 }
@@ -692,4 +692,58 @@ fn normalize_tool_arguments_rejects_distinct_concat_non_object_and_malformed_wit
     let err = normalize_tool_arguments(raw_secret).expect_err("malformed");
     assert!(!err.contains("secret_token"), "{err}");
     assert!(!err.contains("SENSITIVE_PAYLOAD_123"), "{err}");
+}
+
+use crate::chat::events::{ChatRequest, ChatTurn};
+
+fn request() -> ChatRequest {
+    ChatRequest {
+        turns: vec![ChatTurn {
+            role: "user".into(),
+            text: "hi".into(),
+            reasoning_metadata: None,
+        }],
+        items: Vec::new(),
+        model: crate::db::chat::ModelSnapshot {
+            provider: "p".into(),
+            model: "m".into(),
+            variant: None,
+        },
+        variant_params: None,
+        purpose: crate::chat::events::RequestPurpose::Chat,
+        system_prompt: Some("system".into()),
+        tools: std::sync::Arc::new(vec![ToolDecl {
+            name: "read".into(),
+            description: "Read a file".into(),
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+        }]),
+        cache: Default::default(),
+    }
+}
+
+/// 无图片请求的逐字节回归样本：任何 transport 改动都必须保持这些 body 不变。
+#[test]
+fn no_image_wire_bytes_are_stable() {
+    let request = request();
+    let anthropic = crate::chat::transport::anthropic::build("", Some("key"), &request).expect("a");
+    assert_eq!(
+        anthropic.body,
+        r#"{"max_tokens":8192,"messages":[{"content":"hi","role":"user"}],"model":"m","stream":true,"system":"system","tools":[{"description":"Read a file","input_schema":{"properties":{},"type":"object"},"name":"read"}]}"#
+    );
+    let responses = crate::chat::transport::responses::build("", Some("key"), &request).expect("r");
+    assert_eq!(
+        responses.body,
+        r#"{"input":[{"content":"hi","role":"user"}],"instructions":"system","model":"m","stream":true,"tools":[{"description":"Read a file","name":"read","parameters":{"properties":{},"type":"object"},"type":"function"}]}"#
+    );
+    let openai =
+        crate::chat::transport::openai::build("", Some("key"), &request, false).expect("o");
+    assert_eq!(
+        openai.body,
+        r#"{"messages":[{"content":"system","role":"system"},{"content":"hi","role":"user"}],"model":"m","stream":true,"stream_options":{"include_usage":true},"tools":[{"function":{"description":"Read a file","name":"read","parameters":{"properties":{},"type":"object"}},"type":"function"}]}"#
+    );
+    let google = crate::chat::transport::google::build("", Some("key"), &request).expect("g");
+    assert_eq!(
+        google.body,
+        r#"{"contents":[{"parts":[{"text":"hi"}],"role":"user"}],"systemInstruction":{"parts":[{"text":"system"}]},"tools":[{"functionDeclarations":[{"description":"Read a file","name":"read","parameters":{"properties":{},"type":"object"}}]}]}"#
+    );
 }

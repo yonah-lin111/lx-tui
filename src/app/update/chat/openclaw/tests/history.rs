@@ -10,7 +10,7 @@ use crate::openclaw::{
 };
 use crate::ui::text;
 
-use super::tests::{automation_state, local_event};
+use super::super::tests::{automation_state, local_event};
 
 #[test]
 fn resume_history_restores_in_flight_run_and_rewind_fork() {
@@ -187,7 +187,7 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
         .selected
         .clone()
         .expect("rewind target");
-    assert!(super::session::confirm_openclaw_rewind(
+    assert!(super::super::session::confirm_openclaw_rewind(
         &mut state,
         pane,
         &selected,
@@ -221,7 +221,7 @@ fn resume_history_restores_in_flight_run_and_rewind_fork() {
         .loading_session = false;
 
     // /fork 并切换至新会话
-    assert!(super::session::fork_openclaw_session(
+    assert!(super::super::session::fork_openclaw_session(
         &mut state,
         pane,
         Some("u1".into()),
@@ -422,7 +422,7 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
         .selected
         .clone()
         .expect("rewind target");
-    assert!(super::session::confirm_openclaw_rewind(
+    assert!(super::super::session::confirm_openclaw_rewind(
         &mut state,
         pane,
         &selected,
@@ -534,7 +534,7 @@ fn rewind_on_earliest_turn_deletes_normal_session_and_resets_main_session() {
         .selected
         .clone()
         .expect("rewind target");
-    assert!(super::session::confirm_openclaw_rewind(
+    assert!(super::super::session::confirm_openclaw_rewind(
         &mut state,
         pane,
         &selected,

@@ -20,7 +20,7 @@ use crate::openclaw::{
 use crate::tiling::PaneId;
 use crate::ui::text;
 
-use super::tests::gw_event;
+use super::super::tests::gw_event;
 
 fn dual_host_state() -> (AppState, PaneId) {
     let mut state = AppState::demo_lx();
@@ -536,7 +536,7 @@ fn cross_host_resume_selects_host_first_omits_host_prefix_and_switches_atomicall
 
     // 验证 Notice/缺省会话回退新建会话 (`pending_load_fallback_create = true` + not found)
     state.effects.clear();
-    super::super::openclaw_tasks::open_session_in_automation_pane(
+    crate::app::update::chat::openclaw_tasks::open_session_in_automation_pane(
         &mut state,
         pane,
         "lab-mac",
@@ -604,7 +604,9 @@ fn cross_host_resume_selects_host_first_omits_host_prefix_and_switches_atomicall
 fn remote_attachment_rejected_rolls_back_optimistic_turn_and_restores_draft() {
     let (mut state, pane) = dual_host_state();
     crate::app::update::set_openclaw_target(&mut state, pane, "lab-mac", "coder");
-    assert!(super::session::new_openclaw_session(&mut state, pane));
+    assert!(super::super::session::new_openclaw_session(
+        &mut state, pane
+    ));
     state
         .pane_mut_anywhere(pane)
         .expect("pane")

@@ -20,7 +20,7 @@ use crate::openclaw::{
 };
 use crate::ui::text;
 
-use super::tests::{automation_state, local_event};
+use super::super::tests::{automation_state, local_event};
 
 #[test]
 fn focus_aware_notice_routing_queues_across_modes_and_dedups_active_session() {

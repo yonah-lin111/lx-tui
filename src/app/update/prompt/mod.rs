@@ -403,6 +403,4 @@ pub(super) fn workspace_persistence_key(
 }
 
 #[cfg(test)]
-mod search_tests;
-#[cfg(test)]
 mod tests;

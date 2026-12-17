@@ -634,5 +634,5 @@ pub(crate) fn protocol_reasoning_variants(
 }
 
 #[cfg(test)]
-#[path = "verify_tests.rs"]
-mod verify_tests;
+#[path = "tests/verify.rs"]
+mod tests;

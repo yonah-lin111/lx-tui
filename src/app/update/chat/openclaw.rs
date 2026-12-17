@@ -26,16 +26,6 @@ pub mod session;
 mod stream;
 
 #[cfg(test)]
-mod history_tests;
-#[cfg(test)]
-mod multi_host_tests;
-#[cfg(test)]
-mod regression_tests;
-#[cfg(test)]
-mod review_fixes_tests;
-#[cfg(test)]
-mod tasks_tests;
-#[cfg(test)]
 mod tests;
 
 pub use events::{handle_openclaw_event, reconcile_removed_openclaw_gateways};

@@ -638,3 +638,29 @@ fn toggle_workspace_group_expand_and_non_git_workspace_menu_request_git_refresh(
     open_workspace_menu(&mut state, 1, (0, 0));
     assert_eq!(state.git_requests, vec![plain]);
 }
+
+use super::*;
+
+/// 构造 worktree 记录。
+fn entry(path: &str, branch: Option<&str>, bare: bool) -> git::WorktreeEntry {
+    git::WorktreeEntry {
+        path: PathBuf::from(path),
+        branch: branch.map(str::to_string),
+        is_bare: bare,
+    }
+}
+
+#[test]
+fn candidates_exclude_detached_and_bare_and_keep_order() {
+    let candidates = worktree_candidates(vec![
+        entry("/repo", Some("main"), false),
+        entry("/repo/.wt/detached", None, false),
+        entry("/repo/.wt/feat", Some("feature/x"), false),
+        entry("/repo/bare.git", Some("bare-branch"), true),
+    ]);
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].branch, "main");
+    assert!(candidates[0].is_main);
+    assert_eq!(candidates[1].branch, "feature/x");
+    assert!(!candidates[1].is_main);
+}

@@ -352,3 +352,29 @@ fn web_report_token_roundtrip_label_and_reserved_name() {
     assert_eq!(FoldedKind::from_name("web-report"), None);
     assert!(tokens("<pasted-web-report lines=\"1\">a</pasted-web-report>").is_empty());
 }
+
+use super::ExpandedPastes;
+
+#[test]
+fn insert_and_shift_advances_same_id_at_or_after_occurrence() {
+    let mut expanded = ExpandedPastes::default();
+    assert!(expanded.toggle(42, 0));
+    assert!(expanded.toggle(42, 2));
+    assert!(expanded.toggle(99, 1));
+
+    // Insert a new collapsed occurrence at index 1 for id=42:
+    // occurrence 0 stays at 0, occurrence 2 shifts to 3, other ids stay untouched.
+    expanded.insert_and_shift(42, 1);
+
+    assert!(expanded.is_expanded(42, 0));
+    assert!(!expanded.is_expanded(42, 1));
+    assert!(!expanded.is_expanded(42, 2));
+    assert!(expanded.is_expanded(42, 3));
+    assert!(expanded.is_expanded(99, 1));
+
+    // Insert at 0 shifts both 0 -> 1 and 3 -> 4.
+    expanded.insert_and_shift(42, 0);
+    assert!(!expanded.is_expanded(42, 0));
+    assert!(expanded.is_expanded(42, 1));
+    assert!(expanded.is_expanded(42, 4));
+}

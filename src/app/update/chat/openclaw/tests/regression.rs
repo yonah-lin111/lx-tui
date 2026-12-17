@@ -22,8 +22,8 @@ use crate::openclaw::{
 };
 use crate::ui::text;
 
-use super::stop_openclaw_run;
-use super::tests::{automation_state, local_event};
+use super::super::stop_openclaw_run;
+use super::super::tests::{automation_state, local_event};
 
 fn make_hist_msg(
     id: &str,
@@ -335,7 +335,7 @@ fn p1_6_history_has_more_blocks_earliest_delete_and_final_silently_hydrates_meta
         .clone()
         .expect("rewind target");
     state.effects.clear();
-    assert!(super::session::confirm_openclaw_rewind(
+    assert!(super::super::session::confirm_openclaw_rewind(
         &mut state,
         pane,
         &selected,

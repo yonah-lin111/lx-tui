@@ -1,6 +1,6 @@
 //! Agent 标题 1:1 绑定、反查、跳转与解绑单元测试。
 
-use super::*;
+use super::super::*;
 use crate::app::overlay::{AgentTitleDialog, Overlay, TextInput};
 use crate::app::prompt::{PromptItem, PromptPage, PromptPanel, PromptTree};
 use crate::app::state::{FocusedContainer, Workspace};

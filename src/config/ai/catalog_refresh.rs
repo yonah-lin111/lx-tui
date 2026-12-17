@@ -741,5 +741,5 @@ fn collect_refresh_targets(
 }
 
 #[cfg(test)]
-#[path = "catalog_refresh_tests.rs"]
-mod catalog_refresh_tests;
+#[path = "tests/catalog_refresh.rs"]
+mod tests;

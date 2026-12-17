@@ -2941,3 +2941,4 @@ fn switching_to_different_item_in_tree_does_not_inherit_previous_scroll() {
     assert!(open_temp_prompt(&mut state));
     assert_eq!(state.prompt.scroll(), 0, "新目标不继承旧目标的滚动位置");
 }
+mod search;

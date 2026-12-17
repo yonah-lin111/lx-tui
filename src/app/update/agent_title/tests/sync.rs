@@ -1,10 +1,10 @@
 //! Prompt 标题 300ms 防抖同步、即时刷新、跨 worktree 共享同步与生命周期清理测试。
 
-use super::binding_tests::{
+use super::super::*;
+use super::binding::{
     agent_title, bind_pane, bound_override, seed_bound_live_editor, seed_saved_page_content, snap,
     test_title_models,
 };
-use super::*;
 use crate::app::actions::EditorCommand;
 use crate::app::effects::Effect;
 use crate::app::prompt::{PromptItem, PromptPage};
