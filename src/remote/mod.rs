@@ -7,6 +7,7 @@
 //! - 申请 `xterm-256color` 远端 PTY 与交互式 shell，驱动双向字节泵并严格释放连接与任务。
 
 mod client;
+pub mod files;
 pub mod fs;
 pub mod shell;
 

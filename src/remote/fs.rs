@@ -146,6 +146,241 @@ pub(crate) async fn exec_capture(
     .map_err(|_| RemoteScanError::Timeout)?
 }
 
+/// 流式按行执行结果摘要。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteStreamSummary {
+    pub exit_status: Option<u32>,
+    pub truncated_bytes: bool,
+    pub stopped_early: bool,
+    pub cancelled: bool,
+    pub stderr: String,
+}
+
+/// 原始字节捕获输出（供远端文件 64 KiB 预览使用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteBytesOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+    pub exit_status: Option<u32>,
+    pub truncated: bool,
+}
+
+/// 等待取消信号触发（基于 `tokio::sync::watch::Receiver<bool>`，零额外依赖）。
+async fn wait_cancelled(cancel: &mut tokio::sync::watch::Receiver<bool>) {
+    if *cancel.borrow() {
+        return;
+    }
+    while cancel.changed().await.is_ok() {
+        if *cancel.borrow() {
+            return;
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
+/// 在已认证的 SSH Handle 上打开独立 `exec` 通道，按行流式回调 stdout；
+/// 支持取消信号、`ControlFlow::Break(())` 提前终止、字节上限与超时上限。
+pub(crate) async fn exec_stream_lines<F>(
+    handle: &client::Handle<SshClientHandler>,
+    command: &str,
+    timeout: Duration,
+    max_stdout_bytes: usize,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+    mut on_line: F,
+) -> Result<RemoteStreamSummary, RemoteScanError>
+where
+    F: FnMut(&str) -> std::ops::ControlFlow<()>,
+{
+    tokio::time::timeout(timeout, async {
+        if *cancel.borrow() {
+            return Ok(RemoteStreamSummary {
+                exit_status: None,
+                truncated_bytes: false,
+                stopped_early: false,
+                cancelled: true,
+                stderr: String::new(),
+            });
+        }
+        let channel = handle
+            .channel_open_session()
+            .await
+            .map_err(map_channel_error)?;
+        channel
+            .exec(true, command.as_bytes())
+            .await
+            .map_err(map_channel_error)?;
+        let (mut read_half, write_half) = channel.split();
+        let mut close_guard = CloseChannelOnDrop(Some(write_half));
+
+        let mut total_stdout_bytes = 0usize;
+        let mut line_buf: Vec<u8> = Vec::new();
+        let mut stderr_bytes = Vec::new();
+        let mut exit_status = None;
+        let mut truncated_bytes = false;
+        let mut stopped_early = false;
+        let mut cancelled = false;
+
+        loop {
+            let next_msg = tokio::select! {
+                biased;
+                _ = wait_cancelled(&mut cancel) => {
+                    cancelled = true;
+                    break;
+                }
+                msg = read_half.wait() => msg,
+            };
+            let Some(msg) = next_msg else {
+                break;
+            };
+            match msg {
+                ChannelMsg::Failure => {
+                    close_guard.close_now().await;
+                    return Err(RemoteScanError::Failed(
+                        "remote exec request rejected".to_string(),
+                    ));
+                }
+                ChannelMsg::Data { data } => {
+                    let remaining = max_stdout_bytes.saturating_sub(total_stdout_bytes);
+                    let take = data.len().min(remaining);
+                    if take < data.len() {
+                        truncated_bytes = true;
+                    }
+                    total_stdout_bytes = total_stdout_bytes.saturating_add(take);
+                    line_buf.extend_from_slice(&data[..take]);
+                    while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
+                        let raw_line: Vec<u8> = line_buf.drain(..=pos).collect();
+                        let line_str = String::from_utf8_lossy(&raw_line);
+                        let trimmed = line_str.trim_end_matches(['\r', '\n']);
+                        if on_line(trimmed).is_break() {
+                            stopped_early = true;
+                            break;
+                        }
+                    }
+                    if stopped_early || truncated_bytes {
+                        break;
+                    }
+                }
+                ChannelMsg::ExtendedData { data, .. } => {
+                    let remaining = REMOTE_EXEC_STDERR_CAP.saturating_sub(stderr_bytes.len());
+                    if remaining > 0 {
+                        let take = data.len().min(remaining);
+                        stderr_bytes.extend_from_slice(&data[..take]);
+                    }
+                }
+                ChannelMsg::ExitStatus {
+                    exit_status: status,
+                } => {
+                    exit_status = Some(status);
+                }
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+
+        // 未被字节截断/取消/提前终止时，处理末尾不带换行的完整最后一行。
+        if !truncated_bytes && !stopped_early && !cancelled && !line_buf.is_empty() {
+            let line_str = String::from_utf8_lossy(&line_buf);
+            let trimmed = line_str.trim_end_matches(['\r', '\n']);
+            if !trimmed.is_empty() && on_line(trimmed).is_break() {
+                stopped_early = true;
+            }
+        }
+
+        close_guard.close_now().await;
+        Ok(RemoteStreamSummary {
+            exit_status,
+            truncated_bytes,
+            stopped_early,
+            cancelled,
+            stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        })
+    })
+    .await
+    .map_err(|_| RemoteScanError::Timeout)?
+}
+
+/// 在已认证的 SSH Handle 上打开独立 `exec` 通道并受控捕获原始 stdout 字节（供文件预览使用）。
+pub(crate) async fn exec_capture_bytes(
+    handle: &client::Handle<SshClientHandler>,
+    command: &str,
+    timeout: Duration,
+    max_stdout_bytes: usize,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+) -> Result<RemoteBytesOutput, RemoteScanError> {
+    tokio::time::timeout(timeout, async {
+        let channel = handle
+            .channel_open_session()
+            .await
+            .map_err(map_channel_error)?;
+        channel
+            .exec(true, command.as_bytes())
+            .await
+            .map_err(map_channel_error)?;
+        let (mut read_half, write_half) = channel.split();
+        let mut close_guard = CloseChannelOnDrop(Some(write_half));
+
+        let mut stdout_bytes = Vec::new();
+        let mut stderr_bytes = Vec::new();
+        let mut exit_status = None;
+        let mut truncated = false;
+
+        loop {
+            let next_msg = tokio::select! {
+                biased;
+                _ = wait_cancelled(&mut cancel) => {
+                    close_guard.close_now().await;
+                    return Err(RemoteScanError::Failed("cancelled".to_string()));
+                }
+                msg = read_half.wait() => msg,
+            };
+            let Some(msg) = next_msg else {
+                break;
+            };
+            match msg {
+                ChannelMsg::Failure => {
+                    close_guard.close_now().await;
+                    return Err(RemoteScanError::Failed(
+                        "remote exec request rejected".to_string(),
+                    ));
+                }
+                ChannelMsg::Data { data } => {
+                    let remaining = max_stdout_bytes.saturating_sub(stdout_bytes.len());
+                    if data.len() > remaining {
+                        stdout_bytes.extend_from_slice(&data[..remaining]);
+                        truncated = true;
+                        break;
+                    }
+                    stdout_bytes.extend_from_slice(&data);
+                }
+                ChannelMsg::ExtendedData { data, .. } => {
+                    let remaining = REMOTE_EXEC_STDERR_CAP.saturating_sub(stderr_bytes.len());
+                    if remaining > 0 {
+                        let take = data.len().min(remaining);
+                        stderr_bytes.extend_from_slice(&data[..take]);
+                    }
+                }
+                ChannelMsg::ExitStatus {
+                    exit_status: status,
+                } => {
+                    exit_status = Some(status);
+                }
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+
+        close_guard.close_now().await;
+        Ok(RemoteBytesOutput {
+            stdout: stdout_bytes,
+            stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+            exit_status,
+            truncated,
+        })
+    })
+    .await
+    .map_err(|_| RemoteScanError::Timeout)?
+}
+
 fn map_channel_error(error: russh::Error) -> RemoteScanError {
     match error {
         russh::Error::Disconnect | russh::Error::IO(_) => RemoteScanError::Disconnected,

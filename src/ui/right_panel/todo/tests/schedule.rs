@@ -208,6 +208,43 @@ fn narrow_divider_keeps_date_when_week_range_omitted() {
 }
 
 #[test]
+fn tooltip_targets_include_rollover_banner_buttons() {
+    use crate::app::tooltip::TooltipTarget;
+
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Todo;
+    state.prompt_collapsed = false;
+    state.todo.set_today_date("2026-10-31");
+    state.todo.replace(vec![TodoRecord::new_on(
+        "2026-10-30",
+        "yesterday-open",
+        TodoStatus::Todo,
+        TodoPriority::P0,
+        0,
+    )]);
+
+    let view = view_for(&state);
+    let (action, dismiss) =
+        rollover_button_rects(view.right_panel, &state).expect("rollover buttons visible");
+    assert_eq!(
+        crate::ui::tooltip::target_at(&view, &state, SCREEN, action.x + 1, action.y),
+        Some(TooltipTarget::TodoRolloverMove)
+    );
+    assert_eq!(
+        crate::ui::tooltip::target_at(&view, &state, SCREEN, dismiss.x, dismiss.y),
+        Some(TooltipTarget::TodoRolloverDismiss)
+    );
+    assert_eq!(
+        crate::ui::text::tooltip_hint(TooltipTarget::TodoRolloverMove, &state),
+        "move past unfinished todos to today"
+    );
+    assert_eq!(
+        crate::ui::text::tooltip_hint(TooltipTarget::TodoRolloverDismiss, &state),
+        "dismiss rollover notice"
+    );
+}
+
+#[test]
 fn tooltip_targets_include_todo_day_and_week_switchers() {
     use crate::app::tooltip::TooltipTarget;
 

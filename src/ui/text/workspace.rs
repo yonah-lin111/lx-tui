@@ -526,7 +526,7 @@ pub const EXIT_CONFIRM_TOAST: &str = "Press Ctrl+Q or EXIT again to exit";
 pub const BUTTON_DELETE: &str = " ^d delete ";
 pub const BUTTON_CONFIRM_DELETE: &str = " ↵ confirm del ";
 /// 模态关闭图标常量（与模板块删除按钮 `TEMPLATE_BUTTON_DEL` 保持同字符）。
-pub const MODAL_CLOSE: &str = "[✕]";
+pub const MODAL_CLOSE: &str = "[x]";
 
 /// 删除提示词页确认问题文案。
 pub fn confirm_delete_page_question(name: &str) -> String {
@@ -700,9 +700,9 @@ pub const PROMPT_TODO_UNBIND_TOOLTIP: &str = "unbind todo";
 pub const WEB_LABEL: &str = "[WEB]";
 
 /// 模板块操作按钮文案（复制/清理/删除图标）。
-pub const TEMPLATE_BUTTON_COPY: &str = "[❐]";
-pub const TEMPLATE_BUTTON_CLEAN: &str = "[⌫]";
-pub const TEMPLATE_BUTTON_DEL: &str = "[✕]";
+pub const TEMPLATE_BUTTON_COPY: &str = "[c]";
+pub const TEMPLATE_BUTTON_CLEAN: &str = "[-]";
+pub const TEMPLATE_BUTTON_DEL: &str = "[x]";
 
 /// 补充块操作按钮：清理与删除复用模板块图标。
 pub const SUPPLE_BUTTON_CLEAN: &str = TEMPLATE_BUTTON_CLEAN;

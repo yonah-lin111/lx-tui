@@ -504,6 +504,12 @@ pub(crate) fn handle_mouse_wheel(
                 handle_todo_wheel(mouse, state, view, dirty);
                 return;
             }
+            if state.right_tab == crate::app::state::RightTab::Files
+                && (!state.prompt_collapsed || view.compact)
+            {
+                super::files::handle_files_wheel(mouse, state, view.right_panel, dirty);
+                return;
+            }
             if state.right_tab == crate::app::state::RightTab::Preview
                 && (!state.prompt_collapsed || view.compact)
             {

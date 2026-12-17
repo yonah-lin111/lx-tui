@@ -423,6 +423,7 @@ pub fn switch_workspace(state: &mut AppState, index: usize) {
     clear_selection(state);
     reset_workspace_switch_transient_state(state, from != index);
     super::todo::sync_todo_scope_with_workspace(state, true);
+    super::files::sync_active_workspace(state, false);
     // 只有 Prompt 持焦点时才交回主区：Todo 焦点按设计不随工作区变化，
     // 侧栏自己刚点的也不该被切换动作抢走。
     if state.prompt_focused() {

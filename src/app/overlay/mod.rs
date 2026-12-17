@@ -509,6 +509,12 @@ pub enum OverlayTarget {
         pane: PaneId,
         raw_range: std::ops::Range<usize>,
     },
+    /// 右侧 `Files` 磁盘浏览器面板右键菜单目标。
+    FilesPanel,
+    /// 右侧 `Files` 底部收藏栏条目右键菜单目标。
+    FilesFavorite {
+        index: usize,
+    },
 }
 
 /// 菜单命令；文案由 `ui/text.rs` 按命令映射，app 层不持有用户可见字符串。
@@ -637,6 +643,22 @@ pub enum MenuCommand {
     CopyRemoteTarget,
     /// 主区域窗格右键：断开当前远程 SSH 连接并恢复本地终端（行内二次确认）。
     DisconnectRemote,
+    /// 右侧 Files 面板右键：打开选中目录/预览文件。
+    FilesOpen,
+    /// 右侧 Files 收藏栏右键：打开该收藏项所在父目录。
+    FilesOpenParent,
+    /// 右侧 Files 面板右键：复制文件名。
+    FilesCopyName,
+    /// 右侧 Files 面板右键：加入收藏栏。
+    FilesAddFavorite,
+    /// 右侧 Files 面板/收藏栏右键：移出收藏栏。
+    FilesRemoveFavorite,
+    /// 右侧 Files 面板右键：强制刷新当前目录。
+    FilesRefresh,
+    /// 右侧 Files 面板右键：显示隐藏文件。
+    FilesShowHidden,
+    /// 右侧 Files 面板右键：隐藏隐藏文件。
+    FilesHideHidden,
 }
 
 impl MenuCommand {

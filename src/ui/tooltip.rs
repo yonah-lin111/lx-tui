@@ -174,6 +174,12 @@ pub(crate) fn targets(
                 targets.push((TooltipTarget::TodoWeekPrev, prev));
                 targets.push((TooltipTarget::TodoWeekNext, next));
             }
+            if let Some((action, dismiss)) =
+                ui::right_panel::todo::schedule::rollover_button_rects(view.right_panel, state)
+            {
+                targets.push((TooltipTarget::TodoRolloverMove, action));
+                targets.push((TooltipTarget::TodoRolloverDismiss, dismiss));
+            }
         }
     }
     if !state.prompt_collapsed && state.right_tab == RightTab::Docs {
@@ -194,6 +200,44 @@ pub(crate) fn targets(
                 docs_toolbar_button_rect_with_options(view.right_panel, button, mode, show_ref_dir)
             {
                 targets.push((target, area));
+            }
+        }
+    }
+    if !state.prompt_collapsed && state.right_tab == RightTab::Files {
+        use crate::app::files::FilesViewMode;
+        use ui::right_panel::files::geometry::{compute_list_layout, compute_preview_layout};
+        match state.files_panel.view_mode {
+            FilesViewMode::List => {
+                let fav_count = state.files_panel.scoped_favorites().len();
+                if let Some(layout) = compute_list_layout(
+                    view.right_panel,
+                    state.files_panel.show_hidden,
+                    state.files_panel.favorites_open,
+                    fav_count,
+                ) {
+                    if layout.fav_btn.width > 0 {
+                        targets.push((TooltipTarget::FilesFavorites, layout.fav_btn));
+                    }
+                    if layout.hidden_btn.width > 0 {
+                        targets.push((TooltipTarget::FilesHidden, layout.hidden_btn));
+                    }
+                    if layout.refresh_btn.width > 0 {
+                        targets.push((TooltipTarget::FilesRefresh, layout.refresh_btn));
+                    }
+                    if let Some(close) = layout.favorites_close_btn {
+                        targets.push((TooltipTarget::FilesFavoritesClose, close));
+                    }
+                }
+            }
+            FilesViewMode::Preview => {
+                if let Some(layout) = compute_preview_layout(view.right_panel) {
+                    if layout.back_btn.width > 0 {
+                        targets.push((TooltipTarget::FilesPreviewBack, layout.back_btn));
+                    }
+                    if layout.copy_btn.width > 0 {
+                        targets.push((TooltipTarget::FilesPreviewCopy, layout.copy_btn));
+                    }
+                }
             }
         }
     }

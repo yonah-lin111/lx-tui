@@ -40,6 +40,7 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
                     | FocusedContainer::Todo
                     | FocusedContainer::Preview
                     | FocusedContainer::Web
+                    | FocusedContainer::Files
             ) {
                 state.prompt_collapsed = restore.prompt_collapsed;
             }
@@ -75,6 +76,7 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
             FocusedContainer::Todo => state.right_tab = RightTab::Todo,
             FocusedContainer::Preview => state.right_tab = RightTab::Preview,
             FocusedContainer::Web => state.right_tab = RightTab::Web,
+            FocusedContainer::Files => state.right_tab = RightTab::Files,
             _ => {}
         }
     }
@@ -101,6 +103,7 @@ fn clear_compact_transition_drags(state: &mut AppState) {
     state.docs_drag = None;
     state.docs_scroll_drag = None;
     state.docs_search_drag = false;
+    state.files_panel.clear_transient();
     state.todo_drag = None;
     state.workspace_scroll_drag = None;
     state.agent_scroll_drag = None;
@@ -121,6 +124,7 @@ pub fn back_to_compact_chat(state: &mut AppState) {
     super::selection::clear_selection(state);
     state.prompt.clear_panel();
     state.docs.clear_panel();
+    state.files_panel.clear_transient();
     super::right_panel::clear_right_web_transient_state(state);
     focus_panes(state);
 }
@@ -136,7 +140,12 @@ pub fn toggle_compact_left(state: &mut AppState) {
 
 /// 右栏按钮：未打开时聚焦当前右栏页，已打开时返回 Chat。
 pub fn toggle_compact_right(state: &mut AppState) {
-    if state.prompt_focused() || state.docs_focused() || state.todo_focused() || state.web_focused()
+    if state.prompt_focused()
+        || state.docs_focused()
+        || state.todo_focused()
+        || state.preview_focused()
+        || state.web_focused()
+        || state.files_focused()
     {
         back_to_compact_chat(state);
     } else {

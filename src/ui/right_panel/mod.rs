@@ -14,6 +14,7 @@ use super::controls::{PANEL_BUTTON_MARGIN, PANEL_BUTTON_WIDTH, render_collapsed_
 use super::{layout, style, text, widgets};
 
 pub mod docs;
+pub mod files;
 pub mod geometry;
 pub mod preview;
 pub mod prompt;
@@ -31,6 +32,7 @@ fn tab_label(tab: RightTab) -> &'static str {
         RightTab::Todo => text::RIGHT_TAB_TODO_LABEL,
         RightTab::Preview => text::RIGHT_TAB_PREVIEW_LABEL,
         RightTab::Web => text::RIGHT_TAB_WEB_LABEL,
+        RightTab::Files => text::files::RIGHT_TAB_FILES_LABEL,
     }
 }
 
@@ -63,6 +65,7 @@ pub fn tab_rects(panel: Rect) -> Vec<(RightTab, Rect)> {
         RightTab::Todo,
         RightTab::Preview,
         RightTab::Web,
+        RightTab::Files,
     ] {
         let width = u16::try_from(UnicodeWidthStr::width(tab_label(tab)))
             .unwrap_or(u16::MAX)
@@ -112,6 +115,7 @@ pub(crate) fn render(
         RightTab::Todo => state.todo_focused(),
         RightTab::Preview => state.preview_focused(),
         RightTab::Web => state.web_focused(),
+        RightTab::Files => state.files_focused(),
     };
     let border = Block::bordered().border_style(style::border(focused));
     let inner = border.inner(area);
@@ -138,6 +142,8 @@ pub(crate) fn render(
         RightTab::Preview => preview::render(frame, area, state),
         // Web：复用 lx 纯 Web 对话页面 + 硬件光标
         RightTab::Web => web::render(frame, area, state, cache),
+        // Files：本地与远端磁盘浏览器 + 64 KiB 只读预览
+        RightTab::Files => files::render(frame, area, state),
     }
 }
 
@@ -224,7 +230,7 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
             .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
     } else if matches!(
         state.right_tab,
-        RightTab::Docs | RightTab::Preview | RightTab::Web
+        RightTab::Docs | RightTab::Preview | RightTab::Web | RightTab::Files
     ) {
         area.right()
             .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN + 1)
@@ -257,6 +263,31 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
     }
     if state.right_tab == RightTab::Todo {
         render_todo_bottom(frame.buffer_mut(), start, row, end, avail, state);
+        return;
+    }
+    if state.right_tab == RightTab::Files {
+        if avail >= 2 {
+            let (label, st) = match &state.files_panel.scope {
+                crate::app::files::FilesScope::Local => (
+                    text::ellipsize_middle(text::files::FILES_SCOPE_LOCAL, avail),
+                    style::border_label_value(),
+                ),
+                crate::app::files::FilesScope::Remote { display_target, .. } => (
+                    text::ellipsize_middle(
+                        &format!("{} {display_target}", text::WORKSPACE_REMOTE_ICON),
+                        avail,
+                    ),
+                    style::workspace_remote(),
+                ),
+            };
+            widgets::border_text::paint_left_spans(
+                frame.buffer_mut(),
+                start,
+                row,
+                end,
+                &[(label.as_str(), st)],
+            );
+        }
         return;
     }
     let identity = if matches!(state.right_tab, RightTab::Preview | RightTab::Web) {

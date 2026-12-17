@@ -3,6 +3,7 @@
 pub(crate) mod autoscroll;
 pub(crate) mod docs;
 pub(crate) mod drag;
+pub(crate) mod files;
 pub(crate) mod hit;
 pub(crate) mod hover;
 pub(crate) mod press;

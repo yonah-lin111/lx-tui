@@ -993,6 +993,42 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             perform_delete_page(state, workspace, owner, page);
             focus_prompt_when_editor(state);
         }
+        (Some(MenuCommand::FilesOpen), OverlayTarget::FilesPanel) => {
+            super::files::activate_list_selected(state);
+        }
+        (Some(MenuCommand::FilesAddFavorite), OverlayTarget::FilesPanel) => {
+            super::files::add_selected_to_favorites(state);
+        }
+        (Some(MenuCommand::FilesRemoveFavorite), OverlayTarget::FilesPanel) => {
+            super::files::remove_selected_from_favorites(state);
+        }
+        (Some(MenuCommand::CopyPath), OverlayTarget::FilesPanel) => {
+            super::files::copy_path(state, None);
+        }
+        (Some(MenuCommand::FilesCopyName), OverlayTarget::FilesPanel) => {
+            super::files::copy_selected_name(state);
+        }
+        (Some(MenuCommand::FilesRefresh), OverlayTarget::FilesPanel) => {
+            super::files::refresh_current(state);
+        }
+        (
+            Some(MenuCommand::FilesShowHidden | MenuCommand::FilesHideHidden),
+            OverlayTarget::FilesPanel,
+        ) => {
+            super::files::toggle_hidden(state);
+        }
+        (Some(MenuCommand::FilesOpen), OverlayTarget::FilesFavorite { index }) => {
+            super::files::open_favorite(state, index);
+        }
+        (Some(MenuCommand::FilesOpenParent), OverlayTarget::FilesFavorite { index }) => {
+            super::files::open_favorite_parent(state, index);
+        }
+        (Some(MenuCommand::CopyPath), OverlayTarget::FilesFavorite { index }) => {
+            super::files::copy_favorite_path(state, index);
+        }
+        (Some(MenuCommand::FilesRemoveFavorite), OverlayTarget::FilesFavorite { index }) => {
+            super::files::remove_favorite_at(state, index);
+        }
         (Some(command), target)
             if matches!(
                 target,

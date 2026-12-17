@@ -64,6 +64,8 @@ pub(crate) fn handle_mouse_down_left(
     state.docs_drag = None;
     state.docs_scroll_drag = None;
     state.docs_search_drag = false;
+    state.files_panel.scroll_drag = None;
+    state.files_panel.search_drag = false;
     state.todo_drag = None;
     state.todo_input_drag = false;
     state.preview_press_hit = None;
@@ -294,9 +296,16 @@ pub(crate) fn handle_mouse_down_left(
                 && state.set_focus(crate::app::state::FocusedContainer::Preview))
             || (state.right_tab == crate::app::state::RightTab::Web
                 && update::focus_right_web(state))
+            || (state.right_tab == crate::app::state::RightTab::Files
+                && update::files::focus_files(state))
         {
             *dirty = true;
         }
+    } else if state.right_tab == crate::app::state::RightTab::Files
+        && (!state.prompt_collapsed || view.compact)
+        && view.right_panel.contains((mouse.column, mouse.row).into())
+    {
+        super::files::handle_files_mouse_down_left(mouse, state, view.right_panel, dirty);
     } else if state.right_tab == crate::app::state::RightTab::Preview
         && (!state.prompt_collapsed || view.compact)
         && view.right_panel.contains((mouse.column, mouse.row).into())

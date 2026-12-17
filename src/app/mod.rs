@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod docs;
 pub mod effects;
+pub mod files;
 pub mod markdown;
 pub mod overlay;
 pub mod paste;

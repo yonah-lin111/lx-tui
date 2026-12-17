@@ -247,6 +247,40 @@ fn restrict_dir_permissions_impl(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// 枚举本机可用磁盘驱动器（仅 Windows 返回 `["C:\\", ...]`；POSIX 返回空）。
+pub fn list_local_drives() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut drives = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).exists() {
+                drives.push(root);
+            }
+        }
+        drives
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// 文件元数据是否带 OS 隐藏属性（仅 Windows 检查 `FILE_ATTRIBUTE_HIDDEN`，POSIX 恒为 false）。
+pub fn metadata_is_hidden(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
 /// 原生复制命令的等待上限；超时终止，避免剪贴板被占用时无限阻塞。
 const NATIVE_COPY_TIMEOUT: Duration = Duration::from_secs(2);
 

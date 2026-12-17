@@ -88,6 +88,7 @@ pub enum RightTab {
     Todo,
     Preview,
     Web,
+    Files,
 }
 
 /// prompt 列表拖拽起点：被拖对象的**持久身份**。
@@ -194,6 +195,8 @@ pub enum FocusedContainer {
     Preview,
     /// 右侧容器的 Web 面板。
     Web,
+    /// 右侧容器的 Files 面板。
+    Files,
 }
 
 /// 在途的 Prompt 模板块 `/title` 生成请求（保存在内存中，生成完成前不将占位符持久化入库）。

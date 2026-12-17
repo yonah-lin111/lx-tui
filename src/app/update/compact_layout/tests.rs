@@ -44,6 +44,27 @@ fn sync_entering_snapshots_and_expands_without_moving_focus() {
 }
 
 #[test]
+fn sync_exit_keeps_panel_expanded_when_focus_files() {
+    let mut state = AppState::demo();
+    let config = Config::default();
+    state.compact_restore = Some(CompactRestore {
+        sidebar_collapsed: false,
+        prompt_collapsed: true,
+        panes_collapsed: false,
+    });
+    state.prompt_collapsed = false;
+    state.set_focus(FocusedContainer::Files);
+    state.right_tab = RightTab::Files;
+    crate::app::update::sync_compact_layout(&mut state, 161, &config);
+    assert_eq!(state.compact_restore, None);
+    assert!(
+        !state.prompt_collapsed,
+        "Files 面板聚焦时退出紧凑不能重新折叠"
+    );
+    assert_eq!(state.focus(), FocusedContainer::Files);
+}
+
+#[test]
 fn sync_exit_restores_snapshot_when_focus_panes() {
     let mut state = AppState::demo();
     let config = Config::default();

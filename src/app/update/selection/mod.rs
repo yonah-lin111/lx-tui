@@ -243,6 +243,8 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
     state.todo_input_drag = false;
     state.prompt_search_drag = false;
     state.docs_search_drag = false;
+    state.files_panel.search_drag = false;
+    state.files_panel.scroll_drag = None;
     state.workspace_history.search_drag = false;
     end_selection_drag(state);
     let _ = end_lx_selection_drag(state);
@@ -344,6 +346,7 @@ pub fn clear_selection(state: &mut AppState) {
     state.docs_panel.search.clear_selection();
     state.todo.clear_selection();
     state.todo.scope_list.search.clear_selection();
+    state.files_panel.filter.clear_selection();
     for workspace in &mut state.workspaces {
         workspace.prompt_panel.search.clear_selection();
         workspace.prompt_panel.pages_view.search.clear_selection();
@@ -490,6 +493,11 @@ pub fn has_visible_selection(state: &AppState) -> bool {
             }
             crate::app::state::RightTab::Web => {
                 if lx_pane_has_visible_selection(state, state.right_web_id, &state.right_web.lx) {
+                    return true;
+                }
+            }
+            crate::app::state::RightTab::Files => {
+                if state.files_panel.filter.has_selection() {
                     return true;
                 }
             }

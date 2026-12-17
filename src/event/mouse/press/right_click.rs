@@ -36,6 +36,8 @@ pub(crate) fn handle_mouse_down_right(
         | state.docs_drag.take().is_some()
         | state.docs_scroll_drag.take().is_some()
         | std::mem::take(&mut state.docs_search_drag)
+        | state.files_panel.scroll_drag.take().is_some()
+        | std::mem::take(&mut state.files_panel.search_drag)
         | state.prompt_todo_scroll_drag.take().is_some()
         | state.workspace_drag.take().is_some()
         | state.workspace_history.drag.take().is_some()
