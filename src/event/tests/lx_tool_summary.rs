@@ -1438,3 +1438,81 @@ fn v11_trailing_streaming_thought_blinks_chevron_freezes_on_ask_and_toggles_e2e(
         "1 summary row + 1 trailing breathing row"
     );
 }
+
+#[test]
+fn v11_long_and_background_shell_commands_stay_in_summary_after_reply() {
+    use crate::app::state::ProcessStateView;
+
+    let mut long_cmd = ToolCallView::new("c-long", "exec_command", 1);
+    long_cmd.status = ToolStatus::Completed;
+    long_cmd.detail = Some(Box::new(ToolDetailView::Command(CommandView {
+        process_session_id: Some(11),
+        command: "cargo test".into(),
+        cwd: "/work/demo".into(),
+        tty: false,
+        state: ProcessStateView::Exited { code: Some(0) },
+        duration_ms: Some(5_000),
+        output_preview: Vec::new(),
+        truncated: false,
+        dropped_bytes: 0,
+        output_tail: "ok".into(),
+        started_at_ms: Some(1_000),
+        ended_at_ms: Some(6_000),
+    })));
+    let long_step = AssistantStepView::Tool {
+        position: 1,
+        call: long_cmd,
+    };
+
+    let mut h = Harness::new(vec![
+        cmd_step(0, "c-short", ToolStatus::Completed, Some(0), "ok"),
+        long_step,
+        text_step(2, "All done."),
+    ]);
+    let inner = h.screen();
+    let buf = h.render();
+    let summary = "» Ran 2 shell commands";
+    assert!(find_row(&buf, inner, summary).is_some());
+    assert!(
+        find_row(&buf, inner, "■ Run command").is_none(),
+        "耗时 >= 5s 的 shell 命令回复后不得脱离大折叠"
+    );
+
+    // 后台运行中的 exec_command 同样留在摘要组内并显示进行时摘要。
+    let mut bg = ToolCallView::new("c-bg", "exec_command", 1);
+    bg.status = ToolStatus::Running;
+    bg.detail = Some(Box::new(ToolDetailView::Command(CommandView {
+        process_session_id: Some(12),
+        command: "npm run dev".into(),
+        cwd: "/work/demo".into(),
+        tty: false,
+        state: ProcessStateView::Running,
+        duration_ms: None,
+        output_preview: Vec::new(),
+        truncated: false,
+        dropped_bytes: 0,
+        output_tail: String::new(),
+        started_at_ms: Some(1_000),
+        ended_at_ms: None,
+    })));
+    let mut h_bg = Harness::new(vec![
+        cmd_step(0, "c-short", ToolStatus::Completed, Some(0), "ok"),
+        AssistantStepView::Tool {
+            position: 1,
+            call: bg,
+        },
+        text_step(2, "Backgrounded."),
+    ]);
+    let bg_buf = h_bg.render();
+    let bg_lines = area_lines(&bg_buf, h_bg.screen());
+    assert!(
+        bg_lines
+            .iter()
+            .any(|line| line.contains("Running 2 shell commands…")),
+        "后台运行中的 shell 命令不得脱离大折叠: {bg_lines:?}"
+    );
+    assert!(
+        !bg_lines.iter().any(|line| line.contains("■ Run command")),
+        "后台运行中的 shell 命令不得独立外露: {bg_lines:?}"
+    );
+}

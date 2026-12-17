@@ -259,9 +259,6 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
             advanced = true;
         }
         if streaming {
-            if target.lx.chat.promote_long_running_commands(now_ms) {
-                advanced = true;
-            }
             // 待命超时：提示消失（重新回到普通 `Working`）。
             if target
                 .lx

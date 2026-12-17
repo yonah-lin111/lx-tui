@@ -548,6 +548,8 @@ fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
 
 ### 5.4 Phase 7 关键设计（前台长任务命令满 5s 自动移出大折叠且不再折回）
 
+> 后续状态：本规则已被 `docs/feature/lx-shell-tool-unfold-and-test-organization/` 取代，代码已移除 `promoted_long_commands` / `is_unfolded_long_command` / `promote_long_running_commands`；所有 shell 命令工具恢复始终留在大折叠内。以下为历史记录。
+
 - **已确认规则（Grill Me）**：阈值 `LONG_COMMAND_UNFOLD_MS = 5_000`（5 秒）；前台运行满 5s 自动移出大折叠并粘性保持（后续转后台或结束均不再折回）；仍在运行中的后台 `exec_command`（含显式 `background: true`）同样直接独立展示；`/resume` 重载历史时按 `duration_ms >= 5_000`（或 `ended_at_ms - started_at_ms >= 5_000`）保持一致。
 - **实现位置**：
   - `src/app/state/lx/chat.rs`：`LxChat` 新增 `promoted_long_commands: BTreeSet<String>`（`clear()` 同步清空）；

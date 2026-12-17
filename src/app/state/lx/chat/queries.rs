@@ -9,9 +9,6 @@ use super::{AssistantStepView, ChatMessageView, LxChat, RequestState, ToolCallVi
 /// 摘要组在 [`LxChat::detail_expanded`] 中的槽位前缀。
 pub const SUMMARY_SLOT_PREFIX: &str = "summary:";
 
-/// 前台 `exec_command` 运行达到此阈值（5 秒）后从大折叠中移出独立展示，且后续不再折回。
-pub const LONG_COMMAND_UNFOLD_MS: u64 = 5_000;
-
 /// 判断工具名称是否纳入单行折叠摘要组。
 ///
 /// 排除直接面向用户审阅或交互的步骤（代码编辑、提问、计划、子 agent 控制）；
@@ -86,92 +83,9 @@ fn is_absorbable_inline_hook(message: &ChatMessageView, step: &AssistantStepView
 }
 
 impl LxChat {
-    /// 判断命令工具是否应从大折叠中移出独立展示：
-    /// 1. 曾因前台运行 ≥ 5s 被提升（粘性标记，后续转后台或结束均不折回）；
-    /// 2. 仍在运行中的后台 `exec_command`（显式 `background: true`、超时或 `Ctrl+B` 转后台）；
-    /// 3. 已结束且耗时 ≥ 5s（保证 `/resume` 重载历史后仍保持独立不折回）。
-    pub fn is_unfolded_long_command(&self, call: &ToolCallView) -> bool {
-        if !call.call_id.is_empty() && self.promoted_long_commands.contains(&call.call_id) {
-            return true;
-        }
-        let Some(super::ToolDetailView::Command(view)) = call.detail.as_deref() else {
-            return false;
-        };
-        if view
-            .duration_ms
-            .is_some_and(|ms| ms >= LONG_COMMAND_UNFOLD_MS)
-        {
-            return true;
-        }
-        if let (Some(start), Some(end)) = (view.started_at_ms, view.ended_at_ms)
-            && end.saturating_sub(start)
-                >= i64::try_from(LONG_COMMAND_UNFOLD_MS).unwrap_or(i64::MAX)
-        {
-            return true;
-        }
-        view.state.is_running()
-            && !matches!(
-                call.status,
-                super::ToolStatus::Pending | super::ToolStatus::Running
-            )
-    }
-
-    /// 巡检当前运行中的前台命令：运行满 `LONG_COMMAND_UNFOLD_MS` 即登记为独立展示。
-    ///
-    /// 兼容 Daemon 模式与无首帧输出的静默命令（如 `sleep 8`）：此时 `call.detail`
-    /// 可能仍为 `None` 或缺少 `started_at_ms`，通过 `running_command_started_at` 记录首次观测时刻。
-    pub fn promote_long_running_commands(&mut self, now_ms: i64) -> bool {
-        let threshold = i64::try_from(LONG_COMMAND_UNFOLD_MS).unwrap_or(i64::MAX);
-        let mut promoted = false;
-        let mut active_unpromoted = std::collections::BTreeSet::new();
-        for message in &self.messages {
-            for step in &message.steps {
-                let AssistantStepView::Tool { call, .. } = step else {
-                    continue;
-                };
-                if call.name != "exec_command"
-                    || call.call_id.is_empty()
-                    || self.promoted_long_commands.contains(&call.call_id)
-                {
-                    continue;
-                }
-                let detail_cmd = match call.detail.as_deref() {
-                    Some(super::ToolDetailView::Command(view)) => Some(view),
-                    _ => None,
-                };
-                let is_running = matches!(
-                    call.status,
-                    super::ToolStatus::Pending | super::ToolStatus::Running
-                ) || detail_cmd.is_some_and(|view| view.state.is_running());
-                if !is_running {
-                    continue;
-                }
-                let started_at = detail_cmd
-                    .and_then(|view| view.started_at_ms)
-                    .unwrap_or_else(|| {
-                        *self
-                            .running_command_started_at
-                            .entry(call.call_id.clone())
-                            .or_insert(now_ms)
-                    });
-                if now_ms.saturating_sub(started_at) >= threshold {
-                    self.promoted_long_commands.insert(call.call_id.clone());
-                    promoted = true;
-                } else {
-                    active_unpromoted.insert(call.call_id.clone());
-                }
-            }
-        }
-        // 清理已结束或已晋升的命令时间戳，避免 `running_command_started_at` 在长会话中只增不减。
-        self.running_command_started_at
-            .retain(|call_id, _| active_unpromoted.contains(call_id));
-        promoted
-    }
-
     fn is_summary_collapsible_tool(&self, message: &ChatMessageView, call: &ToolCallView) -> bool {
         is_summary_collapsible_tool_name(&call.name)
             && !message.has_anomalous_tool_hooks(&call.call_id)
-            && !self.is_unfolded_long_command(call)
     }
 
     fn find_summary_anchor_step(

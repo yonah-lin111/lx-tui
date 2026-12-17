@@ -446,9 +446,7 @@ fn step_signature(
         AssistantStepView::Tool { call, .. } => {
             hash.write_u8(1);
             tool_signature(hash, source, message, call);
-            hash.write_u8(u8::from(source.chat.is_unfolded_long_command(call)));
             if super::super::tool_summary::is_collapsible_tool(call)
-                && !source.chat.is_unfolded_long_command(call)
                 && !message.has_anomalous_tool_hooks(&call.call_id)
             {
                 let anchor_key = crate::app::state::lx::chat::summary_anchor_key(call);
