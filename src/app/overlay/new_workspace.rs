@@ -305,5 +305,4 @@ impl NewWorkspace {
 }
 
 #[cfg(test)]
-#[path = "new_workspace/tests.rs"]
 mod tests;

@@ -38,6 +38,21 @@ pub(crate) fn is_collapsible_tool(call: &ToolCallView) -> bool {
     crate::app::state::lx::chat::is_summary_collapsible_tool_name(&call.name)
 }
 
+/// 判断 shell 工具（`exec_command` / `write_stdin`）对应的后台/前台进程是否仍在运行。
+///
+/// 不改变 [`effective_status`] 的已完成颜色冻结不变量，仅用于折叠摘要文案与缓存指纹：
+/// 当后台进程尚未退出（`ProcessStateView::Running`）时，摘要保持 `Running N shell commands…`。
+pub(super) fn is_shell_process_running(call: &ToolCallView) -> bool {
+    if !matches!(call.name.as_str(), "exec_command" | "write_stdin") {
+        return false;
+    }
+    match call.detail.as_deref() {
+        Some(ToolDetailView::Command(view)) => view.state.is_running(),
+        Some(ToolDetailView::Interaction(view)) => view.state.is_running(),
+        _ => false,
+    }
+}
+
 /// 从 `start` 位置扫描一段摘要组；若该位置不构成摘要组则返回 `None`。
 pub(crate) fn scan_group(
     source: HistorySource<'_>,
@@ -187,7 +202,7 @@ fn collect_stats(
                     }
                     "exec_command" | "write_stdin" => {
                         stats.shell_count += 1;
-                        stats.shell_running |= is_running;
+                        stats.shell_running |= is_running || is_shell_process_running(call);
                     }
                     "curr_time" => {
                         stats.curr_time_count += 1;

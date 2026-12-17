@@ -620,5 +620,4 @@ pub(super) fn open_workspace_for_checkout(state: &AppState, path: &Path) -> Opti
 }
 
 #[cfg(test)]
-#[path = "worktree/tests.rs"]
 mod tests;

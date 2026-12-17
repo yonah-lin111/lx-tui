@@ -1,6 +1,6 @@
 //! prompt 块渲染测试：色条 `▎`、分割细线 `─` 与起始行按钮组。
 
-use super::*;
+use super::super::*;
 use crate::tiling::PaneId;
 use ratatui::style::Color;
 

@@ -276,5 +276,4 @@ pub(crate) fn apply_new_workspace_key(state: &mut AppState, key: OverlayKey) {
 }
 
 #[cfg(test)]
-#[path = "new_workspace/tests.rs"]
 mod tests;

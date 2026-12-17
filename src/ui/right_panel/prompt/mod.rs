@@ -803,7 +803,4 @@ pub(crate) fn token_style(kind: TokenKind) -> Style {
 }
 
 #[cfg(test)]
-#[path = "blocks/tests.rs"]
-mod block_tests;
-#[cfg(test)]
 mod tests;

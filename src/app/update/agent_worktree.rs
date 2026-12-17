@@ -706,5 +706,4 @@ pub fn commit_selected_agent_worktree(state: &mut AppState) {
 }
 
 #[cfg(test)]
-#[path = "agent_worktree/tests.rs"]
 mod tests;

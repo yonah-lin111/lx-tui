@@ -110,4 +110,4 @@ fn resume_status_and_favorite_glyphs_are_single_width_non_pua() {
     }
 }
 
-mod activity_tests;
+mod activity;

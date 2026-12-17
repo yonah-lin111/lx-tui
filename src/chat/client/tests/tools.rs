@@ -422,12 +422,18 @@ async fn request_body_carries_tools_and_system_prompt() {
         .iter()
         .map(|tool| tool["function"]["name"].as_str().unwrap_or_default())
         .collect();
-    let expected: Vec<String> =
-        crate::chat::tools::builtin_tools(crate::chat::agent::ToolSurface::Main)
-            .iter()
-            .map(|decl| decl.name.clone())
-            .collect();
-    assert_eq!(names, expected);
+    let surface_names = crate::chat::agent::ToolSurface::Main.names();
+    assert_eq!(names.len(), surface_names.len());
+    let actual_set: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+    let surface_set: std::collections::BTreeSet<&str> = surface_names.iter().copied().collect();
+    assert_eq!(actual_set, surface_set);
+    // 顺序遵循 `TOOLS` 定义顺序（独立于 `builtin_tools` 直接校验 `available_tools()` 过滤结果）。
+    let expected_order: Vec<&str> = crate::chat::tools::available_tools()
+        .iter()
+        .map(|spec| spec.name)
+        .filter(|name| surface_set.contains(name))
+        .collect();
+    assert_eq!(names, expected_order);
 }
 
 /// 取消发生在工具参数中途：保留已收增量、只产出一个终态、绝不产生可执行调用。

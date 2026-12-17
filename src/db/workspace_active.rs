@@ -186,5 +186,4 @@ pub(super) fn ensure_workspace_id_in_tx(
 }
 
 #[cfg(test)]
-#[path = "workspace_active/tests.rs"]
 mod tests;

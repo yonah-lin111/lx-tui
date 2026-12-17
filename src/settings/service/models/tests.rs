@@ -1347,5 +1347,4 @@ async fn pricing_round_trips_and_explicit_null_clears() {
 }
 
 #[cfg(test)]
-#[path = "tests/connect.rs"]
 mod connect;

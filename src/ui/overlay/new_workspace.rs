@@ -532,5 +532,4 @@ fn render_remote_row(
 }
 
 #[cfg(test)]
-#[path = "new_workspace/tests.rs"]
 mod tests;

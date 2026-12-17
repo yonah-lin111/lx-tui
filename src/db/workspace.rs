@@ -753,5 +753,4 @@ fn deleted_worktree_paths(repo_root: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "workspace/tests.rs"]
 mod tests;

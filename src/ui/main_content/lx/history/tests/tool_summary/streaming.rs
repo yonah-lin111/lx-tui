@@ -531,6 +531,45 @@ fn summary_header_signature_and_offscreen_roundtrip_invalidation() {
     lx_cmd.chat.messages[0].steps[0] = cmd(0, "c1", Fail, None);
     assert_ne!(sig_cmd_running, sig(&lx_cmd, 1));
 
+    // (a2) settled background shell (ToolStatus::Completed + ProcessStateView::Running -> Exited)
+    // must invalidate summary header signature so "Running ..." updates to "Ran ...".
+    use crate::app::state::{CommandView, ProcessStateView, ToolCallView};
+    let mut bg_running = ToolCallView::new("c_bg", "exec_command", 0);
+    bg_running.status = Done;
+    bg_running.detail = Some(Box::new(ToolDetailView::Command(CommandView {
+        process_session_id: Some(7),
+        command: "sleep 10".into(),
+        cwd: "/work".into(),
+        tty: false,
+        state: ProcessStateView::Running,
+        duration_ms: None,
+        output_preview: Vec::new(),
+        truncated: false,
+        dropped_bytes: 0,
+        output_tail: String::new(),
+        started_at_ms: Some(1_000),
+        ended_at_ms: None,
+    })));
+    let mut lx_bg = lx_with(vec![msg(
+        "m1_bg",
+        "complete",
+        vec![AssistantStepView::Tool {
+            position: 0,
+            call: bg_running.clone(),
+        }],
+    )]);
+    let sig_bg_running = sig(&lx_bg, 1);
+    if let Some(ToolDetailView::Command(view)) = bg_running.detail.as_deref_mut() {
+        view.state = ProcessStateView::Exited { code: Some(0) };
+        view.ended_at_ms = Some(11_000);
+        view.duration_ms = Some(10_000);
+    }
+    lx_bg.chat.messages[0].steps[0] = AssistantStepView::Tool {
+        position: 0,
+        call: bg_running,
+    };
+    assert_ne!(sig_bg_running, sig(&lx_bg, 1));
+
     // (b) MCP tool server name updates
     let mut lx_mcp = lx_with(vec![msg(
         "m2",

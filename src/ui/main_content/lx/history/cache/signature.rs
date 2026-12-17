@@ -537,6 +537,9 @@ pub(crate) fn tool_summary_header_signature(
                 hash.write_str(&call.call_id);
                 hash.write_str(&call.name);
                 hash.write_str(super::super::tool::effective_status(call).as_str());
+                hash.write_u8(u8::from(
+                    super::super::tool_summary::is_shell_process_running(call),
+                ));
                 if crate::mcp::is_mcp_or_resource_tool(&call.name) {
                     hash.write_str(&super::super::tool_summary::mcp_server_name(call));
                 }

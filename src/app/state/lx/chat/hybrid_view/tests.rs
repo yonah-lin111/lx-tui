@@ -32,3 +32,10 @@ fn send_arguments_populate_and_preserve_message() {
         Some("Investigate auth timeout")
     );
 }
+
+#[test]
+fn wait_action_is_no_longer_parsed_from_arguments() {
+    // `HybridOp::Wait` 已移除，`action: "wait"` 参数不再解析为有效工具视图。
+    let args = r#"{"action":"wait","targets":["ext_1"],"wait_for":"all","timeout_ms":8000}"#;
+    assert!(HybridToolDetailView::from_arguments(args).is_none());
+}

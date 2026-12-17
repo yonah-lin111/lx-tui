@@ -467,5 +467,4 @@ fn width_of(text: &str) -> usize {
 }
 
 #[cfg(test)]
-#[path = "tests/history.rs"]
 mod tests;

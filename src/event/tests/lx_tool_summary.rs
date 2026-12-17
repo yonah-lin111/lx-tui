@@ -1478,9 +1478,10 @@ fn v11_long_and_background_shell_commands_stay_in_summary_after_reply() {
         "耗时 >= 5s 的 shell 命令回复后不得脱离大折叠"
     );
 
-    // 后台运行中的 exec_command 同样留在摘要组内并显示进行时摘要。
+    // 后台运行中的 exec_command（工具已结算 Completed，但进程仍在 Running）
+    // 同样留在摘要组内并显示进行时摘要 `Running N shell commands…`。
     let mut bg = ToolCallView::new("c-bg", "exec_command", 1);
-    bg.status = ToolStatus::Running;
+    bg.status = ToolStatus::Completed;
     bg.detail = Some(Box::new(ToolDetailView::Command(CommandView {
         process_session_id: Some(12),
         command: "npm run dev".into(),
@@ -1509,10 +1510,31 @@ fn v11_long_and_background_shell_commands_stay_in_summary_after_reply() {
         bg_lines
             .iter()
             .any(|line| line.contains("Running 2 shell commands…")),
-        "后台运行中的 shell 命令不得脱离大折叠: {bg_lines:?}"
+        "后台运行中的 shell 命令不得脱离大折叠且应显示 Running 摘要: {bg_lines:?}"
     );
     assert!(
         !bg_lines.iter().any(|line| line.contains("■ Run command")),
         "后台运行中的 shell 命令不得独立外露: {bg_lines:?}"
+    );
+
+    // 失败/中断/取消的 shell 命令同样留在大折叠内，并保留完整异常计数后缀。
+    let mut h_err = Harness::new(vec![
+        cmd_step(0, "c-fail", ToolStatus::Failed, Some(1), "boom"),
+        cmd_step(1, "c-int", ToolStatus::Interrupted, None, "interrupted"),
+        cmd_step(2, "c-cancel", ToolStatus::Cancelled, None, "cancelled"),
+        text_step(3, "Stopped."),
+    ]);
+    let err_buf = h_err.render();
+    let err_lines = area_lines(&err_buf, h_err.screen());
+    assert!(
+        err_lines
+            .iter()
+            .any(|line| line
+                .contains("Ran 3 shell commands · 1 failed · 1 interrupted · 1 cancelled")),
+        "异常态 shell 命令应留在摘要组并保留异常后缀: {err_lines:?}"
+    );
+    assert!(
+        !err_lines.iter().any(|line| line.contains("■ Run command")),
+        "异常态 shell 命令不得脱离大折叠: {err_lines:?}"
     );
 }
