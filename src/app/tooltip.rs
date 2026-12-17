@@ -78,6 +78,22 @@ pub enum TooltipTarget {
     TodoDayNext,
     TodoWeekPrev,
     TodoWeekNext,
+    /// Todo 顺延横幅 `[move to today]` / `[move]` 按钮。
+    TodoRolloverMove,
+    /// Todo 顺延横幅 `[x]` 忽略按钮。
+    TodoRolloverDismiss,
+    /// 右侧容器 Files 面板顶栏 `[fav]` 收藏抽屉开关。
+    FilesFavorites,
+    /// 右侧容器 Files 面板顶栏 `[H]` / `[H*]` 隐藏文件开关。
+    FilesHidden,
+    /// 右侧容器 Files 面板顶栏 `[R]` 刷新按钮。
+    FilesRefresh,
+    /// Files 收藏抽屉右上角 `[x]` 关闭按钮。
+    FilesFavoritesClose,
+    /// Files 预览顶栏返回列表按钮。
+    FilesPreviewBack,
+    /// Files 预览顶栏 `[Copy]` 复制路径按钮。
+    FilesPreviewCopy,
     /// prompt 标题行的页名（本页有已闭合 `&&&` 时点击循环状态）。
     PromptTemplateStatus,
     /// prompt 标题行最右侧的 `[⇄]` 配对同步按钮。

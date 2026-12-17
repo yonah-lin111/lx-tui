@@ -707,6 +707,72 @@ fn mouse_motion_over_template_button_arms_tooltip() {
 }
 
 #[test]
+fn mouse_motion_over_files_buttons_arms_tooltips() {
+    use crate::app::files::{FilesPath, FilesScope, FilesViewMode};
+    use crate::app::tooltip::TooltipTarget;
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    state.right_tab = RightTab::Files;
+    state.set_focus(crate::app::state::FocusedContainer::Files);
+    state.files_panel.scope = FilesScope::Local;
+    state.files_panel.current_dir = Some(FilesPath::Posix("/repo".into()));
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+    let layout = ui::right_panel::files::geometry::compute_list_layout(
+        geo.view.right_panel,
+        state.files_panel.show_hidden,
+        state.files_panel.favorites_open,
+        state.files_panel.scoped_favorites().len(),
+    )
+    .expect("files list layout");
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Moved,
+            layout.refresh_btn.x,
+            layout.refresh_btn.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert_eq!(
+        state.tooltip.as_ref().map(|tooltip| tooltip.target),
+        Some(TooltipTarget::FilesRefresh)
+    );
+    assert!(dirty);
+
+    // 预览模式 `[Copy]` 同样可悬停触发 tooltip。
+    state.files_panel.view_mode = FilesViewMode::Preview;
+    let preview = ui::right_panel::files::geometry::compute_preview_layout(geo.view.right_panel)
+        .expect("files preview layout");
+    dirty = false;
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Moved,
+            preview.copy_btn.x,
+            preview.copy_btn.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert_eq!(
+        state.tooltip.as_ref().map(|tooltip| tooltip.target),
+        Some(TooltipTarget::FilesPreviewCopy)
+    );
+    assert!(dirty);
+}
+
+#[test]
 fn mouse_click_right_tab_switches_panel() {
     let mut state = demo_terminal();
     let (config, geo) = toolbar_geometry(&mut state);

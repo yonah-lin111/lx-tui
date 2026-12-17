@@ -343,6 +343,124 @@ fn hits_template_block_buttons_via_prompt_text_area() {
 }
 
 #[test]
+fn hits_files_panel_buttons_and_flips_hints() {
+    use crate::app::files::{FilesPath, FilesScope, FilesViewMode};
+    use crate::app::state::{FocusedContainer, RightTab};
+
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Files;
+    state.set_focus(FocusedContainer::Files);
+    state.files_panel.scope = FilesScope::Local;
+    state.files_panel.current_dir = Some(FilesPath::Posix("/repo".into()));
+    let view = view_for(&state);
+    let layout = ui::right_panel::files::geometry::compute_list_layout(
+        view.right_panel,
+        state.files_panel.show_hidden,
+        state.files_panel.favorites_open,
+        state.files_panel.scoped_favorites().len(),
+    )
+    .expect("files list layout");
+
+    assert_eq!(
+        target_at(&view, &state, SCREEN, layout.fav_btn.x, layout.fav_btn.y),
+        Some(TooltipTarget::FilesFavorites)
+    );
+    assert_eq!(
+        target_at(
+            &view,
+            &state,
+            SCREEN,
+            layout.hidden_btn.x,
+            layout.hidden_btn.y
+        ),
+        Some(TooltipTarget::FilesHidden)
+    );
+    assert_eq!(
+        target_at(
+            &view,
+            &state,
+            SCREEN,
+            layout.refresh_btn.x,
+            layout.refresh_btn.y
+        ),
+        Some(TooltipTarget::FilesRefresh)
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::FilesFavorites, &state),
+        "show favorites (^b)"
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::FilesHidden, &state),
+        "show hidden files (^h)"
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::FilesRefresh, &state),
+        "refresh (^r)"
+    );
+
+    // 抽屉展开后 `[x]` 关闭按钮可提示，`[fav]`/`[H]` 文案随状态翻转。
+    state.files_panel.favorites_open = true;
+    state.files_panel.show_hidden = true;
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::FilesFavorites, &state),
+        "hide favorites (^b)"
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::FilesHidden, &state),
+        "hide hidden files (^h)"
+    );
+    let opened = ui::right_panel::files::geometry::compute_list_layout(
+        view.right_panel,
+        state.files_panel.show_hidden,
+        state.files_panel.favorites_open,
+        state.files_panel.scoped_favorites().len(),
+    )
+    .expect("files list layout with favorites open");
+    let close = opened.favorites_close_btn.expect("favorites close visible");
+    assert_eq!(
+        target_at(&view, &state, SCREEN, close.x, close.y),
+        Some(TooltipTarget::FilesFavoritesClose)
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::FilesFavoritesClose, &state),
+        "close favorites (esc)"
+    );
+
+    // 预览模式：返回按钮与 `[Copy]` 均有提示。
+    state.files_panel.view_mode = FilesViewMode::Preview;
+    let preview = ui::right_panel::files::geometry::compute_preview_layout(view.right_panel)
+        .expect("files preview layout");
+    assert_eq!(
+        target_at(
+            &view,
+            &state,
+            SCREEN,
+            preview.back_btn.x,
+            preview.back_btn.y
+        ),
+        Some(TooltipTarget::FilesPreviewBack)
+    );
+    assert_eq!(
+        target_at(
+            &view,
+            &state,
+            SCREEN,
+            preview.copy_btn.x,
+            preview.copy_btn.y
+        ),
+        Some(TooltipTarget::FilesPreviewCopy)
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::FilesPreviewBack, &state),
+        "back to list (esc)"
+    );
+    assert_eq!(
+        text::tooltip_hint(TooltipTarget::FilesPreviewCopy, &state),
+        "copy path"
+    );
+}
+
+#[test]
 fn hits_title_row_page_title_and_page_controls_for_tooltips() {
     let mut state = AppState::demo();
     state.prompt_width = 56;

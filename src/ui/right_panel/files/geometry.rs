@@ -124,52 +124,58 @@ pub fn compute_list_layout(
     let body_top = inner.y.saturating_add(4);
     let body_h = inner.height.saturating_sub(4);
 
-    let (list_area, status_row, favorites_divider, favorites_close_btn, favorites_area) =
-        if body_h == 0 {
-            (Rect::ZERO, None, None, None, None)
-        } else if favorites_open && body_h >= MIN_LIST_ROWS_WITH_FAV + 3 {
-            let max_fav_body = body_h
-                .saturating_sub(MIN_LIST_ROWS_WITH_FAV + 2)
-                .min(FAVORITES_MAX_ROWS);
-            let desired_body = u16::try_from(favorites_count.max(1))
-                .unwrap_or(FAVORITES_MAX_ROWS)
-                .clamp(2, max_fav_body.max(1));
-            let fav_body_h = desired_body.min(max_fav_body);
-            let list_h = body_h.saturating_sub(fav_body_h + 2);
-            let upper = Rect::new(inner.x, body_top, inner.width, list_h);
-            let status_y = upper.bottom();
-            let status = Rect::new(inner.x, status_y, inner.width, 1);
-            let div_y = status_y + 1;
-            let divider = Rect::new(inner.x, div_y, inner.width, 1);
-            let close_w =
-                u16::try_from(UnicodeWidthStr::width(ft::FILES_FAVORITES_CLOSE)).unwrap_or(3);
-            // `[x]` 右侧保留 1 列 `─`，与左侧 `─ favorites` 对称
-            let close_btn = (divider.width > close_w + 5).then_some(Rect::new(
-                divider.right().saturating_sub(close_w + 1),
-                div_y,
-                close_w,
-                1,
-            ));
-            let fav_area = Rect::new(inner.x, div_y + 1, inner.width, fav_body_h);
-            (upper, Some(status), Some(divider), close_btn, Some(fav_area))
-        } else if body_h == 1 {
-            (
-                Rect::new(inner.x, body_top, inner.width, 1),
-                None,
-                None,
-                None,
-                None,
-            )
-        } else {
-            let list_h = body_h - 1;
-            (
-                Rect::new(inner.x, body_top, inner.width, list_h),
-                Some(Rect::new(inner.x, inner.bottom() - 1, inner.width, 1)),
-                None,
-                None,
-                None,
-            )
-        };
+    let (list_area, status_row, favorites_divider, favorites_close_btn, favorites_area) = if body_h
+        == 0
+    {
+        (Rect::ZERO, None, None, None, None)
+    } else if favorites_open && body_h >= MIN_LIST_ROWS_WITH_FAV + 3 {
+        let max_fav_body = body_h
+            .saturating_sub(MIN_LIST_ROWS_WITH_FAV + 2)
+            .min(FAVORITES_MAX_ROWS);
+        let desired_body = u16::try_from(favorites_count.max(1))
+            .unwrap_or(FAVORITES_MAX_ROWS)
+            .clamp(2, max_fav_body.max(1));
+        let fav_body_h = desired_body.min(max_fav_body);
+        let list_h = body_h.saturating_sub(fav_body_h + 2);
+        let upper = Rect::new(inner.x, body_top, inner.width, list_h);
+        let status_y = upper.bottom();
+        let status = Rect::new(inner.x, status_y, inner.width, 1);
+        let div_y = status_y + 1;
+        let divider = Rect::new(inner.x, div_y, inner.width, 1);
+        let close_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_FAVORITES_CLOSE)).unwrap_or(3);
+        // `[x]` 右侧保留 1 列 `─`，与左侧 `─ favorites` 对称
+        let close_btn = (divider.width > close_w + 5).then_some(Rect::new(
+            divider.right().saturating_sub(close_w + 1),
+            div_y,
+            close_w,
+            1,
+        ));
+        let fav_area = Rect::new(inner.x, div_y + 1, inner.width, fav_body_h);
+        (
+            upper,
+            Some(status),
+            Some(divider),
+            close_btn,
+            Some(fav_area),
+        )
+    } else if body_h == 1 {
+        (
+            Rect::new(inner.x, body_top, inner.width, 1),
+            None,
+            None,
+            None,
+            None,
+        )
+    } else {
+        let list_h = body_h - 1;
+        (
+            Rect::new(inner.x, body_top, inner.width, list_h),
+            Some(Rect::new(inner.x, inner.bottom() - 1, inner.width, 1)),
+            None,
+            None,
+            None,
+        )
+    };
 
     Some(FilesListLayout {
         breadcrumb_row,
@@ -197,7 +203,12 @@ pub fn compute_preview_layout(panel: Rect) -> Option<FilesPreviewLayout> {
     let copy_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_BTN_COPY)).unwrap_or(6);
     let left_edge = inner.x.saturating_add(1).min(inner.right());
     let right_edge = inner.right().saturating_sub(1);
-    let back_btn = Rect::new(left_edge, inner.y, back_w.min(right_edge.saturating_sub(left_edge)), 1);
+    let back_btn = Rect::new(
+        left_edge,
+        inner.y,
+        back_w.min(right_edge.saturating_sub(left_edge)),
+        1,
+    );
     let copy_x = right_edge.saturating_sub(copy_w);
     let copy_btn = if copy_x > back_btn.right() {
         Rect::new(copy_x, inner.y, copy_w, 1)
