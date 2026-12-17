@@ -52,7 +52,7 @@
 
 ## 测试与验证
 
-- 单元测试体与实现分离：主文件只保留 `#[cfg(test)] mod tests;` 声明，测试放同层 `tests.rs`（`mod.rs` 模块）或同名子目录 `tests.rs`（普通模块，如 `src/app/state.rs` → `src/app/state/tests.rs`）；集成测试放 `tests/`。
+- **测试必须写在外部文件，禁止内联测试体**：主文件只保留 `#[cfg(test)] mod tests;` 声明（或已注明用途的 `#[cfg(test)] mod test_hooks;` / `test_support` 等测试辅助模块），测试体一律放同层 `tests.rs`（`mod.rs` 模块）或同名子目录 `tests.rs`（普通模块，如 `src/app/state.rs` → `src/app/state/tests.rs`）；同一模块的多个测试子场景放 `tests/` 子目录并由 `tests.rs` / `tests/mod.rs` 的 `mod <name>;` 引入。禁止在任何主文件中编写 `#[cfg(test)] mod tests { ... }` 内联测试块或内联 `#[test]` 函数；非标准命名的测试模块（如 `*_tests.rs`）也要迁移到 `tests.rs` / `tests/` 约定。集成测试放仓库根 `tests/`。
 - `app/` 状态必须能在无终端、无 PTY 环境下构造并测试；`tiling.rs` 与 `ui/layout.rs` 等纯函数直接覆盖边界尺寸。
 - 修复 bug 必须先补复现测试，再改代码。
 - 修改完成后按影响范围执行：
