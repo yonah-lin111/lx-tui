@@ -17,6 +17,7 @@ use crate::tiling::PaneId;
 use remote::{FilesRemotePool, find_existing_pane_exec, spawn_remote_list};
 
 struct ActiveTask {
+    ticket: u64,
     cancel: watch::Sender<bool>,
     handle: tokio::task::JoinHandle<()>,
 }
@@ -84,6 +85,7 @@ impl FilesBrowserManager {
                 }
             };
             self.active_list = Some(ActiveTask {
+                ticket: req.ticket,
                 cancel: cancel_tx,
                 handle,
             });
@@ -112,6 +114,7 @@ impl FilesBrowserManager {
                 self.tx.clone(),
             );
             self.active_preview = Some(ActiveTask {
+                ticket: req.ticket,
                 cancel: cancel_tx,
                 handle,
             });
@@ -129,6 +132,7 @@ impl FilesBrowserManager {
                     find_existing_pane_exec(state, sessions, host_id, *os),
                 ),
             };
+            let ticket = req.ticket;
             let handle = search::spawn_search(
                 req,
                 host_cfg,
@@ -138,9 +142,36 @@ impl FilesBrowserManager {
                 self.tx.clone(),
             );
             self.active_search = Some(ActiveTask {
+                ticket,
                 cancel: cancel_tx,
                 handle,
             });
+        }
+
+        // 关闭预览、清空搜索或切换工作区会直接作废旧 ticket 而不产生新请求：及时取消无主在途任务。
+        if self
+            .active_list
+            .as_ref()
+            .is_some_and(|task| task.ticket != state.files_panel.active_list_ticket)
+            && let Some(prev) = self.active_list.take()
+        {
+            prev.cancel_and_abort();
+        }
+        if self
+            .active_preview
+            .as_ref()
+            .is_some_and(|task| task.ticket != state.files_panel.active_preview_ticket)
+            && let Some(prev) = self.active_preview.take()
+        {
+            prev.cancel_and_abort();
+        }
+        if self
+            .active_search
+            .as_ref()
+            .is_some_and(|task| task.ticket != state.files_panel.active_search_ticket)
+            && let Some(prev) = self.active_search.take()
+        {
+            prev.cancel_and_abort();
         }
 
         // 收藏列表变更时原子持久化到 files_favorites.json

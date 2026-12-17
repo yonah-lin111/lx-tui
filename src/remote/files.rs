@@ -184,14 +184,20 @@ pub fn build_windows_preview_command(
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n",
             "$p = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{path_b64}'));\n",
             "if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {{ exit 2 }};\n",
-            "$fs = [System.IO.File]::OpenRead($p);\n",
+            "$buf = New-Object byte[] {read_cap}; $total = 0;\n",
             "try {{\n",
-            "  $buf = New-Object byte[] {read_cap};\n",
-            "  $read = $fs.Read($buf, 0, $buf.Length);\n",
-            "  if ($read -gt 0) {{\n",
-            "    [Console]::Out.Write([Convert]::ToBase64String($buf, 0, $read));\n",
-            "  }}\n",
-            "}} finally {{ $fs.Dispose() }}"
+            "  $fs = [System.IO.File]::OpenRead($p);\n",
+            "  try {{\n",
+            "    while ($total -lt $buf.Length) {{\n",
+            "      $read = $fs.Read($buf, $total, $buf.Length - $total);\n",
+            "      if ($read -le 0) {{ break }}\n",
+            "      $total += $read;\n",
+            "    }}\n",
+            "  }} finally {{ $fs.Dispose() }}\n",
+            "}} catch [System.UnauthorizedAccessException] {{ exit 13 }} catch {{ exit 1 }}\n",
+            "if ($total -gt 0) {{\n",
+            "  [Console]::Out.Write([Convert]::ToBase64String($buf, 0, $total));\n",
+            "}}"
         ),
         path_b64 = path_b64,
         read_cap = read_cap,
@@ -475,10 +481,24 @@ pub async fn read_remote_file_preview(
         if out.exit_status == Some(2) {
             return Err(format!("File not found: {}", path.display()));
         }
+        if out.exit_status == Some(13) {
+            return Err(format!("Permission denied: {}", path.display()));
+        }
         let cleaned: String = String::from_utf8_lossy(&out.stdout)
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
+        if out.exit_status.is_some_and(|code| code != 0) && cleaned.is_empty() {
+            let detail = out.stderr.trim();
+            return Err(if detail.is_empty() {
+                format!(
+                    "remote preview exited with status {}",
+                    out.exit_status.unwrap_or(1)
+                )
+            } else {
+                detail.to_string()
+            });
+        }
         if cleaned.is_empty() {
             return Ok(Vec::new());
         }
@@ -499,6 +519,14 @@ pub async fn read_remote_file_preview(
         match out.exit_status {
             Some(2) => Err(format!("File not found: {}", path.display())),
             Some(13) => Err(format!("Permission denied: {}", path.display())),
+            Some(code) if code != 0 => {
+                let detail = out.stderr.trim();
+                Err(if detail.is_empty() {
+                    format!("remote preview exited with status {code}")
+                } else {
+                    detail.to_string()
+                })
+            }
             _ => Ok(out.stdout),
         }
     }
@@ -585,16 +613,16 @@ pub fn build_posix_recursive_search_command(
         " with it:\n",
         "  for e in it:\n",
         "   if n>=lim: break\n",
-        "   hid=e.name.startswith('.')\n",
+        "   p=f'{rel}/{e.name}' if rel else e.name\n",
+        "   hid=p.startswith('.') or '/.' in p\n",
         "   if not inc_h and hid: continue\n",
         "   is_link=e.is_symlink()\n",
-        "   try: is_dir=e.is_dir(follow_symlinks=False)\n",
+        "   try: is_dir=e.is_dir(follow_symlinks=True)\n",
         "   except OSError: is_dir=False\n",
-        "   p=f'{rel}/{e.name}' if rel else e.name\n",
         "   kind=('LD' if is_dir else 'LF') if is_link else ('D' if is_dir else 'F')\n",
         "   size='-'\n",
         "   if not is_dir:\n",
-        "    try: size=str(e.stat(follow_symlinks=False).st_size)\n",
+        "    try: size=str(e.stat(follow_symlinks=True).st_size)\n",
         "    except OSError: pass\n",
         "   sys.stdout.write(f'{kind}\\t{size}\\t-\\t{\"1\" if hid else \"0\"}\\t{esc(p)}\\n')\n",
         "   n+=1\n",
@@ -611,11 +639,13 @@ pub fn build_posix_recursive_search_command(
             "if command -v python3 >/dev/null 2>&1; then ",
             "python3 -c {py} \"$abs\" \"$maxd\" \"$lim\" \"$inch\"; exit $?; ",
             "fi; ",
-            "find \"$abs\" -mindepth 1 -maxdepth \"$maxd\" 2>/dev/null | head -n \"$lim\" | while IFS= read -r full; do ",
+            "find \"$abs\" -mindepth 1 -maxdepth \"$maxd\" 2>/dev/null | while IFS= read -r full; do ",
             "rel=\"${{full#$abs/}}\"; ",
-            "[ -d \"$full\" ] && k=D || k=F; ",
-            "printf '%s\\t-\\t-\\t0\\t%s\\n' \"$k\" \"$rel\"; ",
-            "done"
+            "case \"$rel\" in .*|*/.*) hid=1;; *) hid=0;; esac; ",
+            "[ \"$inch\" = 0 ] && [ \"$hid\" = 1 ] && continue; ",
+            "if [ -L \"$full\" ]; then if [ -d \"$full\" ]; then k=LD; else k=LF; fi; elif [ -d \"$full\" ]; then k=D; else k=F; fi; ",
+            "printf '%s\\t-\\t-\\t%s\\t%s\\n' \"$k\" \"$hid\" \"$rel\"; ",
+            "done | head -n \"$lim\""
         ),
         py = posix_single_quote(py_script),
     );
@@ -651,7 +681,7 @@ pub async fn stream_remote_path_search(
     } else {
         build_posix_browse_command(Some(raw_dir), FILES_SEARCH_MAX_ENTRIES)
     };
-    stream_remote_search_common(ticket, handle, &command, style, cancel, tx).await;
+    stream_remote_search_common(ticket, handle, &command, style, raw_dir, cancel, tx).await;
 }
 
 /// 远端有界子目录 BFS 搜索。
@@ -698,7 +728,30 @@ pub async fn stream_remote_recursive_search(
             include_hidden,
         )
     };
-    stream_remote_search_common(ticket, handle, &command, style, cancel, tx).await;
+    let target_label = root.display();
+    stream_remote_search_common(ticket, handle, &command, style, &target_label, cancel, tx).await;
+}
+
+/// 将远端搜索命令的非零退出码映射为可读错误；已解析出 ROOT 前缀的普通截断/提前停止不算失败。
+fn remote_search_exit_error(
+    exit_status: Option<u32>,
+    has_resolved_dir: bool,
+    target_label: &str,
+    stderr: &str,
+) -> Option<String> {
+    match exit_status {
+        Some(2) => Some(format!("Path not found: {target_label}")),
+        Some(13) => Some(format!("Permission denied: {target_label}")),
+        Some(code) if code != 0 && !has_resolved_dir => {
+            let detail = stderr.trim();
+            Some(if detail.is_empty() {
+                format!("remote search exited with status {code}")
+            } else {
+                detail.to_string()
+            })
+        }
+        _ => None,
+    }
 }
 
 async fn stream_remote_search_common(
@@ -706,6 +759,7 @@ async fn stream_remote_search_common(
     handle: &client::Handle<SshClientHandler>,
     command: &str,
     style: PathStyle,
+    target_label: &str,
     cancel: watch::Receiver<bool>,
     tx: &mpsc::UnboundedSender<FilesIoEvent>,
 ) {
@@ -777,6 +831,18 @@ async fn stream_remote_search_common(
     match result {
         Ok(summary) if summary.cancelled => {}
         Ok(summary) => {
+            if !summary.stopped_early
+                && !summary.truncated_bytes
+                && let Some(error) = remote_search_exit_error(
+                    summary.exit_status,
+                    resolved_dir.is_some(),
+                    target_label,
+                    &summary.stderr,
+                )
+            {
+                let _ = tx.send(FilesIoEvent::SearchFail { ticket, error });
+                return;
+            }
             let _ = tx.send(FilesIoEvent::SearchDone {
                 ticket,
                 resolved_dir,
@@ -865,5 +931,44 @@ mod tests {
         };
         assert_eq!(drive.kind, FileEntryKind::Drive);
         assert_eq!(drive.name, "C:\\");
+    }
+
+    #[test]
+    fn windows_preview_reads_full_cap_and_maps_permission_errors() {
+        let cmd = build_windows_preview_command(
+            WindowsShellKind::WindowsPowerShell,
+            "C:\\folder\\a.txt",
+            65_536,
+        );
+        let script = decode_ps(&cmd);
+        assert!(script.contains("while ($total -lt $buf.Length)"));
+        assert!(script.contains("UnauthorizedAccessException"));
+        assert!(script.contains("exit 13"));
+    }
+
+    #[test]
+    fn posix_recursive_search_follows_symlink_dirs_and_filters_hidden_fallback() {
+        let cmd = build_posix_recursive_search_command("/tmp", 4, 2_000, false);
+        assert!(cmd.contains("follow_symlinks=True"));
+        assert!(cmd.contains("case \"$rel\" in .*|*/.*) hid=1"));
+        assert!(cmd.contains("done | head -n \"$lim\""));
+    }
+
+    #[test]
+    fn remote_search_exit_error_surfaces_not_found_permission_and_generic_failure() {
+        assert_eq!(
+            remote_search_exit_error(Some(2), false, "/missing", ""),
+            Some("Path not found: /missing".to_string())
+        );
+        assert_eq!(
+            remote_search_exit_error(Some(13), false, "/root", ""),
+            Some("Permission denied: /root".to_string())
+        );
+        assert_eq!(
+            remote_search_exit_error(Some(1), false, "/x", "boom"),
+            Some("boom".to_string())
+        );
+        assert_eq!(remote_search_exit_error(Some(1), true, "/x", "err"), None);
+        assert_eq!(remote_search_exit_error(None, false, "/x", ""), None);
     }
 }

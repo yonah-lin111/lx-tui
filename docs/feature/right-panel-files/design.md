@@ -1,7 +1,7 @@
 # 右侧容器新增 `Files` Tab（本地与远端操作系统磁盘浏览器）设计文档
 
-> 状态：**已完成 T1–T9 实现与三端远端实机验证（位于 `.worktrees/right-panel-files`，待用户确认合并）**
-> 关联文档：[task.md](task.md)
+> 状态：**已完成 T1–T19（Phase 1/Phase 2 实现、T15–T18 打磨、Review 修复与三端远端实机验证），位于 `.worktrees/right-panel-files`，待用户确认合并**
+> 关联文档：[task.md](task.md) · [review.md](review.md)
 > 目标目录：`docs/feature/right-panel-files/`
 
 ---
@@ -16,20 +16,23 @@
 
 1. **右侧容器新增 `Files` Tab**：排布顺序为 `Prompt │ Docs │ Todo │ Preview │ Web │ Files`，支持本地与远端操作系统的完整磁盘浏览。
 2. **Yazi 风格防 OOM 遍历与缓存架构**：参考 [sxyazi/yazi](https://github.com/sxyazi/yazi) 的 `FolderStage` + `FilesOp::Part/Done/Fail` 流式分批加载、`ticket` 过期丢弃、`CancellationToken` 立即中止、单目录硬上限与有界 LRU 目录缓存，彻底防止进入 `/`、`C:\`、`node_modules` 或百万级文件目录时内存刷爆或阻塞 TUI。
-3. **对齐项目现有模糊匹配逻辑**：顶部提供模糊匹配输入框，直接复用 `src/app/markdown/fuzzy.rs`（`fuzzysort` 风格位掩码剪枝 + 词边界回溯 + `rank_paths`），仅对当前目录已加载条目做 0ms 内存过滤与排序。
+3. **对齐项目现有模糊匹配逻辑（双模搜索）**：顶部提供模糊匹配输入框，直接复用 `src/app/markdown/fuzzy.rs`（`fuzzysort` 风格位掩码剪枝 + 词边界回溯 + `rank_paths`）：
+   - 纯关键词：0ms 先过滤当前目录已加载条目，并防抖（220ms）触发当前目录向下有界递归搜索（深度 ≤ 4，根目录降为 1，最多 2,000 条，3s 超时，可取消）；
+   - 路径前缀（`/`、`\`、`~`、`C:` 或相对路径）：拆分为 `(dir_prefix, leaf_query)`，防抖（140ms）按需拉取目标目录直接子项并按 leaf 模糊过滤，`Enter` 快捷跳转/打开命中项。
 4. **无缝支持本地与远端多 OS（Linux / macOS / Windows）**：
    - 本地工作区浏览本机磁盘；左侧打开远端条目（`Workspace.remote`）时自动切换至该远端主机的磁盘视图；
-   - 优先复用当前远端工作区已有终端窗格的 `RemoteExecHandle` 多路复用 SSH `exec` 通道；无已连接窗格时按 `host_id` 自动建立并保活轻量 SSH 连接；
+   - 优先复用当前远端工作区已有终端窗格的 `RemoteExecHandle` 多路复用 SSH `exec` 通道；无已连接窗格时按 `host_id` 自动建立并保活轻量 SSH 连接（按配置指纹惰性失效，退出时统一关闭）；
    - 兼容 Windows 盘符根（`C:\`、`D:\` 等虚拟 `Drives` 根目录）与 POSIX 根目录（`/`），并在 `win-box`（Windows）、`mac-deploy`（macOS）、`yonha-ubuntu`（Linux）三类真实远端主机上完成验证。
-5. **只读有界文件预览与路径快捷操作**：双击/回车文件可在面板内只读预览（硬上限 `64 KiB` + 二进制检测 + 复用 `markdown_render::highlight` 代码着色），右键菜单支持 `Copy Path`、`Refresh`、`Toggle Hidden`。
+5. **只读有界文件预览、收藏栏与完整右键菜单**：双击/回车文件可在面板内只读预览（硬上限 `64 KiB` + 二进制检测 + 复用 `markdown_render::highlight` 代码着色）；底部收藏抽屉（`Ctrl+F` 或 `[fav]` 开关，按主机作用域隔离，持久化至 `<user-data-root>/config/files_favorites.json`）；文件列表与收藏栏均提供只读上下文菜单（`Open`、`Add/Remove Favorite`、`Open Parent Folder`、`Copy Path`、`Copy Name`、`Refresh`、`Show/Hide Hidden Files`）。
+6. **统一交互与视觉细节（Phase 3 打磨）**：全局方括号按钮统一为 3 列宽纯 ASCII 图标（`[fav]`、`[H]`/`[H*]`、`[R]`、`[c]`、`[-]`、`[x]`、`[Copy]` 等），顶栏/搜索行/预览顶栏/收藏分割线统一左右 1 列对称边距；`N items` 状态行位于 `favorites` 分割线上方；所有按钮 hover 均触发对应 tooltip；Filter 输入框对齐 Prompt 全套单行编辑快捷键与终端括号粘贴（`Ctrl/Cmd+C` 三态：复制选区 → 清空搜索词 → 复制当前路径）。
 
 ### 1.3 非目标（本期明确不做）
 
 - 不做文件写操作（新建、重命名、删除、移动、权限修改）；
 - 不做本地↔远端文件上传/下载传输；
 - 不引入系统级 `notify` 文件监听器或 SFTP 依赖；
-- 不做全盘/递归子目录搜索（顶部搜索框严格限定于当前目录已加载条目）；
-- 不落盘 SQLite（目录浏览位置、缓存与 `show_hidden` 偏好本期仅存内存，不新增 Schema 迁移）。
+- 不做全盘无限递归搜索（递归搜索严格受深度、条目数、3s 超时与可取消约束，根目录/盘符根自动降为深度 1）；
+- 不落盘 SQLite（目录浏览位置、缓存与 `show_hidden` 偏好仅存内存，不新增 Schema 迁移；收藏列表单独持久化为 JSON 配置）。
 
 ---
 
@@ -38,12 +41,15 @@
 | 序号 | 决策项 | 已确认结论 | 关键约束与影响 |
 |---|---|---|---|
 | 1 | **浏览形态** | **Yazi 式单目录列表导航** | 顶部路径面包屑 + 模糊搜索框 + 当前目录直接子项列表；双击/回车进入子目录，`..` / 面包屑 / `Backspace` 返回上级；避免窄栏缩进挤压与整树驻留内存 |
-| 2 | **模糊搜索作用域** | **仅过滤当前目录已加载条目** | 直接复用 `src/app/markdown/fuzzy.rs`（`rank_paths` / `fuzzy_score`）；零额外磁盘/SSH 扫描开销；切换目录时自动清空搜索词 |
+| 2 | **模糊搜索作用域** | **双模：当前目录即时过滤 + 路径直达/有界递归搜索** | 复用 `src/app/markdown/fuzzy.rs`（`rank_paths` / `fuzzy_score`）；纯词先 0ms 过滤当前目录再防抖 220ms 触发有界递归（深度 ≤ 4、根目录降为 1、≤ 2,000 条、3s 超时）；含路径前缀时防抖 140ms 拉取目标目录直接子项；切换目录时自动清空搜索词 |
 | 3 | **初始目录与工作区联动** | **跟随工作区起步 + 允许全盘导航 + 按工作区记忆位置** | 本地从 `workspace.cwd`（回退本机 `$HOME` / `/`）起步；远端从激活窗格 `remote_cwd`（回退远端 `$HOME`）起步；允许一路向上至 POSIX `/` 或 Windows 盘符根列表；按 `workspace.persistence_key()` 在内存中记住上次目录 |
 | 4 | **远端 SSH 通道策略** | **优先复用窗格 `RemoteExecHandle`，无连接时按 `host_id` 自动按需建连** | 复用已有 `russh` 会话时零握手开销；无已连接终端窗格（如仅开 `lx` 窗格或终端断开）时由轻量连接池按需建立并保活 SSH 控制连接，断开支持 `[Retry]` |
-| 5 | **文件交互边界** | **只读浏览 + 64 KiB 有界文件预览 + 路径快捷操作** | 文件双击/回车进入面板内只读预览（`64 KiB` 硬上限 + NUL/二进制拦截 + 代码高亮，`Esc` 返回）；右键菜单提供 `Copy Path` / `Refresh` / `Toggle Hidden`；本期无写操作 |
+| 5 | **文件交互边界** | **只读浏览 + 64 KiB 有界文件预览 + 路径快捷操作 + 收藏/完整只读菜单** | 文件双击/回车进入面板内只读预览（`64 KiB` 硬上限 + NUL/二进制拦截 + 代码高亮，`Esc` 返回）；文件列表右键菜单：`Open`、`Add/Remove Favorite`、`Copy Path`、`Copy Name`、`Refresh`、`Show/Hide Hidden Files`；收藏栏右键菜单：`Open`、`Open Parent Folder`、`Copy Path`、`Remove from Favorites`；本期无写操作 |
 | 6 | **防 OOM 硬上限与隐藏文件** | **单目录 10,000 条流式分批 + LRU 16 目录/20,000 条总上限 + 远端 2 MiB/8s + 默认隐藏点文件可切换** | 本地/远端单目录最多 10,000 条，按 `500` 条/批经 `ticket` 流式推送；超限立即停止并展示截断提示；不套 `.gitignore`；默认隐藏 `.` 开头及 Windows `Hidden` 项，支持 `Toggle Hidden` |
 | 7 | **Tab 标签与排布** | **标签 `Files` 排在末尾，保持现有 `tab_rects` 尾部丢弃规则** | 顺序 `Prompt │ Docs │ Todo │ Preview │ Web │ Files`；窄于 49 列时沿用现有尾部丢弃逻辑（用户可拖拽右栏边界调宽） |
+| 8 | **底部收藏栏与持久化** | **Prompt `[rec]` 风格抽屉 + 按主机作用域 JSON 持久化** | `Ctrl+F` 或 `[fav]` 开关；`├favorites───[x]┤` 分割线；子焦点在 `List` ↔ `Favorites` 自由切换；支持新增/移除/双击打开/打开父目录/复制路径；作用域键 `local` / `remote://<host_id>`；原子写入 `<user-data-root>/config/files_favorites.json` |
+| 9 | **键盘/鼠标交互一致性** | **对齐 Prompt 单行输入框与现有列表交互** | Filter 支持 `Ctrl/Cmd+A/E/Shift+A/Z/Y/Shift+Z/U/K/W/X/C`、`Alt+←/→/B/F/D/Backspace` 与括号粘贴；`Ctrl/Cmd+C` 三态；单击 `..` 立即返回；`Enter` 打开/跳转；`Ctrl+H` 隐藏文件、`Ctrl+R` 刷新、`Ctrl+F` 收藏栏；搜索框支持单击/双击/三击/拖选，滚动条支持拖拽 |
+| 10 | **Tooltip 与图标统一** | **全局所有可点击方括号按钮/操作按钮悬停均显示 Tooltip** | `Files` 面板 `[fav]`、`[H]`/`[H*]`、`[R]`、`[x]`、`←`、`[Copy]` 与 Todo 顺延横幅按钮均纳入 `TooltipTarget`；提示文案随状态翻转；全局方括号图标纯 ASCII 3 列宽 |
 
 ---
 
@@ -68,15 +74,18 @@
 | `src/app/state/interaction.rs` | 218 | `RightTab::Files`、`FocusedContainer::Files` | +4 | ~222 |
 | `src/app/update/right_panel.rs` | 161 | `select_right_tab` / `focus_right_tab` / `files_panel_active` 接入 `Files` | +25 | ~186 |
 
-**全部新增独立模块**（单文件严格控制在 150–450 行）：
-- `src/app/files/mod.rs`、`src/app/files/entry.rs`、`src/app/files/path.rs`、`src/app/files/cache.rs`、`src/app/files/preview.rs`、`src/app/files/tests.rs`
-- `src/app/update/files.rs`（含 `tests.rs`）
-- `src/input/files.rs`
-- `src/remote/files.rs`（含 `tests.rs`）
-- `src/event/files/mod.rs`、`src/event/files/local.rs`、`src/event/files/remote.rs`、`src/event/files/preview.rs`
+**全部新增独立模块**（生产文件严格 `< 1000` 行，核心模块 100–450 行）：
+- `src/app/files/mod.rs`、`entry.rs`、`path.rs`、`cache.rs`、`preview.rs`、`search.rs`、`tests.rs`
+- `src/app/update/files/mod.rs`、`favorites.rs`、`tests.rs`
+- `src/config/files_favorites.rs`（JSON 收藏持久化）
+- `src/input/files.rs`（Prompt 对齐键盘映射）
+- `src/remote/files.rs`、`src/remote/fs.rs` 流式通道扩展
+- `src/event/files/mod.rs`、`local.rs`、`remote.rs`、`preview.rs`、`search.rs`
 - `src/event/mouse/files.rs`
-- `src/ui/right_panel/files/mod.rs`、`src/ui/right_panel/files/geometry.rs`、`src/ui/right_panel/files/list.rs`、`src/ui/right_panel/files/preview.rs`、`src/ui/right_panel/files/tests.rs`
-- `src/ui/text/files.rs`
+- `src/ui/right_panel/files/mod.rs`、`geometry.rs`、`list.rs`、`favorites.rs`、`preview.rs`、`tests.rs`
+- `src/ui/text/files.rs`、`src/ui/text/tooltip.rs` 提示文案
+- `docs/feature/right-panel-files/{design,task,review}.md`
+- `tests/remote_files_live.rs`（`win-box` / `mac-deploy` / `yonha-ubuntu` live 集成测试）
 
 ---
 
@@ -101,7 +110,8 @@
 │   ├─ lru: FolderLruCache (≤ 16 dirs, ≤ 20,000 total entries)                 │
 │   ├─ workspace_memory: HashMap<String, FilesPath> (按 persistence_key 记忆)   │
 │   ├─ preview: Option<FilePreviewState> (只读预览, ≤ 64 KiB)                   │
-│   └─ pending_request: Option<FilesIoRequest> (待事件层取走的异步 I/O 意图)     │
+│   ├─ favorites / search_hits / search_root_key (收藏栏与双模搜索状态)          │
+│   └─ pending_list / pending_preview / pending_search (待事件层取走的异步意图) │
 └──────────────────┬───────────────────────────────────────┬───────────────────┘
                    │ 1. 事件循环泵取 pending_request         │ 4. 只读渲染 (&AppState)
                    ▼                                       ▼
@@ -113,12 +123,15 @@
 │   ├─ active_preview_task: Option<...>     │  │   ├─ list.rs (虚拟滚动列表)    │
 │   ├─ remote_pool: HashMap<host_id,        │  │   └─ preview.rs (64KiB 预览)  │
 │   │      CachedRemoteClient> (按需建连)    │  └───────────────────────────────┘
+│   ├─ active_search_task: Option<...>      │
+│   ├─ remote_pool: FilesRemotePool (按需建连, 带并发建连锁与配置指纹)          │
 │   └─ tx/rx: mpsc::Receiver<FilesIoEvent>  │
 │                                           │
 │  本地执行: tokio::fs::read_dir 流式分批    │
+│  搜索执行: ignore::WalkBuilder / remote BFS│
 │  远端执行: 优先复用 PaneSession::Remote    │
 │           的 RemoteExecHandle，无则走      │
-│           remote_pool → exec_stream       │
+│           remote_pool → exec_stream_lines  │
 │           (POSIX sh/py3 | Win PowerShell) │
 └──────────────────┬────────────────────────┘
                    │ 2. FilesIoEvent::Part { ticket, batch } (每 500 条)
@@ -213,7 +226,6 @@ pub enum FilesError {
     NotFound(String),
     PermissionDenied(String),
     RemoteDisconnected(String),
-    RemoteConnecting,
     HostUnavailable(String),
     Timeout,
     Other(String),
@@ -412,15 +424,15 @@ where
 /// 3. 若池中无存活连接，则在后台任务中调用既有 `remote::client::connect_ssh` 建连（复用 TOFU 主机指纹校验与 Password/Publickey/Keyboard-Interactive 认证），成功后写入池中并执行本次列目录。
 ```
 
-- 池生命周期清理：当用户在 Web 设置中删除/修改某个 `RemoteHostConfig`、或退出应用时，自动关闭对应 `host_id` 的池连接。
+- 池生命周期清理：连接池按 `host_id` 缓存并以完整配置指纹（含凭据哈希）校验，下一次访问发现配置变化时立即关闭旧连接并按新配置重连；退出应用时 `shutdown_all` 统一优雅关闭所有池连接。并发首次建连由 `connect_lock` 串行化并在锁内二次检查存活连接，避免列表/预览/搜索互相覆盖。
 
 ---
 
-## 8. 顶部模糊匹配对齐方案
+## 8. 顶部模糊匹配与双模跨目录搜索方案
 
-严格对齐项目现有 `src/app/markdown/fuzzy.rs`：
+严格对齐项目现有 `src/app/markdown/fuzzy.rs`，并由 `src/app/files/search.rs::parse_search_query` 做双模意图解析：
 
-1. **复用方式**：
+1. **复用方式（即时过滤）**：
    - 当顶部搜索框 `filter.text().trim()` 为空时：按当前排序规则直接展示可见条目（遵循 `show_hidden` 开关，目录在前、文件在后、同类按名称不区分大小写字典序）；
    - 当搜索词非空时：先按 `show_hidden` 筛选基础集合（若搜索词以 `.` 开头，自动临时包含隐藏项以便直接搜 `.env` / `.gitignore`，对齐 Yazi 体验），再调用 `crate::app::markdown::fuzzy::rank_paths`：
      ```rust
@@ -436,12 +448,17 @@ where
      - 32 位字符位掩码 $O(1)$ 剪枝；
      - 词边界（`/`、`_`、`-`、`.`、驼峰大写）跳跃回溯；
      - 前缀命中 `2.0x`、文件名精确 `1.5x` / 前缀 `1.25x`。
-2. **输入控件复用**：
-   - 直接复用项目现有单行输入框组件 `SingleLineInput`（与 `Prompt` 树搜索框、`Docs` 树搜索框、`Todo` 作用域搜索框同款），支持光标移动、选区、退格、清空与硬件光标定位。
-3. **过滤结果与选中态同步**：
+2. **输入控件复用与 Prompt 快捷键对齐**：
+   - 直接复用项目现有单行输入框状态 `TextInput`（与 `Prompt` 树搜索框、`Docs` 树搜索框、`Todo` 作用域搜索框同款），支持光标移动、选区、退格、清空、撤销/重做与硬件光标定位；
+   - 键盘映射对齐 Prompt：`Ctrl/Cmd+A/E` 行首尾、`Ctrl/Cmd+Shift+A` 全选、`Ctrl/Cmd+Z/Y/Shift+Z` 撤销重做、`Ctrl+U/K/W` 删行/删词、`Alt+←/→/B/F/D/Backspace` 按词移动/删除、`Ctrl/Cmd+X` 剪切、`Ctrl/Cmd+C` 三态（复制选区 → 清空搜索词 → 复制当前路径）、终端括号粘贴（`handle_paste_event`）直接写入过滤框。
+3. **双模跨目录搜索**：
+   - **路径直达（`PathBrowse`）**：输入含 `/`、`\`、`~`、盘符（如 `C:`）或相对路径（`src/ui/fi`、`../docs/`）时拆分为 `(dir_prefix, leaf_query)`；140ms 防抖后按需单层拉取目标目录（本地 `read_dir` / 远端流式单层命令），按 `leaf_query` 模糊过滤；`Enter` 在无命中时直接跳转目标目录或打开文件；
+   - **有界递归（`Recursive`）**：纯关键词先 0ms 过滤当前目录，220ms 防抖后在当前目录向下触发搜索（本机 `ignore::WalkBuilder` + `spawn_blocking`，远端 Windows PowerShell BFS / POSIX `python3 os.scandir` BFS + `/bin/sh` 兜底）；深度上限 `FILES_SEARCH_MAX_DEPTH = 4`（`/`、`C:/`、`WindowsDrives` 等顶层根自动降为 `1`），最多 `FILES_SEARCH_MAX_ENTRIES = 2_000` 条，`3s` 超时且可取消；
+   - 搜索结果 `search_hits` 含 `rel_path`、`full_path`、`name`、`kind`、`size`、`is_hidden`，支持直接预览文件或进入目录；空 leaf 的路径直达结果按目录优先 + 大小写不敏感名称排序。
+4. **生命周期与过滤结果同步**：
    - 输入变化时自动将 `selected` 归零、重置 `scroll`；
    - 每次流式 `FilesIoEvent::Part` 到达时若搜索框非空，增量重算 `filtered_indices`；
-   - 进入子目录或返回上级时自动清空搜索框并恢复完整目录列表。
+   - `search_root_key` 记录当前命中对应的根键；路径目录切换或清空搜索时立即丢弃旧命中、推进 `active_search_ticket` 并取消无主后台任务（`FilesBrowserManager::ActiveTask` 校验 ticket）；进入子目录或返回上级时自动清空搜索框并恢复完整目录列表。
 
 ---
 
@@ -461,24 +478,25 @@ where
 **列表模式（`FilesViewMode::List`）**：
 ```text
 ┌ Prompt │ Docs │ Todo │ Preview │ Web │ Files ─┐
-│ /Users/yonah/projects/lx-tui      [H] [↻]     │  ← 行 0: 面包屑路径栏 + Hidden 开关 + 刷新按钮
+│ /Users/yonah/projects/lx-tui [fav] [H] [R]   │  ← 行 0: 1 列对称边距；面包屑 + 收藏/隐藏/刷新按钮
 │ ───────────────────────────────────────────── │  ← 行 1: 分割线
-│ 🔍 Filter files...                            │  ← 行 2: 顶部模糊匹配输入框（占位 muted）
+│ > Filter files...                             │  ← 行 2: 顶部输入框（占位 muted，支持 Prompt 全套快捷键）
 │ ───────────────────────────────────────────── │  ← 行 3: 分割线
-│  ↩ ..                                         │  ← 行 4+: 目录列表（非根时首行固定为 `..`）
-│  ▸ src/                                       │     选中行 `style::selection()`，悬停 `style::hover()`
+│  ◂ ..                                         │  ← 行 4+: 目录列表（非根时首行固定为 `..`，单击立即返回）
+│  ▸ src/                                       │     悬停行整行 `style::selection()`，选中行只画左侧 `❯`
 │  ▸ docs/                                      │     右侧压暗对齐显示文件大小（如 `4.2K`）
-│    Cargo.toml                          2.8K   │     右缘复用无轨道 thumb `▐` 滚动条
+│    Cargo.toml                          2.8K   │     右缘复用无轨道 thumb `▐` 滚动条（支持拖拽）
 │    README.md                           6.1K   │
-│                                               │
-│ 42 items · truncated (10,000+)                │  ← 末行（可选状态条：加载中 spinner / 截断提示 / 条目数）
+│ 42 items                                      │  ← 状态行紧跟列表下方；截断时附 `truncated (10,000+)`
+│ ─ favorites ───────────────────────── [x] ─   │  ← 展开时位于状态行下一行，右侧 `[x]` 可点击关闭
+│  ▸ src/  /Users/yonah/projects/lx-tui/src     │     收藏条目支持悬停、选中、双击打开、右键菜单与滚轮滚动
 └ Local ─────────────────────────────────── [▶] ┘
 ```
 
 **只读预览模式（`FilesViewMode::Preview`）**：
 ```text
 ┌ Prompt │ Docs │ Todo │ Preview │ Web │ Files ─┐
-│ ← Cargo.toml                  2.8K  [Copy]    │  ← 行 0: 返回按钮 + 文件名 + 大小 + Copy Path
+│ ← Cargo.toml                  2.8K    [Copy]  │  ← 行 0: 左右 1 列对称边距：返回按钮 + 文件名 + 大小 + Copy
 │ ───────────────────────────────────────────── │  ← 行 1: 分割线
 │   1 │ [package]                               │  ← 行 2+: 行号 + 语法高亮正文（复用 highlight_line）
 │   2 │ name = "lx-tui"                         │     支持上下滚动 / 鼠标滚轮 / PageUp / PageDown
@@ -487,43 +505,44 @@ where
 └ ◈ yonha-ubuntu ────────────────────────── [▶] ┘
 ```
 
+所有可点击按钮（`[fav]`、`[H]`/`[H*]`、`[R]`、收藏 `[x]`、`←`、`[Copy]` 与全局其他面板/Todo 顺延横幅按钮）悬停 400ms 后统一在按钮下方/末行翻上显示 `Tooltip` 盒，文案随当前状态翻转。
+
 ### 9.3 键盘与鼠标交互表
 
 | 场景 | 按键 / 鼠标 | 行为 |
 |---|---|---|
-| **列表模式 — 焦点在搜索框/列表** | 字符输入 / `Backspace`(搜索词非空) | 编辑顶部模糊搜索框并实时过滤 |
-| **列表模式 — 导航** | `Up` / `Down` / `PageUp` / `PageDown` / `Home` / `End` | 移动选中行并自动滚动视口 |
-| **列表模式 — 进入/打开** | `Enter` / 鼠标双击行 | `..` 返回上级；目录/驱动器进入子目录；普通文件打开 64 KiB 只读预览 |
-| **列表模式 — 返回上级** | `Backspace`（搜索词为空时）/ `Alt+Up` / 点击面包屑祖先段 | 返回父目录（Windows 盘符根向上进入 `Drives` 列表） |
-| **列表模式 — 清空/快捷** | `Esc`（搜索词非空时） | 清空模糊搜索词 |
-| **列表模式 — 隐藏文件** | `Ctrl+H` / 点击顶栏 `[H]` | 切换 `show_hidden`（隐藏/显示点文件与 Windows 隐藏项） |
-| **列表模式 — 刷新** | `Ctrl+R` / 点击顶栏 `[↻]` | 清除当前目录 LRU 缓存并重新流式加载 |
-| **列表模式 — 鼠标** | 左键单击行 / 右键单击行 / 滚轮 | 单击选中并聚焦 `FocusedContainer::Files`；右键弹出上下文菜单（`Copy Path`、`Refresh`、`Toggle Hidden`）；滚轮仅滚动视口不改选中行 |
-| **预览模式** | `Esc` / `Backspace` / 点击顶栏 `←` | 退出预览返回目录列表（保留原选中行与滚动位置） |
+| **列表模式 — 焦点在搜索框/列表** | 字符输入 / `Backspace`(搜索词非空) | 编辑顶部模糊搜索框并实时过滤；空词 `Backspace` 返回上级 |
+| **列表模式 — Prompt 对齐编辑快捷键** | `Ctrl/Cmd+A/E`、`Ctrl/Cmd+Shift+A`、`Ctrl/Cmd+Z/Y/Shift+Z`、`Ctrl+U/K/W`、`Ctrl+X`、`Ctrl+C`、`Alt+←/→/B/F/D/Backspace`、终端粘贴 | 行首尾/全选/撤销重做/删行删词/剪切/三态复制（有选区复制选区 → 有搜索词清空 → 空词复制当前路径）；括号粘贴直写过滤框 |
+| **列表模式 — 导航** | `Up` / `Down` / `PageUp` / `PageDown` / `Home` / `End` | 移动选中行并自动滚动视口；收藏栏展开时按抽屉真实可见行数滚动并保持选中项可见 |
+| **列表模式 — 进入/打开** | `Enter` / 鼠标双击行 | `..` 返回上级；目录/驱动器/目录符号链接进入子目录；普通文件打开 64 KiB 只读预览；路径查询无命中时 `Enter` 快捷跳转目标目录 |
+| **列表模式 — 返回上级** | `Backspace`（搜索词为空时）/ `Alt+Up` / 点击面包屑祖先段 / 单击 `..` 行 | 返回父目录（Windows 盘符根向上进入 `Drives` 列表）；`..` 单击一次立即生效 |
+| **列表模式 — 清空/快捷** | `Esc`（搜索词非空时） | 有选区先清选区（全局选区清理），否则清空搜索词；再按关闭收藏抽屉 |
+| **列表模式 — 隐藏文件** | `Ctrl+H` / 点击顶栏 `[H]`/`[H*]` | 切换 `show_hidden`（隐藏/显示点文件与 Windows `Hidden` 属性项） |
+| **列表模式 — 刷新** | `Ctrl+R` / 点击顶栏 `[R]` | 清除当前目录 LRU 缓存并重新流式加载；预览模式下重读当前文件 |
+| **列表模式 — 收藏栏** | `Ctrl+F` / 点击顶栏 `[fav]` | 展开/收起底部收藏抽屉，子焦点自动切到 `Favorites`/`List`；`List` 与 `Favorites` 可分别点击切换 |
+| **列表模式 — 鼠标** | 左键单击行 / 双击 / 右键 / 滚轮 / 拖拽 | 单击选中并聚焦 `FocusedContainer::Files`（`..` 单击返回）；右键根据命中项（列表行/列表空白/收藏项）打开只读上下文菜单；滚轮仅滚动视口并重算 hover；搜索框支持单击/双击/三击/拖选，滚动条支持 thumb 拖拽 |
+| **收藏栏** | `Up`/`Down`/`PageUp`/`PageDown`/`Home`/`End`、`Enter`、双击/右键 | 在同作用域收藏列表内移动/滚动（最多 6 行，随抽屉高度变化）；`Enter`/双击打开收藏目录或预览文件；右键提供 `Open`、`Open Parent Folder`、`Copy Path`、`Remove from Favorites` |
+| **路径直达/递归搜索** | 含路径前缀输入 + `Enter` / 纯关键词输入 | 140ms 路径直达防抖或 220ms 递归防抖；远端错误映射为 `Path not found` / `Permission denied`；切换目录/清空搜索/切换工作区立即作废旧结果并取消后台任务；`3s` 超时且结果截断有提示 |
+| **预览模式** | `Esc` / `Backspace` / `Alt+Up` / 点击顶栏 `←` | 退出预览返回目录列表（保留原选中行与滚动位置），并取消在途预览读取 |
 | **预览模式** | `Up` / `Down` / `PageUp` / `PageDown` / `Home` / `End` / 滚轮 | 滚动预览正文 |
-| **预览模式** | 点击顶栏 `[Copy]` / `Ctrl+C` | 复制当前文件完整路径（触发 `Effect::CopyText` + 右栏容器 Toast） |
+| **预览模式** | 点击顶栏 `[Copy]` / `Ctrl/Cmd+C` | 复制当前文件完整路径（触发 `Effect::CopyToClipboard` + 右栏容器剪贴板 Toast `Copied: <path>`） |
+| **选中复制/剪切** | 右键 `Copy Path` / `Copy Name` / `Ctrl/Cmd+X` | 复制条目/目录/收藏路径与名称；统一走 `Effect::CopyToClipboard` 出箱写剪贴板并弹 Toast |
+| **Tooltip** | 鼠标悬停任意按钮 | `Files` 顶栏/收藏关闭/预览返回与复制、Todo 顺延横幅及既有全局按钮均显示对应 tooltip；紧凑模式与浮层打开时按全局规范抑制 |
 
 ### 9.4 英文文案常量（全部收敛在 `src/ui/text/files.rs`）
 
-严格遵守项目规范“所有用户可见文案一律英文，禁止中文泄漏到界面”：
+严格遵守项目规范“所有用户可见文案一律英文，禁止中文泄漏到界面”；当前实际常量：
 - `RIGHT_TAB_FILES_LABEL = "Files"`
 - `FILES_SEARCH_PLACEHOLDER = "Filter files..."`
 - `FILES_SCOPE_LOCAL = "Local"`
 - `FILES_DRIVES_ROOT = "Drives"`
-- `FILES_EMPTY_DIR = "Empty directory"`
-- `FILES_NO_MATCHES = "No matching files"`
-- `FILES_LOADING = "Loading..."`
-- `FILES_CONNECTING = "Connecting to remote host..."`
-- `FILES_TRUNCATED_FMT` (`"Truncated at 10,000 entries"`)
-- `FILES_PREVIEW_TRUNCATED = "Preview truncated at 64 KiB"`
-- `FILES_PREVIEW_BINARY = "Binary file — preview not available"`
-- `FILES_PREVIEW_EMPTY = "Empty file"`
-- `FILES_ACTION_COPY_PATH = "Copy Path"`
-- `FILES_ACTION_REFRESH = "Refresh"`
-- `FILES_ACTION_SHOW_HIDDEN = "Show Hidden Files"`
-- `FILES_ACTION_HIDE_HIDDEN = "Hide Hidden Files"`
-- `FILES_ACTION_RETRY = "Retry"`
-- `FILES_TOAST_PATH_COPIED = "Path copied"`
+- `FILES_BTN_FAVORITES = "[fav]"`、`FILES_BTN_HIDDEN_ON = "[H*]"`、`FILES_BTN_HIDDEN_OFF = "[H]"`、`FILES_BTN_REFRESH = "[R]"`、`FILES_BTN_BACK = "←"`、`FILES_BTN_COPY = "[Copy]"`
+- `FILES_FAVORITES_LABEL = "favorites"`、`FILES_FAVORITES_CLOSE = "[x]"`、`FILES_FAVORITES_EMPTY = "No favorites yet"`
+- `FILES_EMPTY_DIR = "Empty directory"`、`FILES_NO_MATCHES = "No matching files"`、`FILES_LOADING = "Loading..."`、`FILES_SEARCHING = "Searching..."`
+- `FILES_TRUNCATED_LABEL = "truncated (10,000+)"`、`FILES_SEARCH_TRUNCATED_LABEL = "truncated (2,000+)"`
+- `FILES_PREVIEW_LOADING = "Loading preview..."`、`FILES_PREVIEW_TRUNCATED = "Preview truncated at 64 KiB"`、`FILES_PREVIEW_BINARY = "Binary file — preview not available"`、`FILES_PREVIEW_EMPTY = "Empty file"`
+- `FILES_ACTION_OPEN = "Open"`、`FILES_ACTION_OPEN_PARENT = "Open Parent Folder"`、`FILES_ACTION_ADD_FAVORITE = "Add to Favorites"`、`FILES_ACTION_REMOVE_FAVORITE = "Remove from Favorites"`、`FILES_ACTION_COPY_PATH = "Copy Path"`、`FILES_ACTION_COPY_NAME = "Copy Name"`、`FILES_ACTION_REFRESH = "Refresh"`、`FILES_ACTION_SHOW_HIDDEN = "Show Hidden Files"`、`FILES_ACTION_HIDE_HIDDEN = "Hide Hidden Files"`
+- 复制成功反馈复用全局剪贴板 Toast（`ui::text::toast_copied`），不再保留无引用的专属 `FILES_TOAST_PATH_COPIED` 常量。
 
 ---
 
@@ -560,9 +579,11 @@ where
   - 连接并列出 `$HOME`、进入 `/usr/bin` 或 `/etc` 验证大目录流式分批加载与模糊过滤响应、验证预览与二进制文件拦截（如 `/bin/ls`）。
 
 ### 10.3 常规质量门禁
-- `rtk cargo fmt --check`
+- `rtk cargo fmt`
 - `rtk cargo clippy --all-targets -- -D warnings`
-- `rtk cargo test`（针对受影响模块精准运行 + 回归）
+- 定向单测：`ui::right_panel::files`、`ui::tooltip`、`input::files`、`event::mouse`、`event::files`、`app::files`、`app::update::files`、`app::update::compact_layout`、`remote::files`
+- `rtk cargo test --test remote_files_live -- --ignored --nocapture`（三端远端主机）
+- 详细 Review 修复项与回归测试见 [`review.md`](review.md)
 
 ---
 
@@ -574,7 +595,14 @@ where
 |---|---|---|
 | 1 | **返回上级单击生效** | 点击 `↩ ..` 行**单击一次**立即返回上级目录（无需双击） |
 | 2 | **Hover 与选中视觉对齐** | 完全对齐 `src/ui/right_panel/prompt/tree.rs`：悬停行整行铺 `style::selection()`；选中行不铺底色，仅左侧显示 `text::AGENT_SELECTED_MARKER` |
-| 3 | **路径快捷跳转 + 跨目录模糊搜索** | **双模融合**：① 输入含 `/`、`\`、`~` 或盘符（如 `C:`）时拆分 `(dir_prefix, leaf_filter)`，防抖 150ms 按需单层拉取目标目录并模糊过滤，回车直达目录或打开命中项；② 输入纯关键词时先 0ms 过滤当前目录，防抖 200ms 后在当前目录向下触发有界子目录搜索（深度 ≤ 4、根目录自动降为 1、上限 2,000 条、超时 3s、随时可取消） |
-| 4 | **底部收藏栏（Favorites）** | 参考 Prompt `[rec]` 抽屉交互（`├favorites───[x]┤`）；通过 `Ctrl+F` 或顶栏 `[fav]` 开关；展开后原文件列表仍可点击，子焦点在 `List` ↔ `Favorites` 间自由切换；双击收藏项快速打开；按主机作用域（`local` / `remote://<host_id>`）隔离并持久化至 `<user-data-root>/config/files_favorites.json` |
-| 5 | **完整右键菜单（只读）** | 文件列表项：`Open`、`Add/Remove Favorite`、`Copy Path`、`Copy Name`、`Refresh`、`Show/Hide Hidden Files`；收藏栏项：`Open`、`Open Parent Folder`、`Copy Path`、`Remove from Favorites` |
+| 3 | **路径快捷跳转 + 跨目录模糊搜索** | **双模融合**：① 输入含 `/`、`\`、`~`、盘符（如 `C:`）或相对路径时拆分 `(dir_prefix, leaf_filter)`，防抖 `140ms` 按需单层拉取目标目录并模糊过滤，回车直达目录或打开命中项；② 输入纯关键词时先 0ms 过滤当前目录，防抖 `220ms` 后在当前目录向下触发有界子目录搜索（深度 ≤ 4、`/` / `C:/` / `Drives` 等根自动降为 1、上限 2,000 条、超时 3s、随时可取消）；切换搜索根立即丢弃旧命中并取消旧任务 |
+| 4 | **底部收藏栏（Favorites）** | 参考 Prompt `[rec]` 抽屉交互（`├favorites───[x]┤`）；通过 `Ctrl+F` 或顶栏 `[fav]` 开关；展开后原文件列表仍可点击，子焦点在 `List` ↔ `Favorites` 间自由切换；双击/Enter 打开收藏项，右键支持打开父目录/复制路径/移除；按主机作用域（`local` / `remote://<host_id>`）隔离并持久化至 `<user-data-root>/config/files_favorites.json`（原子写临时文件再改名） |
+| 5 | **完整右键菜单（只读）** | 文件列表项：`Open`、`Add/Remove Favorite`、`Copy Path`、`Copy Name`、`Refresh`、`Show/Hide Hidden Files`；列表空白区：仅作用于当前目录（不沿用旧选中项）；收藏栏项：`Open`、`Open Parent Folder`、`Copy Path`、`Remove from Favorites`；头部/预览区右键吞掉不误弹菜单 |
+| 6 | **图标与 Tooltip 统一（T15/T17/T18）** | 全局方括号按钮统一纯 ASCII 3 列宽图标（`[fav]`、`[H]`/`[H*]`、`[R]`、`[c]`、`[-]`、`[x]`、`[Copy]` 等）；`Files` 顶栏/搜索行/预览/收藏分割线左右 1 列对称边距；`N items` 状态行在 `favorites` 分割线上方；`[fav]`/`[H]`/`[R]`/收藏 `[x]`/预览 `←`/`[Copy]` 及 Todo 顺延横幅按钮全部接入全局 `TooltipTarget`；收藏栏快捷键 `Ctrl+F` |
+
+### 11.2 实现与 Review 收口
+
+- `Phase 2` 已落地：`src/config/files_favorites.rs` JSON 原子持久化、`src/app/files/search.rs` 双模查询模型、`src/app/update/files/favorites.rs` 收藏/菜单更新层、`src/event/files/search.rs` 本机/远端独立搜索任务、`src/ui/right_panel/files/favorites.rs` 抽屉渲染、`src/ui/tooltip.rs` 目标扩展。
+- `Phase 3` 已落地：Prompt 对齐 Filter 快捷键 + 三态 `Ctrl/Cmd+C` + 括号粘贴（T16）、`Files`/Prompt 模板块/全局弹窗 ASCII 图标与 1 列对称边距（T15）、全按钮 Tooltip 覆盖（T17）、收藏栏 `Ctrl+F`（T18）、以及 `review.md` 中 P0–P3 全部问题修复（T19，含最小高度 panic、鼠标拖拽/选择、远端错误与连接池竞态、紧凑布局、搜索生命周期、跨平台 hidden/符号链接/预览、右键菜单、滚轮 hover、收藏栏视口、排序与超时）。
+- 详细问题清单、根因与回归验证记录见 [`review.md`](review.md)。
 

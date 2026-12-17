@@ -21,7 +21,9 @@ pub use cache::{
     CachedFolder, FILES_CHUNK_SIZE, FILES_LRU_MAX_DIRS, FILES_LRU_MAX_TOTAL_ENTRIES, FILES_LRU_TTL,
     FILES_MAX_DIR_ENTRIES, FolderCacheKey, FolderLruCache,
 };
-pub use entry::{FileEntry, FileEntryKind, compare_entries, format_file_size};
+pub use entry::{
+    FileEntry, FileEntryKind, compare_entries, compare_kind_and_name, format_file_size,
+};
 pub use path::{FilesPath, PathStyle};
 pub use preview::{
     FILES_PREVIEW_MAX_BYTES, FilePreviewState, PreviewContent, decode_preview_bytes,
@@ -294,6 +296,8 @@ pub struct FilesPanel {
     pub search_loading: bool,
     /// 跨目录搜索是否达到条目上限截断。
     pub search_truncated: bool,
+    /// 当前搜索/已缓存命中对应的根键（路径直达为目录键，递归为当前目录显示路径）。
+    pub search_root_key: Option<String>,
     /// 跨目录搜索错误摘要。
     pub search_error: Option<String>,
     /// 当前有效的跨目录搜索请求代号。
@@ -346,6 +350,7 @@ impl Default for FilesPanel {
             search_resolved_dir: None,
             search_loading: false,
             search_truncated: false,
+            search_root_key: None,
             search_error: None,
             active_search_ticket: 0,
             search_debounce_at: None,
@@ -380,8 +385,22 @@ impl FilesPanel {
         self.search_resolved_dir = None;
         self.search_loading = false;
         self.search_truncated = false;
+        self.search_root_key = None;
         self.search_error = None;
         self.search_debounce_at = None;
+        self.pending_search = None;
+    }
+
+    /// 丢弃当前跨目录命中并作废旧搜索代号（保留当前搜索框文本）。
+    pub fn discard_cross_dir_search_results(&mut self) {
+        self.active_search_ticket = self.alloc_ticket();
+        self.search_hits.clear();
+        self.filtered_search_indices.clear();
+        self.search_resolved_dir = None;
+        self.search_loading = false;
+        self.search_truncated = false;
+        self.search_root_key = None;
+        self.search_error = None;
         self.pending_search = None;
     }
 
@@ -514,13 +533,19 @@ impl FilesPanel {
         };
         let include_hidden = self.show_hidden || leaf_query.starts_with('.');
         if leaf_query.is_empty() {
-            self.filtered_search_indices = self
+            let mut indices: Vec<usize> = self
                 .search_hits
                 .iter()
                 .enumerate()
                 .filter(|(_, h)| include_hidden || !h.is_hidden)
                 .map(|(i, _)| i)
                 .collect();
+            indices.sort_by(|&a, &b| {
+                let ha = &self.search_hits[a];
+                let hb = &self.search_hits[b];
+                compare_kind_and_name(ha.kind, &ha.name, hb.kind, &hb.name)
+            });
+            self.filtered_search_indices = indices;
         } else {
             let candidates: Vec<(usize, &SearchHit)> = self
                 .search_hits

@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::files::{FileEntry, FileEntryKind};
+use crate::app::files::{FileEntry, FileEntryKind, SearchHit};
 
 fn file(name: &str) -> FileEntry {
     FileEntry {
@@ -206,6 +206,62 @@ fn keyboard_commands_filter_backspace_parent_path_jump_and_favorites() {
     // 从收藏移除
     assert!(remove_favorite_at(&mut state, 0));
     assert!(state.files_panel.scoped_favorites().is_empty());
+}
+
+#[test]
+fn path_browse_change_discards_stale_hits_and_cancels_ticket() {
+    let mut state = AppState::demo();
+    state.files_panel.current_dir = Some(FilesPath::Posix("/repo".into()));
+    state.files_panel.filter.insert_str("/etc/");
+    on_filter_changed(&mut state);
+    assert!(fire_debounced_search(&mut state));
+    let req = state
+        .files_panel
+        .pending_search
+        .take()
+        .expect("search request");
+    apply_io_event(
+        &mut state,
+        FilesIoEvent::SearchPart {
+            ticket: req.ticket,
+            hits: vec![SearchHit {
+                rel_path: "hosts".into(),
+                full_path: FilesPath::Posix("/etc/hosts".into()),
+                name: "hosts".into(),
+                kind: FileEntryKind::File,
+                size: Some(1),
+                is_hidden: false,
+            }],
+        },
+    );
+    let old_ticket = state.files_panel.active_search_ticket;
+    state.files_panel.filter.clear();
+    state.files_panel.filter.insert_str("/var/");
+    on_filter_changed(&mut state);
+    assert_ne!(state.files_panel.active_search_ticket, old_ticket);
+    assert!(state.files_panel.search_hits.is_empty());
+    assert!(!state.files_panel.search_loading);
+}
+
+#[test]
+fn favorites_end_scrolls_to_selected_entry_with_drawer_height() {
+    use crate::config::files_favorites::FilesFavoriteRecord;
+    let mut state = AppState::demo();
+    state.files_panel.scope = FilesScope::Local;
+    state.files_panel.favorites_open = true;
+    state.files_panel.sub_focus = FilesSubFocus::Favorites;
+    for idx in 0..8 {
+        state.files_panel.favorites.push(FilesFavoriteRecord {
+            scope_key: "local".into(),
+            path: format!("/repo/{idx}"),
+            name: format!("{idx}"),
+            is_dir: true,
+        });
+    }
+    // page_rows=7 -> 抽屉可见 3 行；End 应选中 7 并滚动到 5。
+    assert!(select_edge(&mut state, true, 7));
+    assert_eq!(state.files_panel.favorites_selected, 7);
+    assert_eq!(state.files_panel.favorites_scroll, 5);
 }
 
 #[test]

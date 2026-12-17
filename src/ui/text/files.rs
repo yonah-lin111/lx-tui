@@ -49,6 +49,3 @@ pub const FILES_ACTION_COPY_NAME: &str = "Copy Name";
 pub const FILES_ACTION_REFRESH: &str = "Refresh";
 pub const FILES_ACTION_SHOW_HIDDEN: &str = "Show Hidden Files";
 pub const FILES_ACTION_HIDE_HIDDEN: &str = "Hide Hidden Files";
-
-/// Toast 反馈文案。
-pub const FILES_TOAST_PATH_COPIED: &str = "Path copied";

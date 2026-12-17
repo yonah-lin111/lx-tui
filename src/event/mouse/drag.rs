@@ -239,6 +239,9 @@ pub(crate) fn handle_mouse_drag(
         }
         return;
     }
+    if super::files::handle_files_drag(mouse, state, view.right_panel, dirty) {
+        return;
+    }
     if super::docs::handle_docs_scroll_drag(mouse, state, view, dirty)
         || super::docs::handle_docs_tree_drag(mouse, state, view, dirty)
         || super::docs::handle_docs_search_drag(mouse, state, view, dirty)
@@ -765,6 +768,18 @@ pub(crate) fn handle_mouse_up_left(
         return;
     }
     if finish_overlay_scroll_drag(state, dirty) {
+        return;
+    }
+    if state.files_panel.scroll_drag.take().is_some() {
+        *dirty = true;
+        return;
+    }
+    if state.files_panel.search_drag {
+        state.files_panel.search_drag = false;
+        if !state.files_panel.filter.has_selection() {
+            state.files_panel.filter.clear_selection();
+        }
+        *dirty = true;
         return;
     }
     if super::docs::handle_docs_mouse_up(mouse, state, view, dirty) {

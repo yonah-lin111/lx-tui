@@ -134,7 +134,7 @@ pub fn compute_list_layout(
             .min(FAVORITES_MAX_ROWS);
         let desired_body = u16::try_from(favorites_count.max(1))
             .unwrap_or(FAVORITES_MAX_ROWS)
-            .clamp(2, max_fav_body.max(1));
+            .clamp(1, max_fav_body.max(1));
         let fav_body_h = desired_body.min(max_fav_body);
         let list_h = body_h.saturating_sub(fav_body_h + 2);
         let upper = Rect::new(inner.x, body_top, inner.width, list_h);

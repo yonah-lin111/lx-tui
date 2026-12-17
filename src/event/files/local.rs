@@ -167,12 +167,15 @@ pub(crate) fn spawn_local_list(
 
 async fn read_local_entry(dent: tokio::fs::DirEntry) -> FileEntry {
     let name = dent.file_name().to_string_lossy().into_owned();
-    let is_hidden = name.starts_with('.');
+    let mut is_hidden = name.starts_with('.');
     let ft = dent.file_type().await.ok();
     let is_symlink = ft.as_ref().is_some_and(std::fs::FileType::is_symlink);
 
     let (kind, size, modified_secs, is_dummy) = if is_symlink {
         let target_meta = tokio::fs::metadata(dent.path()).await.ok();
+        if let Some(meta) = target_meta.as_ref() {
+            is_hidden |= crate::platform::metadata_is_hidden(meta);
+        }
         let is_dir = target_meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
         let kind = if is_dir {
             FileEntryKind::SymlinkDir
@@ -199,6 +202,7 @@ async fn read_local_entry(dent: tokio::fs::DirEntry) -> FileEntry {
         };
         match dent.metadata().await {
             Ok(meta) => {
+                is_hidden |= crate::platform::metadata_is_hidden(&meta);
                 let size = (!is_dir).then_some(meta.len());
                 let modified_secs = meta
                     .modified()

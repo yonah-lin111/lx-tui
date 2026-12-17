@@ -143,6 +143,15 @@ fn preview_view_renders_code_lines_and_binary_notice() {
 }
 
 #[test]
+fn favorites_drawer_handles_drawer_layout_at_minimum_height() {
+    // inner.height = 10 -> body_h = 6（收藏抽屉可展开的最小高度）：此前 clamp(2, 1) 会 panic。
+    let layout = super::geometry::compute_list_layout(Rect::new(0, 0, 40, 12), false, true, 0)
+        .expect("layout at minimum drawer height");
+    assert_eq!(layout.list_area.height, 3);
+    assert_eq!(layout.favorites_area.expect("favorites visible").height, 1);
+}
+
+#[test]
 fn favorites_drawer_renders_below_list_and_hover_uses_prompt_selection_style() {
     use crate::app::files::FilesSubFocus;
     use crate::config::files_favorites::FilesFavoriteRecord;

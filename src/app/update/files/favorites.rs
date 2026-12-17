@@ -222,10 +222,20 @@ pub fn copy_favorite_path(state: &mut AppState, scoped_index: usize) -> bool {
 
 /// 打开文件列表右键上下文菜单（完整只读操作集）。
 pub fn open_context_menu(state: &mut AppState, anchor: (u16, u16)) {
-    let has_item = state.files_panel.selected_target().is_some();
-    let target_path = state
-        .files_panel
-        .selected_target()
+    open_context_menu_with_selection(state, anchor, true);
+}
+
+/// 打开列表空白区右键上下文菜单：只作用于当前目录，不沿用旧选中项。
+pub fn open_blank_list_context_menu(state: &mut AppState, anchor: (u16, u16)) {
+    open_context_menu_with_selection(state, anchor, false);
+}
+
+fn open_context_menu_with_selection(state: &mut AppState, anchor: (u16, u16), use_selection: bool) {
+    let selected = use_selection
+        .then(|| state.files_panel.selected_target())
+        .flatten();
+    let has_item = selected.is_some();
+    let target_path = selected
         .map(|(p, _, _, _)| p)
         .or_else(|| state.files_panel.current_dir.clone());
     let is_fav = target_path

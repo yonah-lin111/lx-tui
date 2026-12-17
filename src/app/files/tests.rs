@@ -190,6 +190,49 @@ fn decode_preview_handles_utf8_truncation_binary_and_empty() {
 }
 
 #[test]
+fn path_browse_empty_leaf_sorts_hits_directory_first() {
+    use crate::app::files::search::SearchHit;
+    let mut panel = FilesPanel {
+        current_dir: Some(FilesPath::Posix("/repo".into())),
+        ..FilesPanel::default()
+    };
+    panel.filter.insert_str("/etc/");
+    panel.search_hits = vec![
+        SearchHit {
+            rel_path: "z.txt".into(),
+            full_path: FilesPath::Posix("/etc/z.txt".into()),
+            name: "z.txt".into(),
+            kind: FileEntryKind::File,
+            size: Some(1),
+            is_hidden: false,
+        },
+        SearchHit {
+            rel_path: "Alpha".into(),
+            full_path: FilesPath::Posix("/etc/Alpha".into()),
+            name: "Alpha".into(),
+            kind: FileEntryKind::Directory,
+            size: None,
+            is_hidden: false,
+        },
+        SearchHit {
+            rel_path: "beta".into(),
+            full_path: FilesPath::Posix("/etc/beta".into()),
+            name: "beta".into(),
+            kind: FileEntryKind::File,
+            size: Some(1),
+            is_hidden: false,
+        },
+    ];
+    panel.recompute_search_filter();
+    let names: Vec<&str> = panel
+        .filtered_search_indices
+        .iter()
+        .map(|&idx| panel.search_hits[idx].name.as_str())
+        .collect();
+    assert_eq!(names, vec!["Alpha", "beta", "z.txt"]);
+}
+
+#[test]
 fn parse_search_query_splits_abs_tilde_windows_relative_and_plain_words() {
     let cwd_posix = FilesPath::Posix("/Users/yonah/repo".into());
     assert_eq!(

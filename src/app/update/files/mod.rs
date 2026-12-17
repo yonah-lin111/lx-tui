@@ -18,9 +18,10 @@ use crate::app::state::{AppState, FocusedContainer, RightTab};
 
 pub use favorites::{
     add_selected_to_favorites, close_favorites_drawer, copy_favorite_path,
-    move_favorites_selection, open_context_menu, open_favorite, open_favorite_context_menu,
-    open_favorite_parent, remove_favorite_at, remove_selected_from_favorites,
-    scroll_favorites_viewport, set_sub_focus, toggle_favorites_drawer,
+    move_favorites_selection, open_blank_list_context_menu, open_context_menu, open_favorite,
+    open_favorite_context_menu, open_favorite_parent, remove_favorite_at,
+    remove_selected_from_favorites, scroll_favorites_viewport, set_sub_focus,
+    toggle_favorites_drawer,
 };
 
 /// 把键盘焦点交给右侧 `Files` 面板。
@@ -79,7 +80,14 @@ pub fn sync_active_workspace(state: &mut AppState, force_reload: bool) -> bool {
         state.files_panel.filter.clear();
         state.files_panel.filter.reset_history();
         state.files_panel.clear_cross_dir_search();
+        // 切换工作区后丢弃上一作用域仍在途的列表/预览任务。
+        state.files_panel.pending_list = None;
+        state.files_panel.active_list_ticket = state.files_panel.alloc_ticket();
+        state.files_panel.pending_preview = None;
+        state.files_panel.active_preview_ticket = state.files_panel.alloc_ticket();
         state.files_panel.entries.clear();
+        state.files_panel.silent_buffer.clear();
+        state.files_panel.silent_loading = false;
         state.files_panel.filtered_indices.clear();
         state.files_panel.selected = 0;
         state.files_panel.scroll = 0;
@@ -118,6 +126,8 @@ pub fn navigate_to(state: &mut AppState, dir: FilesPath) -> bool {
     state.files_panel.view_mode = FilesViewMode::List;
     state.files_panel.sub_focus = FilesSubFocus::List;
     state.files_panel.preview = None;
+    state.files_panel.pending_preview = None;
+    state.files_panel.active_preview_ticket = state.files_panel.alloc_ticket();
     state.files_panel.filter.clear();
     state.files_panel.filter.reset_history();
     state.files_panel.clear_cross_dir_search();
@@ -293,7 +303,8 @@ pub fn move_selection(state: &mut AppState, delta: isize, page_rows: usize) -> b
         return scroll_preview(state, delta, page_rows);
     }
     if state.files_panel.favorites_open && state.files_panel.sub_focus == FilesSubFocus::Favorites {
-        return move_favorites_selection(state, delta, 5);
+        let favorites_rows = favorites_drawer_rows(state, page_rows);
+        return move_favorites_selection(state, delta, favorites_rows);
     }
     let total = state.files_panel.visible_row_count();
     if total == 0 {
@@ -329,7 +340,19 @@ pub fn select_edge(state: &mut AppState, end: bool, page_rows: usize) -> bool {
             return false;
         }
         let target = if end { total - 1 } else { 0 };
+        let rows = favorites_drawer_rows(state, page_rows);
+        let scroll = if end {
+            total.saturating_sub(rows.max(1))
+        } else {
+            0
+        };
+        if state.files_panel.favorites_selected == target
+            && state.files_panel.favorites_scroll == scroll
+        {
+            return false;
+        }
         state.files_panel.favorites_selected = target;
+        state.files_panel.favorites_scroll = scroll;
         return true;
     }
     let total = state.files_panel.visible_row_count();
@@ -374,6 +397,14 @@ pub fn scroll_preview(state: &mut AppState, delta: isize, visible_rows: usize) -
     true
 }
 
+/// 与 `compute_list_layout` 同口径推导底部收藏抽屉可见内容行数。
+/// `page_rows` 为右侧容器整体列表页高（`inner.height - 5`），抽屉最多 6 行且为列表保留至少 3 行。
+fn favorites_drawer_rows(state: &AppState, page_rows: usize) -> usize {
+    let count = state.files_panel.scoped_favorites().len().max(1);
+    let max_body = page_rows.saturating_sub(4).clamp(1, 6);
+    count.min(max_body)
+}
+
 /// 确保当前选中行落在可见视口 `[scroll, scroll + visible_rows)` 内。
 pub fn ensure_selected_visible(state: &mut AppState, visible_rows: usize) {
     let visible = visible_rows.max(1);
@@ -395,12 +426,31 @@ pub fn on_filter_changed(state: &mut AppState) -> bool {
         FilesSearchQuery::Empty => {
             state.files_panel.clear_cross_dir_search();
         }
-        FilesSearchQuery::PathBrowse { .. } => {
+        FilesSearchQuery::PathBrowse {
+            raw_dir,
+            resolved_dir,
+            ..
+        } => {
+            let key = resolved_dir
+                .as_ref()
+                .and_then(FilesPath::as_native_str)
+                .unwrap_or(raw_dir);
+            if state.files_panel.search_root_key.as_deref() != Some(key.as_str()) {
+                state.files_panel.discard_cross_dir_search_results();
+            }
             state.files_panel.search_error = None;
             state.files_panel.recompute_search_filter();
             state.files_panel.search_debounce_at = Some(Instant::now() + FILES_PATH_DEBOUNCE);
         }
         FilesSearchQuery::Recursive { .. } => {
+            let key = state
+                .files_panel
+                .current_dir
+                .as_ref()
+                .map(FilesPath::display);
+            if key.is_some() && state.files_panel.search_root_key.as_deref() != key.as_deref() {
+                state.files_panel.discard_cross_dir_search_results();
+            }
             state.files_panel.search_error = None;
             state.files_panel.recompute_search_filter();
             state.files_panel.search_debounce_at = Some(Instant::now() + FILES_RECURSIVE_DEBOUNCE);
@@ -442,12 +492,23 @@ pub fn fire_debounced_search(state: &mut AppState) -> bool {
         }
     };
 
+    let search_key = match &mode {
+        FilesSearchRequestMode::PathBrowse {
+            raw_dir,
+            resolved_dir,
+        } => resolved_dir
+            .as_ref()
+            .and_then(FilesPath::as_native_str)
+            .unwrap_or_else(|| raw_dir.clone()),
+        FilesSearchRequestMode::Recursive { root, .. } => root.display(),
+    };
     let ticket = state.files_panel.alloc_ticket();
     state.files_panel.active_search_ticket = ticket;
     state.files_panel.search_hits.clear();
     state.files_panel.filtered_search_indices.clear();
     state.files_panel.search_loading = true;
     state.files_panel.search_truncated = false;
+    state.files_panel.search_root_key = Some(search_key);
     state.files_panel.search_error = None;
     let include_hidden =
         state.files_panel.show_hidden || state.files_panel.filter.text().trim().starts_with('.');

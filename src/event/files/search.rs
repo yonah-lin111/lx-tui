@@ -16,6 +16,7 @@ use super::remote::{FilesRemotePool, ResolvedRemoteExec};
 
 const SEARCH_CHUNK_SIZE: usize = 200;
 const SEARCH_FLUSH_INTERVAL: Duration = Duration::from_millis(40);
+const LOCAL_SEARCH_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 启动跨目录搜索（路径直达或有界递归）。
 pub(crate) fn spawn_search(
@@ -161,9 +162,14 @@ async fn run_local_search(
             let mut count = 0usize;
             let mut truncated = false;
             let mut last_flush = Instant::now();
+            let deadline = Instant::now() + LOCAL_SEARCH_TIMEOUT;
             while let Ok(Some(dent)) = rd.next_entry().await {
                 if *cancel.borrow() {
                     return;
+                }
+                if Instant::now() >= deadline {
+                    truncated = true;
+                    break;
                 }
                 if count >= FILES_SEARCH_MAX_ENTRIES {
                     truncated = true;
@@ -232,6 +238,16 @@ async fn run_local_search(
                 return;
             };
             let root_buf = PathBuf::from(&native);
+            if !tokio::fs::metadata(&root_buf)
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+            {
+                let _ = tx.send(FilesIoEvent::SearchFail {
+                    ticket,
+                    error: format!("Path not found: {}", root.display()),
+                });
+                return;
+            }
             let root_clone = root.clone();
             let tx_clone = tx.clone();
             let cancel_clone = cancel.clone();
@@ -251,10 +267,15 @@ async fn run_local_search(
                 let mut count = 0usize;
                 let mut truncated = false;
                 let mut last_flush = Instant::now();
+                let deadline = Instant::now() + LOCAL_SEARCH_TIMEOUT;
 
                 for entry_res in builder.build() {
                     if *cancel_clone.borrow() {
                         return (false, true);
+                    }
+                    if Instant::now() >= deadline {
+                        truncated = true;
+                        break;
                     }
                     let Ok(ent) = entry_res else {
                         continue;
@@ -277,7 +298,11 @@ async fn run_local_search(
                     let is_hidden = rel.split('/').any(|seg| seg.starts_with('.'));
                     let ft = ent.file_type();
                     let is_link = ft.as_ref().is_some_and(std::fs::FileType::is_symlink);
-                    let is_dir = ft.as_ref().is_some_and(std::fs::FileType::is_dir);
+                    let is_dir = if is_link {
+                        std::fs::metadata(ent.path()).is_ok_and(|m| m.is_dir())
+                    } else {
+                        ft.as_ref().is_some_and(std::fs::FileType::is_dir)
+                    };
                     let kind = match (is_link, is_dir) {
                         (true, true) => FileEntryKind::SymlinkDir,
                         (true, false) => FileEntryKind::SymlinkFile,

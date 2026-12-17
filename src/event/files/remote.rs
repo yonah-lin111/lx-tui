@@ -5,6 +5,8 @@
 //! 2. 无已连接窗格时，从按 `host_id` 缓存的 `FilesRemotePool` 取存活连接，或后台调用 `connect_ssh` 建立轻量控制连接并保活。
 
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use tokio::sync::{Mutex, mpsc, watch};
@@ -37,6 +39,8 @@ struct PooledRemoteEntry {
 #[derive(Clone, Default)]
 pub(crate) struct FilesRemotePool {
     inner: Arc<Mutex<HashMap<String, PooledRemoteEntry>>>,
+    /// 串行化按需建连，避免列表/预览/搜索并发首次访问同一主机时互相覆盖并杀死对方连接。
+    connect_lock: Arc<Mutex<()>>,
 }
 
 impl FilesRemotePool {
@@ -67,6 +71,10 @@ impl FilesRemotePool {
         &self,
         host: &RemoteHostConfig,
     ) -> Result<ResolvedRemoteExec, FilesError> {
+        if let Some(existing) = self.get_alive(host).await {
+            return Ok(existing);
+        }
+        let _connect_guard = self.connect_lock.lock().await;
         if let Some(existing) = self.get_alive(host).await {
             return Ok(existing);
         }
@@ -124,14 +132,16 @@ impl FilesRemotePool {
 }
 
 fn host_config_signature(host: &RemoteHostConfig) -> String {
-    format!(
-        "{}|{}|{:?}|{:?}|{}",
-        host.ip,
-        host.username,
-        host.auth_type,
-        host.os,
-        host.host_key_fingerprint.as_deref().unwrap_or("")
-    )
+    let mut hasher = DefaultHasher::new();
+    host.ip.hash(&mut hasher);
+    host.username.hash(&mut hasher);
+    format!("{:?}", host.auth_type).hash(&mut hasher);
+    format!("{:?}", host.os).hash(&mut hasher);
+    host.host_key_fingerprint.hash(&mut hasher);
+    host.password.hash(&mut hasher);
+    host.private_key_path.hash(&mut hasher);
+    host.passphrase.hash(&mut hasher);
+    format!("{:x}", hasher.finish())
 }
 
 /// 从当前已有窗格会话中查找匹配 `host_id` 的存活 `RemoteExecHandle`。

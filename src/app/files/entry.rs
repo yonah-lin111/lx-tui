@@ -56,16 +56,26 @@ pub struct FileEntry {
 
 /// 标准目录排序：驱动器 > 目录 > 文件，同类按大小写不敏感字典序，同音按原始字节序稳定兜底。
 pub fn compare_entries(a: &FileEntry, b: &FileEntry) -> Ordering {
-    a.kind
+    compare_kind_and_name(a.kind, &a.name, b.kind, &b.name)
+}
+
+/// 按目录优先与大小写不敏感名称比较两个条目字段（供目录条目与跨目录命中共用排序）。
+pub fn compare_kind_and_name(
+    kind_a: FileEntryKind,
+    name_a: &str,
+    kind_b: FileEntryKind,
+    name_b: &str,
+) -> Ordering {
+    kind_a
         .sort_group()
-        .cmp(&b.kind.sort_group())
+        .cmp(&kind_b.sort_group())
         .then_with(|| {
-            a.name
+            name_a
                 .chars()
                 .flat_map(char::to_lowercase)
-                .cmp(b.name.chars().flat_map(char::to_lowercase))
+                .cmp(name_b.chars().flat_map(char::to_lowercase))
         })
-        .then_with(|| a.name.cmp(&b.name))
+        .then_with(|| name_a.cmp(name_b))
 }
 
 /// 紧凑格式化文件字节数（如 `0B`、`512B`、`4.2K`、`12M`、`1.5G`）。
