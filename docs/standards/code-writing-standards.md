@@ -5,6 +5,7 @@
 ## Rust 与注释
 
 - 代码以 `cargo fmt` 输出为准，不允许未格式化提交。
+- **不设单文件行数红线**：项目不限制单文件最大行数（已取消 1000 行等固定行数上限），不因文件行数触发拆分或评审告警；仅当模块职责边界清晰、拆分能实质提升可读性与内聚性时才拆文件。
 - Clippy 必须全绿：`cargo clippy --all-targets -- -D warnings`；`#[allow]` 必须附注释说明原因，禁止用整文件 `#![allow]` 压制。
 - 命名遵循 Rust 规范：类型与枚举 `UpperCamelCase`，函数、变量与模块 `snake_case`，常量 `SCREAMING_SNAKE_CASE`。
 - 标识符、配置键与状态值使用英文稳定值；中文只用于代码注释与日志；TUI 用户可见文案一律英文，浏览器 Web 控制台默认英文且支持 EN / 简体中文切换（详见 `docs/standards/html-assets.md`）；禁止写入 Unicode 替换字符 `U+FFFD`。
@@ -52,7 +53,7 @@
 
 ## 测试与验证
 
-- **测试必须写在外部文件，禁止内联测试体**：主文件只保留 `#[cfg(test)] mod tests;` 声明（或已注明用途的 `#[cfg(test)] mod test_hooks;` / `test_support` 等测试辅助模块），测试体一律放同层 `tests.rs`（`mod.rs` 模块）或同名子目录 `tests.rs`（普通模块，如 `src/app/state.rs` → `src/app/state/tests.rs`）；同一模块的多个测试子场景放 `tests/` 子目录并由 `tests.rs` / `tests/mod.rs` 的 `mod <name>;` 引入。禁止在任何主文件中编写 `#[cfg(test)] mod tests { ... }` 内联测试块或内联 `#[test]` 函数；非标准命名的测试模块（如 `*_tests.rs`）也要迁移到 `tests.rs` / `tests/` 约定。集成测试放仓库根 `tests/`。
+- **测试必须写在外部文件，禁止内联测试体**：主文件只保留 `#[cfg(test)] mod tests;` 声明（测试辅助模块如 `test_hooks` / `test_support` 除外，可内联或外部声明但不得包含任何 `#[test]` 函数），测试体一律放同层 `tests.rs`（`mod.rs` 模块）或同名子目录 `tests.rs`（普通模块，如 `src/app/state.rs` → `src/app/state/tests.rs`）；同一模块的多个测试子场景放 `tests/` 子目录并由 `tests.rs` / `tests/mod.rs` 的 `mod <name>;` 引入。禁止在任何主文件中编写 `#[cfg(test)] mod tests { ... }` 内联测试块或内联 `#[test]` 函数；新增或迁移的测试模块不要使用 `#[path = "..."]` 或 `*_tests.rs` 非标准命名，统一按 `tests.rs` / `tests/<topic>.rs` 组织。集成测试放仓库根 `tests/`。
 - `app/` 状态必须能在无终端、无 PTY 环境下构造并测试；`tiling.rs` 与 `ui/layout.rs` 等纯函数直接覆盖边界尺寸。
 - 修复 bug 必须先补复现测试，再改代码。
 - 修改完成后按影响范围执行：

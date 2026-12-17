@@ -158,8 +158,8 @@
   - `SubagentFinished` 与 `HybridAcp` 改走 `drain_daemon_background_reports`，且 `engine.rs` 严格 `≤ 1000` 行；
 
 ### 8.3 P2 修复（内存卫生、焦点竞态、红线治理）
-- [x] **P2-1**：修改 `src/app/state/lx/chat/queries.rs`，`promote_long_running_commands` 末尾 `retain` 清理已结束/已晋升的 `running_command_started_at`；
-- [x] **P2-2**：修改 `src/ui/main_content/lx/history/cache/signature.rs`，对齐大折叠展开位哈希与 `LxChat::is_summary_collapsible_tool`；
+- [x] **P2-1**：修改 `src/app/state/lx/chat/queries.rs`，`promote_long_running_commands` 末尾 `retain` 清理已结束/已晋升的 `running_command_started_at`（历史记录，后续已随 Phase 7 在 `lx-shell-tool-unfold-and-test-organization` 中整体移除）；
+- [x] **P2-2**：修改 `src/ui/main_content/lx/history/cache/signature.rs`，对齐大折叠展开位哈希与 `LxChat::is_summary_collapsible_tool`（历史记录，其中 `is_unfolded_long_command` 后续已随 Phase 7 移除）；
 - [x] **P2-3**：修改 `src/app/state/lx/task.rs` 与 `src/app/update/chat/task_page.rs`，新增 `resolve_focus_for` 避免双源并存时本地快照提前消费 Daemon `[open]` 定位；
 - [x] **P2-4**：将 `src/app/state/lx/chat.rs` 中 `ModelsSnapshot` 拆出至 `src/app/state/lx/chat/models.rs`，使 `chat.rs` 严格 `≤ 1000` 行（750 行）；
 - [x] **P2-5**：将 `AgentTools::execute_process` 中 `on_spawn` 改为纳秒级有界自旋 `try_lock`，彻底消除 `tokio::spawn` 乱序竞态；

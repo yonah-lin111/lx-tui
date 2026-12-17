@@ -80,12 +80,12 @@
 
 ## P2（中低优先级质量与红线治理）
 
-### P2-1：`running_command_started_at` 只插不删
+### P2-1：`running_command_started_at` 只插不删（历史记录，后续已随 Phase 7 规则在 `lx-shell-tool-unfold-and-test-organization` 中整体移除）
 - **文件**：`src/app/state/lx/chat/queries.rs:122-160`
 - **错误原因**：命令进入终态或已晋升到 `promoted_long_commands` 后未从 `running_command_started_at` 清理，单会话内只增不减。
 - **修复方案**：在 `promote_long_running_commands` 末尾用 `retain` 仅保留当前仍处于运行态且未晋升的 `call_id`。
 
-### P2-2：`signature.rs` 工具大折叠展开位哈希与 `LxChat::is_summary_collapsible_tool` 口径对齐
+### P2-2：`signature.rs` 工具大折叠展开位哈希与 `LxChat::is_summary_collapsible_tool` 口径对齐（历史记录，其中 `is_unfolded_long_command` 后续已随 Phase 7 一并移除）
 - **文件**：`src/ui/main_content/lx/history/cache/signature.rs:429-435`
 - **错误原因**：`tool_summary::is_collapsible_tool(call)` 仅判断工具名，未排除 `is_unfolded_long_command` 与异常 Hook，导致已移出大折叠的长命令多写一份无效折叠位。
 - **修复方案**：补充 `!source.chat.is_unfolded_long_command(call) && !message.has_anomalous_tool_hooks(&call.call_id)`。

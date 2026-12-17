@@ -31,6 +31,7 @@
 - 终端退出/panic 恢复顺序不可交换：关闭鼠标上报 → 仍在原始模式下 drain 在途输入 → 离开备用屏并关闭括号粘贴 → 最后 `disable_raw_mode()`。先恢复 cooked 模式会让残留鼠标上报（`CSI <…M`）被终端回显、留在行缓冲并泄漏进 shell；改动 `src/tui/` 恢复路径必须保留并运行 `tui::tests` 的顺序回归测试。
 - **lx 步骤标记与空行**：文字数据（正文 / 思考 / 消息级通知）用圆点 `●`/`○`，**只有工具调用用方块 `■`/`□`**；字形只在 `ui::text::agent::STEP_MARK_*` 定义，由 `StepMark::glyph(kind, loading_frame, animating)` 按 `StepKind` 选取，渲染层不得写死字符。同一条消息内任意两块之间（含合并文件工具组）一律空一行，空行只由 `history::snapshot` 累加，绘制路径不得另算。
 - **测试必须在外部文件编写**：所有单元测试体放同层 `tests.rs` 或同名子目录 `tests/`，主文件只保留 `#[cfg(test)] mod tests;`（测试辅助模块如 `test_hooks` / `test_support` 除外且不得包含 `#[test]`）；禁止在实现文件中内联 `#[cfg(test)] mod tests { ... }` 或内联 `#[test]` 函数，详细规则见 `docs/standards/code-writing-standards.md`。
+- **不设单文件行数红线**：项目已取消单文件 1000 行等固定行数上限约束，评审与重构时不以文件总行数作为合规/拆分依据，仅在职责清晰、有利于维护时按边界拆分模块。
 - 完成修改后按影响范围执行验证：`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。
 - Agent 无法交互式验证 TUI 界面；涉及交互与外观的改动由用户运行 `cargo run` 自行确认。
 - 以上文档是项目规范的唯一来源；若与上级指令冲突，以上级指令为准。

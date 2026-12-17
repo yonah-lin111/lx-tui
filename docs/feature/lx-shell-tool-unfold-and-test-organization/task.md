@@ -1,7 +1,8 @@
 # Rust 测试组织治理与 shell 工具大折叠修复：实施任务清单
 
-> 状态：**已实施完成（见各 Phase 完成记录）**
+> 状态：**已实施完成并完成 Review 与全部 P1–P3 修复（见 [review.md](review.md)）**
 > 对应设计：[design.md](design.md)
+> 审查报告：[review.md](review.md)
 > 目标目录：`docs/feature/lx-shell-tool-unfold-and-test-organization/`
 
 ---
@@ -142,12 +143,27 @@
 
 ## Phase 5：最终校验
 
-- [ ] `cargo fmt`
-- [ ] `cargo clippy --all-targets -- -D warnings`
-- [ ] 定向测试：`cargo test --lib app::state::lx::chat::queries`、`cargo test --lib ui::main_content::lx::history`、`cargo test --lib app::update::chat::loading`
-- [ ] 测试迁移涉及目录的定向测试全部通过
-- [ ] 按影响范围执行 `cargo test`（若时间允许全量）
-- [ ] 提示用户运行 `cargo run` 确认 TUI 中 shell 工具大折叠交互与外观
+- [x] `cargo fmt`
+- [x] `cargo clippy --all-targets -- -D warnings`
+- [x] 定向测试：`cargo test --lib app::state::lx::chat::queries`、`cargo test --lib ui::main_content::lx::history`、`cargo test --lib app::update::chat::loading`
+- [x] 测试迁移涉及目录的定向测试全部通过
+- [x] 按影响范围执行 `cargo test`（若时间允许全量；全量 lib 测试结果见实施记录）
+- [x] 提示用户运行 `cargo run` 确认 TUI 中 shell 工具大折叠交互与外观
+
+---
+
+## Phase 6：Review 修复清单（对应 [review.md](review.md) P1-1..P1-4、P2-1..P2-3、P3-1..P3-3）
+
+- [x] **P1-1**：`src/ui/main_content/lx/history/tool_summary.rs` 新增 `is_shell_process_running`，使已结算但进程仍在 `ProcessStateView::Running` 的后台 shell 在折叠头保持 `» Running N shell commands…`；
+- [x] **P1-2**：`src/ui/main_content/lx/history/cache/signature.rs` 在 `tool_summary_header_signature` 补写 `is_shell_process_running(call)`，确保后台进程退出时折叠头缓存立即失效；
+- [x] **P1-3**：`src/app/state/lx/chat/hybrid_view/tests.rs` 补回显式回归用例 `wait_action_is_no_longer_parsed_from_arguments`；
+- [x] **P1-4**：`src/chat/client/tests/tools.rs` 取消同源 `builtin_tools` 循环校验，改为独立校验 `ToolSurface::Main.names()` 集合完整性与 `available_tools()` 顺序；
+- [x] **P2-1**：修正 `src/event/tests/lx_tool_summary.rs` 后台运行态用例为真实 `ToolStatus::Completed` + `ProcessStateView::Running`，补齐 `Failed`/`Interrupted`/`Cancelled` 留组与后缀用例，并在 `src/ui/main_content/lx/history/tests/tool_summary/streaming.rs` 补齐后台退出缓存失效测试；
+- [x] **P2-2**：清理 `src/` 内全部 12 处残留 `#[path = "..."]` 测试引入（7 处冗余默认路径 + 5 处非标准路径归一），`rg -n '#\[path\s*=' src` 归零；
+- [x] **P2-3**：同步更新 `design.md`、`task.md`、`review.md` 状态与实际验证结果；
+- [x] **P3-1**：重命名 `src/ui/text/chat/tests/activity_tests.rs` → `activity.rs`；
+- [x] **P3-2**：在 `docs/feature/lx-bg-shell-flicker-report-and-move-expand/{task,review}.md` 补注 Phase 7 相关条目后续已移除；
+- [x] **P3-3**：对齐 `AGENTS.md` 与 `docs/standards/code-writing-standards.md`（补充“不设单文件行数红线”并统一测试辅助模块口径）。
 
 ---
 
@@ -171,3 +187,4 @@
   - 受影响定向测试通过：`ui::right_panel`（293 passed）、`ui::markdown_render`（120 passed）、`input::`（114 passed）、`app::state::lx::chat`（117 passed）、`app::state::lx::chat::queries`（15 passed）、`ui::main_content::lx::history`（582 passed）、`event::tests::lx_tool_summary::v11...`（1 passed）、`settings::service`（113 passed）、`chat::tools::schema::tests`（22 passed）、`chat::transport::tools::tests`（33 passed）、`chat::client::tests::tools`（13 passed）、`chat::tools::tests`（38 passed）、`chat::agent::tests`（49 passed）。
   - 全量 `cargo test --lib`：**8565 passed / 32 failed / 7 ignored**；32 个失败均为仓库基线已有的测试断言滞后（`wait_agent` 移除后的工具面/子代理/process/迁移列序/daemon resume 等），与本次 shell 折叠修复及测试文件迁移无关；未修改无关功能。
 - **测试迁移中同步修正的测试基线**：旧 ASCII 图标断言（`[c]` / `[x]`）、右侧面板 Files Tab 数量、Mention Remote Tab 数量、工具 schema 顺序/数量（preview 工具）等测试断言已对齐当前代码基线。
+- **Phase 6（Review 与 P1–P3 修复校验）**：已完成 [review.md](review.md) 全部 P1-1..P1-4、P2-1..P2-3、P3-1..P3-3 修复；`rg -n '#\[path\s*=' src` 为 0 命中；`cargo fmt`、`cargo clippy --all-targets -- -D warnings`（0 errors）与全量受影响定向测试（含 `app::update::chat::loading`、shell 折叠与缓存指纹、`hybrid_view`、`client::tests::tools` 及 12 处归一化测试模块，共 **164 passed / 0 failed**）全部通过。

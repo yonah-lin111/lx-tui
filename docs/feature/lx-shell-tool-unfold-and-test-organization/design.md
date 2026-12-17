@@ -1,7 +1,8 @@
 # lx-tui Rust 测试组织治理与 shell 工具大折叠修复设计
 
-> 状态：**已实施完成（Grill Me 第 1 轮确认后执行）；全量迁移内联测试并修复 shell 大折叠；非本次范围测试失败已记录**
+> 状态：**已实施完成并完成 Review 与全部 P1–P3 修复（见 [review.md](review.md)）**
 > 关联任务清单：[task.md](task.md)
+> 审查报告：[review.md](review.md)
 > 目标目录：`docs/feature/lx-shell-tool-unfold-and-test-organization/`
 > 取证基线：当前 `dev` 分支源码（`codegraph` + `codebase-memory-mcp` + 3 路只读 `explore` 核验）
 > 数据库变更：**无**（不改 schema，不递增 `SCHEMA_VERSION`）
@@ -114,15 +115,15 @@
    - `src/app/update/chat/loading.rs`：
      - 删除 `if target.lx.chat.promote_long_running_commands(now_ms) { advanced = true; }` 调用。
 2. **统一后台运行中与异常的摘要语义**
-   - `src/ui/main_content/lx/history/tool_summary.rs:140-214`：
+   - `src/ui/main_content/lx/history/tool_summary.rs`：
      - `collect_stats` 继续把所有 `exec_command` / `write_stdin` 计入 `shell_count`；
-     - 运行判定用 `effective_status(call)`（已覆盖 `view.state.is_running()` 与 `Pending/Running`），因此组内任一 shell 处于前台/后台运行态时摘要正文为 `» Running N shell commands…`；
+     - `effective_status(call)` 严格遵守「已完成工具颜色冻结」不变量，只返回 `call.status`；因此新增纯函数 `is_shell_process_running(call)` 检查 `ToolDetailView::Command(v)` / `ToolDetailView::Interaction(v)` 的 `v.state.is_running()`，在 `collect_stats` 中以 `is_running || is_shell_process_running(call)` 驱动 `stats.shell_running`，确保后台已结算但仍在运行的 shell 工具摘要正文保持 `» Running N shell commands…`；
      - 异常计数继续统计 `Failed / Interrupted / Cancelled`，输出 `· N failed` / `· N interrupted` / `· N cancelled`。
    - **不修改** `effective_status` 的“非零退出不算失败 / 后台超时不回写已结算卡片”语义；仅确保它们留在折叠组内。
 3. **缓存指纹对齐**
-   - `src/ui/main_content/lx/history/cache/signature.rs:446-459`：
-     - 删除 `hash.write_u8(u8::from(source.chat.is_unfolded_long_command(call)));`；
-     - 删除条件里的 `!source.chat.is_unfolded_long_command(call)`，仅保留 `is_collapsible_tool(call) && !message.has_anomalous_tool_hooks(&call.call_id)` 写入 `summary_is_expanded`；
+   - `src/ui/main_content/lx/history/cache/signature.rs`：
+     - `step_signature` 删除 `is_unfolded_long_command(call)` 哈希写入与条件分支，仅保留 `is_collapsible_tool(call) && !message.has_anomalous_tool_hooks(&call.call_id)` 写入 `summary_is_expanded`；
+     - `tool_summary_header_signature` 补写 `hash.write_u8(u8::from(tool_summary::is_shell_process_running(call)))`，确保后台 shell 从 `ProcessStateView::Running` 退出为终态时缓存立即失效，摘要头由 `Running ...…` 刷新为 `Ran ...`；
    - `src/ui/main_content/lx/history/cache/tool_signature.rs`：`CommandView` 指纹仍保留 `state/started_at_ms/ended_at_ms/duration_ms`（影响卡片显示），无需改动；确认没有其他 `is_unfolded_long_command` 引用。
 4. **测试与文档同步**
    - 修改 `src/app/state/lx/chat/queries/tests.rs`：原来验证“满 5s 移出、后台运行独立、`/resume` 耗时长独立”用例改为断言这些命令仍留在同一大折叠组；新增回归覆盖：
@@ -209,19 +210,20 @@
 
 ---
 
-## 4. 模块影响面与行数预算
+## 4. 模块影响面与实施结果
 
-| 文件路径 | 当前行数 | 预计变动 | 职责 |
-|---|---:|---:|---|
-| `src/app/state/lx/chat/queries.rs` | 552 | -80 左右 | 删除长命令移出逻辑，恢复统一折叠判定；同步更新 tests |
-| `src/app/state/lx/chat/queries/tests.rs` | 960 | 调整 | 原 5s/后台/`/resume` 用例改为“始终入组”，新增回复后/多命令/异常用例 |
-| `src/app/state/lx/chat.rs` | 806 | -8 左右 | 删除 `promoted_long_commands` / `running_command_started_at` 字段与导出 |
-| `src/app/update/chat/loading.rs` | 336 | -4 | 删除 `promote_long_running_commands` tick 调用 |
-| `src/ui/main_content/lx/history/cache/signature.rs` | 702 | -2 | 移除 `is_unfolded_long_command` 指纹与条件 |
-| `docs/feature/lx-bg-shell-flicker-report-and-move-expand/{design,task}.md` | - | 修改 | 标记 Phase 7 规则被新任务取代 |
-| 57 个内联测试主文件 + 8 类混用点 | 各文件 | 拆出 `tests.rs` / `tests/` | 主文件只保留 `#[cfg(test)] mod tests;`（或 helper），测试迁移到外部文件 |
+| 文件路径 | 实施后状态 | 职责 |
+|---|---|---|
+| `src/app/state/lx/chat/queries.rs` | 466 行（-86） | 删除长命令移出逻辑，恢复统一折叠判定 |
+| `src/app/state/lx/chat/queries/tests.rs` | 981 行 | 原 5s/后台/`/resume` 用例改为“始终入组”，补齐回归覆盖 |
+| `src/app/state/lx/chat.rs` | 797 行（-9） | 删除 `promoted_long_commands` / `running_command_started_at` 字段与导出 |
+| `src/app/update/chat/loading.rs` | 333 行（-3） | 删除 `promote_long_running_commands` tick 调用 |
+| `src/ui/main_content/lx/history/tool_summary.rs` | 新增 `is_shell_process_running` | 后台运行中 shell 保持 `Running N shell commands…` 摘要 |
+| `src/ui/main_content/lx/history/cache/signature.rs` | 703 行 | 移除 `is_unfolded_long_command`，补齐 `tool_summary_header_signature` 进程运行态哈希 |
+| `docs/feature/lx-bg-shell-flicker-report-and-move-expand/{design,task,review}.md` | 已同步 | 标记 Phase 7 规则已被本任务取代 |
+| 60+ 内联测试主文件与 12 处 `#[path]` 引入 | 全部归一 | 主文件只保留 `#[cfg(test)] mod tests;`（白名单 `test_hooks` 除外），`#[path = "..."]` 归零 |
 
-> 迁移大文件时注意保持单文件 ≤ 1000 行（生产）与现有测试文件体量约定；若测试迁出后单个 `tests.rs` 过大，按同名子目录拆分测试子模块（遵循现有 `tests/` 目录范式）。
+> 注：项目已取消单文件 1000 行红线约束（见 `AGENTS.md` 与 `docs/standards/code-writing-standards.md`），模块仅按职责边界组织，不再以单文件行数作为拆分依据。
 
 ---
 
