@@ -63,7 +63,7 @@ pub fn files_key(key: KeyEvent) -> Option<FilesCommand> {
             KeyCode::Char('z' | '-') => Some(FilesCommand::SearchUndo),
             KeyCode::Char('Z' | 'y' | 'Y' | '.') => Some(FilesCommand::SearchRedo),
             KeyCode::Char('h' | 'H') => Some(FilesCommand::ToggleHidden),
-            KeyCode::Char('b' | 'B') => Some(FilesCommand::ToggleFavorites),
+            KeyCode::Char('f' | 'F') => Some(FilesCommand::ToggleFavorites),
             KeyCode::Char('r' | 'R') => Some(FilesCommand::Refresh),
             KeyCode::Backspace => Some(FilesCommand::SearchDeleteWordBackward),
             KeyCode::Delete => Some(FilesCommand::SearchDeleteWordForward),
@@ -125,8 +125,12 @@ mod tests {
             Some(FilesCommand::ToggleHidden)
         );
         assert_eq!(
-            files_key(key(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+            files_key(key(KeyCode::Char('f'), KeyModifiers::CONTROL)),
             Some(FilesCommand::ToggleFavorites)
+        );
+        assert_eq!(
+            files_key(key(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+            None
         );
         assert_eq!(
             files_key(key(KeyCode::Char('r'), KeyModifiers::CONTROL)),

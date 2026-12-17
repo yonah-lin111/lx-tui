@@ -387,7 +387,7 @@ fn hits_files_panel_buttons_and_flips_hints() {
     );
     assert_eq!(
         text::tooltip_hint(TooltipTarget::FilesFavorites, &state),
-        "show favorites (^b)"
+        "show favorites (^f)"
     );
     assert_eq!(
         text::tooltip_hint(TooltipTarget::FilesHidden, &state),
@@ -403,7 +403,7 @@ fn hits_files_panel_buttons_and_flips_hints() {
     state.files_panel.show_hidden = true;
     assert_eq!(
         text::tooltip_hint(TooltipTarget::FilesFavorites, &state),
-        "hide favorites (^b)"
+        "hide favorites (^f)"
     );
     assert_eq!(
         text::tooltip_hint(TooltipTarget::FilesHidden, &state),
