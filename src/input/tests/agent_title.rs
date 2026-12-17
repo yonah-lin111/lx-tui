@@ -1,6 +1,6 @@
 //! Agents 标题弹窗键位映射测试。
 
-use super::*;
+use crate::input::*;
 
 #[test]
 fn agent_title_overlay_routes_navigation_and_editing_keys() {

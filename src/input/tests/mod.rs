@@ -1117,3 +1117,5 @@ fn docs_focus_routes_editor_save_copy_cut_and_never_leaks_to_pty() {
         assert!(!matches!(res, Some(Routed::Pane(_))));
     }
 }
+mod agent_title;
+mod process_keys;

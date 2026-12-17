@@ -1,7 +1,7 @@
 //! 设置页 Web Search 测试：页面字段、`PUT /api/config` 原子校验与 `ai.json` 修复。
 
-use super::tests::start;
-use super::tests_helpers::{body, get, request, status, write};
+use super::super::tests_helpers::{body, get, request, status, write};
+use super::start;
 use super::*;
 
 #[tokio::test]

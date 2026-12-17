@@ -1,6 +1,5 @@
 //! `wait_agent` 空 `targets` 过滤已完成旧 agent 的生命周期回归测试。
 
-use super::tests::*;
 use super::*;
 use crate::chat::agent::{AgentRole, SubagentInputItem, SubagentOp, SubagentOutcome, WaitMode};
 use crate::chat::events::StopReason;

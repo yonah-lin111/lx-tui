@@ -1341,3 +1341,5 @@ fn reload_all_and_sync_if_changed_reload_ai_web_prompts_and_keep_previous_on_mal
     assert!(!bad.ai_web);
     assert_eq!(state.ai_web_prompts, updated);
 }
+mod hooks;
+mod remote;

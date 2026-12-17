@@ -1,6 +1,5 @@
 //! 子 agent 沙箱继承、主会话 `/permission` 切档后动态替换及审批路由回归测试。
 
-use super::tests::*;
 use super::*;
 use crate::chat::sandbox::{SandboxApprovalDecision, SandboxApprovalKind, SandboxApprovalRequest};
 use crate::config::sandbox::SandboxMode;

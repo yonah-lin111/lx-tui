@@ -925,5 +925,3 @@ fn list_item(line: &str) -> Option<ListItem<'_>> {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod thinking_spacing_tests;

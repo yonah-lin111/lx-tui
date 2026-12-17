@@ -107,3 +107,4 @@ fn snapshot_without_servers_filters_tools_prompts_and_resources() {
     assert!(!prompt.contains("### github"));
     assert!(prompt.contains("### codegraph"));
 }
+mod integration;

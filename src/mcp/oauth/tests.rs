@@ -44,3 +44,4 @@ fn www_authenticate_parses_quoted_resource_metadata() {
     .expect("url");
     assert_eq!(url, "https://auth.example/meta");
 }
+mod integration;

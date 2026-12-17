@@ -1428,3 +1428,4 @@ fn overflowing_menu_scrolls_into_selection_and_updates_hit_indices() {
     assert_eq!(menu.selected, 29);
     assert_eq!(menu.scroll, None);
 }
+mod connect;

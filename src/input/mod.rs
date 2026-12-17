@@ -799,8 +799,3 @@ fn editor_command(key: KeyEvent) -> Option<EditorCommand> {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_agent_title;
-
-#[cfg(test)]
-mod process_keys;

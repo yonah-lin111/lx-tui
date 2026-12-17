@@ -5,9 +5,9 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::*;
 use crate::app::actions::LxInput;
 use crate::app::state::FocusedContainer;
+use crate::input::*;
 
 /// 构造一个按键事件。
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {

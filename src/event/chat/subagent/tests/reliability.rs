@@ -5,7 +5,6 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use super::launch::SubagentFinishGuard;
-use super::tests::*;
 use super::*;
 use crate::app::state::{AssistantStepView, RequestKey, RequestState, ToolCallView, ToolStatus};
 use crate::chat::agent::{AgentRole, SubagentOp, SubagentOutcome, WaitMode};

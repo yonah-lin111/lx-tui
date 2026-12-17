@@ -27,9 +27,6 @@ mod usage;
 mod tests;
 #[cfg(test)]
 mod tests_helpers;
-#[cfg(test)]
-mod tests_web_search;
-
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -831,7 +831,3 @@ fn collect_project_hook_stamps(roots: &[PathBuf]) -> BTreeMap<PathBuf, Option<Fi
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_hooks;
-#[cfg(test)]
-mod tests_remote;

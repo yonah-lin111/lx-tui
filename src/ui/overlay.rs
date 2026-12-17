@@ -184,7 +184,4 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
 }
 
 #[cfg(test)]
-#[path = "overlay/connect_tests.rs"]
-mod connect_tests;
-#[cfg(test)]
 mod tests;

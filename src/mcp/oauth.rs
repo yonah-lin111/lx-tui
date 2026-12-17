@@ -731,7 +731,4 @@ fn now_ms() -> i64 {
 }
 
 #[cfg(test)]
-mod integration_tests;
-
-#[cfg(test)]
 mod tests;

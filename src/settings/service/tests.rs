@@ -48,3 +48,4 @@ pub(super) async fn start(
         .expect("service starts");
     (service, receiver, dir)
 }
+mod web_search;

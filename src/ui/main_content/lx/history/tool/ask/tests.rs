@@ -1,0 +1,141 @@
+//! 单元测试；仅测试构建编译。
+use super::*;
+use crate::app::state::{AskAnsweredView, ToolDetailView, ToolStatus};
+use crate::ui::text::agent as text_agent;
+
+fn ask() -> ToolCallView {
+    ToolCallView {
+        call_id: "call-ask".into(),
+        name: "ask".into(),
+        position: 0,
+        arguments_json: "{}".into(),
+        status: ToolStatus::Completed,
+        summary: None,
+        error: None,
+        result_json: None,
+        detail: Some(Box::new(ToolDetailView::Ask(AskDetailView {
+            questions: vec![
+                AskAnsweredView {
+                    header: "布局".into(),
+                    question: "你要哪种布局？".into(),
+                    answers: vec!["双栏".into()],
+                },
+                AskAnsweredView {
+                    header: "主题".into(),
+                    question: "深色还是浅色？".into(),
+                    answers: vec!["深色".into(), "用青色".into()],
+                },
+            ],
+        }))),
+        model_output: None,
+    }
+}
+
+fn flat(call: &ToolCallView, width: u16, expanded: bool) -> String {
+    let height = rows(call, width, expanded).max(1) as u16;
+    let rect = Rect::new(0, 0, width, height);
+    let mut grid = Grid::new(rect);
+    let mut row = 0;
+    draw(&mut grid, rect, 0, &mut row, call, 0, false, expanded);
+    assert_eq!(row, rows(call, width, expanded));
+    let mut out = String::new();
+    for y in 0..height {
+        for x in 0..width {
+            let glyph = grid.cell(x, y);
+            if glyph.ch != crate::ui::main_content::lx::grid::CONTINUATION {
+                out.push(glyph.ch);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn shows_question_text_directly_without_tab_header() {
+    let call = ask();
+    let text = flat(&call, 60, false);
+    assert!(text.contains("你要哪种布局？"), "{text}");
+    assert!(text.contains("深色还是浅色？"), "{text}");
+    assert!(text.contains("双栏"), "{text}");
+    assert!(!text.contains("Q1: 布局"), "不显示短 tab header：{text}");
+    assert!(!text.contains("Q2: 主题"), "不显示短 tab header：{text}");
+    let body: String = text.lines().skip(1).collect::<Vec<_>>().join("\n");
+    assert!(!body.contains('·'), "问答摘要不拼 `·`：{text}");
+}
+
+#[test]
+fn answers_are_tree_nodes() {
+    let call = ask();
+    let text = flat(&call, 60, false);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[1].starts_with(text_agent::TREE_BRANCH), "{text}");
+    assert!(lines[1].contains("Q1: 你要哪种布局？"), "{text}");
+    assert!(lines[2].starts_with(text_agent::TREE_BAR), "{text}");
+    assert!(lines[2].contains("A1: 双栏"), "{text}");
+    assert!(lines[3].starts_with(text_agent::TREE_LEAF), "{text}");
+    assert!(lines[3].contains("Q2: 深色还是浅色？"), "{text}");
+    assert!(lines[4].starts_with(text_agent::TREE_PAD), "{text}");
+    assert!(lines[4].contains("A2: 深色, 用青色"), "{text}");
+    let Some(ToolDetailView::Ask(view)) = call.detail.as_deref() else {
+        panic!("missing ask detail");
+    };
+    let rendered = tree::layout(&[Section::fixed(nodes(view))], 60).rows;
+    assert_eq!(rendered[0].segments[0].style, style::agent_step_detail());
+    assert_eq!(rendered[0].segments[1].style, style::agent_step_detail());
+    assert_eq!(rendered[1].segments[0].style, style::md_read_body());
+    assert_eq!(rendered[1].segments[1].style, style::md_read_body());
+}
+
+#[test]
+fn running_card_only_says_waiting() {
+    let mut call = ask();
+    call.status = ToolStatus::Running;
+    call.detail = None;
+    assert_eq!(rows(&call, 60, false), 1, "运行中只有标题行");
+    let text = flat(&call, 60, false);
+    assert!(text.contains("Ask"), "标题必须显示动词：{text:?}");
+    assert!(
+        text.contains("waiting for you"),
+        "运行中必须等待作答：{text:?}"
+    );
+}
+
+#[test]
+fn failed_without_detail_renders_error_line_and_is_not_expandable() {
+    let mut call = ask();
+    call.status = ToolStatus::Failed;
+    call.detail = None;
+    call.error = Some("ask requires between 1 and 3 questions".into());
+    assert_eq!(
+        rows(&call, 60, false),
+        2,
+        "失败无 detail 时应渲染标题 + 错误行"
+    );
+    let text = flat(&call, 60, false);
+    assert!(
+        text.contains("ask requires between 1 and 3 questions"),
+        "失败原因必须展示在卡片内：{text:?}"
+    );
+    assert!(!super::super::has_expandable_content(&call, 60));
+    assert!(super::super::card_regions(&call, 60, super::super::Folds::default(), 2).is_empty());
+}
+
+#[test]
+fn empty_answers_and_zero_width_do_not_panic() {
+    let mut call = ask();
+    call.detail = Some(Box::new(ToolDetailView::Ask(AskDetailView {
+        questions: vec![AskAnsweredView {
+            header: "布局".into(),
+            question: "布局？".into(),
+            answers: Vec::new(),
+        }],
+    })));
+    let text = flat(&call, 40, false);
+    assert!(text.contains(text_agent::ASK_NO_ANSWER), "{text}");
+    assert_eq!(rows(&call, 0, false), 0);
+    call.detail = Some(Box::new(ToolDetailView::Ask(AskDetailView {
+        questions: Vec::new(),
+    })));
+    assert_eq!(rows(&call, 40, false), 1);
+}
