@@ -1,6 +1,6 @@
 # 右侧 `Files` Tab 功能 Review 报告
 
-- **审查分支**：`feat/right-panel-files`
+- **审查分支**：`feat/right-panel-files`（已通过 `8d1c8827` 合并至 `dev`）
 - **审查范围**：`T1–T19` 新增与修改代码，含状态模型、异步 IO/远端命令、持久化、UI/几何、输入、鼠标、Tooltip、紧凑布局与测试文档。
 - **审查方式**：
   - 按计划并行发起 3 个 `explore` 只读子代理（state/IO、UI/输入/鼠标、文档/测试/集成）；子代理服务多次返回 `Timed out waiting for response headers`，未产生有效结果。

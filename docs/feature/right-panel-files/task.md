@@ -1,7 +1,7 @@
 # 右侧容器新增 `Files` Tab — 执行任务清单 (`task.md`)
 
 - **关联设计**：[`design.md`](design.md) · **Review 报告**：[`review.md`](review.md)
-- **当前状态**：**已完成 T1–T19（Phase 1 + Phase 2 + T15–T18 打磨 + Review 修复与三端远端实机验证），位于 `.worktrees/right-panel-files`，待用户确认合并至 `dev`**
+- **当前状态**：**已完成 T1–T19（Phase 1 + Phase 2 + T15–T18 打磨 + Review 修复与三端远端实机验证），已通过 `8d1c8827` 合并至 `dev`，原 `.worktrees/right-panel-files` 工作树/分支与隔离开发库已清理**
 - **硬性规范约束**：
   1. 所有新增及修改的生产代码文件严格 **`< 1000` 行**；
   2. 生产代码严禁 `unwrap()` / `expect()`，错误统一 `Result` 传播；日志统一 `tracing`；
@@ -82,5 +82,5 @@
   - `rtk cargo clippy --all-targets -- -D warnings`
   - 单元测试：`ui::right_panel::files`、`ui::tooltip`、`input::files`、`event::mouse`、`event::files`、`app::files`、`app::update::files`、`app::update::compact_layout`、`remote::files`
   - 远端 live：`cargo test --test remote_files_live -- --ignored --nocapture`
-- 历史提交节点（`.worktrees/right-panel-files`）：T1 `a02b7dd1` → T9 `bd201f14` → T10 `e3f4e7c3` → T14 `d002419e` → T15 `b1cda18b` → T16 `8f7a44d9` → T17 `0f6b32fd` → T18 `64c03860` → T19 本次 Review 修复提交。
-- 合并前检查：`src/db/mod.rs` `SCHEMA_VERSION` 未变更（本功能无迁移）；合并后清理 `.worktrees/right-panel-files` 时同步删除其隔离开发库 `~/.lx-t-dev/db/worktrees/right-panel-files-<hash>/`。
+- 历史提交节点：T1 `a02b7dd1` → T9 `bd201f14` → T10 `e3f4e7c3` → T14 `d002419e` → T15 `b1cda18b` → T16 `8f7a44d9` → T17 `0f6b32fd` → T18 `64c03860` → T19 `2c5933ec` → 合并 `8d1c8827`（`Merge feat/right-panel-files into dev`）。
+- 合并检查：`src/db/mod.rs` `SCHEMA_VERSION` 未变更（本功能无迁移）；原 `.worktrees/right-panel-files` 工作树、`feat/right-panel-files` 分支及隔离开发库 `~/.lx-t-dev/db/worktrees/right-panel-files-af01e690/` 已清理。

@@ -1,6 +1,6 @@
 # 右侧容器新增 `Files` Tab（本地与远端操作系统磁盘浏览器）设计文档
 
-> 状态：**已完成 T1–T19（Phase 1/Phase 2 实现、T15–T18 打磨、Review 修复与三端远端实机验证），位于 `.worktrees/right-panel-files`，待用户确认合并**
+> 状态：**已完成 T1–T19（Phase 1/Phase 2 实现、T15–T18 打磨、Review 修复与三端远端实机验证），已通过 `8d1c8827` 合并至 `dev`**
 > 关联文档：[task.md](task.md) · [review.md](review.md)
 > 目标目录：`docs/feature/right-panel-files/`
 
