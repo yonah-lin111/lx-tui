@@ -18,7 +18,7 @@ fn fenced_code_block_renders_top_border_header_and_left_bar() {
     assert_eq!(lines[0].width(), 30);
     assert_eq!(lines[0].spans[0].1, style::md_read_rule());
 
-    // 第 1 行：`▎ ... rust [❐]`，语言右对齐紧邻复制按钮左侧（间隔 1 列空白），按钮贴右缘无尾随空白。
+    // 第 1 行：`▎ ... rust [c]`，语言右对齐紧邻复制按钮左侧（间隔 1 列空白），按钮贴右缘无尾随空白。
     assert_eq!(
         lines[1].code,
         Some(CodeLineKind::Header {
@@ -27,7 +27,7 @@ fn fenced_code_block_renders_top_border_header_and_left_bar() {
         })
     );
     assert_eq!(lines[1].width(), 30);
-    assert_eq!(lines[1].text(), "▎                     rust [❐]");
+    assert_eq!(lines[1].text(), "▎                     rust [c]");
     assert_eq!(lines[1].spans[0], ("▎".to_string(), style::md_read_rule()));
     assert_eq!(lines[1].spans[1], (" ".repeat(21), style::md_read_body()));
     assert_eq!(lines[1].spans[2], ("rust".to_string(), style::muted()));
@@ -71,7 +71,7 @@ fn empty_lang_and_indented_code_block_fallback_to_text_label() {
             header.text().starts_with("▎ ")
                 && header
                     .text()
-                    .ends_with(&format!(" {DEFAULT_CODE_LANG} [❐]")),
+                    .ends_with(&format!(" {DEFAULT_CODE_LANG} [c]")),
             "默认语言应右对齐紧邻复制按钮左侧：{:?}",
             header.text()
         );
@@ -89,11 +89,11 @@ fn empty_lang_and_indented_code_block_fallback_to_text_label() {
 #[test]
 fn narrow_width_truncates_language_with_ellipsis_and_keeps_copy_button() {
     let src = "```typescript\nconst x = 1;\n```";
-    // width = 10：第 0 行顶边（10 列），第 1 行 `▎ typ… [❐]`（按钮贴右缘无尾随空白）。
+    // width = 10：第 0 行顶边（10 列），第 1 行 `▎ typ… [c]`（按钮贴右缘无尾随空白）。
     let lines = render_wrapped_code_blocks(src, 10);
     assert_eq!(lines[0].code, Some(CodeLineKind::TopBorder));
     assert_eq!(lines[0].width(), 10);
-    assert_eq!(lines[1].text(), "▎ typ… [❐]");
+    assert_eq!(lines[1].text(), "▎ typ… [c]");
     assert_eq!(lines[1].width(), 10);
     assert_eq!(
         lines[1].code,
@@ -103,12 +103,12 @@ fn narrow_width_truncates_language_with_ellipsis_and_keeps_copy_button() {
         })
     );
 
-    // 边界宽度 4..=7：语言不足 1 列时省略语言并保持 `[❐]` 贴右缘。
+    // 边界宽度 4..=7：语言不足 1 列时省略语言并保持 `[c]` 贴右缘。
     for (width, expected_text, expected_cols) in [
-        (7u16, "▎ … [❐]", (4, 7)),
-        (6u16, "▎  [❐]", (3, 6)),
-        (5u16, "▎ [❐]", (2, 5)),
-        (4u16, "▎[❐]", (1, 4)),
+        (7u16, "▎ … [c]", (4, 7)),
+        (6u16, "▎  [c]", (3, 6)),
+        (5u16, "▎ [c]", (2, 5)),
+        (4u16, "▎[c]", (1, 4)),
     ] {
         let lines = render_wrapped_code_blocks(src, width);
         assert_eq!(lines[1].text(), expected_text, "width={width}");
@@ -200,7 +200,7 @@ fn consecutive_code_blocks_share_a_single_blank_line_and_edges_stay_tight() {
         "缩进代码块顶边紧接前一段正文"
     );
     assert!(
-        texts[2].starts_with("▎ ") && texts[2].ends_with(" text [❐]"),
+        texts[2].starts_with("▎ ") && texts[2].ends_with(" text [c]"),
         "缩进代码块头部：{:?}",
         texts[2]
     );
@@ -288,7 +288,7 @@ fn header_sanitizes_control_chars_in_language_label() {
     );
     assert_eq!(
         header.text(),
-        "▎          ru st [❐]",
+        "▎          ru st [c]",
         "制表符应替换为空格并右对齐紧邻复制按钮：{:?}",
         header.text()
     );
@@ -314,7 +314,7 @@ fn header_drops_zero_width_language_chars() {
     );
     assert_eq!(
         header.text(),
-        "▎              e [❐]",
+        "▎              e [c]",
         "组合字符应被丢弃并右对齐紧邻复制按钮：{:?}",
         header.text()
     );
@@ -948,8 +948,8 @@ fn header_pure_zero_width_or_control_language_falls_back_to_text() {
         let lines = render_wrapped_code_blocks(src, 24);
         let header = &lines[1];
         assert!(
-            header.text().ends_with(" text [❐]"),
-            "纯零宽/控制字符语言标签应回退为 `text [❐]`：{:?}",
+            header.text().ends_with(" text [c]"),
+            "纯零宽/控制字符语言标签应回退为 `text [c]`：{:?}",
             header.text()
         );
         assert_eq!(header.width(), 24);
@@ -957,7 +957,7 @@ fn header_pure_zero_width_or_control_language_falls_back_to_text() {
 
     let outer_ctrl = render_wrapped_code_blocks("```\u{0007}rust\u{0007}\nlet x = 1;\n```", 24);
     assert!(
-        outer_ctrl[1].text().ends_with(" rust [❐]"),
+        outer_ctrl[1].text().ends_with(" rust [c]"),
         "首尾控制字符转为空格后应裁剪外侧空白：{:?}",
         outer_ctrl[1].text()
     );
@@ -969,8 +969,8 @@ fn header_exact_layout_at_ultra_narrow_and_default_widths() {
     for (cols, expected_text, expected_cols) in [
         (1u16, "▎", (1, 1)),
         (2u16, "▎[", (1, 2)),
-        (3u16, "▎[❐", (1, 3)),
-        (8u16, "▎ r… [❐]", (5, 8)),
+        (3u16, "▎[c", (1, 3)),
+        (8u16, "▎ r… [c]", (5, 8)),
     ] {
         let lines = render_wrapped_code_blocks(src, cols);
         assert_eq!(lines[1].text(), expected_text, "cols={cols}");
@@ -989,7 +989,7 @@ fn header_exact_layout_at_ultra_narrow_and_default_widths() {
     assert_eq!(default_header.width(), 40);
     assert_eq!(
         default_header.text(),
-        format!("▎{}rust [❐]", " ".repeat(31))
+        format!("▎{}rust [c]", " ".repeat(31))
     );
     assert_eq!(
         default_header.code,

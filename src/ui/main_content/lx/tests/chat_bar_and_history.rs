@@ -628,7 +628,7 @@ fn idle_chat_bar_has_no_loading_mark() {
 
 #[test]
 fn code_block_renders_left_bar_with_lang_and_copy_button() {
-    // 助手正文代码块：顶部 `▂` 边框 + 下一行 `▎ ... js [❐]` 头部（语言紧邻复制按钮左侧、按钮贴右缘无边框）+ 正文左侧 `▎`。
+    // 助手正文代码块：顶部 `▂` 边框 + 下一行 `▎ ... js [c]` 头部（语言紧邻复制按钮左侧、按钮贴右缘无边框）+ 正文左侧 `▎`。
     let area = Rect::new(0, 0, 60, 24);
     let mut lx = Lx::new();
     let mut chat = LxChat::new();
@@ -670,8 +670,8 @@ fn code_block_renders_left_bar_with_lang_and_copy_button() {
     let text = buffer_text(&buf);
     assert!(text.contains("▂▂▂▂▂▂"), "顶部 `▂` 边框：{text}");
     assert!(
-        text.contains("js [❐]"),
-        "头部语言名应紧邻右侧 `[❐]` 复制按钮左侧：{text}"
+        text.contains("js [c]"),
+        "头部语言名应紧邻右侧 `[c]` 复制按钮左侧：{text}"
     );
     assert!(
         !text.contains("▎ js"),

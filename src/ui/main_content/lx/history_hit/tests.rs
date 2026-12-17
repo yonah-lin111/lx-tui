@@ -15,7 +15,7 @@ fn find_copy_button_positions(buf: &Buffer, area: Rect) -> Vec<(u16, u16)> {
     for y in area.y..area.bottom() {
         for x in area.x..area.right().saturating_sub(2) {
             if buf[(x, y)].symbol() == "["
-                && buf[(x + 1, y)].symbol() == "❐"
+                && buf[(x + 1, y)].symbol() == "c"
                 && buf[(x + 2, y)].symbol() == "]"
             {
                 positions.push((x + 1, y));
@@ -84,7 +84,7 @@ fn chat_hit_returns_copy_code_on_assistant_code_block_button_and_misses_outside(
         Some(LxChatHit::CopyCode(
             "fn demo() -> usize {\n    42\n}".into()
         )),
-        "点击 `[❐]` 应返回未折行的原始代码块内容"
+        "点击 `[c]` 应返回未折行的原始代码块内容"
     );
     // 按钮左边缘 `[` 与右边缘 `]` 命中，按钮贴内容区右缘（右侧无空白，btn_x + 2 为滚动条列不命中）。
     assert_eq!(
@@ -285,7 +285,7 @@ fn chat_hit_on_sticky_prompt_header_does_not_fall_through_to_history() {
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &lx, true, None, &mut cache);
 
-    // 顶行第 0 行在置顶条覆盖范围内，任何列点击都应命中 PromptHeader 而非穿透到代码块 `[❐]`。
+    // 顶行第 0 行在置顶条覆盖范围内，任何列点击都应命中 PromptHeader 而非穿透到代码块 `[c]`。
     assert!(matches!(
         chat_hit(area, &lx, area.right() - 3, area.y, &mut cache),
         Some(LxChatHit::PromptHeader {

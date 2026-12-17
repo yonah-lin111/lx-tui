@@ -325,6 +325,7 @@ fn running_recap_shows_placeholder_under_pending_message() {
     let mut message = message("assistant", "complete", vec![text_part("done")]);
     message.id = "assistant-running".into();
     let mut lx = lx_with(vec![message]);
+    lx.chat.loading_frame = text::agent::STEP_BREATH_TICKS;
     lx.recap.pending = Some(RecapPending {
         generation: 1,
         manual: true,

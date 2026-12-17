@@ -456,7 +456,7 @@ fn bare_box_with_empty_vertical_bars_matches_full_render_incrementally() {
 
 #[test]
 fn tree_and_code_branch_literals_stay_code_blocks_while_parallel_and_elongated_flows_unwrap() {
-    // 1. 含 `│` 隔行的 `tree` 目录树必须保留完整代码块 chrome 与 `[❐]`。
+    // 1. 含 `│` 隔行的 `tree` 目录树必须保留完整代码块 chrome 与 `[c]`。
     let tree_src = ["```", "project/", "├─ src/", "│", "└─ Cargo.toml", "```"].join("\n");
     let tree_lines = render_wrapped_code_blocks(&tree_src, 60);
     assert!(

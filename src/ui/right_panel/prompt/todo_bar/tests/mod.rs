@@ -179,7 +179,7 @@ fn divider_buttons_place_jump_left_of_collapse_with_gap() {
 
 #[test]
 fn divider_buttons_drop_jump_when_it_would_touch_section_label() {
-    // 宽 16：min_label_right = 5，unbind_x = 6 > 5，三个按钮都在（[✕]─[↗]─[▼]）。
+    // 宽 16：min_label_right = 5，unbind_x = 6 > 5，三个按钮都在（[x]─[↗]─[▼]）。
     let full = Rect::new(1, 3, 16, 1);
     let full_buttons = divider_buttons(full, true).expect("full buttons");
     assert_eq!(full_buttons.unbind, Some(Rect::new(6, 3, 3, 1)));
@@ -312,11 +312,11 @@ fn renders_group_tree_with_flush_right_collapse_and_jump_buttons() {
     let jump = buttons.jump.expect("jump button");
     assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
     let unbind = buttons.unbind.expect("unbind button");
-    assert_eq!(line_string(&buf, unbind, unbind.y), "[✕]");
+    assert_eq!(line_string(&buf, unbind, unbind.y), "[x]");
     assert_eq!(buttons.collapse.x, divider.right() - 3, "折叠钮贴右缘");
     assert!(
-        div_line.ends_with("─[✕]─[↗]─[▼]┤"),
-        "按钮组必须以 [✕]─[↗]─[▼] 形式贴右缘: {div_line}"
+        div_line.ends_with("─[x]─[↗]─[▼]┤"),
+        "按钮组必须以 [x]─[↗]─[▼] 形式贴右缘: {div_line}"
     );
     assert!(
         !div_line.contains("[▼][↗]"),
@@ -360,8 +360,8 @@ fn collapsed_divider_renders_expand_glyph_and_jump_button() {
     let jump = buttons.jump.expect("jump button");
     assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
     let unbind = buttons.unbind.expect("unbind button");
-    assert_eq!(line_string(&buf, unbind, unbind.y), "[✕]");
-    assert!(div_line.ends_with("─[✕]─[↗]─[▲]┤"), "{div_line}");
+    assert_eq!(line_string(&buf, unbind, unbind.y), "[x]");
+    assert!(div_line.ends_with("─[x]─[↗]─[▲]┤"), "{div_line}");
 }
 
 #[test]
@@ -391,7 +391,7 @@ fn missing_binding_hides_jump_button_and_keeps_collapse_flush_right() {
     );
     assert!(!div_line.contains("[↗]"), "失效绑定隐藏跳转钮: {div_line}");
     assert!(
-        div_line.ends_with("─[✕]─[▼]┤"),
+        div_line.ends_with("─[x]─[▼]┤"),
         "失效绑定保留解绑钮与折叠钮: {div_line}"
     );
 
@@ -442,7 +442,7 @@ fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
     );
     let wide_line = line_string(&wide_buf, wide_panel, wide_divider.y);
     assert!(wide_line.contains("├todo · [~] · P1"), "{wide_line}");
-    assert!(wide_line.ends_with("─[✕]─[↗]─[▼]┤"), "{wide_line}");
+    assert!(wide_line.ends_with("─[x]─[↗]─[▼]┤"), "{wide_line}");
     assert!(!wide_line.contains("[▼][↗]"), "{wide_line}");
 
     // 2. 宽 10：降级为仅 `todo`，保住折叠钮并隐藏解绑钮与跳转钮。
@@ -465,7 +465,7 @@ fn narrow_divider_degrades_meta_and_hides_jump_before_collapse() {
     assert!(!narrow_line.contains("[~]"), "{narrow_line}");
     assert!(narrow_line.ends_with("[▼]┤"), "{narrow_line}");
     assert!(!narrow_line.contains("[↗]"), "{narrow_line}");
-    assert!(!narrow_line.contains("[✕]"), "{narrow_line}");
+    assert!(!narrow_line.contains("[x]"), "{narrow_line}");
     let narrow_collapse = divider_buttons(narrow_divider, true)
         .expect("collapse")
         .collapse;
@@ -519,7 +519,7 @@ fn divider_title_degrades_before_leftmost_jump_button() {
     let line = line_string(&buf, panel, divider.y);
     assert!(line.contains("├todo · [~]"), "{line}");
     assert!(!line.contains("P1"), "先压掉优先级: {line}");
-    assert_eq!(line_string(&buf, unbind, unbind.y), "[✕]");
+    assert_eq!(line_string(&buf, unbind, unbind.y), "[x]");
     assert_eq!(line_string(&buf, jump, jump.y), "[↗]");
     assert_eq!(
         buf[(unbind.x - 1, divider.y)].symbol(),

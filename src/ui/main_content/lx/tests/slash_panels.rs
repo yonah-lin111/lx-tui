@@ -390,10 +390,10 @@ fn mention_panel_tabs_render_and_hit_test_in_lx() {
     let panel = mention::layout(area, &lx).expect("mention layout");
     assert_eq!(
         panel.tabs.len(),
-        5,
-        "顶栏包含 Files / refDir / Skills / MCP / Subagents 五个 Tab"
+        6,
+        "顶栏包含 Files / refDir / Skills / MCP / Subagents / Remote 六个 Tab"
     );
-    for idx in 0..5 {
+    for idx in 0..6 {
         assert_eq!(
             mention_tab_at(area, &lx, panel.tabs[idx].x, panel.tabs[idx].y),
             Some(idx)

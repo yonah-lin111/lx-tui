@@ -422,10 +422,12 @@ async fn request_body_carries_tools_and_system_prompt() {
         .iter()
         .map(|tool| tool["function"]["name"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(
-        names,
-        crate::chat::agent::ToolSurface::Main.names().to_vec()
-    );
+    let expected: Vec<String> =
+        crate::chat::tools::builtin_tools(crate::chat::agent::ToolSurface::Main)
+            .iter()
+            .map(|decl| decl.name.clone())
+            .collect();
+    assert_eq!(names, expected);
 }
 
 /// 取消发生在工具参数中途：保留已收增量、只产出一个终态、绝不产生可执行调用。

@@ -27,6 +27,7 @@ fn tool_order_and_names_are_fixed() {
             "list_agents",
             "cancel_agent_input",
             "hybrid_agent",
+            "preview",
         ]
     );
 }
@@ -41,13 +42,14 @@ fn tools_for_filters_by_surface() {
         .iter()
         .map(|s| s.name)
         .collect();
-    let expected_main: Vec<&str> = TOOL_NAMES
+    let mut expected_main: Vec<&str> = TOOL_NAMES
         .iter()
         .chain(SUBAGENT_TOOL_NAMES.iter())
         .copied()
         .collect();
+    expected_main.push("preview");
     assert_eq!(main, expected_main);
-    assert_eq!(main.len(), 18);
+    assert_eq!(main.len(), 19);
     assert!(!main.contains(&HYBRID_TOOL_NAME));
     assert!(main.contains(&"change_directory"));
 
@@ -55,10 +57,10 @@ fn tools_for_filters_by_surface() {
         .iter()
         .map(|s| s.name)
         .collect();
-    let mut expected_hybrid = expected_main;
-    expected_hybrid.push(HYBRID_TOOL_NAME);
+    let mut expected_hybrid = expected_main.clone();
+    expected_hybrid.insert(expected_hybrid.len() - 1, HYBRID_TOOL_NAME);
     assert_eq!(hybrid_main, expected_hybrid);
-    assert_eq!(hybrid_main.len(), 19);
+    assert_eq!(hybrid_main.len(), 20);
     let explorer: Vec<&str> = tools_for(ToolSurface::Explorer)
         .iter()
         .map(|s| s.name)
@@ -549,7 +551,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     }];
     let snapshot = crate::mcp::McpToolSnapshot::default();
     let hybrid_decls = turn_tools_with_hybrid(ToolSurface::HybridMain, &snapshot, None, &catalog);
-    assert_eq!(hybrid_decls.len(), 19);
+    assert_eq!(hybrid_decls.len(), 20);
     let hybrid_decl = hybrid_decls
         .iter()
         .find(|decl| decl.name == HYBRID_TOOL_NAME)
@@ -561,7 +563,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     );
 
     let native_decls = turn_tools_with_hybrid(ToolSurface::Main, &snapshot, None, &catalog);
-    assert_eq!(native_decls.len(), 18);
+    assert_eq!(native_decls.len(), 19);
     assert!(
         !native_decls
             .iter()

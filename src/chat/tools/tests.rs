@@ -12,6 +12,7 @@ fn available_tools_are_the_seventeen_stable_names() {
         .chain(crate::chat::tools::SUBAGENT_TOOL_NAMES.iter())
         .copied()
         .chain(std::iter::once(crate::chat::hybrid::HYBRID_TOOL_NAME))
+        .chain(std::iter::once("preview"))
         .collect();
     assert_eq!(names, expected);
     for spec in available_tools() {

@@ -742,7 +742,6 @@ fn executor_coordinator_surface_and_depth_gating() {
             "send_input",
             "interrupt_agent",
             "resume_agent",
-            "wait_agent",
             "close_agent",
             "list_agents",
             "cancel_agent_input",

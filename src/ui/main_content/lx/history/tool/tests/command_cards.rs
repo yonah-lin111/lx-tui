@@ -172,7 +172,7 @@ fn running_command_card_shows_only_the_command_and_guide() {
     assert_eq!(lines[1], "  ├─ $ cargo test chat::tools (running)");
     assert_eq!(
         lines[2],
-        format!("  └─ {}", crate::ui::text::agent::TASK_OPEN_GUIDE)
+        format!("  └─ {}", crate::ui::text::agent::running_task_guide(true))
     );
     assert!(!text.contains("test result: ok"), "不渲染任何输出：{text}");
     assert!(!text.contains("cwd:"), "不再渲染 cwd：{text}");
