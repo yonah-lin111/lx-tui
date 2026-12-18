@@ -120,13 +120,13 @@ assert_already_consumed(session.approve(v2));
 
 依赖 G1 和 T3.2 的模式边界、临时游标合同。测试用临时会话，不直接 Fork 样本原库。
 
-- [ ] 从 `src/db/chat/fork/tests.rs:95,175,250,432,506,553,600,641` 扩展现有消息、检查点链、附件、Recap、图片与统计用例。覆盖完整、首条前、中间用户轮前、无效锚点和流式源拒绝。校验源 revision 与原文件不变。
-- [ ] 在 `src/db/chat/fork.rs::copy_fork_rows` 验证旧 Preview 问答只随普通消息和工具记录进入前缀，`before 6` 不能带答案。不得复制 `agent_preview_item`；分支重开、再次 Fork、rewind 后均不可恢复交互或触发审批。
-- [ ] `agent_hook_event` 同时覆盖按独立 sequence、按 message + step_position 绑定两种场景；检查 `agent_context_injection` 内联/独立记录。不能复制后重复执行或双重注入。`agent_message_usage` 必须同时满足消息、end_turn、end_sequence 边界，内容为历史快照，不写 `usage_log`。纯说明性通知与撤销操作隔离。
-- [ ] 增加“checkpoint 作用范围在分叉前、卡片却在分叉后创建”的用例，现有 `copy_checkpoints` 只过滤 end_sequence。按实际 boundary 和来源类型过滤，校验 base 重映射、`report` 不生效、子代理 `fork_turns` 不带窗口之前的历史。临时游标不得成为正式检查点。
-- [ ] 校验分叉时有效模型、cwd、模式、权限显示和实际策略。授权、临时放行、提案消费记录、私有跟进、运行进程、子代理与 ACP 句柄、原文件撤销树不复制。Plan 源分支不能默认进入 Build。Fork 后首个新请求可计费且只计一次。
-- [ ] 受管图片复制故障不能仅返回 `None` 后保留父路径。区分没有图片与需要但缺失；验证源目录不可用、源图被清理、文件重名、Windows 转义、DB 失败后的临时目录清理。只处理分叉点前实际引用的受管文件。
-- [ ] 经 `src/db/service/chat_load.rs` 重载 UI，再经 `src/chat/context/replay.rs` 重建模型项。比较归一化后的历史序列，差异只允许新 ID、受管路径、只读历史标识、按规则过滤的思考与运行态。额外检查 TUI 与 CLI 共用入口，远端 Fork 和 BTW 仅做范围内兼容验证。
+- [x] 从 `src/db/chat/fork/tests.rs:95,175,250,432,506,553,600,641` 扩展现有消息、检查点链、附件、Recap、图片与统计用例。覆盖完整、首条前、中间用户轮前、无效锚点和流式源拒绝。校验源 revision 与原文件不变。
+- [x] 在 `src/db/chat/fork.rs::copy_fork_rows` 验证旧 Preview 问答只随普通消息和工具记录进入前缀，`before 6` 不能带答案。不得复制 `agent_preview_item`；分支重开、再次 Fork、rewind 后均不可恢复交互或触发审批。
+- [x] `agent_hook_event` 同时覆盖按独立 sequence、按 message + step_position 绑定两种场景；检查 `agent_context_injection` 内联/独立记录。不能复制后重复执行或双重注入。`agent_message_usage` 必须同时满足消息、end_turn、end_sequence 边界，内容为历史快照，不写 `usage_log`。纯说明性通知与撤销操作隔离。
+- [x] 增加“checkpoint 作用范围在分叉前、卡片却在分叉后创建”的用例，现有 `copy_checkpoints` 只过滤 end_sequence。按实际 boundary 和来源类型过滤，校验 base 重映射、`report` 不生效、子代理 `fork_turns` 不带窗口之前的历史。临时游标不得成为正式检查点。
+- [x] 校验分叉时有效模型、cwd、模式、权限显示和实际策略。授权、临时放行、提案消费记录、私有跟进、运行进程、子代理与 ACP 句柄、原文件撤销树不复制。Plan 源分支不能默认进入 Build。Fork 后首个新请求可计费且只计一次。
+- [x] 受管图片复制故障不能仅返回 `None` 后保留父路径。区分没有图片与需要但缺失；验证源目录不可用、源图被清理、文件重名、Windows 转义、DB 失败后的临时目录清理。只处理分叉点前实际引用的受管文件。
+- [x] 经 `src/db/service/chat_load.rs` 重载 UI，再经 `src/chat/context/replay.rs` 重建模型项。比较归一化后的历史序列，差异只允许新 ID、受管路径、只读历史标识、按规则过滤的思考与运行态。额外检查 TUI 与 CLI 共用入口，远端 Fork 和 BTW 仅做范围内兼容验证。
 
 **G3 验收**：构造组 D 的完整前缀在原始记录、加载视图、有效模型输入三层分别通过比对。不能用“消息条数相同”代替内容校验。校验逻辑示意：
 

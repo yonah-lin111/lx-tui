@@ -18,7 +18,10 @@ use super::{Database, DbError, Result, new_external_id, now_ms};
 mod recap;
 mod rows;
 
-use self::rows::{copy_attachments, copy_checkpoints, copy_parts, copy_tools, load_messages};
+use self::rows::{
+    copy_attachments, copy_checkpoints, copy_hook_events, copy_parts, copy_tools, copy_usage_cards,
+    copy_work_mode_switches, load_messages,
+};
 
 /// fork 结果：新会话 id 与被选中消息的原始正文（`Full session` 为 None）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +118,12 @@ impl Database {
         };
 
         let new_session_id = new_external_id("sess");
-        let image_rewrite = copy_images(session_id, &new_session_id);
+        let image_rewrite = copy_referenced_images_before_boundary(
+            &self.conn,
+            session_id,
+            &new_session_id,
+            boundary,
+        )?;
         let result = self.copy_fork_rows(
             workspace_external,
             session_id,
@@ -239,25 +247,74 @@ impl Database {
             cwd,
             boundary,
         )?;
+        // 按边界推算该节点生效的模型三列，而非无条件沿用源会话末态模型。
+        let (effective_provider, effective_model_id, effective_variant) = if boundary < i64::MAX {
+            let prior_to: Option<(String, String, Option<String>)> = transaction
+                .query_row(
+                    r#"SELECT to_provider, to_model, to_variant
+                       FROM agent_model_switch
+                       WHERE session_id = ?1 AND sequence < ?2
+                       ORDER BY sequence DESC, id DESC
+                       LIMIT 1"#,
+                    params![source_session, boundary],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            if let Some((p, m, v)) = prior_to {
+                (Some(p), Some(m), v)
+            } else {
+                let next_from: Option<(String, String, Option<String>)> = transaction
+                    .query_row(
+                        r#"SELECT from_provider, from_model, from_variant
+                           FROM agent_model_switch
+                           WHERE session_id = ?1 AND sequence >= ?2
+                           ORDER BY sequence ASC, id ASC
+                           LIMIT 1"#,
+                        params![source_session, boundary],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some((p, m, v)) = next_from {
+                    (Some(p), Some(m), v)
+                } else {
+                    (model_provider, model_id, variant)
+                }
+            }
+        } else {
+            (model_provider, model_id, variant)
+        };
+        // 按边界推算该节点生效的工作模式（Plan 源或边界尚在 Plan 时新分支维持 Plan，且不复制审批/绑定文档）。
+        let effective_work_mode = resolve_effective_work_mode_for_fork(
+            &transaction,
+            source_session,
+            if boundary < i64::MAX {
+                Some(boundary)
+            } else {
+                None
+            },
+        )?;
         transaction.execute(
             r#"INSERT INTO agent_session
                    (external_id, workspace_id, source, entry_mode, title, first_user_message,
-                    model_provider, model_id, variant, sandbox_mode, cwd, status, archived,
+                    model_provider, model_id, variant, sandbox_mode, cwd, work_mode,
+                    work_mode_epoch, plan_bound_docs_json, status, archived,
                     created_at_ms, updated_at_ms, last_message_at_ms,
                     total_input_tokens, total_output_tokens, revision)
-               VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'active', 0,
-                       ?11, ?11, ?12, ?13, ?14, 0)"#,
+               VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+                       0, NULL, 'active', 0,
+                       ?12, ?12, ?13, ?14, ?15, 0)"#,
             params![
                 new_session_id,
                 workspace_external,
                 entry_mode,
                 title,
                 first_user_message,
-                model_provider,
-                model_id,
-                variant,
+                effective_provider,
+                effective_model_id,
+                effective_variant,
                 effective_sandbox_mode,
                 effective_cwd,
+                effective_work_mode.as_str(),
                 now,
                 last_message_at_ms.unwrap_or(now),
                 total_input,
@@ -362,6 +419,22 @@ impl Database {
             0,
             boundary,
         )?;
+        copy_hook_events(
+            &transaction,
+            new_session_id,
+            source_session,
+            &message_ids,
+            0,
+            boundary,
+        )?;
+        copy_usage_cards(
+            &transaction,
+            new_session_id,
+            source_session,
+            &message_ids,
+            boundary,
+        )?;
+        copy_work_mode_switches(&transaction, new_session_id, source_session, 0, boundary)?;
         transaction.commit()?;
         Ok(())
     }
@@ -611,6 +684,161 @@ fn copy_images(source_session: &str, new_session_id: &str) -> Option<(String, St
             None
         }
     }
+}
+
+/// 严格按分叉边界提取实际引用到的受管图片并复制：
+/// - 分叉点前无受管图片引用时零复制并返回 `Ok(None)`；
+/// - 存在受管图片引用但文件缺失或复制失败时回滚并返回 `Err(DbError::AttachmentMissing)`，
+///   绝不静默保留指向源会话图片目录的路径。
+fn copy_referenced_images_before_boundary(
+    conn: &Connection,
+    source_session: &str,
+    new_session_id: &str,
+    boundary: i64,
+) -> Result<Option<(String, String)>> {
+    let Ok(root) = crate::platform::sessions_root_dir() else {
+        return Ok(None);
+    };
+    let source_dir = crate::platform::session_image_dir(&root, source_session);
+    let source_prefix = source_dir.to_string_lossy().into_owned();
+    let filenames =
+        collect_managed_image_filenames(conn, source_session, boundary, &source_prefix)?;
+    if filenames.is_empty() {
+        return Ok(None);
+    }
+    match crate::platform::fork_selected_session_images_in(
+        &root,
+        source_session,
+        new_session_id,
+        &filenames,
+    ) {
+        Ok(true) => Ok(Some((
+            source_prefix,
+            crate::platform::session_image_dir(&root, new_session_id)
+                .to_string_lossy()
+                .into_owned(),
+        ))),
+        Ok(false) => Ok(None),
+        Err(error) => {
+            tracing::warn!(%error, source_session, "fork managed image copy failed");
+            Err(DbError::AttachmentMissing)
+        }
+    }
+}
+
+fn collect_managed_image_filenames(
+    conn: &Connection,
+    source_session: &str,
+    boundary: i64,
+    source_prefix: &str,
+) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    let mut collect_from = |text: &str| {
+        for needle in [
+            source_prefix.to_string(),
+            source_prefix.replace('\\', "\\\\"),
+        ] {
+            if needle.is_empty() {
+                continue;
+            }
+            let mut rest = text;
+            while let Some(idx) = rest.find(&needle) {
+                rest = &rest[idx + needle.len()..];
+                let trimmed = rest.trim_start_matches(['/', '\\']);
+                let name: String = trimmed
+                    .chars()
+                    .take_while(|c| !matches!(c, '"' | '\'' | '\\' | '/' | '\n' | '\r' | ' ' | '}'))
+                    .collect();
+                if !name.is_empty() && !found.contains(&name) {
+                    found.push(name);
+                }
+            }
+        }
+    };
+    let mut att_stmt = conn.prepare(
+        r#"SELECT a.source_path
+           FROM agent_message_attachment a
+           JOIN agent_message m ON m.external_id = a.message_id
+           WHERE m.session_id = ?1 AND m.sequence < ?2 AND a.source_path IS NOT NULL"#,
+    )?;
+    for path in att_stmt.query_map(params![source_session, boundary], |r| r.get::<_, String>(0))? {
+        collect_from(&path?);
+    }
+    let mut tool_stmt = conn.prepare(
+        r#"SELECT t.result_json, t.model_output
+           FROM agent_tool_call t
+           JOIN agent_message m ON m.external_id = t.message_id
+           WHERE m.session_id = ?1 AND m.sequence < ?2"#,
+    )?;
+    for pair in tool_stmt.query_map(params![source_session, boundary], |r| {
+        Ok((
+            r.get::<_, Option<String>>(0)?,
+            r.get::<_, Option<String>>(1)?,
+        ))
+    })? {
+        let (res, out) = pair?;
+        if let Some(s) = res.as_deref() {
+            collect_from(s);
+        }
+        if let Some(s) = out.as_deref() {
+            collect_from(s);
+        }
+    }
+    Ok(found)
+}
+
+fn resolve_effective_work_mode_for_fork(
+    conn: &Connection,
+    source_session: &str,
+    boundary: Option<i64>,
+) -> Result<crate::chat::work_mode::WorkMode> {
+    if let Some(bound) = boundary {
+        let last_before: Option<String> = conn
+            .query_row(
+                "SELECT to_mode FROM agent_work_mode_switch \
+                 WHERE session_id = ?1 AND sequence < ?2 \
+                 ORDER BY sequence DESC, id DESC LIMIT 1",
+                params![source_session, bound],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = last_before {
+            return crate::chat::work_mode::WorkMode::parse(&raw).ok_or_else(|| {
+                DbError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("unknown work_mode_switch to_mode: {raw}"),
+                ))
+            });
+        }
+        let first_after: Option<String> = conn
+            .query_row(
+                "SELECT from_mode FROM agent_work_mode_switch \
+                 WHERE session_id = ?1 AND sequence >= ?2 \
+                 ORDER BY sequence ASC, id ASC LIMIT 1",
+                params![source_session, bound],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = first_after {
+            return crate::chat::work_mode::WorkMode::parse(&raw).ok_or_else(|| {
+                DbError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("unknown work_mode_switch from_mode: {raw}"),
+                ))
+            });
+        }
+    }
+    let current: String = conn.query_row(
+        "SELECT work_mode FROM agent_session WHERE external_id = ?1",
+        params![source_session],
+        |r| r.get(0),
+    )?;
+    crate::chat::work_mode::WorkMode::parse(&current).ok_or_else(|| {
+        DbError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("unknown agent_session work_mode: {current}"),
+        ))
+    })
 }
 
 /// 受管图片路径前缀替换；兼容裸路径与 JSON 转义形式；没有复制图片目录时原样返回。
