@@ -572,3 +572,98 @@ fn report_commit_rejects_messages_after_the_summarized_range() {
         Err(DbError::RewindTargetChanged)
     ));
 }
+
+#[test]
+fn persist_auto_compact_boundary_never_marks_active_streaming_assistant_as_compacted() {
+    let (database, workspace) = temp("streaming-boundary");
+    // 轮次 1（sequence 0, 1）已完结。
+    let t1 = turn(&database, &workspace, None, "q1", "a1");
+    // 轮次 2（sequence 2, 3）仍在 streaming，且已结算一条工具调用。
+    let t2 = database
+        .begin_turn(&workspace, Some(&t1.session_id), "q2 long turn", &model())
+        .expect("begin t2");
+    let ticket = database
+        .begin_tool_call(
+            &workspace,
+            &t1.session_id,
+            &t2.assistant_message_id,
+            "c-1",
+            "read",
+            r#"{"path":"src/lib.rs"}"#,
+        )
+        .expect("begin tool");
+    database
+        .mark_tool_running(&workspace, &ticket)
+        .expect("running");
+    database
+        .finish_tool_call(
+            &workspace,
+            &ticket,
+            &crate::db::chat::ToolCallResult {
+                status: crate::db::chat::ToolTerminalStatus::Completed,
+                result_json: Some("{}".into()),
+                error_text: None,
+                model_output: Some("ok".into()),
+            },
+        )
+        .expect("finish tool");
+
+    let persisted = database
+        .persist_auto_compact_boundary(&workspace, &t1.session_id, "summary up to t1", "M")
+        .expect("persist auto compact");
+
+    // 正式检查点只能覆盖到已完结的轮次 1（end_sequence == 1），绝不能覆盖仍在流式的 sequence 3！
+    let cp = persisted
+        .formal_checkpoint
+        .expect("formal checkpoint for completed turn 1");
+    assert_eq!(cp.end_sequence, 1);
+
+    // 活跃流式段必须落在独立临时游标 `agent_turn_compact_cursor`。
+    let cur = persisted
+        .cursor
+        .expect("transient cursor for active turn 2");
+    assert_eq!(cur.assistant_message_id, t2.assistant_message_id);
+    assert_eq!(cur.covered_position, ticket.position);
+    let loaded_cur = database
+        .load_turn_compact_cursor(&t1.session_id, &t2.assistant_message_id)
+        .expect("load cursor")
+        .expect("cursor exists");
+    assert_eq!(loaded_cur.summary_text, "summary up to t1");
+
+    // 清理临时游标后，正式检查点不受影响。
+    assert_eq!(
+        database
+            .delete_turn_compact_cursors(&t1.session_id)
+            .expect("delete cursors"),
+        1
+    );
+    assert!(
+        database
+            .active_checkpoint(&workspace, &t1.session_id)
+            .expect("active")
+            .is_some_and(|c| c.end_sequence == 1)
+    );
+}
+
+#[test]
+fn single_long_streaming_turn_auto_compact_writes_only_transient_cursor() {
+    let (database, workspace) = temp("single-streaming");
+    let t1 = database
+        .begin_turn(&workspace, None, "single huge turn", &model())
+        .expect("begin t1");
+    let persisted = database
+        .persist_auto_compact_boundary(&workspace, &t1.session_id, "in-turn summary", "M")
+        .expect("persist");
+    assert!(
+        persisted.formal_checkpoint.is_none(),
+        "单段未完结流式轮次不得推进 agent_compact_checkpoint"
+    );
+    assert!(
+        database
+            .active_checkpoint(&workspace, &t1.session_id)
+            .expect("active")
+            .is_none()
+    );
+    let cur = persisted.cursor.expect("transient cursor");
+    assert_eq!(cur.assistant_message_id, t1.assistant_message_id);
+}

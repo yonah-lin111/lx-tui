@@ -122,16 +122,33 @@ impl LxChat {
     /// 带用量的 assistant 消息；压缩后尚无新回复时清空占用分子（隐藏旧百分比）。
     /// 模型键由 `refresh_status` 按当前选择维护，这里只负责分子。
     pub fn recompute_context_tokens(&mut self, compact: &LxCompact) {
+        self.recompute_context_tokens_for_model(compact, None);
+    }
+
+    /// 按当前消息列表、生效 `/compact` 边界与可选活动模型标签重算上下文占用。
+    ///
+    /// 若传入 `active_model_label` 且最新带用量消息来自不同模型，隐藏旧百分比（避免拿旧模型窗口读数套新模型）。
+    pub fn recompute_context_tokens_for_model(
+        &mut self,
+        compact: &LxCompact,
+        active_model_label: Option<&str>,
+    ) {
         let boundary = compact.active_upto_sequence();
         let recent = self.messages.iter().rev().find(|message| {
             message.role == "assistant"
                 && boundary.is_none_or(|upto| message.sequence > upto)
                 && (message.input_tokens.is_some() || message.output_tokens.is_some())
         });
-        self.context_tokens = recent.map(|message| {
+        self.context_tokens = recent.and_then(|message| {
+            if let Some(expected) = active_model_label
+                && let Some(actual) = message.model_label.as_deref()
+                && actual != expected
+            {
+                return None;
+            }
             let input = message.input_tokens.unwrap_or(0).max(0);
             let output = message.output_tokens.unwrap_or(0).max(0);
-            u64::try_from(input.saturating_add(output)).unwrap_or(u64::MAX)
+            Some(u64::try_from(input.saturating_add(output)).unwrap_or(u64::MAX))
         });
     }
 

@@ -404,6 +404,10 @@ pub(super) fn start_stream(
         return true;
     };
     let mut prepared = prepare_turn(request, cwd);
+    prepared.context = prepared
+        .context
+        .with_context_limit(frozen.context_limit)
+        .with_output_reserve(frozen.output_limit);
     if let Some(pane) = state.pane_anywhere(key.pane) {
         prepared.context = prepared.context.with_work_mode(
             pane.lx.work_mode,

@@ -27,7 +27,7 @@ use crate::chat::process::{ProcessManager, ProcessOwner};
 use crate::chat::tools::cwd::paths_same;
 use crate::chat::tools::{ToolExecutionResult, read_registry};
 use crate::db::Database;
-use crate::db::chat::{ChatPart, CompactCommit, ToolCallResult, ToolTerminalStatus, Usage};
+use crate::db::chat::{ChatPart, ToolCallResult, ToolTerminalStatus, Usage};
 
 use super::cli::ExecModelTarget;
 use super::cwd_switch::ExecCwdContext;
@@ -823,31 +823,7 @@ fn commit_main_compact(
     session_id: &str,
     notice: &AutoCompactNotice,
 ) -> Result<(), crate::db::DbError> {
-    let messages = db
-        .load_chat_session(workspace, session_id)?
-        .unwrap_or_default();
-    let end_sequence = messages
-        .iter()
-        .map(|message| message.sequence)
-        .max()
-        .unwrap_or(0);
-    let base_checkpoint_id = db
-        .active_checkpoint(workspace, session_id)?
-        .map(|checkpoint| checkpoint.id);
-    let expected_revision = db.session_revision(session_id)?;
-    db.commit_compact(
-        workspace,
-        &CompactCommit {
-            session_id: session_id.to_string(),
-            expected_revision,
-            base_checkpoint_id,
-            start_sequence: 0,
-            end_sequence,
-            summary_text: notice.summary.clone(),
-            model_label: notice.model_label.clone(),
-            operation_id: crate::db::new_external_id("autocompact"),
-        },
-    )?;
+    db.persist_auto_compact_boundary(workspace, session_id, &notice.summary, &notice.model_label)?;
     Ok(())
 }
 

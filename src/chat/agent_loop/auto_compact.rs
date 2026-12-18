@@ -1,10 +1,9 @@
-//! 子 agent 运行时自动压缩：阈值估算、上下文转写、摘要请求、持久化检查点与降级收缩。
-//!
-//! 从 `agent_loop/mod.rs` 拆出（单文件行数上限）。只在每次工具批次全部结算后调用，
-//! 因此不会切断 call/result 对；摘要走独立用途（不声明工具），生产 `stream_one`
-//! 会抑制摘要增量回投，避免把摘要正文画进子 agent 时间线。
-//! 摘要必须先由 `AgentHost::notify_auto_compact` 写入持久化检查点后再丢弃旧 items；
-//! 若摘要请求或持久化失败，保留未压缩历史并按当前预算整步收缩，绝不伪造摘要。
+//! 主会话与子 agent 运行时自动压缩（T3.1 + T3.2 / design §6）：
+//! - 使用「最近实测锚点 + 未计入尾部」或全请求估算预测下次占用；
+//! - 达到窗口 90% 或 `predicted + reserve >= window` 时触发；
+//! - 超出 `MAX_TRANSCRIPT_CHARS`（120,000 字符）的前缀按完整项边界分组累进摘要，绝不把未读旧轮标为已压缩；
+//! - 主轮压缩在持久化边界成功后再替换内存，并保留初始用户意图与最新完整工具组（单段长轮不丢尾部结果）；
+//! - 主轮失败不静默裁丢旧轮：软阈值下抑制原地重试，硬窗口不足时明确报错终止。
 
 use std::future::Future;
 
@@ -19,9 +18,12 @@ use super::{
     compact_summary_prompt,
 };
 
+/// 单段长轮自动压缩后在内存中保留的尾部完整条数（保护最新工具结果与未完成上下文）。
+const IN_TURN_RETAIN_TAIL_ITEMS: usize = 4;
+
 impl ModelContext {
-    /// 估算下一次请求的 token（与 `chat::context` 同一口径：4 字符≈1 token）。
-    fn estimated_tokens(&self) -> u64 {
+    /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token）。
+    pub(crate) fn estimated_tokens(&self) -> u64 {
         let mut chars = self.request.resolve_system_prompt().chars().count();
         if let Some(summary) = &self.compact_summary {
             chars = chars.saturating_add(compact_summary_prompt(summary).chars().count());
@@ -29,52 +31,107 @@ impl ModelContext {
         for item in &self.items {
             chars = chars.saturating_add(item_chars(item));
         }
-        // 与 `chat::context` 的估算系数一致：4 字符 ≈ 1 token。
         u64::try_from(chars.div_ceil(4)).unwrap_or(u64::MAX)
     }
 
-    /// 把当前 items 渲染成有界转写（从最新条目往回取，避免切断最新事实）。
+    /// 预测下一次发包占用：优先「同模型实测锚点 + 尚未被实测覆盖的尾部增量」，
+    /// 无有效锚点时回退完整请求估算（绝不重复累加实测已覆盖的 `AssistantText` 与工具参数）。
+    pub(crate) fn predicted_next_tokens(&self) -> u64 {
+        if let Some(anchor) = self.measured_anchor
+            && anchor.covered_item_count <= self.items.len()
+        {
+            let tail_chars: usize = self.items[anchor.covered_item_count..]
+                .iter()
+                .map(item_chars)
+                .sum();
+            let tail_tokens = u64::try_from(tail_chars.div_ceil(4)).unwrap_or(u64::MAX);
+            return anchor.total_tokens.saturating_add(tail_tokens);
+        }
+        self.estimated_tokens()
+    }
+
+    /// 计算是否达到自动压缩触发条件：返回 `(due, predicted, window)`。
     ///
-    /// 返回（转写文本，被输入上限丢掉的 items 数）。
-    fn compact_transcript(&self) -> (String, usize) {
-        let mut body = String::new();
-        let mut used = 0_usize;
-        let mut kept = 0_usize;
-        for item in self.items.iter().rev() {
+    /// 触发规则（D7 / design §6.2）：`predicted >= window * 90 / 100 || predicted + reserve >= window`。
+    pub(crate) fn auto_compact_trigger_state(&self) -> (bool, u64, u64) {
+        let window = self
+            .context_limit
+            .unwrap_or(FALLBACK_CONTEXT_LIMIT_TOKENS)
+            .max(1);
+        let threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+        let reserve = self.output_reserve_tokens.min(window / 2);
+        let predicted = self.predicted_next_tokens();
+        let due = predicted >= threshold || predicted.saturating_add(reserve) >= window;
+        (due, predicted, window)
+    }
+
+    /// 将当前 items 拆分为不超过 `MAX_TRANSCRIPT_CHARS` 的连续分块（保护 tool call/result 对），
+    /// 供长上下文逐块累进摘要，确保较老内容不会被静默跳过却标为已覆盖。
+    pub(crate) fn compact_transcript_chunks(&self) -> Vec<(String, usize)> {
+        if self.items.is_empty() {
+            return Vec::new();
+        }
+        let mut chunks: Vec<(String, usize)> = Vec::new();
+        let mut cur = String::new();
+        let mut cur_chars = 0usize;
+        let mut cur_items = 0usize;
+
+        for item in &self.items {
             let rendered = render_item_for_compact(item);
             let chars = rendered.chars().count();
-            if kept > 0 && used.saturating_add(chars) > MAX_TRANSCRIPT_CHARS {
-                break;
+            if cur_items > 0 && cur_chars.saturating_add(chars) > MAX_TRANSCRIPT_CHARS {
+                chunks.push((std::mem::take(&mut cur), cur_items));
+                cur_chars = 0;
+                cur_items = 0;
             }
-            used = used.saturating_add(chars);
-            body.insert_str(0, &rendered);
-            kept = kept.saturating_add(1);
+            if chars > MAX_TRANSCRIPT_CHARS {
+                let clipped: String = rendered.chars().take(MAX_TRANSCRIPT_CHARS).collect();
+                cur.push_str(&clipped);
+                cur.push_str("\n[single item truncated to fit summary chunk budget]\n\n");
+                cur_chars = MAX_TRANSCRIPT_CHARS;
+                cur_items = cur_items.saturating_add(1);
+            } else {
+                cur.push_str(&rendered);
+                cur_chars = cur_chars.saturating_add(chars);
+                cur_items = cur_items.saturating_add(1);
+            }
         }
-        let omitted = self.items.len().saturating_sub(kept);
-        if omitted > 0 {
-            body.insert_str(
-                0,
-                &format!("[{omitted} older item(s) were omitted before this summary range]\n"),
-            );
+        if cur_items > 0 {
+            chunks.push((cur, cur_items));
         }
-        if let Some(summary) = &self.compact_summary {
-            body.insert_str(0, &format!("### Earlier compact summary\n{summary}\n\n"));
-        }
-        (body, omitted)
+        chunks
     }
 
-    /// 应用一次自动压缩：保留当前轮最新用户任务（最后一段连续 User 项），丢弃旧 items，摘要作为历史首项。
-    fn apply_auto_compact(&mut self, summary: String) {
-        let kept_user = match last_user_run_range(&self.items) {
-            Some((start, end)) => self.items[start..end].to_vec(),
+    /// 应用一次自动压缩：
+    /// - 存在较新的用户轮次段时保留最后一段连续 User 项；
+    /// - 主轮单段长对话（无更新用户段、仅有大量工具组）额外保留末尾最新完整工具组，
+    ///   避免单轮内压缩后丢失最近工具结果；
+    /// - 清空 `measured_anchor`，等待下一次供应商真实实报。
+    pub(crate) fn apply_auto_compact(&mut self, summary: String) {
+        let mut kept = match last_user_run_range(&self.items) {
+            Some((start, end)) => {
+                let mut base = self.items[start..end].to_vec();
+                // 主轮长单段：若在最后用户段之后还有多步工具调用/结果，保留末尾若干完整项，
+                // 且确保不出现悬空的 `ToolResult`（孤立结果必须被跳过）。
+                if !self.is_subagent() && end < self.items.len() {
+                    let tail_raw = &self.items[end..];
+                    let retain_start = compute_safe_tail_start(tail_raw, IN_TURN_RETAIN_TAIL_ITEMS);
+                    if retain_start < tail_raw.len() {
+                        base.extend_from_slice(&tail_raw[retain_start..]);
+                    }
+                }
+                base
+            }
             None => Vec::new(),
         };
-        self.items = kept_user;
+        strip_orphaned_leading_tool_results(&mut kept);
+        self.items = kept;
         self.compact_summary = Some(summary);
         self.last_failed_compact_items = None;
+        self.measured_anchor = None;
     }
 
-    /// 自动压缩失败时的降级收缩：严格保护当前轮用户任务段，优先从最旧的历史轮次/步骤成对裁剪至预算内。
+    /// 子 agent 自动压缩失败时的降级收缩：严格保护当前轮用户任务段，优先从最旧的历史轮次/步骤成对裁剪至预算内。
     pub(crate) fn shrink_uncompressed_to_budget(&mut self, budget_tokens: u64) {
         while self.estimated_tokens() > budget_tokens {
             let Some((cur_start, cur_end)) = last_user_run_range(&self.items) else {
@@ -89,7 +146,33 @@ impl ModelContext {
             };
             remove_item_or_pair(&mut self.items, remove_at);
         }
+        self.measured_anchor = None;
     }
+}
+
+/// 在单段工具尾部中选择最多 `max_tail` 条且从非 `ToolResult` 边界开始的安全切片起点。
+fn compute_safe_tail_start(tail: &[ModelItem], max_tail: usize) -> usize {
+    if tail.len() <= max_tail {
+        return tail.len();
+    }
+    let mut start = tail.len().saturating_sub(max_tail);
+    while start < tail.len() && matches!(tail[start], ModelItem::ToolResult { .. }) {
+        start += 1;
+    }
+    start
+}
+
+/// 移除前导孤立的 `ToolResult`（防止无匹配 `AssistantToolCall` 导致上游 API 拒收）。
+fn strip_orphaned_leading_tool_results(items: &mut Vec<ModelItem>) {
+    let mut seen_calls = std::collections::HashSet::new();
+    items.retain(|item| match item {
+        ModelItem::AssistantToolCall { call_id, .. } => {
+            seen_calls.insert(call_id.clone());
+            true
+        }
+        ModelItem::ToolResult { call_id, .. } => seen_calls.contains(call_id),
+        _ => true,
+    });
 }
 
 /// 判断是否为 User 消息项。
@@ -166,7 +249,13 @@ fn render_item_for_compact(item: &ModelItem) -> String {
     }
 }
 
-/// 子 agent 上下文达到阈值时执行一次自动压缩。
+/// 判断 `items` 是否包含可被摘要替代的前缀（必须至少含一条非 User 项，
+/// 避免只有初始用户消息或刚吸收完 steer 时重复触发无意义压缩）。
+fn has_compactable_prefix(items: &[ModelItem]) -> bool {
+    items.iter().any(|item| !is_user_item(item))
+}
+
+/// 主会话或子 agent 上下文达到阈值时执行一次自动压缩。
 pub(super) async fn maybe_auto_compact<H, S, F>(
     context: &mut ModelContext,
     host: &mut H,
@@ -178,22 +267,18 @@ where
     S: Fn(ChatRequest, watch::Receiver<bool>) -> F,
     F: Future<Output = StreamOutcome>,
 {
-    if !context.is_subagent() || context.items.len() <= 1 {
+    if context.items.len() <= 1 || !has_compactable_prefix(&context.items) {
         return Ok(());
     }
     if context.last_failed_compact_items == Some(context.items.len()) {
         return Ok(());
     }
-    let limit = context
-        .context_limit
-        .unwrap_or(FALLBACK_CONTEXT_LIMIT_TOKENS);
-    let threshold = limit.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
-    let estimated = context.estimated_tokens();
-    if estimated < threshold {
+    let (due, predicted, window) = context.auto_compact_trigger_state();
+    if !due {
         return Ok(());
     }
-    let (transcript, omitted) = context.compact_transcript();
-    if transcript.trim().is_empty() {
+    let chunks = context.compact_transcript_chunks();
+    if chunks.is_empty() {
         return Ok(());
     }
     let pre = host
@@ -205,75 +290,87 @@ where
         tracing::info!(
             target: "lx::hooks",
             reason = ?pre.stop_reason,
-            "subagent auto compact cancelled by PreCompact hook"
+            "auto compact cancelled by PreCompact hook"
         );
         return Ok(());
     }
-    let request = crate::chat::compact::summary_request_from_transcript(
-        &transcript,
-        i64::try_from(omitted).unwrap_or(i64::MAX),
-        i64::try_from(context.items.len()).unwrap_or(i64::MAX),
-        context.items.len(),
-        omitted,
-        &context.request.model,
-        context.request.variant_params.clone(),
-    );
-    let outcome = stream_one(request, cancel.clone()).await;
-    if *cancel.borrow() {
-        return Err(HostError::Cancelled);
-    }
-    if let StopReason::Failed { code } = &outcome.stop {
-        tracing::warn!(
-            target: "lx::agent",
-            %code,
-            "subagent auto compact request failed; keeping uncompressed history and shrinking to budget"
-        );
-        context.shrink_uncompressed_to_budget(threshold.max(1));
-        context.last_failed_compact_items = Some(context.items.len());
-        return Ok(());
-    }
-    if outcome.stop != StopReason::Complete {
-        return Err(HostError::Cancelled);
-    }
-    let mut text = String::new();
-    for delta in &outcome.deltas {
-        match delta {
-            ChatDelta::Part(part) if part.kind == PartKind::Text => text.push_str(&part.text),
-            ChatDelta::Part(_) => {}
-            ChatDelta::ToolInputStarted { .. }
-            | ChatDelta::ToolInputDelta { .. }
-            | ChatDelta::ToolInputEnded { .. } => {
-                tracing::warn!(
-                    target: "lx::agent",
-                    "subagent auto compact returned tool calls; keeping uncompressed history"
-                );
-                context.shrink_uncompressed_to_budget(threshold.max(1));
-                context.last_failed_compact_items = Some(context.items.len());
-                return Ok(());
-            }
-            _ => {}
+
+    let threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+    let mut rolling_summary = context.compact_summary.clone();
+    for (idx, (chunk_body, chunk_items)) in chunks.iter().enumerate() {
+        let mut transcript = String::new();
+        if let Some(prev) = rolling_summary.as_deref() {
+            transcript.push_str(&format!("### Earlier compact summary\n{prev}\n\n"));
         }
-    }
-    let summary = match validate_summary(&text) {
-        Ok(summary) => summary,
-        Err(message) => {
+        if chunks.len() > 1 {
+            transcript.push_str(&format!("### Chunk {} of {}\n", idx + 1, chunks.len()));
+        }
+        transcript.push_str(chunk_body);
+        let request = crate::chat::compact::summary_request_from_transcript(
+            &transcript,
+            0,
+            i64::try_from(*chunk_items).unwrap_or(i64::MAX),
+            *chunk_items,
+            0,
+            &context.request.model,
+            context.request.variant_params.clone(),
+        );
+        let outcome = stream_one(request, cancel.clone()).await;
+        if *cancel.borrow() {
+            return Err(HostError::Cancelled);
+        }
+        if let StopReason::Failed { code } = &outcome.stop {
             tracing::warn!(
                 target: "lx::agent",
-                %message,
-                "subagent auto compact summary invalid; keeping uncompressed history"
+                %code,
+                is_subagent = context.is_subagent(),
+                "auto compact request failed"
             );
-            context.shrink_uncompressed_to_budget(threshold.max(1));
-            context.last_failed_compact_items = Some(context.items.len());
-            return Ok(());
+            return handle_compact_failure(context, predicted, window, threshold);
         }
+        if outcome.stop != StopReason::Complete {
+            return Err(HostError::Cancelled);
+        }
+        let mut text = String::new();
+        for delta in &outcome.deltas {
+            match delta {
+                ChatDelta::Part(part) if part.kind == PartKind::Text => text.push_str(&part.text),
+                ChatDelta::Part(_) => {}
+                ChatDelta::ToolInputStarted { .. }
+                | ChatDelta::ToolInputDelta { .. }
+                | ChatDelta::ToolInputEnded { .. } => {
+                    tracing::warn!(
+                        target: "lx::agent",
+                        "auto compact returned tool calls; aborting summary"
+                    );
+                    return handle_compact_failure(context, predicted, window, threshold);
+                }
+                _ => {}
+            }
+        }
+        match validate_summary(&text) {
+            Ok(summary) => rolling_summary = Some(summary),
+            Err(message) => {
+                tracing::warn!(
+                    target: "lx::agent",
+                    %message,
+                    "auto compact summary invalid"
+                );
+                return handle_compact_failure(context, predicted, window, threshold);
+            }
+        }
+    }
+
+    let Some(summary) = rolling_summary else {
+        return handle_compact_failure(context, predicted, window, threshold);
     };
     let notice = AutoCompactNotice {
         model_label: context.request.model.model.clone(),
         summary: summary.clone(),
-        estimated_tokens: estimated,
-        context_limit: limit,
+        estimated_tokens: predicted,
+        context_limit: window,
     };
-    // 必须先持久化检查点成功，再丢弃旧 items；若持久化失败则保留原未压缩历史。
+    // 必须先持久化检查点/临时游标成功，再替换内存；持久化失败保留原未压缩历史。
     match host.notify_auto_compact(&notice).await {
         Ok(()) => {
             let summary_chars = notice.summary.chars().count();
@@ -291,11 +388,33 @@ where
             tracing::warn!(
                 target: "lx::agent",
                 %code,
-                "subagent auto compact checkpoint persistence failed; keeping uncompressed history"
+                is_subagent = context.is_subagent(),
+                "auto compact persistence failed"
             );
-            context.shrink_uncompressed_to_budget(threshold.max(1));
-            context.last_failed_compact_items = Some(context.items.len());
-            Ok(())
+            handle_compact_failure(context, predicted, window, threshold)
         }
     }
+}
+
+/// 压缩失败降级策略：
+/// - 子 agent 保持既有预算收缩兼容行为；
+/// - 主会话绝不静默删旧轮：软阈值下抑制同长度重试并继续，硬窗口不足时明确报错。
+fn handle_compact_failure(
+    context: &mut ModelContext,
+    predicted: u64,
+    window: u64,
+    threshold: u64,
+) -> Result<(), HostError> {
+    if context.is_subagent() {
+        context.shrink_uncompressed_to_budget(threshold.max(1));
+        context.last_failed_compact_items = Some(context.items.len());
+        return Ok(());
+    }
+    context.last_failed_compact_items = Some(context.items.len());
+    if predicted >= window {
+        return Err(HostError::Failed {
+            code: "context_limit_exceeded".to_string(),
+        });
+    }
+    Ok(())
 }

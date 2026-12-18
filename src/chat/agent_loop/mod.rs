@@ -615,10 +615,23 @@ where
                         consecutive_partial_retries = 0;
                         doom_loop.reset();
                     }
+                    let had_steers = !inputs.is_empty();
                     for input in inputs {
                         context.push_steer_input(input);
                     }
                     awaited_steer = false;
+                    // 吸收新 steer 后再次核对上下文空间，防止大段 steer 将下一次发包推爆窗口。
+                    if had_steers
+                        && let Err(error) =
+                            maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
+                    {
+                        return match error {
+                            HostError::Cancelled => interrupted_turn(usage, billing, throughput),
+                            HostError::Failed { code } => {
+                                failed_turn(code, usage, billing, throughput)
+                            }
+                        };
+                    }
                 }
                 Err(HostError::Cancelled) => return interrupted_turn(usage, billing, throughput),
                 Err(HostError::Failed { code }) => {
@@ -717,6 +730,9 @@ where
             step_calls.iter().map(|item| item.call.clone()).collect();
         let last_assistant_msg = assistant_text(&outcome.deltas);
         context.push_response(last_assistant_msg.clone(), &ready_for_context);
+        if let Some(measured) = step_usage(&outcome.deltas) {
+            context.record_measured_step(measured);
+        }
         can_drain_steer = true;
         if step_calls.is_empty() {
             consecutive_malformed_steps = 0;

@@ -422,39 +422,85 @@ pub(crate) fn handle_subagent_auto_compact(
         .get(key)
         .cloned()
         .or_else(|| super::workspace_for_pane(state, key.pane));
+    let is_subagent = streams.subagents.contains_key(&key.session);
+    let mut persisted_formal = None;
     if let (Some(database), Some(ws)) = (persistence.database(), workspace.as_ref()) {
-        let messages = database
-            .load_chat_session(ws, &key.session)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let end_sequence = messages.iter().map(|m| m.sequence).max().unwrap_or(0);
-        let base_checkpoint_id = database
-            .active_checkpoint(ws, &key.session)
-            .ok()
-            .flatten()
-            .map(|cp| cp.id);
-        let expected_revision = database.session_revision(&key.session).unwrap_or(0);
-        let commit = CompactCommit {
-            session_id: key.session.clone(),
-            expected_revision,
-            base_checkpoint_id,
-            start_sequence: 0,
-            end_sequence,
-            summary_text: notice.summary.clone(),
-            model_label: notice.model_label.clone(),
-            operation_id: new_external_id("autocompact"),
-        };
-        if let Err(err) = database.commit_compact(ws, &commit) {
-            if let Some(reply) = reply {
-                let _ = reply.send(Err(HostError::Failed {
-                    code: err.code().to_string(),
-                }));
+        if is_subagent {
+            let messages = database
+                .load_chat_session(ws, &key.session)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let end_sequence = messages.iter().map(|m| m.sequence).max().unwrap_or(0);
+            let base_checkpoint_id = database
+                .active_checkpoint(ws, &key.session)
+                .ok()
+                .flatten()
+                .map(|cp| cp.id);
+            let expected_revision = database.session_revision(&key.session).unwrap_or(0);
+            let commit = CompactCommit {
+                session_id: key.session.clone(),
+                expected_revision,
+                base_checkpoint_id,
+                start_sequence: 0,
+                end_sequence,
+                summary_text: notice.summary.clone(),
+                model_label: notice.model_label.clone(),
+                operation_id: new_external_id("autocompact"),
+            };
+            if let Err(err) = database.commit_compact(ws, &commit) {
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(HostError::Failed {
+                        code: err.code().to_string(),
+                    }));
+                }
+                return false;
             }
-            return false;
+        } else {
+            // 主轮自动压缩：严格按已完成轮推进正式检查点，活跃流式段仅写临时游标，
+            // 绝不把尚未结束的 assistant 整条标为已压缩。
+            match database.persist_auto_compact_boundary(
+                ws,
+                &key.session,
+                &notice.summary,
+                &notice.model_label,
+            ) {
+                Ok(persisted) => {
+                    persisted_formal = persisted.formal_checkpoint;
+                }
+                Err(err) => {
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(HostError::Failed {
+                            code: err.code().to_string(),
+                        }));
+                    }
+                    return false;
+                }
+            }
         }
     }
-    let changed = update::on_subagent_auto_compact(state, &key.session, notice);
+    let changed = if is_subagent {
+        update::on_subagent_auto_compact(state, &key.session, notice)
+    } else {
+        // 主会话自动压缩：清掉旧窗口占用百分比（待下一次实报恢复），若有正式检查点则投影到时间线。
+        let mut ui_changed = false;
+        for pane_id in state.all_pane_ids() {
+            if let Some(target) = state.pane_mut_anywhere(pane_id)
+                && target.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+            {
+                target.lx.chat.context_tokens = None;
+                if let Some(cp) = persisted_formal.as_ref() {
+                    target
+                        .lx
+                        .compact
+                        .checkpoints
+                        .push(crate::app::state::CompactNoticeView::from_record(cp));
+                }
+                ui_changed = true;
+            }
+        }
+        ui_changed
+    };
     if let Some(reply) = reply {
         let _ = reply.send(Ok(()));
     }

@@ -486,12 +486,29 @@ async fn main_turn_auto_compact_persists_a_checkpoint() {
     let summary = run_exec_turn(&db, config, &mut processor, factory, cancel_rx).await;
 
     assert_eq!(summary.outcome, TurnOutcome::Complete);
+    // T3.2：单段流式轮次的自动压缩必须写入临时游标 `agent_turn_compact_cursor`，
+    // 绝不提前把仍在流式的 assistant 标进 `agent_compact_checkpoint` 吃掉后续最终答复。
     let checkpoints = db
         .compact_checkpoints(&dir.path, &session_id)
         .expect("compact checkpoints");
-    assert_eq!(checkpoints.len(), 1, "checkpoints: {checkpoints:?}");
-    assert_eq!(checkpoints[0].summary_text, "summary of the investigation");
-    assert!(checkpoints[0].is_active());
+    assert!(
+        checkpoints.is_empty(),
+        "单段流式轮次不得提前覆盖未结束 assistant: {checkpoints:?}"
+    );
+    let msgs = db
+        .load_chat_session(&dir.path, &session_id)
+        .expect("load session")
+        .expect("session exists");
+    let asst_id = msgs
+        .iter()
+        .find(|m| m.role == "assistant")
+        .map(|m| m.external_id.as_str())
+        .expect("assistant message");
+    let cursor = db
+        .load_turn_compact_cursor(&session_id, asst_id)
+        .expect("load cursor")
+        .expect("transient turn compact cursor must be persisted");
+    assert_eq!(cursor.summary_text, "summary of the investigation");
 }
 
 /// P0-3 + P1-5：相对 `-i` 按 `-C` 解析；resume 时历史图片必须回填字节，

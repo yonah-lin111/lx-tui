@@ -101,18 +101,18 @@ assert_already_consumed(session.approve(v2));
 
 ### T3.1 实测、估算与触发
 
-- [ ] 在 `src/chat/transport/mod.rs`、对应 transport 和 `src/db/chat/usage.rs` 相邻测试中固定含缓存与分项缓存输入。覆盖分帧、缺失、负数、重复终帧、零和极大值。`context_tokens()` 不再额外累加或扣除 cache；分步 usage 只记账一次。
-- [ ] 对 `src/app/state/lx/chat/usage.rs::recompute_context_tokens` 验证同模型锚点、已切换模型、压缩后无新 usage、历史 `/resume` 和 steer 段。当前实现只按边界及 usage 存在性寻找消息，先确认调用方是否已过滤模型；不匹配时隐藏旧值。保留 `src/db/chat/steer.rs` 不重复写旧段账单的语义。
-- [ ] 给 `ModelContext` 增加覆盖位置和前缀标识。重用最近完整实测加未覆盖尾部；没有有效锚点时估算整个实际请求。分开 UI 实报、压缩估算、账单和流输出估算。写一组针对 `input + output + tool-result` 的断言，确保同一 assistant 内容与参数不会被重复加两次。
-- [ ] 在 `src/chat/context/mod.rs::assemble` 的旧轮裁剪前预检，`src/chat/agent_loop/mod.rs` 工具批次后检查，吸收 steer 后核对最终空间。空历史和没有可替代前缀时必须终止压缩重入。维持原有 90% 常量，测试 899999/900000、预留提前命中、小窗口和未知上限；已分配的预留不能重复扣减。
+- [x] 在 `src/chat/transport/mod.rs`、对应 transport 和 `src/db/chat/usage.rs` 相邻测试中固定含缓存与分项缓存输入。覆盖分帧、缺失、负数、重复终帧、零和极大值。`context_tokens()` 不再额外累加或扣除 cache；分步 usage 只记账一次。
+- [x] 对 `src/app/state/lx/chat/usage.rs::recompute_context_tokens` 验证同模型锚点、已切换模型、压缩后无新 usage、历史 `/resume` 和 steer 段。当前实现只按边界及 usage 存在性寻找消息，先确认调用方是否已过滤模型；不匹配时隐藏旧值。保留 `src/db/chat/steer.rs` 不重复写旧段账单的语义。
+- [x] 给 `ModelContext` 增加覆盖位置和前缀标识。重用最近完整实测加未覆盖尾部；没有有效锚点时估算整个实际请求。分开 UI 实报、压缩估算、账单和流输出估算。写一组针对 `input + output + tool-result` 的断言，确保同一 assistant 内容与参数不会被重复加两次。
+- [x] 在 `src/chat/context/mod.rs::assemble` 的旧轮裁剪前预检，`src/chat/agent_loop/mod.rs` 工具批次后检查，吸收 steer 后核对最终空间。空历史和没有可替代前缀时必须终止压缩重入。维持原有 90% 常量，测试 899999/900000、预留提前命中、小窗口和未知上限；已分配的预留不能重复扣减。
 
 ### T3.2 完整轮与当前段
 
-- [ ] 明确两类边界：完整轮以 `end_sequence` 为闭区间；活跃 assistant 以已落库的最后一组完整工具位置为边界。只有完整回合能推进正式检查点。临时记录与正式检查点分离，`kind=report` 不参与上下文裁剪。
-- [ ] 复用 `src/chat/agent_loop/auto_compact.rs` 的无工具摘要、校验和取消能力。选取连续前缀，分组处理超过 120,000 字符的转写，覆盖上一摘要、长期约束和用户纠正；单块超长保留结构、证据引用和截断说明。始终保留未完成的工具对、最新用户意图与未处理输入，不将自动回报误认成最新人类要求。
-- [ ] `src/db/chat/compact.rs::commit_checkpoint` 对齐已有 revision 和 operation 校验；新增 base 与实际覆盖范围核验。活跃段先落临时游标，成功后再替换内存。段结束后合并剩余内容才允许完整检查点推进。崩溃重载、steer 换段、Fork、rewind、用户手动 `/compact` 时明确定义复用或丢弃临时结果，不能丢原文。
-- [ ] 接通 TUI、daemon 和 `exec` 的主轮回执；保留子代理与 BTW 原有入口和行为。摘要请求走独立 purpose，成功、失败、取消费用不重复。UI 区分手动与自动压缩，不显示不支持的停止操作；自动过程随所属请求取消。
-- [ ] 注入摘要空白、超长、超时、部分输出、DB 写失败、重复操作、过期请求、用户取消。软阈值失败且尚能容纳时一次提醒并抑制原地重试；硬预算不足时明确停止，历史仍可恢复。不得把失败转为静默丢旧轮或死循环。
+- [x] 明确两类边界：完整轮以 `end_sequence` 为闭区间；活跃 assistant 以已落库的最后一组完整工具位置为边界。只有完整回合能推进正式检查点。临时记录与正式检查点分离，`kind=report` 不参与上下文裁剪。
+- [x] 复用 `src/chat/agent_loop/auto_compact.rs` 的无工具摘要、校验和取消能力。选取连续前缀，分组处理超过 120,000 字符的转写，覆盖上一摘要、长期约束和用户纠正；单块超长保留结构、证据引用和截断说明。始终保留未完成的工具对、最新用户意图与未处理输入，不将自动回报误认成最新人类要求。
+- [x] `src/db/chat/compact.rs::commit_checkpoint` 对齐已有 revision 和 operation 校验；新增 base 与实际覆盖范围核验。活跃段先落临时游标，成功后再替换内存。段结束后合并剩余内容才允许完整检查点推进。崩溃重载、steer 换段、Fork、rewind、用户手动 `/compact` 时明确定义复用或丢弃临时结果，不能丢原文。
+- [x] 接通 TUI、daemon 和 `exec` 的主轮回执；保留子代理与 BTW 原有入口和行为。摘要请求走独立 purpose，成功、失败、取消费用不重复。UI 区分手动与自动压缩，不显示不支持的停止操作；自动过程随所属请求取消。
+- [x] 注入摘要空白、超长、超时、部分输出、DB 写失败、重复操作、过期请求、用户取消。软阈值失败且尚能容纳时一次提醒并抑制原地重试；硬预算不足时明确停止，历史仍可恢复。不得把失败转为静默丢旧轮或死循环。
 
 **G2 验收**：合成长轮至少一次在轮内跨阈值、一次压缩后继续多批工具、一次在合并前中断重开。最后的工具结果、最终答复、待审状态、原始约束均可定位；模型输入中没有重复工具对或悬空 result，旧窗口百分比已清除，再次实报后恢复。计划阶段压缩或重开后实施仍被拒绝。
 

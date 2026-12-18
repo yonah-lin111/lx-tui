@@ -16,6 +16,7 @@ use crate::chat::events::{PartDelta, PartKind};
 use crate::chat::tools::{self, ToolContext, ToolErrorCode};
 
 mod ask_turn;
+mod auto_compact;
 mod context;
 mod cwd_switch;
 mod doom_loop;

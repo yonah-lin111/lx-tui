@@ -6,6 +6,16 @@ use crate::chat::events::{ChatRequest, ModelItem};
 
 use super::ReadyToolCall;
 
+/// 最近一次供应商实测上下文锚点：记录该步实报 `input + output` 及已覆盖的 `items` 长度。
+///
+/// 实报已包含该步的 `AssistantText` 与工具参数，后续只需估算 `items[covered_item_count..]`
+/// （工具结果、上下文注入、新 steer），绝不重复加两次。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeasuredContextAnchor {
+    pub total_tokens: u64,
+    pub covered_item_count: usize,
+}
+
 /// 本轮上下文：冻结的请求骨架 + 逐步累积的结构化历史项 + 冻结的工作区 cwd。
 ///
 /// 多次采样共用同一上下文（当前轮的 call/result 不回到 DB 重新装配），
@@ -38,6 +48,10 @@ pub struct ModelContext {
     pub(super) plan_bound_docs: Vec<String>,
     /// 是否显式禁用所有工具（如 Explorer 触顶无工具总结阶段，禁止空工具表回退默认面）。
     pub(super) tools_explicitly_disabled: bool,
+    /// 最近一次同模型完整实测上下文锚点（压缩或模型变更后清空）。
+    pub(super) measured_anchor: Option<MeasuredContextAnchor>,
+    /// 为下一请求预留的输出与包络预算（默认 0 兼容旧测试，生产入口按 `min(output_limit, 8192)` 注入）。
+    pub(super) output_reserve_tokens: u64,
 }
 
 impl ModelContext {
@@ -60,7 +74,34 @@ impl ModelContext {
             work_mode_epoch: 0,
             plan_bound_docs: Vec::new(),
             tools_explicitly_disabled: false,
+            measured_anchor: None,
+            output_reserve_tokens: 0,
         }
+    }
+
+    /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`）。
+    pub fn with_output_reserve(mut self, output_limit: Option<u64>) -> Self {
+        self.output_reserve_tokens = output_limit.unwrap_or(8_192).min(8_192);
+        self
+    }
+
+    /// 在 `push_response` 之后记录本步供应商实测用量锚点（`input + output`，不重复累加缓存读）。
+    pub fn record_measured_step(&mut self, usage: crate::db::chat::Usage) {
+        let Some(total) = usage.context_tokens() else {
+            return;
+        };
+        if total == 0 {
+            return;
+        }
+        self.measured_anchor = Some(MeasuredContextAnchor {
+            total_tokens: total,
+            covered_item_count: self.items.len(),
+        });
+    }
+
+    /// 读取当前有效实测锚点（供测试与诊断核验）。
+    pub fn measured_anchor(&self) -> Option<MeasuredContextAnchor> {
+        self.measured_anchor
     }
 
     /// 设置当前会话的工作模式、版本号与 Plan 绑定文档列表。
