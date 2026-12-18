@@ -169,11 +169,11 @@ assert_eq!(branch.new_billable_requests(), 0);
 
 ## 6. P1：报告、摘要、Recap 与提示词
 
-- [ ] 按设计 §9 修改主执行规则和 `src/skills/assets/lx-grill/SKILL.md`，明确范围答案与实施批准分开。先检查运行时实际使用的是内置还是用户覆盖的 skill，不覆盖用户配置。版本、固定身份、分段预算和缓存前缀按规范验证。
-- [ ] `src/chat/agent/report.rs` 及 `src/chat/compact.rs` 共用面向父级的内容约束，保留面板报告 marker、note、语言、受控截断与故障状态。显式 `/report` 仍填草稿；自动回报沿原渠道，只读材料不能构成主会话审批。
-- [ ] `src/chat/compact.rs::summary_request_from_transcript` 只换 lx 特有要求，保留通用常量对齐测试。输入有过期 checkpoint、较新用户纠正、未验证断言、失败命令、被拒绝选项、未知退出码时，区分仍需保留与已过期事实。摘要不能改变工具策略或批准状态。
-- [ ] `src/chat/recap.rs` 去掉同义提示的重复维护，保留 `summary` / `next_action` 契约、长度预算、JSON 降级、空历史和用户语言。确认压缩摘要与最近交换优先级，后台结果不篡改用户意图。Web `/report` 如走独立链，保留站点协议并只验证共同输出合同。
-- [ ] 快照测试只锁关键结构与预算；对真实生成质量另做脱敏样本人工评审，不把字符串包含某个英文句子当作模型行为已保证。
+- [x] 按设计 §9 修改主执行规则和 `src/skills/assets/lx-grill/SKILL.md`，明确范围答案与实施批准分开。先检查运行时实际使用的是内置还是用户覆盖的 skill，不覆盖用户配置。版本、固定身份、分段预算和缓存前缀按规范验证。
+- [x] `src/chat/agent/report.rs` 及 `src/chat/compact.rs` 共用面向父级的内容约束，保留面板报告 marker、note、语言、受控截断与故障状态。显式 `/report` 仍填草稿；自动回报沿原渠道，只读材料不能构成主会话审批。
+- [x] `src/chat/compact.rs::summary_request_from_transcript` 只换 lx 特有要求，保留通用常量对齐测试。输入有过期 checkpoint、较新用户纠正、未验证断言、失败命令、被拒绝选项、未知退出码时，区分仍需保留与已过期事实。摘要不能改变工具策略或批准状态。
+- [x] `src/chat/recap.rs` 去掉同义提示的重复维护，保留 `summary` / `next_action` 契约、长度预算、JSON 降级、空历史和用户语言。确认压缩摘要与最近交换优先级，后台结果不篡改用户意图。Web `/report` 如走独立链，保留站点协议并只验证共同输出合同。
+- [x] 快照测试只锁关键结构与预算；对真实生成质量另做脱敏样本人工评审，不把字符串包含某个英文句子当作模型行为已保证。
 
 | 输入截止点 | Report | Compact | Recap |
 | --- | --- | --- | --- |

@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-24");
+    assert_eq!(PROMPT_VERSION, "lx-25");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -84,6 +84,9 @@ fn prompt_is_lx_specific_and_tool_scoped() {
         LX_SYSTEM_PROMPT.contains("Nested git worktrees or repositories")
             && LX_SYSTEM_PROMPT.contains(".worktrees/<name>")
     );
+    assert!(LX_SYSTEM_PROMPT.contains("`enter_plan`"));
+    assert!(LX_SYSTEM_PROMPT.contains("`request_build`"));
+    assert!(LX_SYSTEM_PROMPT.contains("scope answer is not approval"));
     assert!(!LX_SYSTEM_PROMPT.contains("Codex"));
     assert!(!LX_SYSTEM_PROMPT.contains("OpenAI"));
     assert!(!LX_SYSTEM_PROMPT.contains("Anthropic"));
