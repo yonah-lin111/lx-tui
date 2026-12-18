@@ -154,9 +154,7 @@ impl LiveTurnBuffer {
         for prompt in self.pending_attentions.values() {
             let candidate = match prompt {
                 AttentionPrompt::SandboxApproval { .. } => SessionRunStatus::NeedsApproval,
-                AttentionPrompt::AskUser { .. } | AttentionPrompt::Preview { .. } => {
-                    SessionRunStatus::NeedsInput
-                }
+                AttentionPrompt::AskUser { .. } => SessionRunStatus::NeedsInput,
             };
             if candidate.priority() > best.priority() {
                 best = candidate;

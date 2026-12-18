@@ -79,16 +79,4 @@ fn live_buffer_merges_parts_tracks_tools_and_ranks_attention_priority() {
 
     assert!(buf.resolve_attention("req-ask"));
     assert_eq!(buf.effective_status(), SessionRunStatus::Running);
-
-    // Preview -> NeedsInput，直到客户端提交或取消回执才恢复 Running。
-    buf.raise_attention(
-        "req-preview".into(),
-        AttentionPrompt::Preview {
-            round_index: 1,
-            payload_json: r#"{"format":"grill_me","title":"R1","questions":[]}"#.into(),
-        },
-    );
-    assert_eq!(buf.effective_status(), SessionRunStatus::NeedsInput);
-    assert!(buf.resolve_attention("req-preview"));
-    assert_eq!(buf.effective_status(), SessionRunStatus::Running);
 }

@@ -28,13 +28,12 @@ fn tab_rects_include_files_when_wide_enough_and_drop_when_narrow() {
             RightTab::Prompt,
             RightTab::Docs,
             RightTab::Todo,
-            RightTab::Preview,
             RightTab::Web,
             RightTab::Files,
         ]
     );
 
-    let narrow = Rect::new(0, 0, 44, 12);
+    let narrow = Rect::new(0, 0, 34, 12);
     let narrow_tabs: Vec<RightTab> = right_panel::tab_rects(narrow)
         .into_iter()
         .map(|(t, _)| t)

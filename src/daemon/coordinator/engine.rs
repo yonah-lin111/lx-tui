@@ -392,7 +392,6 @@ async fn handle_start_turn(
                 None
             };
         target.lx.sandbox_allow_all = req.env.sandbox_allow_all;
-        target.lx.preview_enabled_override = Some(req.env.preview_enabled);
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
         }
@@ -424,32 +423,6 @@ async fn handle_start_turn(
     }
     chat::guard_begin_turns(state, streams, persistence);
     persistence.pump(state);
-    // 若为 Preview 汇报唤醒轮，必须在 `pump_chat_streams`（即 `start_stream`）之前挂上 `reports`
-    // 并落库绑定 `submit_message_id`，否则 `start_stream` 会误判为普通用户消息触发 `@` 解析、
-    // `UserPromptSubmit` hook 与绕过作废。
-    if let Some(report_json) = req.subagent_report_json.as_deref()
-        && let Some((sid, uid)) = state.pane_anywhere(pane).and_then(|p| {
-            let sid = p.lx.chat.session_id.clone()?;
-            let uid =
-                p.lx.chat
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == "user")
-                    .map(|m| m.id.clone())?;
-            (!uid.is_empty()).then_some((sid, uid))
-        })
-    {
-        if let Some(db) = persistence.database() {
-            let _ = db.attach_preview_report_to_message(&uid, report_json);
-            let _ = db.bind_preview_submit_message(&sid, &uid);
-        }
-        if let Some(p) = state.pane_mut_anywhere(pane)
-            && let Some(msg) = p.lx.chat.messages.iter_mut().rev().find(|m| m.id == uid)
-        {
-            msg.reports = crate::chat::agent::reports_from_json(report_json);
-        }
-    }
     chat::pump_chat_streams(state, streams, ev_tx, persistence);
 
     let (
@@ -707,56 +680,6 @@ fn handle_engine_event(
                 } else {
                     let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
                 }
-            }
-            AgentHostEvent::PreviewPrompt {
-                key,
-                call_id,
-                payload,
-                reply,
-            } => {
-                let target_sid = streams
-                    .subagents
-                    .get(&key.session)
-                    .map(|h| h.root_session.as_str())
-                    .unwrap_or(&key.session)
-                    .to_string();
-                let payload_json =
-                    serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
-                let round_index = match persistence.database() {
-                    Some(db) => match db.insert_preview_pending(
-                        &target_sid,
-                        &call_id,
-                        payload.format_name(),
-                        payload.title(),
-                        &payload_json,
-                    ) {
-                        Ok(rec) => rec.round_index,
-                        Err(err) => {
-                            tracing::warn!(%err, session = %target_sid, call_id, "daemon insert_preview_pending failed");
-                            let _ = reply.send(Err(crate::chat::agent_loop::HostError::Failed {
-                                code: format!("preview_persist_failed: {err}"),
-                            }));
-                            return;
-                        }
-                    },
-                    None => 1,
-                };
-                let prompt = AttentionPrompt::Preview {
-                    round_index,
-                    payload_json,
-                };
-                // 非阻塞发布：仅经事件总线广播给客户端（不挂 `pending_attentions`，不误报 `NeedsInput`），
-                // 同时立即返回发布回执，让主 Agent 先结束本轮，等待用户提交后通过 `<preview-result>` 汇报自动唤醒。
-                let format_name = payload.format_name().to_string();
-                let question_count = match &payload {
-                    crate::chat::tools::preview::PreviewPayload::GrillMe(r) => r.questions.len(),
-                };
-                coordinator.publish_preview_event(&target_sid, call_id, prompt);
-                let _ = reply.send(Ok(crate::chat::tools::preview::PreviewPublished {
-                    format: format_name,
-                    round_index,
-                    question_count,
-                }));
             }
             AgentHostEvent::AskUser {
                 key,

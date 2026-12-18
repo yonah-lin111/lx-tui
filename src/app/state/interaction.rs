@@ -86,7 +86,6 @@ pub enum RightTab {
     Prompt,
     Docs,
     Todo,
-    Preview,
     Web,
     Files,
 }
@@ -191,8 +190,6 @@ pub enum FocusedContainer {
     Docs,
     /// 右侧容器的 Todo 面板。
     Todo,
-    /// 右侧容器的 Preview 面板。
-    Preview,
     /// 右侧容器的 Web 面板。
     Web,
     /// 右侧容器的 Files 面板。

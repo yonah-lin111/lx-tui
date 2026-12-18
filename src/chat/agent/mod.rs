@@ -55,9 +55,9 @@ mod tests;
 /// 工具面：决定一次请求声明哪些工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSurface {
-    /// 主 agent：现有内置工具 + 8 个控制工具（19 项）。
+    /// 主 agent：现有内置工具 + 8 个控制工具（18 项）。
     Main,
-    /// Hybrid 主 agent：19 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（20 项）。
+    /// Hybrid 主 agent：18 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（19 项）。
     HybridMain,
     /// 只读调查。
     Explorer,
@@ -74,7 +74,7 @@ pub enum ToolSurface {
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 19] = [
+const MAIN_TOOLS: [&str; 18] = [
     "read",
     "search",
     "web_search",
@@ -84,7 +84,6 @@ const MAIN_TOOLS: [&str; 19] = [
     "write_stdin",
     "update_plan",
     "ask",
-    "preview",
     "curr_time",
     "change_directory",
     "spawn_agent",
@@ -96,8 +95,8 @@ const MAIN_TOOLS: [&str; 19] = [
     "cancel_agent_input",
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 19 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 20] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 18 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 19] = [
     "read",
     "search",
     "web_search",
@@ -107,7 +106,6 @@ const HYBRID_MAIN_TOOLS: [&str; 20] = [
     "write_stdin",
     "update_plan",
     "ask",
-    "preview",
     "curr_time",
     "change_directory",
     "spawn_agent",

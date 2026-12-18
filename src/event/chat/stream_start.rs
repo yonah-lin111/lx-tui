@@ -63,8 +63,8 @@ pub(super) fn start_stream(
         session_key_hint.as_deref(),
         Some(key.session.as_str()),
     );
-    // 冻结模型快照并在组装摘要前执行 Preview 绕过作废，确保同轮 `<turn_context>` 即反映 `status=cancelled`。
-    let (frozen, bypass_cancel) = {
+    // 冻结模型快照。
+    let frozen = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
         };
@@ -78,40 +78,8 @@ pub(super) fn start_stream(
             fail_turn(sender, key, "model configuration invalid");
             return true;
         };
-        let synthetic_report = subagent::snapshot::is_synthetic_report_turn(&pane.lx.chat.messages);
-        let bypass_cancel = if !synthetic_report
-            && let Some(sid) = pane.lx.chat.session_id.as_deref()
-            && let Some(msg_id) = pane
-                .lx
-                .chat
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.role == "user" && !m.is_user_shell())
-                .map(|m| m.id.clone())
-        {
-            Some((sid.to_string(), msg_id))
-        } else {
-            None
-        };
-        (frozen, bypass_cancel)
+        frozen
     };
-    if let Some((sid, msg_id)) = bypass_cancel {
-        if let Some(db) = persistence.database() {
-            let _ = db.cancel_pending_previews_by_message(&sid, &msg_id);
-        }
-        for pane_id in state.all_pane_ids() {
-            if let Some(target_pane) = state.pane_mut_anywhere(pane_id)
-                && target_pane.effective_lx_session_id() == Some(sid.as_str())
-            {
-                for round in &mut target_pane.lx.preview.rounds {
-                    if round.status == crate::db::preview::PreviewStatus::Pending {
-                        round.mark_cancelled();
-                    }
-                }
-            }
-        }
-    }
     let (
         frozen,
         assembled,
@@ -294,11 +262,6 @@ pub(super) fn start_stream(
         {
             append_summary(&mut summary, &ext_summary);
         }
-        if let Some(preview_summary) =
-            super::preview_snapshot::known_preview_lines(persistence.database(), &key.session)
-        {
-            append_summary(&mut summary, &preview_summary);
-        }
         let db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
         let hook_db_ws = config_root.as_deref().or(workspace_root.as_deref());
         let hook_contexts = hook_db_ws
@@ -331,7 +294,7 @@ pub(super) fn start_stream(
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
         });
-        let mut tool_decls = if is_hybrid {
+        let tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
             crate::chat::tools::turn_tools_with_hybrid_for_model(
                 crate::chat::agent::ToolSurface::HybridMain,
@@ -348,13 +311,6 @@ pub(super) fn start_stream(
                 Some((&frozen.provider, &frozen.model)),
             )
         };
-        let allow_preview = state
-            .pane_anywhere(key.pane)
-            .and_then(|p| p.lx.preview_enabled_override)
-            .unwrap_or(!state.standalone_lx || state.nested_in_tui);
-        if !allow_preview {
-            tool_decls.retain(|decl| decl.name != crate::chat::tools::preview::PREVIEW_TOOL);
-        }
         assembled.request.tools = std::sync::Arc::new(tool_decls);
         let policy = state.models.settings.prompt_cache_policy(
             &frozen.provider,
@@ -448,20 +404,8 @@ pub(super) fn start_stream(
     streams.guards.insert(key.clone(), guard);
     // 本轮已进入初始上下文的命令标记为已见（初始运行中的命令仍可在完成后吸收）。
     user_shell::mark_initial_seen(state, streams, &key);
-    // 新一轮开始时清空上一轮遗留的轮中注入队列，并记录当前已取消的 Preview ID 基线。
+    // 新一轮开始时清空上一轮遗留的轮中注入队列。
     streams.pending_mid_turn_injections.remove(&key.session);
-    if let Some(db) = persistence.database()
-        && let Ok(records) = db.list_preview_items(&key.session)
-    {
-        let seen = records
-            .into_iter()
-            .filter(|rec| rec.status == crate::db::preview::PreviewStatus::Cancelled)
-            .map(|rec| rec.id)
-            .collect();
-        streams
-            .seen_cancelled_previews
-            .insert(key.session.clone(), seen);
-    }
     // 取消通道；sender 由 ChatStreams 持有。
     let (cancel_sender, cancel) = watch::channel(false);
     streams.cancels.insert(key.clone(), cancel_sender);

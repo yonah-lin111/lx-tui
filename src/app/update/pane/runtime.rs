@@ -22,7 +22,6 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
     };
     let responses = pane.terminal.feed(bytes);
     let open_workspace = pane.terminal.take_lx_open_workspace_update();
-    let open_preview = pane.terminal.take_lx_open_preview_update();
     let mut layout_dirty = false;
     let mut remote_cwd_changed = false;
     let mut refresh_working_timestamp = false;
@@ -150,30 +149,6 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
                 .push(Effect::OpenWorkspaceInBackground { path });
         }
     }
-    if let Some((round_index, call_id)) = open_preview {
-        let sync_only = round_index.is_none() && call_id.as_deref() == Some("__sync__");
-        let sid = state
-            .pane_anywhere(id)
-            .and_then(|p| p.effective_lx_session_id())
-            .map(str::to_string);
-        if let Some(target) = state.pane_mut_anywhere(id) {
-            target.lx.preview.loaded = false;
-        }
-        if let Some(session_id) = sid {
-            state.effects.push(Effect::LoadPreview {
-                pane: id,
-                session_id,
-            });
-        }
-        if !sync_only && state.active_tab().layout.focus() == id {
-            crate::app::update::preview::open_round_in_panel(
-                state,
-                id,
-                round_index,
-                call_id.as_deref(),
-            );
-        }
-    }
     responses
 }
 
@@ -188,7 +163,6 @@ pub fn mark_pane_exited(state: &mut AppState, id: PaneId) {
         pane.terminal.clear_lx_cwd();
         pane.terminal.clear_lx_agent_state();
         pane.terminal.clear_lx_open_workspace();
-        pane.terminal.clear_lx_open_preview();
     }
     update_pane_agent(state, id, None);
 }

@@ -162,7 +162,7 @@ pub(super) fn rows_with_group(
             file_diff::rows_with_group(call, width, folds.body, in_group)
         }
         None if call.name == "update_plan" => plan::rows(call, width, folds.body),
-        None if call.name == crate::chat::tools::preview::PREVIEW_TOOL => preview::rows(width),
+        None if call.name == "preview" => preview::rows(width),
         None if call.name == crate::chat::tools::ask::ASK_TOOL => {
             ask::rows(call, width, folds.body)
         }
@@ -517,7 +517,7 @@ pub(super) fn draw_animated(
             );
             return;
         }
-        None if call.name == crate::chat::tools::preview::PREVIEW_TOOL => {
+        None if call.name == "preview" => {
             preview::draw(
                 grid,
                 rect,
@@ -648,7 +648,7 @@ pub(super) fn has_expandable_content_with_group(
         | Some(crate::app::state::ToolDetailView::Ask(_)) => false,
         None if call.name == "update_plan"
             || call.name == crate::chat::tools::ask::ASK_TOOL
-            || call.name == crate::chat::tools::preview::PREVIEW_TOOL =>
+            || call.name == "preview" =>
         {
             false
         }
@@ -687,17 +687,6 @@ pub(super) fn has_expandable_content_with_group(
 /// 子 agent 卡片里的 agent 链接（相对步骤块首的行偏移）。
 pub(super) fn agent_links(call: &ToolCallView, width: u16) -> Vec<(usize, String)> {
     agent_links_with_group(call, width, false)
-}
-
-/// 返回 `preview` 工具调用的右侧 Preview 跳转行 `(行偏移, round_index, call_id)`。
-pub(super) fn preview_links(
-    call: &ToolCallView,
-    width: u16,
-) -> Option<(usize, Option<u32>, String)> {
-    if call.name != crate::chat::tools::preview::PREVIEW_TOOL {
-        return None;
-    }
-    preview::link_row(call, width)
 }
 
 /// 外部 ACP Agent 卡片里的 agent 链接（相对步骤块首的行偏移）。

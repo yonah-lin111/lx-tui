@@ -58,7 +58,6 @@ fn tool_surfaces_are_exact() {
             "write_stdin",
             "update_plan",
             "ask",
-            "preview",
             "curr_time",
             "change_directory",
             "spawn_agent",
@@ -70,8 +69,9 @@ fn tool_surfaces_are_exact() {
             "cancel_agent_input",
         ]
     );
-    assert_eq!(ToolSurface::HybridMain.names().len(), 20);
-    assert!(ToolSurface::HybridMain.names().contains(&"preview"));
+    assert_eq!(ToolSurface::HybridMain.names().len(), 19);
+    assert!(!ToolSurface::Main.names().contains(&"preview"));
+    assert!(!ToolSurface::HybridMain.names().contains(&"preview"));
     assert!(
         ToolSurface::HybridMain
             .names()

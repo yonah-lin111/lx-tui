@@ -17,7 +17,6 @@ pub mod history;
 mod image_migration;
 mod migration;
 pub mod paths;
-pub mod preview;
 pub mod prompt_todo;
 pub mod sandbox;
 pub mod service;
@@ -129,8 +128,6 @@ pub enum DbError {
     StaleRead,
     /// 附件或图片数据缺失/损坏。
     AttachmentMissing,
-    /// Preview 轮次已锁定（submitted 或 cancelled），拒绝二次编辑或重复提交。
-    PreviewAlreadyLocked,
 }
 
 impl fmt::Display for DbError {
@@ -179,7 +176,6 @@ impl fmt::Display for DbError {
             Self::RewindConflict => write!(formatter, "rewind conflict"),
             Self::StaleRead => write!(formatter, "stale file version"),
             Self::AttachmentMissing => write!(formatter, "attachment missing"),
-            Self::PreviewAlreadyLocked => write!(formatter, "preview round already locked"),
         }
     }
 }
@@ -226,7 +222,6 @@ impl DbError {
             Self::RewindConflict => "rewind conflict",
             Self::StaleRead => "stale read",
             Self::AttachmentMissing => "attachment missing",
-            Self::PreviewAlreadyLocked => "preview round already locked",
         }
     }
 }

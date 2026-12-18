@@ -27,7 +27,6 @@ mod output;
 mod patch;
 mod path;
 mod plan_args;
-pub mod preview;
 mod process_args;
 mod read;
 mod read_version;

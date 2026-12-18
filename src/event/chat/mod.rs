@@ -19,8 +19,6 @@ mod host;
 pub(crate) mod hybrid;
 pub mod mcp;
 pub(crate) mod openclaw;
-pub(crate) mod preview;
-pub(crate) mod preview_snapshot;
 mod process_events;
 mod process_page;
 pub mod recap;
@@ -183,10 +181,8 @@ pub struct ChatStreams {
     settings_url: Option<String>,
     /// 运行时 Hook 引擎缓存、会话绑定与异步完成投递队列。
     pub(crate) hooks: hooks::EventHooksRuntime,
-    /// 主 Agent 运行中时，用户手动停止 Subagent/External 或取消 Preview 产生的待注入轮中状态更新（按 `session_id` 分组）。
+    /// 主 Agent 运行中时，用户手动停止 Subagent/External 产生的待注入轮中状态更新（按 `session_id` 分组）。
     pub(crate) pending_mid_turn_injections: HashMap<String, Vec<MidTurnStateUpdate>>,
-    /// 当前轮启动时已见过的 `cancelled` Preview 记录 ID（用于 Daemon 模式下从 DB 识别轮中新取消的 Preview）。
-    pub(crate) seen_cancelled_previews: HashMap<String, std::collections::HashSet<i64>>,
 }
 
 /// 将一组用户侧状态更新格式化为 `<turn_context><runtime_context>` XML 块。
@@ -194,20 +190,15 @@ pub(crate) fn format_mid_turn_updates_xml(updates: &[MidTurnStateUpdate]) -> Opt
     if updates.is_empty() {
         return None;
     }
-    let mut previews = Vec::new();
     let mut subagents = Vec::new();
     let mut externals = Vec::new();
     for update in updates {
         match update {
-            MidTurnStateUpdate::PreviewCancelled(line) => previews.push(line.as_str()),
             MidTurnStateUpdate::SubagentStopped(line) => subagents.push(line.as_str()),
             MidTurnStateUpdate::ExternalStopped(line) => externals.push(line.as_str()),
         }
     }
     let mut blocks = Vec::new();
-    if !previews.is_empty() {
-        blocks.push(format!("<previews>\n{}\n</previews>", previews.join("\n")));
-    }
     if !subagents.is_empty() {
         blocks.push(format!(
             "<subagents>\n{}\n</subagents>",
@@ -281,7 +272,7 @@ pub(crate) fn record_or_queue_user_state_update(
     persist_standalone_context_injection(state, persistence, pane, session_id, &xml)
 }
 
-/// 主轮封口瞬间刷出未消费的轮中状态更新（含本轮内新取消的 Preview），落为消息列表末尾独立卡片。
+/// 主轮封口瞬间刷出未消费的轮中状态更新，落为消息列表末尾独立卡片。
 pub(crate) fn flush_post_turn_standalone_injection(
     state: &mut AppState,
     streams: &mut ChatStreams,
@@ -292,26 +283,6 @@ pub(crate) fn flush_post_turn_standalone_injection(
     if streams.subagents.contains_key(session_id) {
         return None;
     }
-    if let Some(db) = persistence.database()
-        && let Ok(records) = db.list_preview_items(session_id)
-    {
-        let seen = streams
-            .seen_cancelled_previews
-            .entry(session_id.to_string())
-            .or_default();
-        for rec in records {
-            if rec.status == crate::db::preview::PreviewStatus::Cancelled && seen.insert(rec.id) {
-                streams
-                    .pending_mid_turn_injections
-                    .entry(session_id.to_string())
-                    .or_default()
-                    .push(MidTurnStateUpdate::PreviewCancelled(format!(
-                        "- round={} format={} status=cancelled note=\"cancelled; do not wait for submission\"",
-                        rec.round_index, rec.format
-                    )));
-            }
-        }
-    }
     let xml = streams.drain_mid_turn_state_update_xml(session_id)?;
     persist_standalone_context_injection(state, persistence, pane, session_id, &xml)
 }
@@ -321,7 +292,6 @@ pub(crate) fn flush_post_turn_standalone_injection(
 pub(crate) enum MidTurnStateUpdate {
     SubagentStopped(String),
     ExternalStopped(String),
-    PreviewCancelled(String),
 }
 
 /// 一次等待裁决的沙箱审批。
@@ -633,9 +603,6 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::CancelChatStream { .. }
                 | Effect::BackgroundRunningShell { .. }
                 | Effect::AnswerAsk { .. }
-                | Effect::SubmitPreview { .. }
-                | Effect::CancelPreview { .. }
-                | Effect::LoadPreview { .. }
                 | Effect::AnswerApproval { .. }
                 | Effect::AnswerExternalApproval { .. }
                 | Effect::AnswerExternalUrl { .. }
@@ -702,7 +669,6 @@ pub fn pump_chat_streams(
                 // loop 在下一个检查点停止未开始的工具与后续采样。
                 changed |= streams.cancel(&key);
                 changed |= ask::cancel(state, streams, &key);
-                changed |= preview::cancel_for_key(state, streams, persistence, &key);
                 changed |= approval::cancel(state, streams, &key);
                 hybrid::wait::cancel_waits_for_key(streams, &key);
                 // D9：同时停止本轮新建的进程与当前正在等待/交互的进程
@@ -721,20 +687,6 @@ pub fn pump_chat_streams(
                 } else {
                     changed |= ask::answer(state, streams, &key, &call_id, answers);
                 }
-            }
-            Effect::SubmitPreview {
-                pane,
-                call_id,
-                submission,
-                ..
-            } => {
-                changed |= preview::submit(state, streams, persistence, pane, &call_id, submission);
-            }
-            Effect::CancelPreview { pane, call_id } => {
-                changed |= preview::cancel_by_call(state, streams, persistence, pane, &call_id);
-            }
-            Effect::LoadPreview { pane, session_id } => {
-                changed |= preview::load_session(state, persistence, pane, &session_id);
             }
             Effect::AnswerApproval {
                 key,

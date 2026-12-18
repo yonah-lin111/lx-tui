@@ -71,13 +71,6 @@ pub enum AgentHostEvent {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
-    /// 把右侧 Preview 交互内容（如 `grill_me`）发布到 UI 并立即返回非阻塞发布回执。
-    PreviewPrompt {
-        key: RequestKey,
-        call_id: String,
-        payload: crate::chat::tools::preview::PreviewPayload,
-        reply: oneshot::Sender<Result<crate::chat::tools::preview::PreviewPublished, HostError>>,
-    },
     /// 文件 mutation 的 Prepare/Commit：worker 在路径锁内等待持久化回执。
     Mutation(super::file_snapshots::MutationHostEvent),
     /// 下一次采样前的本地命令结果增量。
@@ -174,7 +167,6 @@ impl AgentHostEvent {
             Self::BeginTool { key, .. }
             | Self::FinishTool { key, .. }
             | Self::AskUser { key, .. }
-            | Self::PreviewPrompt { key, .. }
             | Self::ApproveSandbox { key, .. }
             | Self::UserShellUpdates { key, .. }
             | Self::RuntimeStateUpdates { key, .. }
@@ -258,16 +250,6 @@ impl AgentHost for EventHost {
                 key: self.key.clone(),
                 call_id,
                 questions,
-                reply,
-            },
-            AgentHostRequest::PreviewPrompt {
-                call_id,
-                payload,
-                reply,
-            } => AgentHostEvent::PreviewPrompt {
-                key: self.key.clone(),
-                call_id,
-                payload,
                 reply,
             },
             // mutation 请求不经 `EventHost`（由文件 recorder 直接投递）。
@@ -431,12 +413,6 @@ pub fn handle_agent_host_event(
             questions,
             reply,
         } => super::ask::request(state, streams, key, call_id, questions, reply),
-        AgentHostEvent::PreviewPrompt {
-            key,
-            call_id,
-            payload,
-            reply,
-        } => super::preview::request(state, streams, persistence, key, call_id, payload, reply),
         AgentHostEvent::ApproveSandbox {
             key,
             call_id,
@@ -453,32 +429,6 @@ pub fn handle_agent_host_event(
             if is_subagent || !streams.cancels.contains_key(&key) {
                 let _ = reply.send(Vec::new());
                 return false;
-            }
-            // Daemon 模式下客户端取消 Preview 直接写 SQLite，这里按基线增量检出新取消项。
-            if let Some(db) = persistence.database()
-                && let Ok(records) = db.list_preview_items(&key.session)
-            {
-                let seen = streams
-                    .seen_cancelled_previews
-                    .entry(key.session.clone())
-                    .or_default();
-                let mut newly_cancelled = Vec::new();
-                for rec in records {
-                    if rec.status == crate::db::preview::PreviewStatus::Cancelled
-                        && seen.insert(rec.id)
-                    {
-                        newly_cancelled.push(format!(
-                            "- round={} format={} status=cancelled note=\"cancelled; do not wait for submission\"",
-                            rec.round_index, rec.format
-                        ));
-                    }
-                }
-                for line in newly_cancelled {
-                    streams.queue_mid_turn_state_update(
-                        &key.session,
-                        super::MidTurnStateUpdate::PreviewCancelled(line),
-                    );
-                }
             }
             let Some(xml) = streams.drain_mid_turn_state_update_xml(&key.session) else {
                 let _ = reply.send(Vec::new());

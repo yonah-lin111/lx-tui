@@ -53,18 +53,6 @@ fn parse_meta(call: &ToolCallView) -> PreviewCardMeta {
     }
 }
 
-/// 返回该 `preview` 工具调用的跳转链接行（偏移 `1`，即 `└─ ...` 行）及其 `(round_index, call_id)`。
-pub(in crate::ui::main_content::lx::history) fn link_row(
-    call: &ToolCallView,
-    width: u16,
-) -> Option<(usize, Option<u32>, String)> {
-    if width == 0 {
-        return None;
-    }
-    let meta = parse_meta(call);
-    Some((1, meta.round_index, call.call_id.clone()))
-}
-
 fn summary_text(call: &ToolCallView) -> String {
     let meta = parse_meta(call);
     let mut parts = Vec::new();
