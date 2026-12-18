@@ -225,6 +225,11 @@ impl DaemonBridge {
                             entry_mode,
                             sandbox_mode: "default".into(),
                             sandbox_allow_all,
+                            work_mode: state
+                                .pane_anywhere(pane)
+                                .map_or(crate::chat::work_mode::WorkMode::Build, |p| {
+                                    p.lx.work_mode
+                                }),
                             env_vars: capture_sanitized_client_env(),
                         },
                         attachments,

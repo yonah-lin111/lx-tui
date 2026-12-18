@@ -294,6 +294,20 @@ pub(super) fn start_stream(
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
         });
+        let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
+        if work_mode == crate::chat::work_mode::WorkMode::Plan
+            && let Some(db) = persistence.database()
+            && db
+                .session_work_mode(&key.session)
+                .is_ok_and(|s| s.mode != crate::chat::work_mode::WorkMode::Plan)
+        {
+            let _ = db.set_session_work_mode(
+                &key.session,
+                crate::chat::work_mode::WorkMode::Plan,
+                Some(&plan_bound_docs),
+                false,
+            );
+        }
         let tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
             crate::chat::tools::turn_tools_with_hybrid_for_model(
@@ -311,6 +325,12 @@ pub(super) fn start_stream(
                 Some((&frozen.provider, &frozen.model)),
             )
         };
+        let tool_decls = crate::chat::tools::filter_tools_for_work_mode(
+            tool_decls,
+            work_mode,
+            !plan_bound_docs.is_empty(),
+            &mcp_snapshot,
+        );
         assembled.request.tools = std::sync::Arc::new(tool_decls);
         let policy = state.models.settings.prompt_cache_policy(
             &frozen.provider,
@@ -384,6 +404,13 @@ pub(super) fn start_stream(
         return true;
     };
     let mut prepared = prepare_turn(request, cwd);
+    if let Some(pane) = state.pane_anywhere(key.pane) {
+        prepared.context = prepared.context.with_work_mode(
+            pane.lx.work_mode,
+            pane.lx.work_mode_epoch,
+            pane.lx.plan_bound_docs.clone(),
+        );
+    }
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。
     let guard = match streams.pending_guards.remove(&(key.pane, key.generation)) {

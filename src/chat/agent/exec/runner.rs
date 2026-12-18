@@ -332,6 +332,19 @@ impl ExecRunner<'_> {
                 }));
                 None
             }
+            AgentHostRequest::EnterPlan { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
+                    reason: "enter_plan is unsupported in headless exec mode".into(),
+                }));
+                None
+            }
+            AgentHostRequest::RequestBuild { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::RequestBuildOutcome::Rejected {
+                    reason: "request_build requires an interactive host for explicit user approval"
+                        .into(),
+                }));
+                None
+            }
             AgentHostRequest::UserShellUpdates { reply }
             | AgentHostRequest::RuntimeStateUpdates { reply } => {
                 let _ = reply.send(Vec::new());

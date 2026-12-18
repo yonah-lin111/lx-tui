@@ -250,6 +250,24 @@ pub enum Effect {
         mode: Option<crate::config::sandbox::SandboxMode>,
         switch_commit: Option<crate::db::chat::PermissionSwitchCommit>,
     },
+    /// 持久化会话工作模式（Build / Plan）切换并同步同会话多窗格。
+    PersistWorkMode {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        mode: crate::chat::work_mode::WorkMode,
+        bound_docs: Option<Vec<String>>,
+        record_switch: bool,
+    },
+    /// 提交用户在独立 Build Approval 面板中的类型化裁决（批准 / 要求修订 / 退回）。
+    ResolveBuildReview {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        request_id: String,
+        epoch: u64,
+        content_version: String,
+        operation_id: String,
+        decision: crate::chat::work_mode::BuildReviewDecision,
+    },
     /// 手动 `/cd` 切换会话工作目录（由事件层在后台解析目录并同步落库/状态/Toast）。
     ChangeSessionCwd {
         pane: crate::tiling::PaneId,

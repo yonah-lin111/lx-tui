@@ -71,6 +71,17 @@ pub enum AgentHostEvent {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
+    EnterPlan {
+        key: RequestKey,
+        args: crate::chat::work_mode::EnterPlanArgs,
+        reply: oneshot::Sender<Result<crate::chat::agent_loop::EnterPlanOutcome, HostError>>,
+    },
+    RequestBuild {
+        key: RequestKey,
+        call_id: String,
+        args: crate::chat::work_mode::RequestBuildArgs,
+        reply: oneshot::Sender<Result<crate::chat::agent_loop::RequestBuildOutcome, HostError>>,
+    },
     /// 文件 mutation 的 Prepare/Commit：worker 在路径锁内等待持久化回执。
     Mutation(super::file_snapshots::MutationHostEvent),
     /// 下一次采样前的本地命令结果增量。
@@ -167,6 +178,8 @@ impl AgentHostEvent {
             Self::BeginTool { key, .. }
             | Self::FinishTool { key, .. }
             | Self::AskUser { key, .. }
+            | Self::EnterPlan { key, .. }
+            | Self::RequestBuild { key, .. }
             | Self::ApproveSandbox { key, .. }
             | Self::UserShellUpdates { key, .. }
             | Self::RuntimeStateUpdates { key, .. }
@@ -250,6 +263,21 @@ impl AgentHost for EventHost {
                 key: self.key.clone(),
                 call_id,
                 questions,
+                reply,
+            },
+            AgentHostRequest::EnterPlan { args, reply, .. } => AgentHostEvent::EnterPlan {
+                key: self.key.clone(),
+                args,
+                reply,
+            },
+            AgentHostRequest::RequestBuild {
+                call_id,
+                args,
+                reply,
+            } => AgentHostEvent::RequestBuild {
+                key: self.key.clone(),
+                call_id,
+                args,
                 reply,
             },
             // mutation 请求不经 `EventHost`（由文件 recorder 直接投递）。
@@ -413,6 +441,23 @@ pub fn handle_agent_host_event(
             questions,
             reply,
         } => super::ask::request(state, streams, key, call_id, questions, reply),
+        AgentHostEvent::EnterPlan { key, args, reply } => {
+            super::work_mode::handle_enter_plan(state, streams, persistence, key, args, reply)
+        }
+        AgentHostEvent::RequestBuild {
+            key,
+            call_id,
+            args,
+            reply,
+        } => super::work_mode::handle_request_build(
+            state,
+            streams,
+            persistence,
+            key,
+            call_id,
+            args,
+            reply,
+        ),
         AgentHostEvent::ApproveSandbox {
             key,
             call_id,

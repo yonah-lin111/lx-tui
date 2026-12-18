@@ -65,6 +65,7 @@ mod viewport;
 mod viewport_task;
 pub mod web;
 pub mod web_report;
+pub mod work_mode;
 
 pub use approval::{
     apply_input as apply_approval_input, hover_approval as hover_lx_approval,
@@ -290,6 +291,10 @@ fn try_send_internal(
     }
     // `/move`（别名 `/mv`）是跨工作区会话迁移命令：拦截直接回车并走前置守卫与面板。
     if slash_move::try_submit_move_command(state, pane) {
+        return true;
+    }
+    // `/plan [task]` 与 `/build` 在排队/steer 之前拦截：忙时拒绝并保留草稿。
+    if work_mode::try_submit_work_mode_command(state, pane) {
         return true;
     }
     let has_non_empty_lx_draft = state

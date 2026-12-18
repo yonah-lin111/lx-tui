@@ -141,6 +141,7 @@ fn apply_slash_confirm(state: &mut AppState, pane: PaneId, from_tab: bool) -> bo
             clear_lx_input(state, pane);
             super::permission_switch::apply_permission_selection(state, pane, mode)
         }
+        SlashPanel::BuildReview(_) => super::work_mode::apply_build_review_enter(state, pane),
         SlashPanel::Model(picker) => match &picker.stage {
             ModelPickerStage::Models => {
                 // 高亮位置是**过滤视图**内的位置，采纳时换算回原始候选索引。
@@ -401,6 +402,8 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
         SlashCommand::Mcp => super::mcp::open_mcp_panel(state, pane),
         SlashCommand::Hooks => super::hooks::open_hooks_panel(state, pane),
         SlashCommand::Permission => open_permission_picker(state, pane),
+        SlashCommand::Plan => super::work_mode::apply_plan_command(state, pane, None),
+        SlashCommand::Build => super::work_mode::apply_build_command(state, pane),
         SlashCommand::Agent => super::openclaw::open_agent_picker(state, pane),
         SlashCommand::Reset => super::openclaw::reset_openclaw_session(state, pane),
         SlashCommand::Tasks => super::openclaw_tasks::open_tasks_panel(state, pane, None),

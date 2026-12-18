@@ -129,6 +129,31 @@ pub enum ToolOutcome {
     Cancelled,
 }
 
+/// `enter_plan` 宿主裁决结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnterPlanOutcome {
+    Entered {
+        snapshot: crate::chat::work_mode::ModeSnapshot,
+        bound_docs: Vec<String>,
+    },
+    Blocked {
+        reason: String,
+    },
+}
+
+/// `request_build` 宿主裁决结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestBuildOutcome {
+    Submitted {
+        request_id: String,
+        content_version: String,
+        summary: String,
+    },
+    Rejected {
+        reason: String,
+    },
+}
+
 /// loop 发往事件层的持久化请求；每个请求都带一个 ack 通道。
 ///
 /// 事件层实现 [`AgentHost::send`] 只需把请求转投唯一事件循环；[`AgentHost`] 的
@@ -166,6 +191,18 @@ pub enum AgentHostRequest {
         call_id: String,
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
+    },
+    /// 模型在安全边界申请进入 Plan 模式。
+    EnterPlan {
+        call_id: String,
+        args: crate::chat::work_mode::EnterPlanArgs,
+        reply: oneshot::Sender<Result<EnterPlanOutcome, HostError>>,
+    },
+    /// 模型在 Plan 模式下提交待审提案/绑定文档以申请用户批准切入 Build。
+    RequestBuild {
+        call_id: String,
+        args: crate::chat::work_mode::RequestBuildArgs,
+        reply: oneshot::Sender<Result<RequestBuildOutcome, HostError>>,
     },
     /// 下一次采样前取已落库的本地命令结果（按提交序的连续终态前缀）。
     UserShellUpdates { reply: oneshot::Sender<Vec<String>> },
@@ -276,6 +313,46 @@ pub trait AgentHost: Send {
             self.send(AgentHostRequest::AskUser {
                 call_id,
                 questions,
+                reply,
+            });
+            recv_or_cancel(receiver).await
+        }
+    }
+
+    /// 申请进入 Plan 模式；回执丢失等价于取消。
+    fn enter_plan(
+        &mut self,
+        call_id: String,
+        args: crate::chat::work_mode::EnterPlanArgs,
+    ) -> impl Future<Output = Result<EnterPlanOutcome, HostError>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::EnterPlan {
+                call_id,
+                args,
+                reply,
+            });
+            recv_or_cancel(receiver).await
+        }
+    }
+
+    /// 提交待审提案以申请用户批准切入 Build；回执丢失等价于取消。
+    fn request_build(
+        &mut self,
+        call_id: String,
+        args: crate::chat::work_mode::RequestBuildArgs,
+    ) -> impl Future<Output = Result<RequestBuildOutcome, HostError>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::RequestBuild {
+                call_id,
+                args,
                 reply,
             });
             recv_or_cancel(receiver).await
@@ -786,6 +863,8 @@ where
                 crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&call.name.as_str());
             let mut pre_hook_blocked = false;
             let mut auto_switch_note: Option<String> = None;
+            let mut work_mode_cancel_rest = false;
+            let mut work_mode_end_turn = false;
             let result = if is_control_tool && context.is_subagent() && !context.can_delegate() {
                 let code = if call.name == "spawn_agent"
                     && matches!(
@@ -883,6 +962,82 @@ where
                         }
                     }
                 }
+            } else if call.name == crate::chat::work_mode::ENTER_PLAN_TOOL {
+                match crate::chat::work_mode::parse_enter_plan_args(&call.arguments_json) {
+                    Err(msg) => ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
+                        .into_result(Vec::new()),
+                    Ok(args) => match host.enter_plan(call.call_id.clone(), args).await {
+                        Ok(EnterPlanOutcome::Entered {
+                            snapshot,
+                            bound_docs,
+                        }) => {
+                            context.work_mode = snapshot.mode;
+                            context.work_mode_epoch = snapshot.epoch;
+                            context.plan_bound_docs = bound_docs.clone();
+                            let has_bound = !bound_docs.is_empty();
+                            let filtered = crate::chat::tools::filter_tools_for_work_mode(
+                                (*context.request.tools).clone(),
+                                snapshot.mode,
+                                has_bound,
+                                &crate::mcp::McpToolSnapshot::default(),
+                            );
+                            context.request.tools = std::sync::Arc::new(filtered);
+                            work_mode_cancel_rest = true;
+                            let summary = if bound_docs.is_empty() {
+                                "Entered read-only Plan mode. Write tools are disabled until the user explicitly approves your proposal via request_build.".to_string()
+                            } else {
+                                format!(
+                                    "Entered Plan mode (bound documents: {}). Only those bound documents may be written until the user explicitly approves your proposal via request_build.",
+                                    bound_docs.join(", ")
+                                )
+                            };
+                            ToolExecutionResult::WorkMode {
+                                action: crate::chat::work_mode::ENTER_PLAN_TOOL,
+                                summary,
+                            }
+                        }
+                        Ok(EnterPlanOutcome::Blocked { reason }) => {
+                            work_mode_cancel_rest = true;
+                            ToolFailure::new(ToolErrorCode::PermissionDenied, reason)
+                                .into_result(Vec::new())
+                        }
+                        Err(HostError::Cancelled) => {
+                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                            cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                            return interrupted_turn(usage, billing, throughput);
+                        }
+                        Err(HostError::Failed { code }) => {
+                            work_mode_cancel_rest = true;
+                            ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                        }
+                    },
+                }
+            } else if call.name == crate::chat::work_mode::REQUEST_BUILD_TOOL {
+                match crate::chat::work_mode::parse_request_build_args(&call.arguments_json) {
+                    Err(msg) => ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
+                        .into_result(Vec::new()),
+                    Ok(args) => match host.request_build(call.call_id.clone(), args).await {
+                        Ok(RequestBuildOutcome::Submitted { summary, .. }) => {
+                            work_mode_end_turn = true;
+                            ToolExecutionResult::WorkMode {
+                                action: crate::chat::work_mode::REQUEST_BUILD_TOOL,
+                                summary,
+                            }
+                        }
+                        Ok(RequestBuildOutcome::Rejected { reason }) => {
+                            ToolFailure::new(ToolErrorCode::InvalidArguments, reason)
+                                .into_result(Vec::new())
+                        }
+                        Err(HostError::Cancelled) => {
+                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                            cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                            return interrupted_turn(usage, billing, throughput);
+                        }
+                        Err(HostError::Failed { code }) => {
+                            ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                        }
+                    },
+                }
             } else if call.name == "change_directory" {
                 match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {
                     cwd_switch::ChangeDirectoryStep::Completed(result) => result,
@@ -979,6 +1134,17 @@ where
                     HostError::Cancelled => interrupted_turn(usage, billing, throughput),
                     HostError::Failed { code } => failed_turn(code, usage, billing, throughput),
                 };
+            }
+            if work_mode_end_turn {
+                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                hooks::flush_hook_contexts(&mut context, step_hook_contexts);
+                return TurnSummary::complete(usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
+            }
+            if work_mode_cancel_rest {
+                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                break;
             }
             if post_should_stop {
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;

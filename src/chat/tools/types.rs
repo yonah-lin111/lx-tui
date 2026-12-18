@@ -388,6 +388,11 @@ pub enum ToolExecutionResult {
         changed: bool,
         reason: Option<String>,
     },
+    /// Plan / Build 工作模式切换或提审结果。
+    WorkMode {
+        action: &'static str,
+        summary: String,
+    },
     /// MCP 工具或 resources 工具的结果（文本 + 已归档图片）。
     Mcp(Box<McpToolResult>),
     /// 联网搜索结果（Exa / Tavily 双引擎回退后的逐条查询结局）。

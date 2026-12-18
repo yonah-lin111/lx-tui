@@ -42,6 +42,7 @@ pub mod stop;
 pub mod task;
 pub mod usage;
 pub mod web;
+pub mod work_mode;
 
 use history::HistoryBrowse;
 pub(crate) use history::HistoryMove;
@@ -300,6 +301,14 @@ pub struct Lx {
     pub sandbox_prefix_rules: Vec<Vec<String>>,
     /// 本会话内存态自动放行全部权限审批（不落库、不写 `default.rules`，切会话/切档/重启失效）。
     pub sandbox_allow_all: bool,
+    /// 当前会话工作模式（Build / Plan；独立于 `entry`、`sandbox_mode` 与 `chat.plan` 进度清单）。
+    pub work_mode: crate::chat::work_mode::WorkMode,
+    /// 工作模式单调版本号（模式或绑定文档变更时递增，用于使旧工具/旧审批失效）。
+    pub work_mode_epoch: u64,
+    /// Plan 模式下允许写入的规范化相对文档路径列表。
+    pub plan_bound_docs: Vec<String>,
+    /// 当前会话尚未消费的待审实施提案（关闭面板时保留，`/build` 可重开）。
+    pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
     /// 旁路问答（`/btw`）视图缓存：按主 QA 隔离的线程与独立草稿。
     pub btw: LxBtw,
     /// `Automation`（OpenClaw）窗格级状态、发送策略与待发队列。
@@ -471,6 +480,10 @@ impl Lx {
             sandbox_exact_rules: Vec::new(),
             sandbox_prefix_rules: Vec::new(),
             sandbox_allow_all: false,
+            work_mode: crate::chat::work_mode::WorkMode::Build,
+            work_mode_epoch: 0,
+            plan_bound_docs: Vec::new(),
+            pending_build_review: None,
             btw: LxBtw::default(),
             openclaw: LxOpenClawState::default(),
             web_report: None,

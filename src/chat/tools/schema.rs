@@ -23,7 +23,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 19] = [
+static TOOLS: [ToolSpec; 21] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -154,9 +154,24 @@ static TOOLS: [ToolSpec; 19] = [
     super::subagent::list_agents_spec(),
     super::subagent::cancel_agent_input_spec(),
     crate::chat::hybrid::schema::hybrid_agent_spec(),
+    ToolSpec::new(
+        crate::chat::work_mode::ENTER_PLAN_TOOL,
+        "Enter read-only Plan mode before planning or when the user asks to review a plan before \
+         implementation. Fails if another writable task is running. Optionally bind specific \
+         workspace-relative .md/.txt plan documents (for example design.md and task.md) that may \
+         be written during Plan mode.",
+        enter_plan_parameters,
+    ),
+    ToolSpec::new(
+        crate::chat::work_mode::REQUEST_BUILD_TOOL,
+        "Submit a completed plan proposal or verified bound plan documents for explicit user \
+         approval to switch from Plan mode to Build mode. End your turn immediately after calling \
+         this tool; only the user's explicit approval transitions the session to Build mode.",
+        request_build_parameters,
+    ),
 ];
 
-/// 全部可用工具规格（固定十八个：18 项原生工具 + `hybrid_agent`）。
+/// 全部可用工具规格（固定二十一个：20 项原生工具 + `hybrid_agent`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
@@ -437,6 +452,114 @@ pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types
         decls.extend(resource_tools());
     }
     decls
+}
+
+/// 按当前工作模式（Build / Plan）与绑定文档集合裁剪工具声明面。
+///
+/// - Build：隐藏 `request_build`，保留 `enter_plan` 与既有全部 Build 工具；
+/// - Plan：隐藏 `update_plan`、`enter_plan`、`exec_command`、`write_stdin`、`change_directory`、
+///   `hybrid_agent`、`send_input`、`resume_agent`；无绑定文档时也隐藏 `edit`/`write`/`apply_patch`；
+///   MCP 仅保留只读工具与只读资源工具。
+pub fn filter_tools_for_work_mode(
+    mut decls: Vec<super::types::ToolDecl>,
+    mode: crate::chat::work_mode::WorkMode,
+    has_bound_docs: bool,
+    mcp: &crate::mcp::McpToolSnapshot,
+) -> Vec<super::types::ToolDecl> {
+    match mode {
+        crate::chat::work_mode::WorkMode::Build => {
+            decls.retain(|d| d.name != crate::chat::work_mode::REQUEST_BUILD_TOOL);
+            decls
+        }
+        crate::chat::work_mode::WorkMode::Plan => {
+            decls.retain(|d| {
+                let name = d.name.as_str();
+                if matches!(
+                    name,
+                    "read"
+                        | "search"
+                        | "web_search"
+                        | "curr_time"
+                        | "ask"
+                        | "spawn_agent"
+                        | "interrupt_agent"
+                        | "close_agent"
+                        | "list_agents"
+                        | "cancel_agent_input"
+                        | "list_resources"
+                        | "list_resource_templates"
+                        | "read_resource"
+                ) || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+                {
+                    return true;
+                }
+                if has_bound_docs && matches!(name, "edit" | "write" | "apply_patch") {
+                    return true;
+                }
+                if name.starts_with("mcp__") {
+                    return mcp
+                        .tools()
+                        .iter()
+                        .any(|t| t.qualified == name && t.read_only_hint);
+                }
+                false
+            });
+            decls
+        }
+    }
+}
+
+fn enter_plan_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "reason": {
+                "type": "string",
+                "maxLength": crate::chat::work_mode::MAX_ENTER_PLAN_REASON_CHARS,
+                "description": "Concise reason for entering read-only Plan mode."
+            },
+            "bound_docs": {
+                "type": "array",
+                "maxItems": crate::chat::work_mode::MAX_BOUND_PLAN_DOCS,
+                "items": {
+                    "type": "string",
+                    "maxLength": crate::chat::work_mode::MAX_BOUND_DOC_PATH_CHARS
+                },
+                "description": "Optional workspace-relative .md/.txt plan document paths explicitly requested by the user."
+            }
+        },
+        "required": [],
+        "additionalProperties": false
+    })
+}
+
+fn request_build_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "maxLength": crate::chat::work_mode::MAX_REVIEW_TITLE_CHARS,
+                "description": "Short title of the plan ready for user review."
+            },
+            "proposal": {
+                "type": "string",
+                "maxLength": crate::chat::work_mode::MAX_REVIEW_PROPOSAL_CHARS,
+                "description": "Complete proposal summary when no bound plan documents are used."
+            },
+            "files": {
+                "type": "array",
+                "maxItems": crate::chat::work_mode::MAX_BOUND_PLAN_DOCS,
+                "items": {
+                    "type": "string",
+                    "maxLength": crate::chat::work_mode::MAX_BOUND_DOC_PATH_CHARS
+                },
+                "description": "Workspace-relative bound plan document paths to verify and submit for user approval."
+            }
+        },
+        "required": ["title"],
+        "additionalProperties": false
+    })
 }
 
 /// `read` 参数 schema。

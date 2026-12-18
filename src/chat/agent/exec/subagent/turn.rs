@@ -478,6 +478,16 @@ impl ExecSubagentPool {
             AgentHostRequest::AskUser { reply, .. } => {
                 let _ = reply.send(Err(failed("unsupported in subagent")));
             }
+            AgentHostRequest::EnterPlan { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
+                    reason: "subagents cannot change work mode".into(),
+                }));
+            }
+            AgentHostRequest::RequestBuild { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::RequestBuildOutcome::Rejected {
+                    reason: "subagents cannot request build approval".into(),
+                }));
+            }
             AgentHostRequest::Subagent { call_id, op, reply } => {
                 let Some(cancel_rx) = self
                     .running

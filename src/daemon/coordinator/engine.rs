@@ -392,6 +392,9 @@ async fn handle_start_turn(
                 None
             };
         target.lx.sandbox_allow_all = req.env.sandbox_allow_all;
+        if req.env.work_mode == crate::chat::work_mode::WorkMode::Plan {
+            target.lx.work_mode = crate::chat::work_mode::WorkMode::Plan;
+        }
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
         }

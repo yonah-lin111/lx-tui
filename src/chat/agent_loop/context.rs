@@ -30,6 +30,14 @@ pub struct ModelContext {
     pub(super) max_subagent_depth: usize,
     /// 当前轮的可选 Token 预算；None 表示不设预算。
     pub(super) token_budget: Option<crate::chat::agent::SubagentTokenBudget>,
+    /// 当前会话工作模式（Build / Plan）。
+    pub(super) work_mode: crate::chat::work_mode::WorkMode,
+    /// 当前会话工作模式单调版本号。
+    pub(super) work_mode_epoch: u64,
+    /// Plan 模式下允许写入的绑定文档相对路径列表。
+    pub(super) plan_bound_docs: Vec<String>,
+    /// 是否显式禁用所有工具（如 Explorer 触顶无工具总结阶段，禁止空工具表回退默认面）。
+    pub(super) tools_explicitly_disabled: bool,
 }
 
 impl ModelContext {
@@ -48,7 +56,45 @@ impl ModelContext {
             subagent_depth: 1,
             max_subagent_depth: 1,
             token_budget: None,
+            work_mode: crate::chat::work_mode::WorkMode::Build,
+            work_mode_epoch: 0,
+            plan_bound_docs: Vec::new(),
+            tools_explicitly_disabled: false,
         }
+    }
+
+    /// 设置当前会话的工作模式、版本号与 Plan 绑定文档列表。
+    pub fn with_work_mode(
+        mut self,
+        mode: crate::chat::work_mode::WorkMode,
+        epoch: u64,
+        bound_docs: Vec<String>,
+    ) -> Self {
+        self.work_mode = mode;
+        self.work_mode_epoch = epoch;
+        self.plan_bound_docs = bound_docs;
+        self
+    }
+
+    /// 显式清空并禁用工具面（用于无工具收尾阶段，绝不回退角色默认面）。
+    pub fn disable_all_tools(&mut self) {
+        self.tools_explicitly_disabled = true;
+        self.request.tools = std::sync::Arc::new(Vec::new());
+    }
+
+    /// 当前工作模式。
+    pub fn work_mode(&self) -> crate::chat::work_mode::WorkMode {
+        self.work_mode
+    }
+
+    /// 当前工作模式版本号。
+    pub fn work_mode_epoch(&self) -> u64 {
+        self.work_mode_epoch
+    }
+
+    /// Plan 绑定文档相对路径列表。
+    pub fn plan_bound_docs(&self) -> &[String] {
+        &self.plan_bound_docs
     }
 
     /// 设置当前会话深度与允许派发的最大深度。

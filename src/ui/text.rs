@@ -20,6 +20,7 @@ mod steer;
 pub mod todo;
 mod tooltip;
 pub mod web;
+pub mod work_mode;
 mod workspace;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};

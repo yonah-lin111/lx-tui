@@ -108,6 +108,7 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
                 format!("Working directory is already {}.", to.display())
             }
         }
+        ToolExecutionResult::WorkMode { summary, .. } => summary.clone(),
         ToolExecutionResult::Failed {
             code,
             message,
@@ -611,6 +612,7 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
         ToolExecutionResult::Process(_)
         | ToolExecutionResult::Plan(_)
         | ToolExecutionResult::Ask { .. }
+        | ToolExecutionResult::WorkMode { .. }
         | ToolExecutionResult::Subagent(_) => ToolSummary::default(),
         ToolExecutionResult::Hybrid(outcome) => ToolSummary {
             path: Some(outcome.summary()),
@@ -736,6 +738,10 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
         ToolExecutionResult::CurrentTime { current_time } => json!({
             "tool": "curr_time",
             "current_time": current_time,
+        }),
+        ToolExecutionResult::WorkMode { action, summary } => json!({
+            "tool": action,
+            "summary": summary,
         }),
         ToolExecutionResult::ChangeDirectory {
             from,

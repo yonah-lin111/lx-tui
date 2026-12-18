@@ -1146,6 +1146,12 @@ async fn pre_tool_use_block_skips_auto_switch_and_updated_input_guides_switch() 
                 AgentHostRequest::AskUser { reply, .. } => {
                     let _ = reply.send(Err(HostError::Cancelled));
                 }
+                AgentHostRequest::EnterPlan { reply, .. } => {
+                    let _ = reply.send(Err(HostError::Cancelled));
+                }
+                AgentHostRequest::RequestBuild { reply, .. } => {
+                    let _ = reply.send(Err(HostError::Cancelled));
+                }
                 AgentHostRequest::Subagent { reply, .. } => {
                     let _ = reply.send(Err(HostError::Cancelled));
                 }

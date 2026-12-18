@@ -760,6 +760,19 @@ impl Database {
                 &commit.session_id,
                 target_sequence,
             )?;
+            transaction.execute(
+                "UPDATE agent_build_review SET status = 'stale', resolved_at_ms = ?1 \
+                 WHERE session_id = ?2 AND status = 'pending'",
+                params![crate::db::now_ms(), commit.session_id],
+            )?;
+            transaction.execute(
+                "DELETE FROM agent_work_mode_switch WHERE session_id = ?1 AND sequence >= ?2",
+                params![commit.session_id, target_sequence],
+            )?;
+            transaction.execute(
+                "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1",
+                params![commit.session_id],
+            )?;
         }
         // 删掉最后一轮后会话只剩提示（或什么都没有）：整体移除会话及其提示、快照、
         // mutation、操作日志与进程记录；不保留“只剩 Rewind 提示”的空会话。

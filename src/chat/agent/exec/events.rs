@@ -483,6 +483,7 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
         ToolExecutionResult::Subagent(outcome) => collab_summary(outcome),
         ToolExecutionResult::Hybrid(outcome) => outcome.summary(),
         ToolExecutionResult::CurrentTime { current_time } => current_time.clone(),
+        ToolExecutionResult::WorkMode { summary, .. } => summary.clone(),
         ToolExecutionResult::ChangeDirectory {
             from, to, changed, ..
         } => {

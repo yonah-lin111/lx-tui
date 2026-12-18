@@ -67,9 +67,11 @@ fn tool_surfaces_are_exact() {
             "close_agent",
             "list_agents",
             "cancel_agent_input",
+            "enter_plan",
+            "request_build",
         ]
     );
-    assert_eq!(ToolSurface::HybridMain.names().len(), 19);
+    assert_eq!(ToolSurface::HybridMain.names().len(), 21);
     assert!(!ToolSurface::Main.names().contains(&"preview"));
     assert!(!ToolSurface::HybridMain.names().contains(&"preview"));
     assert!(
@@ -155,7 +157,12 @@ fn exec_main_surface_drops_only_ask() {
         .names()
         .iter()
         .copied()
-        .filter(|name| *name != "ask" && *name != "preview")
+        .filter(|name| {
+            *name != "ask"
+                && *name != "preview"
+                && *name != "enter_plan"
+                && *name != "request_build"
+        })
         .collect();
     assert_eq!(names, expected.as_slice());
     assert!(!EXEC_ASK_UNSUPPORTED_CODE.is_empty());

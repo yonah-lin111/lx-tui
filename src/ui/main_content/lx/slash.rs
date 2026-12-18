@@ -110,6 +110,15 @@ fn items_with_extra<'a>(
                 })
                 .collect()
         }
+        SlashPanel::BuildReview(panel) => panel
+            .options
+            .iter()
+            .map(|opt| CommandItem::Inline {
+                label: opt.label,
+                preview: opt.preview.as_str(),
+                tag: "",
+            })
+            .collect(),
         SlashPanel::History(history) => {
             if history.loading {
                 return vec![CommandItem::Inline {
@@ -537,6 +546,7 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
         crate::app::state::SlashPanel::Hooks(p) => p.item_count() == 0,
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
+        crate::app::state::SlashPanel::BuildReview(_) => false,
         crate::app::state::SlashPanel::Cd(p) => super::slash_cd::is_placeholder(p),
         crate::app::state::SlashPanel::Move(p) => {
             p.loading || p.active_candidates().is_empty() || !p.has_matches()
@@ -614,6 +624,15 @@ fn view<'a>(
         SlashPanel::Permission(picker) => (
             text::LX_PERMISSION_PANEL_TITLE,
             picker.window,
+            text::LX_SLASH_PANEL_FOOTER,
+        ),
+        SlashPanel::BuildReview(panel) => (
+            if panel.request.is_some() {
+                text::work_mode::LX_BUILD_REVIEW_HEADER
+            } else {
+                text::work_mode::LX_BUILD_REVIEW_EMPTY_HEADER
+            },
+            panel.window,
             text::LX_SLASH_PANEL_FOOTER,
         ),
         SlashPanel::Cd(panel) => (
@@ -705,6 +724,7 @@ fn view<'a>(
     // 撤销面板顶边右侧固定说明恢复范围。
     let right_title = match panel {
         SlashPanel::Stop(_) => Some(text::LX_STOP_SCOPE),
+        SlashPanel::BuildReview(panel) => Some(panel.summary_line.as_str()),
         SlashPanel::Report(panel) => Some(match panel.target {
             crate::app::state::DetailTarget::Agent(_) => text::detail::LX_REPORT_SCOPE_AGENT,
             crate::app::state::DetailTarget::Btw(_) => text::detail::LX_REPORT_SCOPE_BTW,

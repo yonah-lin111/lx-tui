@@ -23,6 +23,7 @@ pub mod service;
 pub mod session_move;
 pub mod todo;
 pub mod usage;
+pub mod work_mode;
 pub mod workspace;
 pub mod workspace_active;
 pub mod workspace_layout;
@@ -44,7 +45,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// 当前 Schema 版本；v54 新增 `agent_context_injection` 轮中上下文注入表。
-pub const SCHEMA_VERSION: i64 = 54;
+pub const SCHEMA_VERSION: i64 = 55;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]

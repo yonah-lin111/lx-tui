@@ -330,6 +330,12 @@ impl AgentHost for RecordingHost {
                 let result = self.ask_result.lock().expect("lock").clone();
                 let _ = reply.send(result);
             }
+            AgentHostRequest::EnterPlan { reply, .. } => {
+                let _ = reply.send(Err(HostError::Cancelled));
+            }
+            AgentHostRequest::RequestBuild { reply, .. } => {
+                let _ = reply.send(Err(HostError::Cancelled));
+            }
             AgentHostRequest::ChangeDirectory {
                 call_id,
                 current_cwd,

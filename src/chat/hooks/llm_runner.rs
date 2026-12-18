@@ -426,6 +426,16 @@ impl AgentHost for NoopHookAgentHost {
             AgentHostRequest::AskUser { reply, .. } => {
                 let _ = reply.send(Err(HostError::Cancelled));
             }
+            AgentHostRequest::EnterPlan { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
+                    reason: "hooks cannot change work mode".into(),
+                }));
+            }
+            AgentHostRequest::RequestBuild { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::RequestBuildOutcome::Rejected {
+                    reason: "hooks cannot request build approval".into(),
+                }));
+            }
             AgentHostRequest::UserShellUpdates { reply }
             | AgentHostRequest::RuntimeStateUpdates { reply } => {
                 let _ = reply.send(Vec::new());

@@ -35,6 +35,7 @@ mod tool_calls;
 pub mod usage;
 pub mod user_shell;
 pub mod web;
+pub(crate) mod work_mode;
 
 use crate::chat::ModelItem;
 pub use host::handle_agent_host_event;
@@ -604,6 +605,8 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::BackgroundRunningShell { .. }
                 | Effect::AnswerAsk { .. }
                 | Effect::AnswerApproval { .. }
+                | Effect::PersistWorkMode { .. }
+                | Effect::ResolveBuildReview { .. }
                 | Effect::AnswerExternalApproval { .. }
                 | Effect::AnswerExternalUrl { .. }
                 | Effect::CancelExternalAsk { .. }
@@ -694,6 +697,44 @@ pub fn pump_chat_streams(
                 decision,
             } => {
                 changed |= approval::answer(state, streams, persistence, &key, &call_id, decision);
+            }
+            Effect::PersistWorkMode {
+                pane,
+                session_id,
+                mode,
+                bound_docs,
+                record_switch,
+            } => {
+                changed |= work_mode::persist_work_mode(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    mode,
+                    bound_docs.as_deref(),
+                    record_switch,
+                );
+            }
+            Effect::ResolveBuildReview {
+                pane,
+                session_id,
+                request_id,
+                epoch,
+                content_version,
+                operation_id,
+                decision,
+            } => {
+                changed |= work_mode::resolve_build_review(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    &request_id,
+                    epoch,
+                    &content_version,
+                    &operation_id,
+                    decision,
+                );
             }
             Effect::AnswerExternalApproval {
                 key,
