@@ -41,6 +41,7 @@ pub(super) fn spawn(
     max_tokens: Option<u64>,
     model_override: Option<&str>,
     reasoning_effort_override: Option<&str>,
+    thoroughness: Option<crate::chat::agent::ExplorerThoroughness>,
 ) -> Result<SubagentOutcome, String> {
     let _sender = streams
         .event_sender
@@ -261,6 +262,7 @@ pub(super) fn spawn(
         depth: next_depth,
         max_depth,
         max_tokens: effective_max_tokens,
+        explorer_thoroughness: thoroughness,
     };
     super::launch::launch_child_turn(
         state,
@@ -821,6 +823,7 @@ pub(crate) fn schedule_next_queued_input_with_done(
         depth: crate::chat::agent::path_depth(&record.agent_path),
         max_depth,
         max_tokens,
+        explorer_thoroughness: None,
     };
 
     // 若该子会话有显式/角色绑定的固定模型，优先沿用固定模型；

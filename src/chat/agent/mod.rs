@@ -410,6 +410,8 @@ pub enum SubagentOp {
         model: Option<String>,
         /// 可选思考等级覆写（对应模型 `variants` key）。
         reasoning_effort: Option<String>,
+        /// 可选探索深度档位（仅内建 `explorer` 有效；缺省等价 `medium`）。
+        thoroughness: Option<ExplorerThoroughness>,
     },
     /// 向已恢复或运行中的子 agent 发送输入（持久排队或插队中断当前轮）。
     SendInput {

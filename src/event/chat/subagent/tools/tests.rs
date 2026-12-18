@@ -42,6 +42,7 @@ async fn finish_child_tool_backfills_shadow_chat_result_and_handles_cancel() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
         spawn_tx,
     );

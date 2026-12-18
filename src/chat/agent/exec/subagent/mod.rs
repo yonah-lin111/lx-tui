@@ -284,6 +284,7 @@ impl ExecSubagentPool {
                 max_tokens,
                 model,
                 reasoning_effort,
+                thoroughness: _,
             } => {
                 let out = self.spawn(
                     db,

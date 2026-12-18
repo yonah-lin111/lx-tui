@@ -40,6 +40,8 @@ pub struct ModelContext {
     pub(super) max_subagent_depth: usize,
     /// 当前轮的可选 Token 预算；None 表示不设预算。
     pub(super) token_budget: Option<crate::chat::agent::SubagentTokenBudget>,
+    /// 内建 Explorer 的三档采样步数预算；仅 Explorer 启用，不影响主代理或 Executor。
+    pub(super) explorer_budget: Option<crate::chat::agent::ExplorerStepBudget>,
     /// 当前会话工作模式（Build / Plan）。
     pub(super) work_mode: crate::chat::work_mode::WorkMode,
     /// 当前会话工作模式单调版本号。
@@ -70,6 +72,7 @@ impl ModelContext {
             subagent_depth: 1,
             max_subagent_depth: 1,
             token_budget: None,
+            explorer_budget: None,
             work_mode: crate::chat::work_mode::WorkMode::Build,
             work_mode_epoch: 0,
             plan_bound_docs: Vec::new(),
@@ -102,6 +105,15 @@ impl ModelContext {
     /// 读取当前有效实测锚点（供测试与诊断核验）。
     pub fn measured_anchor(&self) -> Option<MeasuredContextAnchor> {
         self.measured_anchor
+    }
+
+    /// 为内建 Explorer 附加三档采样步数预算。
+    pub fn with_explorer_budget(
+        mut self,
+        thoroughness: crate::chat::agent::ExplorerThoroughness,
+    ) -> Self {
+        self.explorer_budget = Some(crate::chat::agent::ExplorerStepBudget::new(thoroughness));
+        self
     }
 
     /// 设置当前会话的工作模式、版本号与 Plan 绑定文档列表。

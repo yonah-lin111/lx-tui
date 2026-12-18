@@ -168,6 +168,8 @@ pub(crate) struct ChildTurnLimits {
     pub max_depth: usize,
     /// 单轮 Token 预算；None 表示不限。
     pub max_tokens: Option<u64>,
+    /// 内建 Explorer 的三档采样深度（缺省回退 `Medium`）。
+    pub explorer_thoroughness: Option<crate::chat::agent::ExplorerThoroughness>,
 }
 
 /// 采集子轮系统提示词所需的冻结输入段。
@@ -661,11 +663,15 @@ pub(crate) fn assemble_child_context_with_permission(
         tools: std::sync::Arc::new(decls),
         cache: Default::default(),
     };
-    Ok(ModelContext::new(request, cwd.to_path_buf())
+    let mut ctx = ModelContext::new(request, cwd.to_path_buf())
         .with_context_limit(context_limit)
         .with_subagent_depth(limits.depth, limits.max_depth)
         .with_token_budget(limits.max_tokens)
-        .with_compact_summary(compact_summary))
+        .with_compact_summary(compact_summary);
+    if role == crate::chat::agent::AgentRole::Explorer {
+        ctx = ctx.with_explorer_budget(limits.explorer_thoroughness.unwrap_or_default());
+    }
+    Ok(ctx)
 }
 
 /// 子 agent 的工具声明：按模型族路由编辑工具并按角色能力收紧 `web_search` 与 MCP 工具。

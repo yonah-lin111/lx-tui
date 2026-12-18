@@ -327,7 +327,7 @@ impl ExecSubagentPool {
             &child_model.transport,
             &child_model.base_url,
         );
-        let context = ModelContext::new(request, self.cwd.clone())
+        let mut context = ModelContext::new(request, self.cwd.clone())
             .with_prompt_cache_policy(
                 child_session_id,
                 cache_policy.explicit_breakpoints,
@@ -337,6 +337,10 @@ impl ExecSubagentPool {
             .with_context_limit(child_model.context_limit)
             .with_subagent_depth(depth, max_depth)
             .with_token_budget(max_tokens);
+        if role == crate::chat::agent::AgentRole::Explorer {
+            context =
+                context.with_explorer_budget(crate::chat::agent::ExplorerThoroughness::default());
+        }
         Ok(match checkpoint {
             Some(checkpoint) => context.with_compact_summary(Some(checkpoint.summary_text)),
             None => context,

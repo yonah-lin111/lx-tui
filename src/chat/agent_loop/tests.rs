@@ -23,6 +23,7 @@ mod doom_loop;
 mod hooks;
 mod hybrid;
 mod limits;
+mod list_agents_dedup;
 mod malformed_args;
 mod parallel;
 mod sandbox_rules;
@@ -80,6 +81,7 @@ struct RecordingHost {
     ask_result: Arc<Mutex<Result<AskAnswers, HostError>>>,
     /// 子 agent 控制操作回执（默认取消：模拟无事件层）。
     subagent_result: Arc<Mutex<Result<crate::chat::agent::SubagentOutcome, HostError>>>,
+    subagent_queue: Arc<Mutex<VecDeque<Result<crate::chat::agent::SubagentOutcome, HostError>>>>,
     /// 收到的子 agent 控制操作（断言有没有真正下发给事件层）。
     subagent_ops: Arc<Mutex<Vec<crate::chat::agent::SubagentOp>>>,
     /// Hybrid 外部 agent 操作回执（默认取消：模拟无事件层）。
@@ -115,6 +117,7 @@ impl Default for RecordingHost {
             finished_outcomes: Arc::new(Mutex::new(Vec::new())),
             ask_result: Arc::new(Mutex::new(Ok(AskAnswers::new()))),
             subagent_result: Arc::new(Mutex::new(Err(HostError::Cancelled))),
+            subagent_queue: Arc::new(Mutex::new(VecDeque::new())),
             subagent_ops: Arc::new(Mutex::new(Vec::new())),
             hybrid_result: Arc::new(Mutex::new(Err(HostError::Cancelled))),
             hybrid_ops: Arc::new(Mutex::new(Vec::new())),
@@ -197,6 +200,14 @@ impl RecordingHost {
         let host = Self::new();
         *host.subagent_result.lock().expect("lock") = Ok(outcome);
         host
+    }
+
+    fn with_subagent_results(
+        self,
+        outcomes: Vec<Result<crate::chat::agent::SubagentOutcome, HostError>>,
+    ) -> Self {
+        *self.subagent_queue.lock().expect("lock") = outcomes.into();
+        self
     }
 
     fn subagent_ops(&self) -> Vec<crate::chat::agent::SubagentOp> {
@@ -311,7 +322,12 @@ impl AgentHost for RecordingHost {
             }
             AgentHostRequest::Subagent { op, reply, .. } => {
                 self.subagent_ops.lock().expect("lock").push(op);
-                let result = self.subagent_result.lock().expect("lock").clone();
+                let result = self
+                    .subagent_queue
+                    .lock()
+                    .expect("lock")
+                    .pop_front()
+                    .unwrap_or_else(|| self.subagent_result.lock().expect("lock").clone());
                 let _ = reply.send(result);
             }
             AgentHostRequest::HybridAgent { call_id, op, reply } => {
@@ -570,6 +586,10 @@ impl Script {
             .iter()
             .map(|request| request.system_prompt.clone())
             .collect()
+    }
+
+    fn captured_requests(&self) -> Vec<ChatRequest> {
+        self.requests.lock().expect("lock").clone()
     }
 }
 

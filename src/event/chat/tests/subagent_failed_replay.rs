@@ -69,6 +69,7 @@ async fn failed_turn_is_replayed_with_turn_failed_marker_and_followup_envelope()
             depth: 1,
             max_depth: 2,
             max_tokens: None,
+            explorer_thoroughness: None,
         },
     )
     .expect("assemble child context");
@@ -212,6 +213,7 @@ async fn failed_turn_with_completed_tool_partial_text_and_running_tool_replays_c
             depth: 1,
             max_depth: 2,
             max_tokens: None,
+            explorer_thoroughness: None,
         },
     )
     .expect("assemble child context");

@@ -574,6 +574,8 @@ where
     let mut consecutive_partial_retries: u32 = 0;
     let mut model_attempt_number: u32 = 0;
     let mut doom_loop = doom_loop::DoomLoopDetector::new();
+    // 同父轮内 `list_agents` 相同快照去重记忆（按查询参数与可见状态摘要隔离，不返回过期状态）。
+    let mut last_list_agents: Option<(String, String)> = None;
     // 不设步数/调用数上限：子 agent 靠自动压缩控制上下文，主会话靠用户停止与
     // `/compact`。这里只保留取消、协议错误与连续畸形参数熔断三类终止条件。
     loop {
@@ -733,6 +735,24 @@ where
         if let Some(measured) = step_usage(&outcome.deltas) {
             context.record_measured_step(measured);
         }
+        let mut explorer_nudge: Option<String> = None;
+        let mut explorer_enter_summary_only: Option<String> = None;
+        if let Some(eb) = context.explorer_budget.as_mut() {
+            match eb.record_effective_step(!step_calls.is_empty()) {
+                crate::chat::agent::ExplorerStepAction::Continue
+                | crate::chat::agent::ExplorerStepAction::CompletedNormally => {}
+                crate::chat::agent::ExplorerStepAction::InjectNudge(msg) => {
+                    explorer_nudge = Some(msg);
+                }
+                crate::chat::agent::ExplorerStepAction::EnterFinalSummaryOnly(msg) => {
+                    explorer_enter_summary_only = Some(msg);
+                }
+                crate::chat::agent::ExplorerStepAction::StopPartial => {
+                    return complete_turn(usage, billing, throughput)
+                        .with_partial_reason("step_limit");
+                }
+            }
+        }
         can_drain_steer = true;
         if step_calls.is_empty() {
             consecutive_malformed_steps = 0;
@@ -746,6 +766,14 @@ where
                         awaited_steer = true;
                         continue;
                     }
+                    let mut done = complete_turn(usage, billing, throughput);
+                    if context
+                        .explorer_budget
+                        .as_ref()
+                        .is_some_and(|b| b.hit_step_limit())
+                    {
+                        done = done.with_partial_reason("step_limit");
+                    }
                     if let Some(outcome) = hooks::handle_stop_hook(
                         &mut host,
                         &mut context,
@@ -757,12 +785,10 @@ where
                     {
                         match outcome {
                             hooks::StopHookAction::ContinueLoop => continue,
-                            hooks::StopHookAction::Finish => {
-                                return complete_turn(usage, billing, throughput);
-                            }
+                            hooks::StopHookAction::Finish => return done,
                         }
                     }
-                    return complete_turn(usage, billing, throughput);
+                    return done;
                 }
                 Some(
                     ModelStepStop::ToolCalls
@@ -948,7 +974,25 @@ where
                         .subagent_with_call(Some(call.call_id.clone()), op)
                         .await
                     {
-                        Ok(outcome) => outcome.into_result(),
+                        Ok(outcome) => {
+                            let res = outcome.into_result();
+                            if call.name == "list_agents" {
+                                let query_key = canonical_list_agents_key(&call.arguments_json);
+                                let rendered = crate::chat::tools::format_for_model(&res);
+                                let key_pair = (query_key, rendered);
+                                if last_list_agents.as_ref() == Some(&key_pair) {
+                                    ToolExecutionResult::WorkMode {
+                                        action: "list_agents",
+                                        summary: "Agent states are unchanged since your previous list_agents call. Do not poll; results arrive automatically via <background-result>. Continue independent work or end your turn.".into(),
+                                    }
+                                } else {
+                                    last_list_agents = Some(key_pair);
+                                    res
+                                }
+                            } else {
+                                res
+                            }
+                        }
                         Err(HostError::Cancelled) => {
                             let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                             cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
@@ -1199,5 +1243,30 @@ where
         if let Some(reminder) = budget_reminder {
             context.push_user_context(reminder);
         }
+        // Explorer 到达 60% 阈值：仅注入一次收敛提醒。
+        if let Some(nudge) = explorer_nudge {
+            context.push_user_context(nudge);
+        }
+        // Explorer 到达工具采样上限：本步合法工具已全部结算，立即显式禁用工具面并仅允许一次无工具总结。
+        if let Some(summary_note) = explorer_enter_summary_only {
+            context.disable_all_tools();
+            context.push_user_context(summary_note);
+        }
     }
+}
+
+/// 规范化 `list_agents` 的筛选参数键（忽略空白与键序），用于同父轮内相同快照去重。
+fn canonical_list_agents_key(raw: &str) -> String {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return raw.trim().to_string();
+    };
+    let prefix = val
+        .get("path_prefix")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let include_private = val
+        .get("include_private")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    format!("prefix={prefix}|private={include_private}")
 }

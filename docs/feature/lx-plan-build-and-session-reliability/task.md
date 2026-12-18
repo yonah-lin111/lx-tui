@@ -141,17 +141,17 @@ assert_eq!(branch.new_billable_requests(), 0);
 
 ### T5.1 派发与通知
 
-- [ ] `src/chat/prompt.rs`、`src/chat/tools/subagent.rs` 和 `src/chat/agent/prompts.rs` 对齐目标、已知证据、排除范围、可用工具、交付、停止条件；删除冲突或重复内容。保留显式委派策略、锁定模型、推理强度和已有最大深度。
-- [ ] `src/event/chat/subagent/runner.rs` 与 `src/chat/agent/exec/subagent/turn.rs` 测试 clean/fork、task/items、图片、用户补充、空 task 的差异。任务只包装一次；不复制整段父会话；模型看见的工具与角色提示一致。
-- [ ] `src/chat/hybrid/schema.rs`、`src/event/chat/hybrid/spawn_resume.rs`、`lifecycle.rs`、`stream.rs` 用假 ACP 捕获首轮和跟进发包。首轮自含，续发仅增量，`steer/queue/interrupt` 不改变投递次数与顺序。保留用户手动输入原文，自动派发不得附无关隐私。无可靠只读保障时在 Plan 阻止派发。
-- [ ] 修复 `src/chat/hybrid/outcome.rs:282–294` 旧 wait 引导，与 `parse.rs:33`、schema 和实际 `<background-result>` 通知对齐；不删除旧数据解析。`list_agents` 描述只用于需要明确状态的情况。新增相同结果纠偏，按可见状态、查询参数和父轮隔离，不取私有输入。
-- [ ] 回放 E。主忙时在安全边界、主闲时自动回合、同时多个完成、晚到、用户取消、重连、相同报告二次送达。验证 `list_agents` 不影响后台消息可靠性，用户显式问状态仍取新快照，旧熔断阈值不变。
+- [x] `src/chat/prompt.rs`、`src/chat/tools/subagent.rs` 和 `src/chat/agent/prompts.rs` 对齐目标、已知证据、排除范围、可用工具、交付、停止条件；删除冲突或重复内容。保留显式委派策略、锁定模型、推理强度和已有最大深度。
+- [x] `src/event/chat/subagent/runner.rs` 与 `src/chat/agent/exec/subagent/turn.rs` 测试 clean/fork、task/items、图片、用户补充、空 task 的差异。任务只包装一次；不复制整段父会话；模型看见的工具与角色提示一致。
+- [x] `src/chat/hybrid/schema.rs`、`src/event/chat/hybrid/spawn_resume.rs`、`lifecycle.rs`、`stream.rs` 用假 ACP 捕获首轮和跟进发包。首轮自含，续发仅增量，`steer/queue/interrupt` 不改变投递次数与顺序。保留用户手动输入原文，自动派发不得附无关隐私。无可靠只读保障时在 Plan 阻止派发。
+- [x] 修复 `src/chat/hybrid/outcome.rs:282–294` 旧 wait 引导，与 `parse.rs:33`、schema 和实际 `<background-result>` 通知对齐；不删除旧数据解析。`list_agents` 描述只用于需要明确状态的情况。新增相同结果纠偏，按可见状态、查询参数和父轮隔离，不取私有输入。
+- [x] 回放 E。主忙时在安全边界、主闲时自动回合、同时多个完成、晚到、用户取消、重连、相同报告二次送达。验证 `list_agents` 不影响后台消息可靠性，用户显式问状态仍取新快照，旧熔断阈值不变。
 
 ### T5.2 三档预算与部分结果
 
-- [ ] 内建 `explorer` 的可选 `thoroughness` schema、解析、默认、持久化和模型提示一致。旧请求无字段等价 medium，其他角色不悄悄采用硬上限。保证在多代理并发时计数器按任务独立。
-- [ ] 只计算有效探索采样，和 `SubagentTokenBudget::record_step_usage` 并存。一次模型返回多工具只计一次；相同请求重试不重复扣，摘要、后台通知不计。提醒只发一次，不在每个工具结果末尾重复追加。
-- [ ] 到上限且仍需调查时仅允许一次明确无工具总结；空工具面不能回退默认列表。触顶若本步已完成并正常回答，不误标 partial。超限、用户停止、token 用尽、网络失败、总结空白分别处理，不伪造成功。报告和主界面展示 `partial` 及未覆盖范围；支持指定缺口续查，禁止自动循环续派。
+- [x] 内建 `explorer` 的可选 `thoroughness` schema、解析、默认、持久化和模型提示一致。旧请求无字段等价 medium，其他角色不悄悄采用硬上限。保证在多代理并发时计数器按任务独立。
+- [x] 只计算有效探索采样，和 `SubagentTokenBudget::record_step_usage` 并存。一次模型返回多工具只计一次；相同请求重试不重复扣，摘要、后台通知不计。提醒只发一次，不在每个工具结果末尾重复追加。
+- [x] 到上限且仍需调查时仅允许一次明确无工具总结；空工具面不能回退默认列表。触顶若本步已完成并正常回答，不误标 partial。超限、用户停止、token 用尽、网络失败、总结空白分别处理，不伪造成功。报告和主界面展示 `partial` 及未覆盖范围；支持指定缺口续查，禁止自动循环续派。
 
 | 深度 | 首次提醒 | 最后可调用探索工具的采样 | 仍未完成时最大总采样 |
 | --- | ---: | ---: | ---: |

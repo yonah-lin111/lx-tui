@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 
 mod cwd_switch;
+mod explorer_budget;
 mod instructions;
 mod model_switch;
 mod prompts;
@@ -195,6 +196,7 @@ fn parse_control_accepts_valid_arguments() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         }))
     );
     assert_eq!(
@@ -269,6 +271,7 @@ fn parse_control_accepts_custom_role_and_spawn_overrides() {
             max_tokens: None,
             model: Some("openai/gpt-4.1-mini".into()),
             reasoning_effort: Some("high".into()),
+            thoroughness: None,
         }))
     );
 }
@@ -544,6 +547,7 @@ fn parse_control_handles_new_codex_tools_and_items_contract() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         }))
     );
 
@@ -1046,6 +1050,7 @@ fn parse_spawn_accepts_task_name_fork_turns_and_max_tokens() {
             max_tokens: Some(5000),
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         }))
     );
     // fork_turns=0 显式关闭分叉，即使同时传了 fork_context=true。
@@ -1065,6 +1070,7 @@ fn parse_spawn_accepts_task_name_fork_turns_and_max_tokens() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         }))
     );
     for bad in [

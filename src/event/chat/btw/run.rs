@@ -337,6 +337,7 @@ pub(super) fn start_recipient(
                     billing: Default::default(),
                     throughput: Default::default(),
                     budget_exceeded: false,
+                    partial_reason: None,
                 }
             }
         };

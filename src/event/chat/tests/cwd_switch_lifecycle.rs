@@ -623,6 +623,7 @@ async fn subagent_spawn_and_send_input_use_session_cwd_while_preserving_workspac
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
         tx,
     );
@@ -891,6 +892,7 @@ async fn subagent_keeps_frozen_cwd_across_parent_cd_resume_and_switched_pane_con
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
         tx1,
     );
