@@ -109,6 +109,9 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
             }
         }
         ToolExecutionResult::WorkMode { summary, .. } => summary.clone(),
+        ToolExecutionResult::InspectCommand(res) => {
+            super::inspect_command::format_inspect_for_model(res)
+        }
         ToolExecutionResult::Failed {
             code,
             message,
@@ -614,6 +617,11 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
         | ToolExecutionResult::Ask { .. }
         | ToolExecutionResult::WorkMode { .. }
         | ToolExecutionResult::Subagent(_) => ToolSummary::default(),
+        ToolExecutionResult::InspectCommand(res) => ToolSummary {
+            path: Some(format!("{} {}", res.program.as_str(), res.args.join(" "))),
+            truncated: res.truncated,
+            ..ToolSummary::default()
+        },
         ToolExecutionResult::Hybrid(outcome) => ToolSummary {
             path: Some(outcome.summary()),
             ..ToolSummary::default()
@@ -742,6 +750,14 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
         ToolExecutionResult::WorkMode { action, summary } => json!({
             "tool": action,
             "summary": summary,
+        }),
+        ToolExecutionResult::InspectCommand(res) => json!({
+            "tool": super::inspect_command::INSPECT_COMMAND_TOOL,
+            "program": res.program.as_str(),
+            "args": res.args,
+            "exit_code": res.exit_code,
+            "truncated": res.truncated,
+            "duration_ms": res.duration_ms,
         }),
         ToolExecutionResult::ChangeDirectory {
             from,

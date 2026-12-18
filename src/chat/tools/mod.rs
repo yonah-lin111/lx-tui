@@ -21,10 +21,12 @@ pub mod ask;
 pub mod cwd;
 mod diff;
 mod edit;
+pub mod inspect_command;
 mod lock;
+pub mod mcp_policy;
 mod mutation;
 mod output;
-mod patch;
+pub(crate) mod patch;
 mod path;
 mod plan_args;
 mod process_args;
@@ -52,6 +54,11 @@ pub use diff::{
     DiffCounts, DiffHunk, DiffLine, DiffLineKind, DiffUnavailableReason, FileDiff, MAX_DIFF_LINES,
     diff_lines,
 };
+pub use inspect_command::{
+    INSPECT_COMMAND_TOOL, InspectCommandArgs, InspectCommandResult, InspectProgram,
+    execute_inspect_command, format_inspect_for_model, parse_inspect_args,
+};
+pub use mcp_policy::is_mcp_tool_read_only;
 pub use mutation::{
     MutationError, MutationOperation, MutationRecorder, MutationRecorderFactory, MutationTicket,
     ObservedMutation, ObservedPath, PathMutation, PreparedMutation,

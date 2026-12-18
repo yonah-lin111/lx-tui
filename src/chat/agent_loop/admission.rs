@@ -1,0 +1,226 @@
+//! 工具执行统一参数级准入闸门（T2.2 / design §4.3）。
+//!
+//! 串行、并行（`tool_batch::execute_batch`）、Hook 改写参数后重判、无工具收尾阶段共用同一判定：
+//! - 工具表显式禁用时（`tools_explicitly_disabled`）一律拒绝，绝不回退默认工具面；
+//! - Plan 模式下拒绝任意写/进程/切目录/外部代理/进度清单/`enter_plan`；
+//! - Plan 模式下仅允许主代理通过 `write`/`edit`/`apply_patch` 写入绑定计划文档，
+//!   对多文件补丁逐一检查源路径与目标路径，拒绝删除、移动、软链接逃逸及任何越界目标（整批零写入）；
+//! - Plan 模式下的 `spawn_agent` 仅允许派发只读 `explorer`；
+//! - Plan / Explorer / BTW 下的 MCP 工具在执行期再次按只读策略与当前快照复核。
+
+use std::path::Path;
+
+use crate::chat::agent::{AgentRole, BaseRole};
+use crate::chat::events::RequestPurpose;
+use crate::chat::tools::{
+    APPLY_PATCH_TOOL, ToolErrorCode, ToolExecutionResult, ToolFailure, is_mcp_tool_read_only,
+};
+use crate::chat::work_mode::{WorkMode, is_path_allowed_in_plan};
+
+use super::ReadyToolCall;
+use super::context::ModelContext;
+use super::tool_batch::call_allowed;
+
+/// 返回 `None` 表示允许进入执行器；返回 `Some(ToolExecutionResult)` 表示拒绝（已含清晰英文原因）。
+pub(super) fn check_tool_admission(
+    context: &ModelContext,
+    call: &ReadyToolCall,
+    live_mcp: Option<&crate::mcp::McpToolSnapshot>,
+) -> Option<ToolExecutionResult> {
+    if context.tools_explicitly_disabled {
+        return Some(deny(
+            "Tool calls are disabled during the final summary step.",
+        ));
+    }
+    if !call_allowed(context, &call.name) {
+        return Some(
+            ToolFailure::new(
+                ToolErrorCode::InvalidArguments,
+                format!(
+                    "Tool '{}' is not available in the current mode or role.",
+                    call.name
+                ),
+            )
+            .into_result(Vec::new()),
+        );
+    }
+
+    let is_explorer = matches!(
+        context.request.purpose,
+        RequestPurpose::Subagent(role) if role.base() == BaseRole::Explorer
+    );
+    let is_btw = matches!(context.request.purpose, RequestPurpose::Btw);
+    let read_only_mcp_required = context.work_mode == WorkMode::Plan || is_explorer || is_btw;
+
+    if read_only_mcp_required
+        && call.name.starts_with("mcp__")
+        && let Some(snap) = live_mcp
+    {
+        let allowed = snap
+            .tools()
+            .iter()
+            .find(|t| t.qualified == call.name)
+            .is_some_and(is_mcp_tool_read_only);
+        if !allowed {
+            return Some(deny(format!(
+                "MCP tool '{}' is not permitted in read-only mode.",
+                call.name
+            )));
+        }
+    }
+
+    if is_explorer
+        && matches!(
+            call.name.as_str(),
+            "write"
+                | "edit"
+                | "apply_patch"
+                | "exec_command"
+                | "write_stdin"
+                | "update_plan"
+                | "change_directory"
+                | "hybrid_agent"
+                | "enter_plan"
+                | "request_build"
+        )
+    {
+        return Some(deny(format!(
+            "Explorer subagents are strictly read-only and cannot call '{}'.",
+            call.name
+        )));
+    }
+
+    if context.work_mode == WorkMode::Plan {
+        return check_plan_mode_admission(context, call);
+    }
+
+    None
+}
+
+fn check_plan_mode_admission(
+    context: &ModelContext,
+    call: &ReadyToolCall,
+) -> Option<ToolExecutionResult> {
+    match call.name.as_str() {
+        "exec_command" | "write_stdin" | "update_plan" | "change_directory" | "hybrid_agent"
+        | "send_input" | "resume_agent" | "enter_plan" => Some(deny(format!(
+            "Tool '{}' is disabled in Plan mode; submit a proposal via request_build and wait for user approval to enter Build mode.",
+            call.name
+        ))),
+        "write" | "edit" => {
+            if context.is_subagent() {
+                return Some(deny("Subagents cannot write plan documents in Plan mode."));
+            }
+            let Some(path) = extract_json_path(&call.arguments_json) else {
+                return Some(deny(format!(
+                    "Tool '{}' requires a valid target path to verify Plan mode bound documents.",
+                    call.name
+                )));
+            };
+            if !is_path_allowed_in_plan(context.cwd(), Path::new(&path), context.plan_bound_docs())
+            {
+                return Some(deny(format!(
+                    "Plan mode blocks writing '{}': only explicitly bound plan documents may be modified before Build approval.",
+                    path
+                )));
+            }
+            None
+        }
+        name if name == APPLY_PATCH_TOOL => {
+            if context.is_subagent() {
+                return Some(deny("Subagents cannot apply patches in Plan mode."));
+            }
+            let Some(patch_text) = extract_json_field(&call.arguments_json, "patch") else {
+                return Some(deny(
+                    "apply_patch requires a patch string to verify Plan mode bound documents.",
+                ));
+            };
+            let hunks = match crate::chat::tools::patch::parse(&patch_text) {
+                Ok(hunks) => hunks,
+                Err(failure) => {
+                    return Some(deny(format!(
+                        "Plan mode rejected unparseable patch: {}",
+                        failure.message
+                    )));
+                }
+            };
+            if hunks.is_empty() {
+                return Some(deny("Plan mode rejected empty patch."));
+            }
+            for hunk in &hunks {
+                match hunk {
+                    crate::chat::tools::patch::Hunk::Delete { path } => {
+                        return Some(deny(format!(
+                            "Plan mode forbids deleting files ('{}').",
+                            path.display()
+                        )));
+                    }
+                    crate::chat::tools::patch::Hunk::Add { path, .. } => {
+                        if !is_path_allowed_in_plan(context.cwd(), path, context.plan_bound_docs())
+                        {
+                            return Some(deny(format!(
+                                "Plan mode blocks adding '{}': outside bound plan documents.",
+                                path.display()
+                            )));
+                        }
+                    }
+                    crate::chat::tools::patch::Hunk::Update { path, move_to, .. } => {
+                        if move_to.is_some() {
+                            return Some(deny(format!(
+                                "Plan mode forbids moving/renaming files ('{}').",
+                                path.display()
+                            )));
+                        }
+                        if !is_path_allowed_in_plan(context.cwd(), path, context.plan_bound_docs())
+                        {
+                            return Some(deny(format!(
+                                "Plan mode blocks editing '{}': outside bound plan documents.",
+                                path.display()
+                            )));
+                        }
+                    }
+                }
+            }
+            None
+        }
+        "spawn_agent" => {
+            let role = extract_spawn_role(&call.arguments_json);
+            if role != Some(AgentRole::Explorer) {
+                return Some(deny(
+                    "Plan mode only permits spawning read-only 'explorer' subagents.",
+                ));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn extract_json_path(raw: &str) -> Option<String> {
+    extract_json_field(raw, "path")
+}
+
+fn extract_json_field(raw: &str, field: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(raw).ok()?;
+    val.get(field)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn extract_spawn_role(raw: &str) -> Option<AgentRole> {
+    let val: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let role_str = val
+        .get("role")
+        .or_else(|| val.get("agent_type"))
+        .and_then(serde_json::Value::as_str)?;
+    AgentRole::parse(role_str)
+}
+
+fn deny(message: impl Into<String>) -> ToolExecutionResult {
+    ToolFailure::new(ToolErrorCode::PermissionDenied, message.into()).into_result(Vec::new())
+}
+
+#[cfg(test)]
+mod tests;

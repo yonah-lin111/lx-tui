@@ -518,7 +518,13 @@ fn parallel_safe_tools_are_a_subset_of_tool_names() {
 fn parallel_safe_tools_are_exactly_the_read_only_builtins() {
     assert_eq!(
         PARALLEL_SAFE_TOOL_NAMES,
-        ["read", "search", "web_search", "curr_time"]
+        [
+            "read",
+            "search",
+            "web_search",
+            "curr_time",
+            "inspect_command"
+        ]
     );
     for name in [
         "edit",

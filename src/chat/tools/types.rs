@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 /// 稳定工具名清单（错误消息、系统提示与测试共用一份，不各写一遍）。
-pub const TOOL_NAMES: [&str; 11] = [
+pub const TOOL_NAMES: [&str; 12] = [
     "read",
     "search",
     "web_search",
@@ -19,6 +19,7 @@ pub const TOOL_NAMES: [&str; 11] = [
     "ask",
     "curr_time",
     "change_directory",
+    "inspect_command",
 ];
 
 /// Patch-mode edit tool name routed to GPT-5 / Codex family models.
@@ -35,7 +36,13 @@ pub fn is_edit_tool_name(name: &str) -> bool {
 /// - 必须是 [`TOOL_NAMES`] 的子集（测试锁定）；
 /// - 不得包含任何会产生文件/进程/会话副作用的工具；
 /// - MCP 工具名带 `server__tool` 前缀，不会命中本表。
-pub const PARALLEL_SAFE_TOOL_NAMES: [&str; 4] = ["read", "search", "web_search", "curr_time"];
+pub const PARALLEL_SAFE_TOOL_NAMES: [&str; 5] = [
+    "read",
+    "search",
+    "web_search",
+    "curr_time",
+    "inspect_command",
+];
 
 /// 工具名是否允许进入并行只读批次。
 pub fn is_parallel_safe(name: &str) -> bool {
@@ -393,6 +400,8 @@ pub enum ToolExecutionResult {
         action: &'static str,
         summary: String,
     },
+    /// 受限只读查询命令（`inspect_command`）结果。
+    InspectCommand(super::inspect_command::InspectCommandResult),
     /// MCP 工具或 resources 工具的结果（文本 + 已归档图片）。
     Mcp(Box<McpToolResult>),
     /// 联网搜索结果（Exa / Tavily 双引擎回退后的逐条查询结局）。

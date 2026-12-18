@@ -74,10 +74,11 @@ pub enum ToolSurface {
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 20] = [
+const MAIN_TOOLS: [&str; 21] = [
     "read",
     "search",
     "web_search",
+    "inspect_command",
     "edit",
     "write",
     "exec_command",
@@ -97,11 +98,12 @@ const MAIN_TOOLS: [&str; 20] = [
     crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 20 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 21] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 21 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 22] = [
     "read",
     "search",
     "web_search",
+    "inspect_command",
     "edit",
     "write",
     "exec_command",
@@ -122,11 +124,12 @@ const HYBRID_MAIN_TOOLS: [&str; 21] = [
     crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`，顺序保持一致。
-const EXEC_MAIN_TOOLS: [&str; 17] = [
+/// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask` 与 `enter_plan`/`request_build`，顺序保持一致。
+const EXEC_MAIN_TOOLS: [&str; 18] = [
     "read",
     "search",
     "web_search",
+    "inspect_command",
     "edit",
     "write",
     "exec_command",
@@ -144,7 +147,7 @@ const EXEC_MAIN_TOOLS: [&str; 17] = [
 ];
 
 /// explorer 工具名。
-const EXPLORER_TOOLS: [&str; 3] = ["read", "search", "web_search"];
+const EXPLORER_TOOLS: [&str; 4] = ["read", "search", "web_search", "inspect_command"];
 
 /// executor 工具名。
 const EXECUTOR_TOOLS: [&str; 7] = [

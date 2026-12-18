@@ -68,13 +68,26 @@ where
         return BatchOutcome::Interrupted;
     }
 
-    // 1.5) PreToolUse Hook：可阻断单个调用或改写 arguments_json（随后仍走白名单/路径校验）。
+    // 1.5) 先做参数级准入闸门检查，再跑 PreToolUse Hook；Hook 改写参数后再次重判。
     let mut pre_blocked: Vec<Option<ToolExecutionResult>> = Vec::with_capacity(begun.len());
     for (call, _ticket, allowed) in &mut begun {
-        if *allowed {
-            let blocked =
-                super::hooks::run_pre_tool_use(host, purpose, call, pending_contexts).await;
+        if !*allowed {
+            pre_blocked.push(None);
+            continue;
+        }
+        if let Some(denied) =
+            super::admission::check_tool_admission(context, call, executor.mcp_snapshot())
+        {
+            pre_blocked.push(Some(denied));
+            continue;
+        }
+        let blocked = super::hooks::run_pre_tool_use(host, purpose, call, pending_contexts).await;
+        if blocked.is_some() {
             pre_blocked.push(blocked);
+        } else if let Some(denied) =
+            super::admission::check_tool_admission(context, call, executor.mcp_snapshot())
+        {
+            pre_blocked.push(Some(denied));
         } else {
             pre_blocked.push(None);
         }
@@ -291,6 +304,9 @@ async fn cancel_tickets<H: AgentHost>(
 
 /// 本轮冻结工具面是否允许该调用（与串行路径同一判定）。
 pub(super) fn call_allowed(context: &ModelContext, name: &str) -> bool {
+    if context.tools_explicitly_disabled {
+        return false;
+    }
     if context.request.tools.is_empty() {
         context
             .request

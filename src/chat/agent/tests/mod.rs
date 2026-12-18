@@ -52,6 +52,7 @@ fn tool_surfaces_are_exact() {
             "read",
             "search",
             "web_search",
+            "inspect_command",
             "edit",
             "write",
             "exec_command",
@@ -71,7 +72,7 @@ fn tool_surfaces_are_exact() {
             "request_build",
         ]
     );
-    assert_eq!(ToolSurface::HybridMain.names().len(), 21);
+    assert_eq!(ToolSurface::HybridMain.names().len(), 22);
     assert!(!ToolSurface::Main.names().contains(&"preview"));
     assert!(!ToolSurface::HybridMain.names().contains(&"preview"));
     assert!(
@@ -81,7 +82,7 @@ fn tool_surfaces_are_exact() {
     );
     assert_eq!(
         ToolSurface::Explorer.names(),
-        &["read", "search", "web_search"]
+        &["read", "search", "web_search", "inspect_command"]
     );
     assert_eq!(
         ToolSurface::Executor.names(),
@@ -149,7 +150,7 @@ fn monitor_role_is_a_leaf_at_every_depth() {
 #[test]
 fn exec_main_surface_drops_only_ask() {
     let names = ToolSurface::ExecMain.names();
-    assert_eq!(names.len(), 17);
+    assert_eq!(names.len(), 18);
     assert!(!names.contains(&"ask"));
     assert!(!names.contains(&"preview"));
     assert!(names.contains(&"change_directory"));

@@ -304,9 +304,21 @@ impl ModelContext {
 
     /// 冷启动 MCP 预热在异步启动阶段就绪后，向本轮冻结上下文补齐 MCP 工具声明与说明段。
     pub fn append_mcp_snapshot(&mut self, snapshot: &crate::mcp::McpToolSnapshot) {
-        if snapshot.tools().is_empty() && snapshot.servers().is_empty() {
+        if self.tools_explicitly_disabled
+            || (snapshot.tools().is_empty() && snapshot.servers().is_empty())
+        {
             return;
         }
+        let read_only_only = self.work_mode == crate::chat::work_mode::WorkMode::Plan
+            || matches!(
+                self.request.purpose,
+                crate::chat::events::RequestPurpose::Btw
+            )
+            || matches!(
+                self.request.purpose,
+                crate::chat::events::RequestPurpose::Subagent(role)
+                    if role.base() == crate::chat::agent::BaseRole::Explorer
+            );
         let existing: std::collections::HashSet<String> = self
             .request
             .tools
@@ -315,6 +327,9 @@ impl ModelContext {
             .collect();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
         for tool in snapshot.tools() {
+            if read_only_only && !crate::chat::tools::is_mcp_tool_read_only(tool) {
+                continue;
+            }
             if !existing.contains(&tool.qualified) {
                 tools.push(crate::chat::tools::ToolDecl {
                     name: tool.qualified.clone(),

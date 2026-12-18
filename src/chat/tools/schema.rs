@@ -23,7 +23,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 21] = [
+static TOOLS: [ToolSpec; 22] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -145,6 +145,14 @@ static TOOLS: [ToolSpec; 21] = [
          mode, switching outside the startup workspace, sibling worktrees, or configured writable \
          roots may ask the user for approval.",
         change_directory_parameters,
+    ),
+    ToolSpec::new(
+        super::inspect_command::INSPECT_COMMAND_TOOL,
+        "Run a restricted read-only repository inspection command without a shell. \
+         Supports structured argv for `rg` (file/line/match counting and listing), \
+         `git` (`status`, `diff`, `log` only), and `wc` (explicit workspace files). \
+         No pipes, redirects, interpreters, config overrides, or writes are permitted.",
+        inspect_command_parameters,
     ),
     super::subagent::spawn_agent_spec(),
     super::subagent::send_input_spec(),
@@ -421,11 +429,17 @@ pub fn turn_tools_for_subagent_model(
         decls.retain(|decl| decl.name != "web_search");
     }
     if capabilities.allow_mcp {
-        decls.extend(mcp.tools().iter().map(|tool| super::types::ToolDecl {
-            name: tool.qualified.clone(),
-            description: tool.description.clone(),
-            parameters: tool.parameters.clone(),
-        }));
+        let read_only_only = matches!(surface, crate::chat::agent::ToolSurface::Explorer);
+        decls.extend(
+            mcp.tools()
+                .iter()
+                .filter(|tool| !read_only_only || super::is_mcp_tool_read_only(tool))
+                .map(|tool| super::types::ToolDecl {
+                    name: tool.qualified.clone(),
+                    description: tool.description.clone(),
+                    parameters: tool.parameters.clone(),
+                }),
+        );
         if mcp.has_resources() {
             decls.extend(resource_tools());
         }
@@ -433,15 +447,15 @@ pub fn turn_tools_for_subagent_model(
     decls
 }
 
-/// 旁路问答（`/btw`）的完整工具声明：只读内置工具 + 标记为只读的 MCP 工具。
+/// 旁路问答（`/btw`）的完整工具声明：只读内置工具 + 只读策略允许的 MCP 工具。
 ///
-/// 未标记 `read_only_hint` 的 MCP 工具一律不声明；resources 三个工具本身只读。
+/// 未通过只读策略的 MCP 工具一律不声明；resources 三个工具本身只读。
 pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types::ToolDecl> {
     let mut decls = builtin_tools(crate::chat::agent::ToolSurface::Btw);
     decls.extend(
         mcp.tools()
             .iter()
-            .filter(|tool| tool.read_only_hint)
+            .filter(|tool| super::is_mcp_tool_read_only(tool))
             .map(|tool| super::types::ToolDecl {
                 name: tool.qualified.clone(),
                 description: tool.description.clone(),
@@ -479,6 +493,7 @@ pub fn filter_tools_for_work_mode(
                     "read"
                         | "search"
                         | "web_search"
+                        | "inspect_command"
                         | "curr_time"
                         | "ask"
                         | "spawn_agent"
@@ -500,13 +515,41 @@ pub fn filter_tools_for_work_mode(
                     return mcp
                         .tools()
                         .iter()
-                        .any(|t| t.qualified == name && t.read_only_hint);
+                        .any(|t| t.qualified == name && super::is_mcp_tool_read_only(t));
                 }
                 false
             });
             decls
         }
     }
+}
+
+fn inspect_command_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "program": {
+                "type": "string",
+                "enum": ["rg", "git", "wc"],
+                "description": "Restricted read-only binary to run directly without a shell."
+            },
+            "args": {
+                "type": "array",
+                "maxItems": super::inspect_command::MAX_INSPECT_ARGS,
+                "items": {
+                    "type": "string",
+                    "maxLength": super::inspect_command::MAX_INSPECT_ARG_CHARS
+                },
+                "description": "Structured argv list (for git, first arg must be status, diff, or log)."
+            },
+            "cwd": {
+                "type": "string",
+                "description": "Optional workspace-relative subdirectory."
+            }
+        },
+        "required": ["program", "args"],
+        "additionalProperties": false
+    })
 }
 
 fn enter_plan_parameters() -> Value {

@@ -88,12 +88,12 @@ assert_already_consumed(session.approve(v2));
 
 ### T2.2 工具面与实际执行
 
-- [ ] 在 `src/chat/agent_loop/tool_batch.rs::call_allowed` 的名称校验外增加参数级准入，统一应用于 `run_agent_turn` 的串行、`execute_batch`、host 直达、重试、自动 cwd、`append_mcp_snapshot`、角色恢复及无工具收尾。工具表为空时区分“未提供”与“显式禁用”。
-- [ ] 确认工具不可能执行后再处理错误回执，避免产生未结算 pending；权限拒绝对调用有可读英文错误，不被包装成成功。hook 执行前检查，参数变化后重判；Plan 隐藏可产生副作用的 hook 和重复请求放行入口。
-- [ ] 只有主代理可以通过已有文件工具写绑定文件。逐一校验 edit/write/patch 的源、目的、目录创建、链接、混合目标、重命名和删除；任一目标不符整批零写入。绑定例外不覆盖原始沙箱。`Auto-approve`、自定义角色、外部 `send`、子代理 `resume` 和 `write_stdin` 均不能绕开限制。
-- [ ] 共享只读查询能力：结构化 argv、受控程序及参数、原生只读沙箱、无网络/提权/后台/重试放宽、受控目录与输出。针对 `rg` 计数、`git diff/status/log` 和 `wc` 分别定义支持子集和语义；无可靠隔离的系统不注册，提示可用 read/search。
-- [ ] 按 `src/chat/tools/schema.rs::turn_tools_for_btw` 的能力筛选思路提取只读 MCP 判定，检查服务器信任、工具标记或已审核的精确例外，保留 `allow_mcp`、`allow_web_search` 两道角色开关。验证动态刷新后取消授权仍能阻止旧请求；拒绝未标注写能力、索引变更和通用执行。`web_search` 沿用配置，不添加任意网络命令。
-- [ ] `update_plan` 只在原有允许的 Build 面出现。保持历史计划卡、清空计划、最多一个 `in_progress` 的契约。Plan 期间旧进度卡只读，更新计划不能替代提案批准。
+- [x] 在 `src/chat/agent_loop/tool_batch.rs::call_allowed` 的名称校验外增加参数级准入，统一应用于 `run_agent_turn` 的串行、`execute_batch`、host 直达、重试、自动 cwd、`append_mcp_snapshot`、角色恢复及无工具收尾。工具表为空时区分“未提供”与“显式禁用”。
+- [x] 确认工具不可能执行后再处理错误回执，避免产生未结算 pending；权限拒绝对调用有可读英文错误，不被包装成成功。hook 执行前检查，参数变化后重判；Plan 隐藏可产生副作用的 hook 和重复请求放行入口。
+- [x] 只有主代理可以通过已有文件工具写绑定文件。逐一校验 edit/write/patch 的源、目的、目录创建、链接、混合目标、重命名和删除；任一目标不符整批零写入。绑定例外不覆盖原始沙箱。`Auto-approve`、自定义角色、外部 `send`、子代理 `resume` 和 `write_stdin` 均不能绕开限制。
+- [x] 共享只读查询能力：结构化 argv、受控程序及参数、原生只读沙箱、无网络/提权/后台/重试放宽、受控目录与输出。针对 `rg` 计数、`git diff/status/log` 和 `wc` 分别定义支持子集和语义；无可靠隔离的系统不注册，提示可用 read/search。
+- [x] 按 `src/chat/tools/schema.rs::turn_tools_for_btw` 的能力筛选思路提取只读 MCP 判定，检查服务器信任、工具标记或已审核的精确例外，保留 `allow_mcp`、`allow_web_search` 两道角色开关。验证动态刷新后取消授权仍能阻止旧请求；拒绝未标注写能力、索引变更和通用执行。`web_search` 沿用配置，不添加任意网络命令。
+- [x] `update_plan` 只在原有允许的 Build 面出现。保持历史计划卡、清空计划、最多一个 `in_progress` 的契约。Plan 期间旧进度卡只读，更新计划不能替代提案批准。
 
 **G1 验收**：直接伪造工具、并行调用、同批切换、热更新、故障重连、两个窗格、无头加载均不能实现未批准写入；允许的只读查询产生可复核的正确计数。模拟流程从机审前的第一次问题到实施前，写执行记录精确等于两份文档。
 

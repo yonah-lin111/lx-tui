@@ -484,6 +484,12 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
         ToolExecutionResult::Hybrid(outcome) => outcome.summary(),
         ToolExecutionResult::CurrentTime { current_time } => current_time.clone(),
         ToolExecutionResult::WorkMode { summary, .. } => summary.clone(),
+        ToolExecutionResult::InspectCommand(res) => format!(
+            "{} {} · exit {}",
+            res.program.as_str(),
+            res.args.join(" "),
+            res.exit_code
+        ),
         ToolExecutionResult::ChangeDirectory {
             from, to, changed, ..
         } => {

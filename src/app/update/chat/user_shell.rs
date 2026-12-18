@@ -20,6 +20,21 @@ use super::{next_generation, show_lx_hint};
 /// 流式期间（主请求忙碌）自动转入统一有序待生效队列 `pending_actions` 并清空输入框，
 /// 绝不在流中并发插卡挂底；空闲态立即执行，DB 成功与 spawn 成功分别由事件回执确认。
 pub fn try_submit_user_shell(state: &mut AppState, pane: PaneId) -> bool {
+    let blocked_in_plan = state.pane_anywhere(pane).is_some_and(|target| {
+        target.view == crate::app::state::PaneView::Lx
+            && target.lx.shell_mode()
+            && target.lx.entry != crate::app::state::LxEntry::AiWeb
+            && target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan
+    });
+    if blocked_in_plan {
+        show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            "Shell commands are disabled in Plan mode; switch to Build mode first",
+        );
+        return true;
+    }
     if super::pending_actions::should_defer_shell_action(state, pane) {
         return queue_shell_to_pending_actions(state, pane);
     }

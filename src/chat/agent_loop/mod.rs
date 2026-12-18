@@ -36,6 +36,7 @@ use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 use crate::chat::transport::tools::TOOL_INPUT_TRUNCATED_CODE;
 use crate::db::chat::{ToolCallTicket, Usage};
 
+mod admission;
 mod auto_compact;
 mod context;
 mod cwd_switch;
@@ -884,6 +885,11 @@ where
                 // 畸形参数或截断调用绝不进入 `ToolExecutor` / 沙箱 / 提问 / 子 agent，
                 // 直接结算为 `InvalidArguments` 并回传简洁英文提示，同时让同一步其它合法调用照常执行。
                 ToolFailure::new(ToolErrorCode::InvalidArguments, err_msg).into_result(Vec::new())
+            } else if let Some(denied) =
+                admission::check_tool_admission(&context, &call, executor.mcp_snapshot())
+            {
+                pre_hook_blocked = true;
+                denied
             } else if let Some(blocked) = hooks::run_pre_tool_use(
                 &mut host,
                 context.request.purpose,
@@ -894,6 +900,12 @@ where
             {
                 pre_hook_blocked = true;
                 blocked
+            } else if let Some(denied) =
+                admission::check_tool_admission(&context, &call, executor.mcp_snapshot())
+            {
+                // Hook 改写参数后再次复核准入，绝不允许借 Hook 绕过 Plan / 只读约束。
+                pre_hook_blocked = true;
+                denied
             } else if call.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
                 let args: serde_json::Value =
                     serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
