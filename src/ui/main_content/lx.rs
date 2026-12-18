@@ -806,6 +806,7 @@ fn draw_local_input_top_labels(
     input::draw_top_rule_labels(
         grid,
         input,
+        Some(lx.work_mode),
         sandbox_mode,
         lx.sandbox_allow_all,
         current_cwd,

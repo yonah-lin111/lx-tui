@@ -1,6 +1,7 @@
 //! lx loading 栏的阶段文案防抖与输出 token 定时采样状态机（纯状态，无 IO/UI 依赖）。
 
 use super::{AssistantStepView, ChatMessageView, LxChat, RequestState, ToolDetailView, ToolStatus};
+use crate::app::state::ToolCallView;
 
 /// 普通阶段文案的最小驻留时长（毫秒）：防止工具/思考快速切换时跳字闪烁。
 pub const LOADING_LABEL_MIN_DWELL_MS: i64 = 1_500;
@@ -16,7 +17,13 @@ pub enum LoadingPhase {
     Thinking,
     /// 联网搜索进行中；`(first_query, extra_count)`，查询词未解析出时为 `None`。
     SearchingWeb(Option<(String, usize)>),
-    /// 当前 assistant 有 Pending/Running 工具。
+    /// 当前活跃工具均为读取类（`read` / `read_resource` / 代码片段读取）。
+    Reading,
+    /// 当前活跃工具均为检索/图查询/只读检查类。
+    Searching,
+    /// 当前活跃工具为可明确辨识的测试/检查命令（如 `cargo test` / `cargo clippy`）。
+    RunningChecks,
+    /// 当前 assistant 有其他或混合 Pending/Running 工具。
     RunningTools,
     /// 子 agent 仍在后台运行（或正在等待 `wait_agent`）。
     WaitingAgents,
@@ -24,7 +31,7 @@ pub enum LoadingPhase {
     RunningExternal(usize),
     /// 子 agent 与外部 ACP agent 同时运行。
     WaitingAgentsWithExternal(usize),
-    /// 兜底阶段（阶段不明确或尚未开始）。
+    /// 普通生成或兜底阶段（阶段不明确或尚未开始）。
     Working,
 }
 
@@ -204,6 +211,75 @@ impl LoadingDisplayState {
     }
 }
 
+/// 按同类可证明工具动作归类当前 `Pending`/`Running` 工具集（异类混合回退 `RunningTools`）。
+fn classify_active_tools(calls: &[&ToolCallView]) -> LoadingPhase {
+    if calls.iter().all(|c| is_read_tool(&c.name)) {
+        return LoadingPhase::Reading;
+    }
+    if calls.iter().all(|c| is_search_tool(&c.name)) {
+        return LoadingPhase::Searching;
+    }
+    if calls.iter().all(is_check_command_tool) {
+        return LoadingPhase::RunningChecks;
+    }
+    LoadingPhase::RunningTools
+}
+
+fn is_read_tool(name: &str) -> bool {
+    matches!(name, "read" | "read_resource")
+        || (name.starts_with("mcp__") && name.ends_with("__get_code_snippet"))
+}
+
+fn is_search_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "search" | "inspect_command" | "list_resources" | "list_resource_templates"
+    ) || (name.starts_with("mcp__")
+        && (name.ends_with("__codegraph_explore")
+            || name.ends_with("__search_graph")
+            || name.ends_with("__trace_path")
+            || name.ends_with("__query_graph")
+            || name.ends_with("__search_code")
+            || name.ends_with("__get_architecture")
+            || name.ends_with("__check_index_coverage")))
+}
+
+fn is_check_command_tool(call: &&ToolCallView) -> bool {
+    if call.name != "exec_command" {
+        return false;
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) else {
+        return false;
+    };
+    let Some(raw) = val
+        .get("cmd")
+        .or_else(|| val.get("command"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return false;
+    };
+    let trimmed = raw.trim().strip_prefix("rtk ").unwrap_or(raw.trim()).trim();
+    const CHECK_PREFIXES: &[&str] = &[
+        "cargo test",
+        "cargo clippy",
+        "cargo check",
+        "cargo fmt --check",
+        "pytest",
+        "npm test",
+        "pnpm test",
+        "yarn test",
+        "go test",
+        "vitest",
+        "jest",
+    ];
+    CHECK_PREFIXES.iter().any(|p| {
+        trimmed == *p
+            || trimmed
+                .strip_prefix(p)
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+    })
+}
+
 impl LxChat {
     /// 清空 loading 阶段驻留与 token 采样缓存。
     pub fn reset_loading_display(&mut self) {
@@ -301,11 +377,25 @@ impl LxChat {
             };
             return LoadingPhase::SearchingWeb(query);
         }
-        if message
+        let active_tools: Vec<&ToolCallView> = message
             .tools()
-            .any(|call| matches!(call.status, ToolStatus::Pending | ToolStatus::Running))
-        {
-            return LoadingPhase::RunningTools;
+            .filter(|call| matches!(call.status, ToolStatus::Pending | ToolStatus::Running))
+            .collect();
+        if !active_tools.is_empty() {
+            return classify_active_tools(&active_tools);
+        }
+        // 主代理正在思考或正在流式输出正文时优先展示自身真实动作，不被后台活跃代理抢占。
+        match message.steps.last() {
+            Some(AssistantStepView::Part { part, .. }) if part.reasoning_open() => {
+                return LoadingPhase::Thinking;
+            }
+            Some(AssistantStepView::Part { part, .. })
+                if part.kind == crate::chat::events::PartKind::Text
+                    && !part.content.trim().is_empty() =>
+            {
+                return LoadingPhase::Working;
+            }
+            _ => {}
         }
         if running_agents && running_external > 0 {
             return LoadingPhase::WaitingAgentsWithExternal(running_external);
@@ -316,12 +406,7 @@ impl LxChat {
         if running_external > 0 {
             return LoadingPhase::RunningExternal(running_external);
         }
-        match message.steps.last() {
-            Some(AssistantStepView::Part { part, .. }) if part.reasoning_open() => {
-                LoadingPhase::Thinking
-            }
-            _ => LoadingPhase::Working,
-        }
+        LoadingPhase::Working
     }
 
     /// 定时推进阶段驻留与输出 token 采样（供 `advance_lx_loading` 在事件循环内调用）。

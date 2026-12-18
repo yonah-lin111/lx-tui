@@ -186,11 +186,11 @@ assert_eq!(branch.new_billable_requests(), 0);
 
 ## 7. P1：输入框与实时反馈
 
-- [ ] `src/app/state/lx/chat/loading.rs` 优先派生真实动作，同类读取、检索、联网、可辨识检查、混合工具、思考、普通生成和等待分别覆盖。只统计活跃且可见的代理；不以代理存在替代主轮正在工作。保留 `InputStreaming` 例外和最短停留机制。
-- [ ] `src/ui/main_content/lx/chat_bar.rs` 去掉过期 todo 对阶段的遮挡；保留高优特殊状态、输出估算、耗时、Esc、回底部与任务面板几何。普通生成用现有 elapsed 获取稳定动词索引。更新原来明确要求 todo 优先的测试，保留跨轮清单数据测试。
-- [ ] `src/ui/main_content/lx/input.rs::draw_top_rule_labels` 合成分段模式与权限，先整体量宽再绘制，保留权限色与右侧边框。模式只读，不在 UI 补默认状态。验证 `Auto-approve`、长 cwd、宽字符及 0、1、极窄、刚好放下、80/120 列。`src/ui/text.rs` 及子模块集中英文文案。
-- [ ] buffer 测试检查欢迎页、主聊天、嵌套/独立、Hybrid、Web、OpenClaw、Ask、任务面板、后台自然结束和用户主动停止。无布局跳动、无额外行、无错误的停止提示或跨窗格 toast。
-- [ ] 更新 `docs/standards/project-directory-structure.md`、`docs/standards/tui-design-requirements.md` 的现行约束，保留旧 feature 作为历史记录。用户自行运行 `cargo run` 核对终端视觉与互动，记录结果，不用 buffer 测试替代人工判断。
+- [x] `src/app/state/lx/chat/loading.rs` 优先派生真实动作，同类读取、检索、联网、可辨识检查、混合工具、思考、普通生成和等待分别覆盖。只统计活跃且可见的代理；不以代理存在替代主轮正在工作。保留 `InputStreaming` 例外和最短停留机制。
+- [x] `src/ui/main_content/lx/chat_bar.rs` 去掉过期 todo 对阶段的遮挡；保留高优特殊状态、输出估算、耗时、Esc、回底部与任务面板几何。普通生成用现有 elapsed 获取稳定动词索引。更新原来明确要求 todo 优先的测试，保留跨轮清单数据测试。
+- [x] `src/ui/main_content/lx/input.rs::draw_top_rule_labels` 合成分段模式与权限，先整体量宽再绘制，保留权限色与右侧边框。模式只读，不在 UI 补默认状态。验证 `Auto-approve`、长 cwd、宽字符及 0、1、极窄、刚好放下、80/120 列。`src/ui/text.rs` 及子模块集中英文文案。
+- [x] buffer 测试检查欢迎页、主聊天、嵌套/独立、Hybrid、Web、OpenClaw、Ask、任务面板、后台自然结束和用户主动停止。无布局跳动、无额外行、无错误的停止提示或跨窗格 toast。
+- [x] 更新 `docs/standards/project-directory-structure.md`、`docs/standards/tui-design-requirements.md` 的现行约束，保留旧 feature 作为历史记录。用户自行运行 `cargo run` 核对终端视觉与互动，记录结果，不用 buffer 测试替代人工判断。
 
 **G6 人工核对**：默认 `build ·` 位于权限左边；新进入 Plan 后显示 `plan ·`；范围答复与取消审批后仍为 `plan ·`；只在真正批准后切换。测试一段读、检索、后台等待与压缩，检查窄屏、用户停止和跳到底部行为。
 

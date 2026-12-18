@@ -24,7 +24,7 @@ use ratatui::layout::Rect;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::state::lx::chat::LoadingPhase;
-use crate::app::state::{Lx, LxChat, PlanStepView};
+use crate::app::state::{Lx, LxChat};
 use crate::ui::{style, text};
 
 use super::Grid;
@@ -236,9 +236,8 @@ fn main_loading(lx: &Lx) -> Option<MainLoading> {
     if !loading_visible(lx) {
         return None;
     }
-    // 计划原文先净化成单行副本（模型给的换行/Tab/控制字符不能进终端）。
-    let todo = plan_todo(lx.chat.plan.as_ref()).map(text::chat::single_line_label);
-    let label = activity_label(lx, todo.as_deref()).text();
+    // D9 / T7：真实执行动作优先于会话进度清单，不再让陈旧 `in_progress` todo 盖住实际阶段。
+    let label = activity_label(lx).text();
     // 统计静态 dim、不参与扫描；压缩期间换成本次压缩耗时，主轮次 idle 只剩子 agent 时不显示陈旧统计。
     let mut stats = if lx.compact.is_running() {
         text::chat::stream_stats_label(lx.compact.elapsed_ms, None)
@@ -395,21 +394,25 @@ fn resolve_bar_layout(bar: Rect, lx: &Lx) -> BarLayout {
 
 /// 输入框上方那一行的展示文案（只读派生，不缓存）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ActivityLabel<'a> {
+enum ActivityLabel {
     /// `/compact` 正在执行：摘要请求没有流式输出，优先级最高（此时聊天必然空闲）。
     Compacting,
     /// AI Web `/report` 正在生成一次性报告。
     WebReporting,
     /// 同步 Hook 正在执行（展示 `statusMessage` 或默认提示）。
     RunningHook(String),
-    /// 当前流式请求正在退避重试（优先级高于 Todo/Thinking/Working）。
+    /// 当前流式请求正在退避重试（优先级高于普通阶段）。
     Reconnecting(String),
-    /// 当前计划里第一个 `in_progress` 步骤的（已净化的）原文。
-    Todo(&'a str),
     /// 当前 assistant 最后一步是开放思考块。
     Thinking,
     /// 联网搜索进行中；已解析出查询词时带现成文案（否则只有阶段词）。
     SearchingWeb(Option<String>),
+    /// 活跃读取类工具。
+    Reading,
+    /// 活跃检索/图查询类工具。
+    Searching,
+    /// 活跃测试/检查类命令。
+    RunningChecks,
     /// 当前 assistant 有 Pending/Running 工具。
     RunningTools,
     /// 子 agent 仍在后台运行（主轮次可能已经 idle）。
@@ -418,11 +421,11 @@ enum ActivityLabel<'a> {
     RunningExternal(usize),
     /// 子 agent 与外部 ACP agent 同时运行（主轮次已 idle）。
     WaitingAgentsWithExternal(usize),
-    /// 阶段不明确或尚未开始。
-    Working,
+    /// 普通生成阶段（按已有耗时稳定轮换中性动词）。
+    Working(&'static str),
 }
 
-impl ActivityLabel<'_> {
+impl ActivityLabel {
     /// 实际显示的文字；固定短语来自 `ui::text`，不在此硬编码。
     fn text(&self) -> String {
         match self {
@@ -430,30 +433,26 @@ impl ActivityLabel<'_> {
             Self::WebReporting => text::detail::LX_REPORT_GENERATING.to_string(),
             Self::RunningHook(msg) => text::chat::single_line_label(msg).into_owned(),
             Self::Reconnecting(label) => label.clone(),
-            Self::Todo(todo) => (*todo).to_string(),
             Self::Thinking => text::chat::THINKING_LABEL.to_string(),
             Self::SearchingWeb(label) => label
                 .clone()
                 .unwrap_or_else(|| text::chat::SEARCHING_WEB_LABEL.to_string()),
+            Self::Reading => text::chat::READING_LABEL.to_string(),
+            Self::Searching => text::chat::SEARCHING_LABEL.to_string(),
+            Self::RunningChecks => text::chat::RUNNING_CHECKS_LABEL.to_string(),
             Self::RunningTools => text::chat::RUNNING_TOOLS_LABEL.to_string(),
             Self::WaitingAgents => text::chat::WAITING_AGENTS_LABEL.to_string(),
             Self::RunningExternal(count) => text::hybrid::running_external_agents(*count),
             Self::WaitingAgentsWithExternal(count) => {
                 text::hybrid::waiting_agents_with_external(*count)
             }
-            Self::Working => text::chat::LOADING_LABEL.to_string(),
+            Self::Working(verb) => (*verb).to_string(),
         }
     }
 }
 
-/// 只读派生当前要显示的任务/阶段文案。
-///
-/// 优先级：`/compact` 执行中 > 会话计划里的 `in_progress` 步骤 > 当前 assistant 的
-/// Pending/Running 工具 > 当前 assistant 最后一步的开放思考块 > `Working...`。
-/// 当前 assistant 严格按 [`RequestState::Streaming`] 的 `assistant_id` 定位——本地命令
-/// 记录会追加在流式 assistant 之后，不能用 `messages.last()`。`Committing`/`Finishing`
-/// 没有当前消息，因此不会读出上一轮的思考或工具阶段。
-fn activity_label<'a>(lx: &'a Lx, plan_text: Option<&'a str>) -> ActivityLabel<'a> {
+/// 只读派生当前要显示的任务/阶段文案（真实动作优先，不再让过期 todo 遮挡）。
+fn activity_label(lx: &Lx) -> ActivityLabel {
     if lx.compact.is_running() {
         return ActivityLabel::Compacting;
     }
@@ -465,23 +464,17 @@ fn activity_label<'a>(lx: &'a Lx, plan_text: Option<&'a str>) -> ActivityLabel<'
     }
     activity_label_from_chat(
         &lx.chat,
-        plan_text,
         has_running_agents(lx),
         lx.external_agents.running_count(),
     )
 }
 
 /// 从任意 `LxChat` 派生阶段文案；主聊天与详情目标共用同一套判定。
-///
-/// 高优态（`Reconnecting` / `Todo`）直出不受防抖冷却限制；
-/// 普通阶段优先读取事件循环按最小驻留时长更新的 `loading_display.phase`，
-/// 未经过首次 tick 时回退瞬时派生。
-fn activity_label_from_chat<'a>(
-    chat: &'a LxChat,
-    plan_text: Option<&'a str>,
+fn activity_label_from_chat(
+    chat: &LxChat,
     running_agents: bool,
     running_external: usize,
-) -> ActivityLabel<'a> {
+) -> ActivityLabel {
     if let Some(retry) = &chat.retry {
         return ActivityLabel::Reconnecting(text::chat::reconnecting_label(
             retry.attempt,
@@ -490,19 +483,16 @@ fn activity_label_from_chat<'a>(
             retry.delay_ms,
         ));
     }
-    if let Some(todo) = plan_text {
-        return ActivityLabel::Todo(todo);
-    }
     let phase = chat
         .loading_display
         .phase
         .clone()
         .unwrap_or_else(|| chat.derive_loading_phase(running_agents, running_external));
-    phase_to_activity_label(phase)
+    phase_to_activity_label(phase, chat.turn_elapsed_ms)
 }
 
-/// 将领域层 `LoadingPhase` 映射为渲染层 `ActivityLabel`（联网搜索文案在此统一净化拼接）。
-fn phase_to_activity_label(phase: LoadingPhase) -> ActivityLabel<'static> {
+/// 将领域层 `LoadingPhase` 映射为渲染层 `ActivityLabel`。
+fn phase_to_activity_label(phase: LoadingPhase, turn_elapsed_ms: Option<i64>) -> ActivityLabel {
     match phase {
         LoadingPhase::Thinking => ActivityLabel::Thinking,
         LoadingPhase::SearchingWeb(query) => {
@@ -510,28 +500,24 @@ fn phase_to_activity_label(phase: LoadingPhase) -> ActivityLabel<'static> {
                 text::chat::searching_web_query_label(&text::chat::single_line_label(&first), extra)
             }))
         }
+        LoadingPhase::Reading => ActivityLabel::Reading,
+        LoadingPhase::Searching => ActivityLabel::Searching,
+        LoadingPhase::RunningChecks => ActivityLabel::RunningChecks,
         LoadingPhase::RunningTools => ActivityLabel::RunningTools,
         LoadingPhase::WaitingAgents => ActivityLabel::WaitingAgents,
         LoadingPhase::RunningExternal(count) => ActivityLabel::RunningExternal(count),
         LoadingPhase::WaitingAgentsWithExternal(count) => {
             ActivityLabel::WaitingAgentsWithExternal(count)
         }
-        LoadingPhase::Working => ActivityLabel::Working,
+        LoadingPhase::Working => {
+            ActivityLabel::Working(text::chat::working_verb_for_elapsed(turn_elapsed_ms))
+        }
     }
 }
 
-/// 目标详情 loading 的文案：不读主聊天的计划/子 agent，只看目标自身的消息流。
-fn activity_label_for_chat(chat: &LxChat) -> ActivityLabel<'_> {
-    activity_label_from_chat(chat, None, false, 0)
-}
-
-/// 计划里第一个 `in_progress` 步骤的原文（会话级快照，跨轮保留）。
-fn plan_todo(plan: Option<&crate::app::state::PlanSnapshotView>) -> Option<&str> {
-    plan?
-        .steps
-        .iter()
-        .find(|(_, status)| *status == PlanStepView::InProgress)
-        .map(|(step, _)| step.as_str())
+/// 目标详情 loading 的文案：不读主聊天的子 agent，只看目标自身的消息流。
+fn activity_label_for_chat(chat: &LxChat) -> ActivityLabel {
+    activity_label_from_chat(chat, false, 0)
 }
 
 /// 统计优先的宽度预算（设计 §6.2/§6.3/§6.4）：返回**文字可用列数**。

@@ -88,10 +88,10 @@ fn main_input_hides_session_title_and_renders_colored_permission_without_bg() {
             !top_line.contains("Fix auth bug"),
             "主 agent 输入框右上角不得再显示会话标题：{top_line:?}"
         );
-        let expected_segment = format!("─{expected_label}─");
+        let expected_segment = format!("─build · {expected_label}─");
         assert!(
             top_line.ends_with(&expected_segment),
-            "主输入框右上角应显示权限名称 {expected_segment:?}：{top_line:?}"
+            "主输入框右上角应显示工作模式与权限名称 {expected_segment:?}：{top_line:?}"
         );
         assert_eq!(buf[(input.right() - 1, top_y)].symbol(), "─");
         assert_eq!(buf[(input.x, top_y)].symbol(), "─");
@@ -328,8 +328,8 @@ fn lx_input_top_and_bottom_rules_use_explicit_gray_while_preserving_rule_badges(
     let top_y = input.y;
     let bottom_y = input.bottom() - 1;
 
-    // 顶/底分割线除右侧权限名称/`1 queued` 之外的每一列均为显式灰、透明底且无 DIM。
-    let badge_w = display_width("Workspace Write") as u16;
+    // 顶/底分割线除右侧模式+权限名称/`1 queued` 之外的每一列均为显式灰、透明底且无 DIM。
+    let badge_w = display_width("build · Workspace Write") as u16;
     let badge_x = input.right() - 1 - badge_w;
     for x in input.x..input.right() {
         if x >= badge_x && x < badge_x + badge_w {
@@ -464,12 +464,12 @@ fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
         .map(|x| buf[(x, input.y)].symbol())
         .collect();
     assert!(
-        top_row.ends_with("─Workspace Write · Auto-approve─"),
+        top_row.ends_with("─build · Workspace Write · Auto-approve─"),
         "wide top rule must show Auto-approve suffix: {top_row}"
     );
 
-    // 窄宽（26 列，放不下完整后缀但放得下 `Workspace Write`）：降级隐藏后缀保留模式名。
-    let narrow = Rect::new(0, 0, 26, 14);
+    // 窄宽（28 列，放不下完整后缀但放得下 `build · Workspace Write`）：降级隐藏后缀保留模式与权限名。
+    let narrow = Rect::new(0, 0, 28, 14);
     let narrow_input = layout(narrow, &lx).input.expect("narrow input rect");
     let mut narrow_buf = Buffer::empty(narrow);
     let _ = render(
@@ -484,8 +484,8 @@ fn permission_label_shows_auto_approve_suffix_and_degrades_when_narrow() {
         .map(|x| narrow_buf[(x, narrow_input.y)].symbol())
         .collect();
     assert!(
-        narrow_top.ends_with("─Workspace Write─"),
-        "narrow top rule should fall back to mode label: {narrow_top}"
+        narrow_top.ends_with("─build · Workspace Write─"),
+        "narrow top rule should fall back to mode + sandbox label: {narrow_top}"
     );
     assert!(
         !narrow_top.contains("Auto-approve"),
@@ -662,7 +662,10 @@ fn top_rule_renders_abbreviated_cwd_in_muted_or_accent_on_welcome_and_chat() {
         top_row.starts_with("─~/projects/alpha──"),
         "未切换时左侧应绘制 ~ 缩写路径并保留前导 ─: {top_row:?}"
     );
-    assert!(top_row.ends_with("─Workspace Write─"), "{top_row:?}");
+    assert!(
+        top_row.ends_with("─build · Workspace Write─"),
+        "{top_row:?}"
+    );
     let label_start = input.x + 1;
     let label_w = display_width("~/projects/alpha") as u16;
     for x in label_start..label_start + label_w {
@@ -742,8 +745,8 @@ fn top_rule_middle_truncates_and_hides_cwd_on_narrow_widths() {
         "/var/tmp/very-long-workspace-directory-name/subproject",
     ));
 
-    // 1. 较窄宽度（总宽 32 → input 宽 28）：中间截断 cwd 且右侧权限标签前至少留 2 个 `─`。
-    let narrow = Rect::new(0, 0, 32, 14);
+    // 1. 较窄宽度（总宽 40 → input 宽 36）：中间截断 cwd 且右侧模式+权限标签前至少留 2 个 `─`。
+    let narrow = Rect::new(0, 0, 40, 14);
     let narrow_input = layout(narrow, &lx).input.expect("narrow input rect");
     let mut narrow_buf = Buffer::empty(narrow);
     let _ = render(
@@ -759,20 +762,20 @@ fn top_rule_middle_truncates_and_hides_cwd_on_narrow_widths() {
         .collect();
     assert!(narrow_top.starts_with('─'), "{narrow_top:?}");
     assert!(
-        narrow_top.ends_with("──Workspace Write─"),
-        "cwd 与 Workspace Write 之间必须保留至少 2 个 ─: {narrow_top:?}"
+        narrow_top.ends_with("──build · Workspace Write─"),
+        "cwd 与 build · Workspace Write 之间必须保留至少 2 个 ─: {narrow_top:?}"
     );
     let cwd_part = narrow_top
         .strip_prefix('─')
-        .and_then(|s| s.strip_suffix("──Workspace Write─"))
+        .and_then(|s| s.strip_suffix("──build · Workspace Write─"))
         .expect("cwd segment");
     assert!(
         cwd_part.contains('…'),
         "超宽 cwd 必须中间省略: {cwd_part:?}"
     );
 
-    // 2. 极窄宽度（总宽 22 → input 宽 22，max_w = 3 < 4）：隐藏 cwd，绝不覆盖 Workspace Write。
-    let ultra_narrow = Rect::new(0, 0, 22, 14);
+    // 2. 极窄宽度（总宽 28）：隐藏 cwd，保留 `build · Workspace Write`。
+    let ultra_narrow = Rect::new(0, 0, 28, 14);
     let ultra_input = layout(ultra_narrow, &lx).input.expect("ultra input rect");
     let mut ultra_buf = Buffer::empty(ultra_narrow);
     let _ = render(
@@ -786,9 +789,49 @@ fn top_rule_middle_truncates_and_hides_cwd_on_narrow_widths() {
     let ultra_top: String = (ultra_input.x..ultra_input.right())
         .map(|x| ultra_buf[(x, ultra_input.y)].symbol())
         .collect();
-    assert_eq!(
-        ultra_top, "──────Workspace Write─",
-        "可用宽度 < 4 时必须隐藏 cwd 而保留完整权限标签: {ultra_top:?}"
+    assert!(
+        ultra_top.ends_with("─build · Workspace Write─") && !ultra_top.contains("projects"),
+        "可用宽度不足时必须隐藏 cwd 而保留完整工作模式与权限标签: {ultra_top:?}"
+    );
+
+    // 3. Plan 模式与更窄宽度降级：先保留完整 `plan · Workspace Write`，极窄只保留完整 `plan`，再窄不画残词。
+    lx.work_mode = crate::chat::work_mode::WorkMode::Plan;
+    let plan_wide = Rect::new(0, 0, 60, 14);
+    let plan_input = layout(plan_wide, &lx).input.expect("plan input");
+    let mut plan_buf = Buffer::empty(plan_wide);
+    let _ = render(
+        plan_wide,
+        &mut plan_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let plan_top: String = (plan_input.x..plan_input.right())
+        .map(|x| plan_buf[(x, plan_input.y)].symbol())
+        .collect();
+    assert!(
+        plan_top.ends_with("─plan · Workspace Write─"),
+        "{plan_top:?}"
+    );
+
+    let mode_only = Rect::new(0, 0, 14, 14);
+    let mode_input = layout(mode_only, &lx).input.expect("mode input");
+    let mut mode_buf = Buffer::empty(mode_only);
+    let _ = render(
+        mode_only,
+        &mut mode_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let mode_top: String = (mode_input.x..mode_input.right())
+        .map(|x| mode_buf[(x, mode_input.y)].symbol())
+        .collect();
+    assert!(
+        mode_top.ends_with("─plan─") && !mode_top.contains("Workspace"),
+        "极窄宽应降级保留完整 plan 模式标签: {mode_top:?}"
     );
 }
 

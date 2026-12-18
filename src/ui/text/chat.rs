@@ -9,10 +9,32 @@ use unicode_width::UnicodeWidthStr;
 
 /// lx 输入框上方聊天栏的兜底 loading 文案（没有可展示的任务或阶段）。
 pub const LOADING_LABEL: &str = "Working...";
+/// 普通无细分生成阶段按 6 秒桶稳定轮换的中性动词表（首项恒为 `LOADING_LABEL`）。
+pub const WORKING_VERBS: [&str; 4] = [
+    LOADING_LABEL,
+    "Processing...",
+    "Drafting...",
+    "Composing...",
+];
+/// 普通生成阶段轮换步长（毫秒）：稳定按已有 `turn_elapsed_ms` 切桶，不引入新定时器。
+pub const WORKING_VERB_ROTATE_MS: i64 = 6_000;
 /// 当前 assistant 仍有**开放**思考块时的阶段文案。
 pub const THINKING_LABEL: &str = "Thinking...";
+/// 当前活跃工具均为只读读取时的阶段文案。
+pub const READING_LABEL: &str = "Reading...";
+/// 当前活跃工具均为代码检索/图查询/只读 inspect 时的阶段文案。
+pub const SEARCHING_LABEL: &str = "Searching...";
+/// 当前活跃工具为可辨识的测试/校验命令时的阶段文案。
+pub const RUNNING_CHECKS_LABEL: &str = "Running checks...";
 /// 当前 assistant 有已进入调度/执行中的工具时的阶段文案。
 pub const RUNNING_TOOLS_LABEL: &str = "Running tools...";
+
+/// 按本轮已有耗时选择普通生成态的中性动词（`elapsed_ms` 为 None 或 `< 6s` 固定返回 `Working...`）。
+pub fn working_verb_for_elapsed(elapsed_ms: Option<i64>) -> &'static str {
+    let elapsed = elapsed_ms.unwrap_or(0).max(0);
+    let bucket = usize::try_from(elapsed / WORKING_VERB_ROTATE_MS).unwrap_or(0);
+    WORKING_VERBS[bucket % WORKING_VERBS.len()]
+}
 /// 主轮次已 idle、但子 agent 仍在运行时的阶段文案。
 pub const WAITING_AGENTS_LABEL: &str = "Waiting for agents...";
 /// `/compact` 正在执行时的阶段文案（摘要请求没有流式输出，需要自带进度反馈）。
