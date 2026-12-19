@@ -94,7 +94,7 @@ impl Database {
         billing: Usage,
         stats: TurnStats,
     ) -> Result<()> {
-        self.finish_with_optional_parts_and_stats(
+        self.finish_with_billing_stats_and_reason(
             workspace,
             assistant_message_id,
             parts,
@@ -102,7 +102,40 @@ impl Database {
             usage,
             billing,
             stats,
+            None,
         )
+    }
+
+    /// 终态提交（带整轮吞吐快照与可选细分中断原因）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_with_billing_stats_and_reason(
+        &self,
+        workspace: &Path,
+        assistant_message_id: &str,
+        parts: Option<&[ChatPart]>,
+        outcome: &TurnOutcome,
+        usage: Usage,
+        billing: Usage,
+        stats: TurnStats,
+        interrupt_reason: Option<&str>,
+    ) -> Result<()> {
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let transaction = self.write_transaction()?;
+        self.finish_in_tx_with_reason(
+            &transaction,
+            &workspace_external,
+            assistant_message_id,
+            parts,
+            outcome,
+            usage,
+            billing,
+            stats,
+            interrupt_reason,
+        )?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// 终态提交；`parts: None` 表示不覆盖已落库的 parts。
@@ -172,6 +205,32 @@ impl Database {
         billing: Usage,
         stats: TurnStats,
     ) -> Result<()> {
+        self.finish_in_tx_with_reason(
+            transaction,
+            workspace_external,
+            assistant_message_id,
+            parts,
+            outcome,
+            usage,
+            billing,
+            stats,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_in_tx_with_reason(
+        &self,
+        transaction: &rusqlite::Transaction<'_>,
+        workspace_external: &str,
+        assistant_message_id: &str,
+        parts: Option<&[ChatPart]>,
+        outcome: &TurnOutcome,
+        usage: Usage,
+        billing: Usage,
+        stats: TurnStats,
+        interrupt_reason: Option<&str>,
+    ) -> Result<()> {
         let now = now_ms();
         // 已终态：同结果幂等返回，不重复累计 usage。
         let existing: Option<String> = transaction
@@ -198,7 +257,14 @@ impl Database {
         }
         let (status, stop_reason, error_code) = match outcome {
             TurnOutcome::Complete { stop_reason } => ("complete", stop_reason.clone(), None),
-            TurnOutcome::Interrupted => ("interrupted", None, None),
+            TurnOutcome::Interrupted => (
+                "interrupted",
+                None,
+                interrupt_reason
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            ),
             TurnOutcome::Failed { error_code } => ("failed", None, Some(error_code.clone())),
         };
         transaction.execute(

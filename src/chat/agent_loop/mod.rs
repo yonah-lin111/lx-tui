@@ -47,7 +47,7 @@ mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
 use summary::{
     accumulate_step_throughput, add_usage, assistant_text, complete_turn, failed_turn,
-    interrupted_turn, model_stop, step_usage,
+    interrupted_turn, interrupted_turn_with_reason, model_stop, step_usage,
 };
 mod executor;
 mod ready_calls;
@@ -651,7 +651,7 @@ where
         )
         .await
         {
-            return interrupted_turn(usage, billing, throughput);
+            return interrupted_turn_with_reason("hook_stopped", usage, billing, throughput);
         }
         let outcome = stream_one(context.next_request(), cancel.clone()).await;
         let step_u = step_usage(&outcome.deltas);
@@ -859,7 +859,12 @@ where
                     tool_batch::BatchOutcome::Stopped => {
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                         hooks::flush_hook_contexts(&mut context, step_hook_contexts);
-                        return interrupted_turn(usage, billing, throughput);
+                        return interrupted_turn_with_reason(
+                            "hook_stopped",
+                            usage,
+                            billing,
+                            throughput,
+                        );
                     }
                     tool_batch::BatchOutcome::Interrupted => {
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
@@ -921,8 +926,7 @@ where
                 };
                 ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
             } else if !allowed {
-                ToolFailure::new(ToolErrorCode::Io, crate::chat::agent::UNAVAILABLE_CODE)
-                    .into_result(Vec::new())
+                tool_batch::disallowed_tool_result(&context, &call.name)
             } else if let Some(err_msg) = malformed_error {
                 // 畸形参数或截断调用绝不进入 `ToolExecutor` / 沙箱 / 提问 / 子 agent，
                 // 直接结算为 `InvalidArguments` 并回传简洁英文提示，同时让同一步其它合法调用照常执行。
@@ -1253,7 +1257,7 @@ where
             if post_should_stop {
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 hooks::flush_hook_contexts(&mut context, step_hook_contexts);
-                return interrupted_turn(usage, billing, throughput);
+                return interrupted_turn_with_reason("hook_stopped", usage, billing, throughput);
             }
         }
         // 所有 call/result 对已成对闭合后，再追加本步 Hook 上下文。

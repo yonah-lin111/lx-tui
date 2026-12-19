@@ -167,7 +167,8 @@ static TOOLS: [ToolSpec; 22] = [
         "Enter read-only Plan mode before planning or when the user asks to review a plan before \
          implementation. Fails if another writable task is running. Optionally bind specific \
          workspace-relative .md/.txt plan documents (for example design.md and task.md) that may \
-         be written during Plan mode.",
+         be written during Plan mode. Call enter_plan alone in its own step; any sibling tool \
+         calls in the same batch will be cancelled.",
         enter_plan_parameters,
     ),
     ToolSpec::new(

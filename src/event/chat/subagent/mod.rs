@@ -718,6 +718,7 @@ pub(crate) fn handle_subagent_net_event(
             key,
             reason,
             budget_exceeded,
+            interrupt_reason: _,
             usage,
             billing,
             throughput,

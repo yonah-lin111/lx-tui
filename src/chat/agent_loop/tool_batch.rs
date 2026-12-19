@@ -104,7 +104,9 @@ where
             } else if *allowed {
                 Box::pin(run_one(executor, &cwd, call, ticket, cancel.clone()))
             } else {
-                Box::pin(std::future::ready(unavailable_result()))
+                Box::pin(std::future::ready(disallowed_tool_result(
+                    context, &call.name,
+                )))
             };
             future
         })
@@ -333,8 +335,32 @@ where
     }
 }
 
-/// 工具面不允许的调用：与串行路径同一条失败结果。
-fn unavailable_result() -> ToolExecutionResult {
+/// 工具面不允许的调用：Plan 模式与无工具收尾阶段返回精确模式说明，
+/// 不再对 `exec_command` 等主代理工具误报 `subagent tools unavailable`。
+pub(super) fn disallowed_tool_result(context: &ModelContext, name: &str) -> ToolExecutionResult {
+    if context.tools_explicitly_disabled {
+        return ToolFailure::new(
+            ToolErrorCode::PermissionDenied,
+            "Tool calls are disabled during the final summary step.",
+        )
+        .into_result(Vec::new());
+    }
+    if context.work_mode == crate::chat::work_mode::WorkMode::Plan
+        && !crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&name)
+    {
+        let message = match name {
+            "exec_command" | "write_stdin" => format!(
+                "Tool '{name}' is not available in Plan mode; use 'inspect_command' for read-only checks."
+            ),
+            "write" | "edit" | crate::chat::tools::APPLY_PATCH_TOOL => {
+                format!(
+                    "Tool '{name}' is not available in Plan mode; no writable plan documents are bound."
+                )
+            }
+            _ => format!("Tool '{name}' is not available in Plan mode."),
+        };
+        return ToolFailure::new(ToolErrorCode::PermissionDenied, message).into_result(Vec::new());
+    }
     ToolFailure::new(ToolErrorCode::Io, UNAVAILABLE_CODE).into_result(Vec::new())
 }
 

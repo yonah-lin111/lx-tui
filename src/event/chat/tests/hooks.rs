@@ -518,6 +518,7 @@ async fn streaming_anchors_non_stop_hooks_inline_and_defers_stop_until_finished(
             key,
             reason: StopReason::Complete,
             budget_exceeded: false,
+            interrupt_reason: None,
             usage: Usage::default(),
             billing: Usage::default(),
             throughput: Default::default(),

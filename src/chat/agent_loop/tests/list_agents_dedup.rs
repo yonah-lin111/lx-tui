@@ -185,3 +185,90 @@ async fn case_e_repeated_list_agents_interleaved_with_reads_dedups_identical_sna
         list_outputs[2]
     );
 }
+
+#[tokio::test]
+async fn plan_mode_disallowed_exec_command_reports_plan_mode_error_not_subagent_unavailable() {
+    let fixture = Fixture::new("plan-exec-error");
+    let script = Script::new(
+        vec![
+            tool_calls(
+                &[("c1", "exec_command", r#"{"cmd":"rustc --version"}"#, 0)],
+                None,
+            ),
+            final_response("done", None),
+        ],
+        StopReason::Complete,
+    );
+    let host = RecordingHost::new();
+    let mcp = crate::mcp::McpToolSnapshot::default();
+    let all = crate::chat::tools::turn_tools_with_subagents_for_model(
+        crate::chat::agent::ToolSurface::Main,
+        &mcp,
+        None,
+        None,
+    );
+    let plan_tools = crate::chat::tools::filter_tools_for_work_mode(
+        all,
+        crate::chat::work_mode::WorkMode::Plan,
+        false,
+        &mcp,
+    );
+    let request = ChatRequest {
+        turns: Vec::new(),
+        items: vec![ModelItem::UserText("check rustc".into())],
+        model: crate::db::chat::ModelSnapshot {
+            provider: "p".into(),
+            model: "m".into(),
+            variant: None,
+        },
+        variant_params: None,
+        purpose: RequestPurpose::Chat,
+        system_prompt: Some("plan".into()),
+        tools: Arc::new(plan_tools),
+        cache: PromptCacheOptions::default(),
+    };
+    let ctx = ModelContext::new(request, fixture.path()).with_work_mode(
+        crate::chat::work_mode::WorkMode::Plan,
+        1,
+        Vec::new(),
+    );
+    let summary = run_agent_turn(
+        ctx,
+        host,
+        RecordingExecutor::new(),
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+
+    let items = script.items_of(1);
+    let result_text = items
+        .iter()
+        .find_map(|item| match item {
+            ModelItem::ToolResult {
+                call_id, content, ..
+            } if call_id == "c1" => Some(content.as_str()),
+            _ => None,
+        })
+        .expect("exec_command tool result");
+    assert!(
+        !result_text.contains(crate::chat::agent::UNAVAILABLE_CODE),
+        "Plan 模式拦截 exec_command 绝不能误报 subagent tools unavailable: {result_text}"
+    );
+    assert!(
+        result_text.contains("Plan mode") && result_text.contains("inspect_command"),
+        "应提示 Plan 模式不可用并引导使用 inspect_command: {result_text}"
+    );
+
+    // enter_plan 描述应明确告知单独调用，避免与 ask 同批被取消。
+    let enter_plan_spec = crate::chat::tools::available_tools()
+        .iter()
+        .find(|spec| spec.name == crate::chat::work_mode::ENTER_PLAN_TOOL)
+        .expect("enter_plan spec");
+    assert!(
+        enter_plan_spec.description.contains("alone"),
+        "enter_plan 描述应提醒单独调用：{}",
+        enter_plan_spec.description
+    );
+}

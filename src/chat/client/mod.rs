@@ -936,12 +936,64 @@ fn finalize_partial(
     stop
 }
 
+/// 从 reqwest 底层错误链中提取脱敏的传输层原因（绝不包含 URL / query / 密钥）。
+fn classify_reqwest_cause(error: &reqwest::Error) -> Option<&'static str> {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(err) = cur {
+        let lower = err.to_string().to_ascii_lowercase();
+        if lower.contains("dns")
+            || lower.contains("failed to lookup address")
+            || lower.contains("nodename nor servname")
+            || lower.contains("name or service not known")
+        {
+            return Some("dns lookup failed");
+        }
+        if lower.contains("connection refused") {
+            return Some("connection refused");
+        }
+        if lower.contains("tls")
+            || lower.contains("ssl")
+            || lower.contains("certificate")
+            || lower.contains("handshake")
+        {
+            return Some("tls handshake failed");
+        }
+        if lower.contains("connection reset") || lower.contains("reset by peer") {
+            return Some("connection reset");
+        }
+        if lower.contains("network is unreachable")
+            || lower.contains("host is unreachable")
+            || lower.contains("no route to host")
+        {
+            return Some("network unreachable");
+        }
+        if lower.contains("proxy") {
+            return Some("proxy error");
+        }
+        if lower.contains("broken pipe") {
+            return Some("broken pipe");
+        }
+        if lower.contains("unexpected eof") || lower.contains("early eof") {
+            return Some("unexpected eof");
+        }
+        cur = err.source();
+    }
+    None
+}
+
 /// reqwest 错误转稳定错误码（剥离 URL 与 query，绝不泄漏 `?key=`）。
 fn request_error_code(error: reqwest::Error) -> String {
+    let cause = classify_reqwest_cause(&error);
     if error.is_timeout() {
-        "timeout".into()
+        match cause {
+            Some(detail) => format!("timeout · {detail}"),
+            None => "timeout".into(),
+        }
     } else if error.is_connect() {
-        "connection failed".into()
+        match cause {
+            Some(detail) => format!("connection failed · {detail}"),
+            None => "connection failed".into(),
+        }
     } else {
         format!("request failed: {}", error.without_url())
     }

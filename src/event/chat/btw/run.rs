@@ -345,6 +345,7 @@ pub(super) fn start_recipient(
             key: stream_key,
             reason: summary.stop_reason(),
             budget_exceeded: summary.budget_exceeded,
+            interrupt_reason: summary.partial_reason,
             usage: summary.usage,
             billing: summary.billing,
             throughput: summary.throughput,

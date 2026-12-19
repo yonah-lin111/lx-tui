@@ -166,3 +166,64 @@ fn notice_marker_matches_step_mark_shape() {
         .collect();
     assert_eq!(painted, expected, "通知菱形与系统事件拼法一致");
 }
+
+#[test]
+fn failed_and_interrupted_reasons_are_categorized_with_details() {
+    let conn = format_failed_reason(Some("connection failed"));
+    assert!(conn.contains("Network error"), "{conn}");
+    assert!(conn.contains("connection failed"), "{conn}");
+
+    let dns = format_failed_reason(Some("connection failed · dns lookup failed"));
+    assert!(dns.contains("Network error (dns lookup failed)"), "{dns}");
+
+    let timeout = format_failed_reason(Some("timeout"));
+    assert!(timeout.contains("Request timed out"), "{timeout}");
+
+    let auth = format_failed_reason(Some("http 401"));
+    assert!(auth.contains("Authentication error (http 401)"), "{auth}");
+
+    let rate = format_failed_reason(Some("http 429"));
+    assert!(rate.contains("Rate limited (http 429)"), "{rate}");
+
+    let quota = format_failed_reason(Some("http 429 · insufficient_quota"));
+    assert!(quota.contains("Quota or billing error"), "{quota}");
+
+    let ctx = format_failed_reason(Some("http 400 · context_length_exceeded"));
+    assert!(ctx.contains("Context limit exceeded"), "{ctx}");
+
+    let stream = format_failed_reason(Some("stream ended without completion"));
+    assert!(stream.contains("Stream interrupted"), "{stream}");
+
+    let srv = format_failed_reason(Some("http 503"));
+    assert!(srv.contains("Provider error (http 503)"), "{srv}");
+
+    assert_eq!(
+        format_failed_reason(None),
+        crate::ui::text::LX_CHAT_NOTICE_FAILED_REASON
+    );
+
+    assert!(
+        format_interrupted_reason(Some("user_cancelled")).contains("Stopped by user"),
+        "用户取消应明确说明"
+    );
+    assert!(
+        format_interrupted_reason(Some("hook_stopped")).contains("Stopped by hook"),
+        "Hook 停止应明确说明"
+    );
+    assert!(
+        format_interrupted_reason(Some("token_budget")).contains("Budget reached"),
+        "Token 预算熔断应明确说明"
+    );
+    assert!(
+        format_interrupted_reason(Some("step_limit")).contains("Step limit reached"),
+        "步数上限应明确说明"
+    );
+    assert!(
+        format_interrupted_reason(Some("process_exited")).contains("lx exited or restarted"),
+        "进程退出/重启恢复应明确说明"
+    );
+    assert_eq!(
+        format_interrupted_reason(None),
+        crate::ui::text::LX_CHAT_NOTICE_INTERRUPTED_REASON
+    );
+}

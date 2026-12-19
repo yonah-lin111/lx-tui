@@ -583,6 +583,8 @@ pub enum ChatNetEvent {
         reason: StopReason,
         /// 是否因多步累计 Token 预算耗尽而熔断（仅子 agent 会置真）。
         budget_exceeded: bool,
+        /// 中断细分原因（如 `user_cancelled` / `hook_stopped` / `token_budget` / `step_limit`）。
+        interrupt_reason: Option<String>,
         /// 最后一次模型响应：上下文占用与消息统计口径。
         usage: Usage,
         /// 整轮累计：会话账单与 CLI 统计口径。
@@ -1113,6 +1115,7 @@ fn fail_turn(sender: &mpsc::UnboundedSender<AppEvent>, key: RequestKey, code: &s
             code: code.to_string(),
         },
         budget_exceeded: false,
+        interrupt_reason: None,
         usage: Usage::default(),
         billing: Usage::default(),
         throughput: Default::default(),
@@ -1155,7 +1158,8 @@ fn report_turn(
     let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Finished {
         key,
         reason: summary.stop_reason(),
-        budget_exceeded: false,
+        budget_exceeded: summary.budget_exceeded,
+        interrupt_reason: summary.partial_reason,
         usage: summary.usage,
         billing: summary.billing,
         throughput: summary.throughput,
@@ -1208,6 +1212,7 @@ pub fn handle_net_event(
             key,
             reason,
             budget_exceeded: _,
+            interrupt_reason,
             usage,
             billing,
             throughput,
@@ -1221,8 +1226,15 @@ pub fn handle_net_event(
             // 防御 sweep：流程走完时不应还剩面板；留下就是悬挂 sender。
             let cleared =
                 ask::cancel(state, streams, &key) | approval::cancel(state, streams, &key);
-            let mut settled =
-                update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
+            let mut settled = update::on_stream_finished_with_interrupt_reason(
+                state,
+                &key,
+                &reason,
+                interrupt_reason,
+                usage,
+                billing,
+                throughput,
+            );
             // 本轮若无后续工具边界（例如正在输出最终正文时用户手动停掉 Subagent/External 或取消 Preview），
             // 在本轮封口瞬间把未消费的状态更新落到消息列表末尾，用户立即可见且下一轮自动带给模型。
             if flush_post_turn_standalone_injection(

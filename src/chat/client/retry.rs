@@ -73,7 +73,9 @@ pub(super) fn effective_max_attempts(code: &str, attempt: u32, timeout_retries: 
 
 /// 错误码是否属于连接或传输层读流失败。
 fn is_connection_failure(code: &str) -> bool {
-    code == "connection failed" || code.starts_with("request failed:")
+    code == "connection failed"
+        || code.starts_with("connection failed · ")
+        || code.starts_with("request failed:")
 }
 
 /// 断连或传输层读流失败后，下次重试应跳过连接池建立干净 socket。
@@ -102,7 +104,9 @@ pub(super) fn is_transient_code(code: &str) -> bool {
     if matches!(
         code,
         "timeout" | "connection failed" | "stream ended without completion"
-    ) || code.starts_with("request failed:")
+    ) || code.starts_with("timeout · ")
+        || code.starts_with("connection failed · ")
+        || code.starts_with("request failed:")
     {
         return true;
     }

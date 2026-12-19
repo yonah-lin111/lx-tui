@@ -321,6 +321,8 @@ pub enum Effect {
         billing: crate::db::chat::Usage,
         /// 整轮吞吐与墙钟：写入消息行供重启后复算 tok/s。
         stats: crate::db::chat::TurnStats,
+        /// 中断细分原因（如 `user_cancelled` / `hook_stopped` / `token_budget` / `step_limit`）。
+        interrupt_reason: Option<String>,
     },
     /// 流中 checkpoint：完整 parts 快照幂等覆盖 streaming 行（≤500ms/4KiB 合并）。
     CheckpointChatTurn {

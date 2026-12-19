@@ -223,7 +223,9 @@ pub(super) fn is_retryable_partial_stream(deltas: &[ChatDelta], code: &str) -> b
     if !matches!(
         code,
         "timeout" | "stream ended without completion" | "connection failed"
-    ) && !code.starts_with("request failed:")
+    ) && !code.starts_with("timeout · ")
+        && !code.starts_with("connection failed · ")
+        && !code.starts_with("request failed:")
     {
         return false;
     }
@@ -315,9 +317,19 @@ pub(super) fn interrupted_turn(
     billing: Usage,
     throughput: TurnThroughput,
 ) -> TurnSummary {
+    interrupted_turn_with_reason("user_cancelled", usage, billing, throughput)
+}
+
+pub(super) fn interrupted_turn_with_reason(
+    reason: &str,
+    usage: Usage,
+    billing: Usage,
+    throughput: TurnThroughput,
+) -> TurnSummary {
     TurnSummary::interrupted(usage)
         .with_billing(billing)
         .with_throughput(throughput)
+        .with_partial_reason(reason)
 }
 
 pub(super) fn failed_turn(

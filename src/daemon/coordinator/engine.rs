@@ -579,6 +579,7 @@ fn handle_engine_event(
                 ChatNetEvent::Finished {
                     key,
                     reason,
+                    interrupt_reason,
                     usage,
                     billing,
                     throughput,
@@ -591,7 +592,15 @@ fn handle_engine_event(
                         target.lx.chat.daemon_steer_ids.clear();
                         target.lx.chat.daemon_accepted_steers = 0;
                     }
-                    update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
+                    update::on_stream_finished_with_interrupt_reason(
+                        state,
+                        &key,
+                        &reason,
+                        interrupt_reason.clone(),
+                        usage,
+                        billing,
+                        throughput,
+                    );
                     persistence.pump(state);
                     let (rev, cache_read_tokens, duration_ms) = state
                         .pane_anywhere(key.pane)
@@ -614,9 +623,11 @@ fn handle_engine_event(
                         crate::chat::events::StopReason::Complete => {
                             ("complete".into(), Some("complete".into()), None)
                         }
-                        crate::chat::events::StopReason::Cancelled => {
-                            ("interrupted".into(), Some("cancelled".into()), None)
-                        }
+                        crate::chat::events::StopReason::Cancelled => (
+                            "interrupted".into(),
+                            Some("cancelled".into()),
+                            interrupt_reason,
+                        ),
                         crate::chat::events::StopReason::Failed { code } => {
                             ("failed".into(), None, Some(code))
                         }

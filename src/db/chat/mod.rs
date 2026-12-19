@@ -768,7 +768,10 @@ impl Database {
         let mut updated = 0usize;
         for session in sessions {
             updated += transaction.execute(
-                "UPDATE agent_message SET status = 'interrupted', completed_at_ms = ?1
+                "UPDATE agent_message
+                 SET status = 'interrupted',
+                     error_code = COALESCE(error_code, 'process_exited'),
+                     completed_at_ms = ?1
                  WHERE status = 'streaming' AND session_id = ?2",
                 params![now, session],
             )?;
