@@ -1,7 +1,7 @@
 # lx 会话可靠性：Plan / Build、上下文、Fork 与代理协作
 
-> **设计稿 v2（已获实施批准）· 2026-12-18。** 配套 [task.md](./task.md)。
-> 用户已批准按 v2 设计与补充需求在 `.worktrees/lx-plan-build-and-session-reliability` 工作区逐任务实施并提交。
+> **设计稿 v2（已完成实施与 P0–P3 评审修复，已合并入 `dev`）· 2026-12-19。** 配套 [task.md](./task.md) 与 [review.md](./review.md)。
+> 已按 v2 设计、D11 补充需求及 37 项评审修复在 `feature/lx-plan-build-and-session-reliability` 逐项实施验证并合并入 `dev`。
 > 样本 `sess-18f1f20b50b6b1f8-0`；lx `ea7dd9aa`；OpenCode V2 `6f05140`；Codex 为用户提供的本地源码快照（无可读 Git 版本）。
 
 ## Supplementary Requirements

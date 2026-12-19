@@ -255,3 +255,4 @@
 - `cargo clippy --all-targets -- -D warnings`：**0 errors**
 - `cargo test --lib -- prompt::tests notice::tests list_agents_dedup explorer_budget work_mode inspect_command mcp_policy admission::tests auto_compact db::chat::fork::tests db::chat::compact::tests client::tests::retry chat_bar::tests input::tests`：**704 passed, 0 failed**
 - `cargo build --bin lx-tui --bin lx`：**0 errors**
+- **合并状态**：已合并入 `dev` 并清理 worktree、分支与隔离库（2026-12-19）。

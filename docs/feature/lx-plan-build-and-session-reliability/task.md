@@ -1,7 +1,7 @@
 # lx 会话可靠性：实施任务与验收清单
 
-> **已获用户实施批准，正在 `.worktrees/lx-plan-build-and-session-reliability` 实施中。** 版本 v2，2026-12-18。先读 [design.md](./design.md)。
-> 当前批准记录：2026-12-18 用户指示“根据 这两个md 执行任务”（含 `.worktrees` 工作区执行、每完成一个 task 提交一次、编写测试、使用 codegraph + codebase-memory-mcp、仅委派 explore 子代理且最多并行 3 个、完成后询问是否合并）。
+> **已完成实施与 P0–P3 评审修复，已合并入 `dev`（2026-12-19）。** 版本 v2，配套 [design.md](./design.md) 与 [review.md](./review.md)。
+> 批准记录：2026-12-18 用户批准按 v2 文档与补充需求实施；2026-12-19 完成 3 路对抗性 Review 与全部 37 项修复后批准合并入 `dev` 并清理 worktree 与特性分支。
 
 ## Supplementary Requirements
 
@@ -235,6 +235,7 @@ assert_eq!(branch.new_billable_requests(), 0);
 | 完整文档批准 | 已获用户明确批准（2026-12-18，在 `.worktrees/lx-plan-build-and-session-reliability` 实施） |
 | Rust / 提示词 / 配置 / 迁移 | 已完成 T2.0、T2.1、T2.2、T3.1/T3.2、T4、T5.1/T5.2、T6、T7 及实测 UX 修复（`c2cb803`~`5488152`） |
 | 全量对抗性 Review | 已完成 3 路并行 `explore` 评审，产出 [review.md](./review.md)（7 P0 / 12 P1 / 12 P2 / 6 P3），全部 37 项已按 `P0 → P3` 修复完毕（`aa2e395` / `4615437` / `f8ca7d9`） |
+| 合并与分支清理 | 已合并入 `dev`（`SCHEMA_VERSION = 55`，相对 `dev` 基线 v54 无版本冲突），已停止 worktree daemon、移除 worktree 与特性分支并清理隔离库 |
 | 自动验证（格式化 / Clippy / 单测） | `cargo fmt` 通过；`cargo clippy --all-targets -- -D warnings` 0 错误；受影响领域联合测试 **704 passed, 0 failed**；`lx-tui` / `lx` 二进制构建通过 |
 | 真实模型 A/B 对照（T5.3） | **未执行**（仅完成三档预算与无工具总结机制单测，未声称真实模型提速比例） |
 | 用户终端体验验收（G6） | **待用户运行 `cargo run` 自行确认** |
