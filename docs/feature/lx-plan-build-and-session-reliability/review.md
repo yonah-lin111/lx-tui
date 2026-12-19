@@ -245,7 +245,13 @@
 
 | 优先级 | 编号 | 状态 | 提交 |
 | --- | --- | --- | --- |
-| P0 | P0-1 ~ P0-7 | 待修复 | — |
-| P1 | P1-1 ~ P1-12 | 待修复 | — |
-| P2 | P2-1 ~ P2-12 | 待修复 | — |
-| P3 | P3-1 ~ P3-6 | 待修复 | — |
+| P0 | P0-1 ~ P0-7 | 已完成并通过回归测试 | `aa2e395` |
+| P1 | P1-1 ~ P1-12 | 已完成并通过回归测试 | `4615437` |
+| P2 | P2-1 ~ P2-12 | 已完成并通过回归测试 | `f8ca7d9` |
+| P3 | P3-1 ~ P3-6 | 已完成并通过回归测试 | `f8ca7d9` |
+
+**最终自动验证结果**：
+- `cargo fmt`：通过
+- `cargo clippy --all-targets -- -D warnings`：**0 errors**
+- `cargo test --lib -- prompt::tests notice::tests list_agents_dedup explorer_budget work_mode inspect_command mcp_policy admission::tests auto_compact db::chat::fork::tests db::chat::compact::tests client::tests::retry chat_bar::tests input::tests`：**704 passed, 0 failed**
+- `cargo build --bin lx-tui --bin lx`：**0 errors**
