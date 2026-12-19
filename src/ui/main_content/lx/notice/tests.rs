@@ -197,6 +197,16 @@ fn failed_and_interrupted_reasons_are_categorized_with_details() {
     let srv = format_failed_reason(Some("http 503"));
     assert!(srv.contains("Provider error (http 503)"), "{srv}");
 
+    // P2-12：细分错误优先级验证（timeout/eof 优先于泛化 request failed；quota/model 优先于 http 403）。
+    let req_timeout = format_failed_reason(Some("request failed: operation timed out"));
+    assert!(req_timeout.contains("Request timed out"), "{req_timeout}");
+    let req_eof = format_failed_reason(Some("request failed: unexpected eof while reading body"));
+    assert!(req_eof.contains("Stream interrupted"), "{req_eof}");
+    let quota_403 = format_failed_reason(Some("http 403 · insufficient_quota"));
+    assert!(quota_403.contains("Quota or billing error"), "{quota_403}");
+    let model_403 = format_failed_reason(Some("http 403 · model_not_found"));
+    assert!(model_403.contains("Model unavailable"), "{model_403}");
+
     assert_eq!(
         format_failed_reason(None),
         crate::ui::text::LX_CHAT_NOTICE_FAILED_REASON

@@ -35,31 +35,9 @@ const DENIED_READ_ONLY_TOOLS: &[&str] = &[
 
 /// 按下划线/连字符拆词后禁止出现在只读工具名中的高危写/执行动词。
 const DENIED_READ_ONLY_TOKENS: &[&str] = &[
-    "write",
-    "edit",
-    "delete",
-    "remove",
-    "create",
-    "patch",
-    "exec",
-    "execute",
-    "shell",
-    "bash",
-    "mutate",
-    "update",
-    "insert",
-    "drop",
-    "truncate",
-    "kill",
-    "restart",
-    "install",
-    "deploy",
-    "commit",
-    "push",
-    "chmod",
-    "chown",
-    "mkdir",
-    "ssh",
+    "write", "edit", "delete", "remove", "create", "patch", "exec", "execute", "shell", "bash",
+    "mutate", "update", "insert", "drop", "truncate", "kill", "restart", "install", "deploy",
+    "commit", "push", "chmod", "chown", "mkdir", "ssh",
 ];
 
 /// 经过审核的只读图检索精确 `(server, tool)` 例外白名单。
@@ -81,7 +59,7 @@ const AUDITED_READ_ONLY_PAIRS: &[(&str, &str)] = &[
 ];
 
 fn has_denied_token(name: &str) -> bool {
-    name.split(|ch: char| ch == '_' || ch == '-' || ch == '.' || ch == ':')
+    name.split(['_', '-', '.', ':'])
         .filter(|part| !part.is_empty())
         .any(|token| {
             DENIED_READ_ONLY_TOKENS

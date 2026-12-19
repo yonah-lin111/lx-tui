@@ -196,22 +196,6 @@ pub(crate) fn format_failed_reason(raw_code: Option<&str>) -> String {
     };
     let lower = code.to_ascii_lowercase();
 
-    if let Some(detail) = code.strip_prefix("connection failed · ") {
-        return format!(
-            "Network error ({detail}) — check network, proxy, or provider availability"
-        );
-    }
-    if lower == "connection failed" {
-        return "Network error (connection failed) — unable to reach provider API; check network, proxy, or provider status"
-            .to_string();
-    }
-    if let Some(detail) = code.strip_prefix("request failed:") {
-        let detail = detail.trim();
-        let shown = if detail.is_empty() { code } else { detail };
-        return format!(
-            "Network error ({shown}) — request transport failed; check connection and retry"
-        );
-    }
     if lower == "timeout"
         || lower.starts_with("timeout · ")
         || lower.contains("timed out")
@@ -230,6 +214,22 @@ pub(crate) fn format_failed_reason(raw_code: Option<&str>) -> String {
             "Stream interrupted ({code}) — provider closed the response stream before completion"
         );
     }
+    if let Some(detail) = code.strip_prefix("connection failed · ") {
+        return format!(
+            "Network error ({detail}) — check network, proxy, or provider availability"
+        );
+    }
+    if lower == "connection failed" {
+        return "Network error (connection failed) — unable to reach provider API; check network, proxy, or provider status"
+            .to_string();
+    }
+    if let Some(detail) = code.strip_prefix("request failed:") {
+        let detail = detail.trim();
+        let shown = if detail.is_empty() { code } else { detail };
+        return format!(
+            "Network error ({shown}) — request transport failed; check connection and retry"
+        );
+    }
     if lower.contains("tools_unsupported") {
         return format!(
             "Tools unsupported ({code}) — selected model does not support tool calls; switch via /model"
@@ -246,17 +246,6 @@ pub(crate) fn format_failed_reason(raw_code: Option<&str>) -> String {
             "Context limit exceeded ({code}) — conversation exceeds model limit; run /compact and retry"
         );
     }
-    if lower.starts_with("http 401")
-        || lower.starts_with("http 403")
-        || lower.contains("invalid_api_key")
-        || lower.contains("authentication_error")
-        || lower.contains("unauthorized")
-        || lower.contains("forbidden")
-    {
-        return format!(
-            "Authentication error ({code}) — API key or permission rejected; check /connect"
-        );
-    }
     if lower.starts_with("http 402")
         || lower.contains("insufficient_quota")
         || lower.contains("billing_hard_limit")
@@ -270,20 +259,31 @@ pub(crate) fn format_failed_reason(raw_code: Option<&str>) -> String {
             "Quota or billing error ({code}) — provider quota or credit balance exhausted"
         );
     }
-    if lower.starts_with("http 429")
-        || lower.contains("rate limit")
-        || lower.contains("too many requests")
-    {
-        return format!(
-            "Rate limited ({code}) — provider request limit exceeded; wait briefly and retry"
-        );
-    }
     if lower.contains("model_not_found")
         || lower.contains("model does not exist")
         || lower.starts_with("http 404")
     {
         return format!(
             "Model unavailable ({code}) — model not found or inaccessible; switch via /model"
+        );
+    }
+    if lower.starts_with("http 401")
+        || lower.starts_with("http 403")
+        || lower.contains("invalid_api_key")
+        || lower.contains("authentication_error")
+        || lower.contains("unauthorized")
+        || lower.contains("forbidden")
+    {
+        return format!(
+            "Authentication error ({code}) — API key or permission rejected; check /connect"
+        );
+    }
+    if lower.starts_with("http 429")
+        || lower.contains("rate limit")
+        || lower.contains("too many requests")
+    {
+        return format!(
+            "Rate limited ({code}) — provider request limit exceeded; wait briefly and retry"
         );
     }
     if lower.contains("content_policy") || lower.contains("content policy") {

@@ -591,6 +591,7 @@ fn collab_summary(outcome: &SubagentOutcome) -> String {
         }
         SubagentOutcome::Closed { agent_id, .. } => format!("closed {agent_id}"),
         SubagentOutcome::Listed { agents } => format!("{} agent(s)", agents.len()),
+        SubagentOutcome::ListedUnchanged { .. } => "unchanged".to_string(),
         SubagentOutcome::InputCancelled { agent_id, .. } => {
             format!("cancelled pending input for {agent_id}")
         }
@@ -687,6 +688,7 @@ fn collab_identity(outcome: &SubagentOutcome) -> CollabIdentity {
                 ..CollabIdentity::default()
             }
         }
+        SubagentOutcome::ListedUnchanged { .. } => CollabIdentity::default(),
     }
 }
 

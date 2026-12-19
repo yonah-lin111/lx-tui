@@ -263,7 +263,7 @@ pub struct StartTurnRequest {
     /// 客户端已准备好的消息附件（如 `@file`/`@external`/`@subagent`/图片），避免带附件轮次退回本地进程造成进程分裂。
     #[serde(default)]
     pub attachments: Vec<crate::db::chat::MessageAttachmentInput>,
-    /// 可选结构化汇报卡片 JSON（如 Preview 提交作答汇报，复用 `subagent_report_json` 渲染与落库）。
+    /// 可选结构化汇报卡片 JSON（复用 `subagent_report_json` 渲染与落库）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_report_json: Option<String>,
 }
@@ -410,7 +410,7 @@ pub enum DaemonEvent {
         sequence: i64,
         content: String,
     },
-    /// 轮中工具边界上下文注入（如主 Agent 运行中用户手动停止 Subagent/External 或取消 Preview）。
+    /// 轮中工具边界上下文注入（如主 Agent 运行中用户手动停止 Subagent/External）。
     ContextInjectionAppended {
         session_id: String,
         generation: u64,

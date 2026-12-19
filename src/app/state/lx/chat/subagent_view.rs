@@ -41,6 +41,8 @@ pub struct SubagentDetailView {
     pub report: Option<crate::chat::agent::SubagentReportView>,
     /// close/interrupt 前的状态。
     pub closed_status: Option<String>,
+    /// `list_agents` 同轮去重命中时的紧凑提示。
+    pub unchanged_note: Option<String>,
 }
 
 impl SubagentDetailView {
@@ -72,6 +74,7 @@ impl SubagentDetailView {
             agents: Vec::new(),
             report: None,
             closed_status: None,
+            unchanged_note: None,
         }
     }
 
@@ -366,6 +369,13 @@ impl SubagentDetailView {
                 }
             }
             "list_agents" => {
+                if value.get("unchanged").and_then(Value::as_bool) == Some(true) {
+                    view.unchanged_note = value
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| Some("Unchanged — no new agent updates".to_string()));
+                }
                 if let Some(agents) = value.get("agents").and_then(Value::as_array) {
                     for agent in agents {
                         let Some(agent_id) = agent.get("agent_id").and_then(Value::as_str) else {

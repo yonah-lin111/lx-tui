@@ -279,7 +279,7 @@ fn handle_daemon_elicitation(
         AcpElicitationMode::Url { message, .. } => message,
     };
 
-    // 无法经单问审批协议桥接（多题表单 / URL 授权 / 父会话空闲），立即回绝并记录提示，杜绝死锁。
+    // 无法经交互式 AskUser 协议桥接（URL 授权 / 非单选表单 / 父会话空闲），立即回绝并记录提示，杜绝死锁。
     let _ = reply.send(AcpElicitationDecision::Decline);
     push_notice_and_notify(
         streams,

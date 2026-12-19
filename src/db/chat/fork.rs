@@ -659,6 +659,28 @@ pub(super) fn copy_completed_history_window_to_child(
             start_seq,
             boundary,
         )?;
+        crate::db::sandbox::copy_permission_switches_for_fork(
+            transaction,
+            source_session,
+            child_session_id,
+            start_seq,
+            boundary,
+        )?;
+        crate::db::cwd_switch::copy_cwd_switches_for_fork(
+            transaction,
+            source_session,
+            child_session_id,
+            start_seq,
+            boundary,
+        )?;
+        super::context_injection::copy_context_injections_for_fork(
+            transaction,
+            child_session_id,
+            source_session,
+            &message_ids,
+            start_seq,
+            boundary,
+        )?;
     }
 
     let next_seq = super::next_session_sequence(transaction, child_session_id)?;

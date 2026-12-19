@@ -243,6 +243,7 @@ pub fn apply_build_command(state: &mut AppState, pane: PaneId) -> bool {
 pub fn open_build_review_panel(state: &mut AppState, pane: PaneId, req: BuildReviewRequest) {
     if let Some(t) = state.pane_mut_anywhere(pane) {
         t.lx.pending_build_review = Some(req.clone());
+        t.lx.dismissed_build_review_id = None;
         t.lx.slash = Some(SlashPanel::BuildReview(Box::new(
             BuildReviewPanel::for_review(req),
         )));
@@ -254,6 +255,7 @@ pub fn open_build_review_panel(state: &mut AppState, pane: PaneId, req: BuildRev
 pub fn open_build_review_with_draft(state: &mut AppState, pane: PaneId, req: BuildReviewRequest) {
     if let Some(t) = state.pane_mut_anywhere(pane) {
         t.lx.pending_build_review = Some(req.clone());
+        t.lx.dismissed_build_review_id = None;
         t.lx.slash = Some(SlashPanel::BuildReview(Box::new(
             BuildReviewPanel::for_review_with_draft(req),
         )));
@@ -280,7 +282,12 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
     }
     match opt.kind {
         BuildReviewOptionKind::StayInPlan => {
-            // 仅关闭面板，保持 Plan 与待审提案（可随时 `/build` 重开）。
+            // 仅关闭面板，保持 Plan 与待审提案（可随时 `/build` 重开），并记住已关闭 ID 防重连反复弹窗。
+            if let Some(req) = panel.request.as_ref()
+                && let Some(t) = state.pane_mut_anywhere(pane)
+            {
+                t.lx.dismissed_build_review_id = Some(req.request_id.clone());
+            }
             true
         }
         BuildReviewOptionKind::ReturnToBuildEmpty => {

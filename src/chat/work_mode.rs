@@ -381,14 +381,25 @@ pub fn normalize_plan_doc_relative(raw: &str) -> Result<String, String> {
     if parts.is_empty() {
         return Err("plan document path must identify a file".to_string());
     }
-    if parts[0].eq_ignore_ascii_case(".git") || parts[0].eq_ignore_ascii_case(".lx") {
+    if matches!(
+        parts[0].to_ascii_lowercase().as_str(),
+        ".git" | ".lx" | ".github" | ".opencode" | ".claude" | ".cursor"
+    ) {
         return Err(format!("cannot bind protected directory in '{trimmed}'"));
     }
     let file_name = *parts.last().unwrap_or(&"");
     let lower_name = file_name.to_ascii_lowercase();
     if matches!(
         lower_name.as_str(),
-        "agents.md" | "claude.md" | "cargo.toml" | "package.json"
+        "agents.md"
+            | "claude.md"
+            | "gemini.md"
+            | "readme.md"
+            | "changelog.md"
+            | "license.md"
+            | "license.txt"
+            | "cargo.toml"
+            | "package.json"
     ) {
         return Err(format!(
             "cannot bind protected instruction file '{file_name}'"
@@ -506,7 +517,7 @@ fn canonicalize_allowing_missing_leaf(path: &Path) -> Option<PathBuf> {
     }
     let mut missing = Vec::new();
     let mut cursor = path;
-    while !cursor.exists() {
+    while std::fs::symlink_metadata(cursor).is_err() {
         let name = cursor.file_name()?.to_os_string();
         missing.push(name);
         cursor = cursor.parent()?;

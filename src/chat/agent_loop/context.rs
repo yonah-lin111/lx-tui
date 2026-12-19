@@ -89,9 +89,9 @@ impl ModelContext {
         }
     }
 
-    /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`）。
+    /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`；未知时为 0）。
     pub fn with_output_reserve(mut self, output_limit: Option<u64>) -> Self {
-        self.output_reserve_tokens = output_limit.unwrap_or(8_192).min(8_192);
+        self.output_reserve_tokens = output_limit.unwrap_or(0).min(8_192);
         self
     }
 

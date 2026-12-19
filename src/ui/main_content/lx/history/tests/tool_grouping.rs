@@ -914,6 +914,7 @@ fn consecutive_wait_agent_calls_stay_as_separate_cards() {
                     agents,
                     report: None,
                     closed_status: None,
+                    unchanged_note: None,
                 }))),
                 model_output: None,
             },

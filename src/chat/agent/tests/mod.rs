@@ -147,7 +147,7 @@ fn monitor_role_is_a_leaf_at_every_depth() {
     }
 }
 
-/// exec 工具面 = 主工具面去掉交互式 `ask` 与 `preview`，顺序与其保持一致。
+/// exec 工具面 = 主工具面去掉交互式 `ask`、`enter_plan` 与 `request_build`，顺序与其保持一致。
 #[test]
 fn exec_main_surface_drops_only_ask() {
     let names = ToolSurface::ExecMain.names();

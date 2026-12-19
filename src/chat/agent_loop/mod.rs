@@ -501,7 +501,7 @@ pub trait AgentHost: Send {
         }
     }
 
-    /// 拉取本轮工具边界内用户侧状态变更（Subagent/External 手动停止、Preview 取消）；回执丢失返回空。
+    /// 拉取本轮工具边界内用户侧状态变更（如 Subagent/External 手动停止）；回执丢失返回空。
     fn runtime_state_updates(&mut self) -> impl Future<Output = Vec<String>> + Send
     where
         Self: Sized,
@@ -589,7 +589,7 @@ where
         for text in host.user_shell_updates().await {
             context.push_user_context(text);
         }
-        // 工具边界后顺带注入本轮内用户手动停止 Subagent/External 或取消 Preview 的状态更新。
+        // 工具边界后顺带注入本轮内用户手动停止 Subagent/External 的状态更新。
         for text in host.runtime_state_updates().await {
             context.push_user_context(text);
         }
@@ -692,7 +692,12 @@ where
         match &outcome.stop {
             StopReason::Cancelled => {
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
-                return interrupted_turn(usage, billing, throughput);
+                let reason = if *cancel.borrow() {
+                    "user_cancelled"
+                } else {
+                    "stream_interrupted"
+                };
+                return interrupted_turn_with_reason(reason, usage, billing, throughput);
             }
             StopReason::Failed { code } => {
                 match summary::maybe_retry_partial_stream(
@@ -762,20 +767,23 @@ where
             match stop {
                 // 无工具的 Final（以及没有 `ResponseFinished` 的旧式纯文本流）即整轮完成。
                 Some(ModelStepStop::Final) | None => {
+                    // Explorer 已达步数上限进入最终无工具总结步：总结完成立即收口，
+                    // 绝不允许 steer 或 Stop Hook 把它再推入第 10/22/42 步。
+                    if context
+                        .explorer_budget
+                        .as_ref()
+                        .is_some_and(|b| b.hit_step_limit())
+                    {
+                        return complete_turn(usage, billing, throughput)
+                            .with_partial_reason("step_limit");
+                    }
                     // 只探测、不在这里注入：回到 loop 顶部先压缩再 take，
                     // 避免刚注入的 steer 被紧接着的压缩摘要吞掉。
                     if host.has_pending_steers().await {
                         awaited_steer = true;
                         continue;
                     }
-                    let mut done = complete_turn(usage, billing, throughput);
-                    if context
-                        .explorer_budget
-                        .as_ref()
-                        .is_some_and(|b| b.hit_step_limit())
-                    {
-                        done = done.with_partial_reason("step_limit");
-                    }
+                    let done = complete_turn(usage, billing, throughput);
                     if let Some(outcome) = hooks::handle_stop_hook(
                         &mut host,
                         &mut context,
@@ -988,11 +996,11 @@ where
                                 let rendered = crate::chat::tools::format_for_model(&res);
                                 let key_pair = (query_key, rendered);
                                 if last_list_agents.as_ref() == Some(&key_pair) {
-                                    ToolExecutionResult::WorkMode {
-                                        action: "list_agents",
-                                        summary: "Agent states are unchanged since your previous list_agents call. Do not poll; results arrive automatically via <background-result>. Continue independent work or end your turn.".into(),
-                                        detail: crate::chat::work_mode::WorkModeToolDetail::Notice,
-                                    }
+                                    ToolExecutionResult::Subagent(Box::new(
+                                        crate::chat::agent::SubagentOutcome::ListedUnchanged {
+                                            summary: "Agent states are unchanged since your previous list_agents call. Do not poll; results arrive automatically via <background-result>. Continue independent work or end your turn.".into(),
+                                        },
+                                    ))
                                 } else {
                                     last_list_agents = Some(key_pair);
                                     res
@@ -1075,6 +1083,11 @@ where
                                         bound_docs.join(", ")
                                     )
                                 };
+                                // 轮中切入 Plan 后向模型注入运行态边界提醒（覆盖 Build 持续推进倾向）。
+                                context.push_user_context(format!(
+                                    "<turn_context><runtime_context>Work mode switched to Plan (epoch {}). {summary} Do not attempt implementation edits or shell commands until the host switches back to Build mode.</runtime_context></turn_context>",
+                                    snapshot.epoch
+                                ));
                                 ToolExecutionResult::WorkMode {
                                     action: crate::chat::work_mode::ENTER_PLAN_TOOL,
                                     summary,

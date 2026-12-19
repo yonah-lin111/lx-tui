@@ -783,7 +783,7 @@ pub async fn run_exec_turn(
         decode_ms: (summary.throughput.decode_ms > 0).then_some(summary.throughput.decode_ms),
         duration_ms: Some(duration_ms),
     };
-    if let Err(error) = db.finish_with_billing_and_stats(
+    if let Err(error) = db.finish_with_billing_stats_and_reason(
         &workspace,
         &assistant_id,
         Some(&parts),
@@ -791,6 +791,7 @@ pub async fn run_exec_turn(
         summary.usage,
         summary.billing,
         stats,
+        summary.partial_reason.as_deref(),
     ) {
         tracing::warn!(target: "lx::exec", code = error.code(), "turn completion failed");
     }

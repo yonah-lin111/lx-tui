@@ -430,7 +430,7 @@ impl Database {
         }
         if !column_exists(&transaction, "agent_session", "work_mode_epoch")? {
             transaction.execute_batch(
-                "ALTER TABLE agent_session ADD COLUMN work_mode_epoch INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE agent_session ADD COLUMN work_mode_epoch INTEGER NOT NULL DEFAULT 0 CHECK (work_mode_epoch >= 0);",
             )?;
         }
         if !column_exists(&transaction, "agent_session", "plan_bound_docs_json")? {

@@ -288,8 +288,8 @@ pub(super) fn resolve_build_review(
                             target.lx.replace_input(&msg);
                             update::try_send(state, pane);
                         } else {
-                            let saved_draft = (!target.lx.input.is_empty())
-                                .then(|| target.lx.serialized_input());
+                            let saved_draft =
+                                (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
                             target.lx.replace_input(
                                 "Approved. Proceed with implementing the reviewed plan in Build mode.",
                             );
@@ -528,7 +528,13 @@ fn other_writers_blocker(state: &AppState, key: &RequestKey) -> Option<&'static 
     {
         return Some(txt::LX_WORK_MODE_BUSY_EXTERNAL);
     }
-    if !target.lx.chat.queue.is_empty() || !target.lx.chat.pending_steers.is_empty() {
+    if target.lx.compact.is_running() {
+        return Some(txt::LX_WORK_MODE_BUSY_COMPACT);
+    }
+    if !target.lx.chat.queue.is_empty()
+        || !target.lx.chat.pending_steers.is_empty()
+        || !target.lx.pending_actions.is_empty()
+    {
         return Some(txt::LX_WORK_MODE_BUSY_QUEUE);
     }
     None

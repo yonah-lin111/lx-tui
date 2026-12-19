@@ -198,7 +198,10 @@ fn effective_work_mode_before_tracks_mode_switches_across_turns() {
     let t2 = db
         .begin_turn(&ws, Some(&sid), "plan turn", &model())
         .expect("t2");
-    let msgs = db.load_chat_session(&ws, &sid).expect("load").expect("msgs");
+    let msgs = db
+        .load_chat_session(&ws, &sid)
+        .expect("load")
+        .expect("msgs");
     let t2_user = msgs
         .iter()
         .find(|m| m.external_id == t2.user_message_id)
@@ -270,7 +273,10 @@ fn rewind_restores_session_work_mode_and_bumps_epoch() {
             .expect("approve"),
         ApproveReviewOutcome::Approved { .. }
     ));
-    assert_eq!(db.session_work_mode(&sid).expect("wm").mode, WorkMode::Build);
+    assert_eq!(
+        db.session_work_mode(&sid).expect("wm").mode,
+        WorkMode::Build
+    );
 
     // 撤销轮次 2（包含其后的 Build 切换）：session.work_mode 必须回滚到 Plan 且 epoch 递增。
     let rev = db.session_revision(&sid).expect("rev");

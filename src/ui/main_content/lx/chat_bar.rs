@@ -149,7 +149,13 @@ pub(super) fn task_loading(lx: &Lx) -> Option<TaskLoading> {
 /// 就继续显示等待 loading；用户按 Esc 停止主 agent 后不再显示（它们仍在底部状态行计数）。
 /// 外部 ACP agent 仍在跑时始终保留 loading 与 Esc 停止提示。
 fn loading_visible(lx: &Lx) -> bool {
-    if lx.ask.is_some() || lx.task.is_some() {
+    if lx.ask.is_some()
+        || lx.task.is_some()
+        || matches!(
+            lx.slash,
+            Some(crate::app::state::SlashPanel::BuildReview(_))
+        )
+    {
         return false;
     }
     if lx.compact.is_running() || lx.web_report.is_some() {

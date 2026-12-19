@@ -485,6 +485,7 @@ pub fn attach_live_turn_snapshot(
         target.lx.pending_build_review = live.pending_build_review.clone();
         if let Some(req) = live.pending_build_review.as_ref()
             && target.lx.slash.is_none()
+            && target.lx.dismissed_build_review_id.as_deref() != Some(req.request_id.as_str())
         {
             target.lx.slash = Some(SlashPanel::BuildReview(Box::new(
                 crate::app::state::lx::work_mode::BuildReviewPanel::for_review(req.clone()),

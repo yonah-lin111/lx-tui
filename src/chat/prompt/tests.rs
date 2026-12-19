@@ -28,6 +28,26 @@ fn agent_name_is_wired_into_the_prompt() {
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
         LX_SYSTEM_PROMPT
     );
+    // design §9 字节预算护栏：固定系统提示 <= 12 KiB，含环境快照 <= 16 KiB，
+    // 且拆段首段（顶层 system）<= 2,000 UTF-16 码元。
+    assert!(
+        LX_SYSTEM_PROMPT.len() <= 12 * 1024,
+        "LX_SYSTEM_PROMPT 超出 12 KiB 固定预算：{} bytes",
+        LX_SYSTEM_PROMPT.len()
+    );
+    let env = EnvironmentSnapshot::render(&facts(), None, None, &[]);
+    let with_env = system_prompt_with(Some(env.text.as_str()));
+    assert!(
+        with_env.len() <= 16 * 1024,
+        "含环境快照的系统提示超出 16 KiB 预算：{} bytes",
+        with_env.len()
+    );
+    let parts = crate::chat::transport::SystemPromptParts::split(&with_env);
+    let head_utf16 = parts.head.encode_utf16().count();
+    assert!(
+        head_utf16 <= 2_000,
+        "顶层 system 首段超出 2000 UTF-16 码元上限：{head_utf16}"
+    );
 }
 
 /// 子 agent 一节必须承诺真实存在的三个工具，且不引入与「自由活动」冲突的条款。

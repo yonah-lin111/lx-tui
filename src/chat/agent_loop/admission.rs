@@ -121,6 +121,12 @@ fn check_plan_mode_admission(
             if context.is_subagent() {
                 return Some(deny("Subagents cannot write plan documents in Plan mode."));
             }
+            if call.name == "edit"
+                && extract_json_path(&call.arguments_json).is_none()
+                && let Some(patch_text) = extract_json_field(&call.arguments_json, "patch")
+            {
+                return validate_patch_paths_for_plan(context, &patch_text);
+            }
             let Some(path) = extract_json_path(&call.arguments_json) else {
                 return Some(deny(format!(
                     "Tool '{}' requires a valid target path to verify Plan mode bound documents.",
@@ -145,53 +151,7 @@ fn check_plan_mode_admission(
                     "apply_patch requires a patch string to verify Plan mode bound documents.",
                 ));
             };
-            let hunks = match crate::chat::tools::patch::parse(&patch_text) {
-                Ok(hunks) => hunks,
-                Err(failure) => {
-                    return Some(deny(format!(
-                        "Plan mode rejected unparseable patch: {}",
-                        failure.message
-                    )));
-                }
-            };
-            if hunks.is_empty() {
-                return Some(deny("Plan mode rejected empty patch."));
-            }
-            for hunk in &hunks {
-                match hunk {
-                    crate::chat::tools::patch::Hunk::Delete { path } => {
-                        return Some(deny(format!(
-                            "Plan mode forbids deleting files ('{}').",
-                            path.display()
-                        )));
-                    }
-                    crate::chat::tools::patch::Hunk::Add { path, .. } => {
-                        if !is_path_allowed_in_plan(context.cwd(), path, context.plan_bound_docs())
-                        {
-                            return Some(deny(format!(
-                                "Plan mode blocks adding '{}': outside bound plan documents.",
-                                path.display()
-                            )));
-                        }
-                    }
-                    crate::chat::tools::patch::Hunk::Update { path, move_to, .. } => {
-                        if move_to.is_some() {
-                            return Some(deny(format!(
-                                "Plan mode forbids moving/renaming files ('{}').",
-                                path.display()
-                            )));
-                        }
-                        if !is_path_allowed_in_plan(context.cwd(), path, context.plan_bound_docs())
-                        {
-                            return Some(deny(format!(
-                                "Plan mode blocks editing '{}': outside bound plan documents.",
-                                path.display()
-                            )));
-                        }
-                    }
-                }
-            }
-            None
+            validate_patch_paths_for_plan(context, &patch_text)
         }
         "spawn_agent" => {
             let role = extract_spawn_role(&call.arguments_json);
@@ -226,6 +186,57 @@ fn extract_spawn_role(raw: &str) -> Option<AgentRole> {
         .or_else(|| val.get("agent_type"))
         .and_then(serde_json::Value::as_str)?;
     AgentRole::parse(role_str)
+}
+
+fn validate_patch_paths_for_plan(
+    context: &ModelContext,
+    patch_text: &str,
+) -> Option<ToolExecutionResult> {
+    let hunks = match crate::chat::tools::patch::parse(patch_text) {
+        Ok(hunks) => hunks,
+        Err(failure) => {
+            return Some(deny(format!(
+                "Plan mode rejected unparseable patch: {}",
+                failure.message
+            )));
+        }
+    };
+    if hunks.is_empty() {
+        return Some(deny("Plan mode rejected empty patch."));
+    }
+    for hunk in &hunks {
+        match hunk {
+            crate::chat::tools::patch::Hunk::Delete { path } => {
+                return Some(deny(format!(
+                    "Plan mode forbids deleting files ('{}').",
+                    path.display()
+                )));
+            }
+            crate::chat::tools::patch::Hunk::Add { path, .. } => {
+                if !is_path_allowed_in_plan(context.cwd(), path, context.plan_bound_docs()) {
+                    return Some(deny(format!(
+                        "Plan mode blocks adding '{}': outside bound plan documents.",
+                        path.display()
+                    )));
+                }
+            }
+            crate::chat::tools::patch::Hunk::Update { path, move_to, .. } => {
+                if move_to.is_some() {
+                    return Some(deny(format!(
+                        "Plan mode forbids moving/renaming files ('{}').",
+                        path.display()
+                    )));
+                }
+                if !is_path_allowed_in_plan(context.cwd(), path, context.plan_bound_docs()) {
+                    return Some(deny(format!(
+                        "Plan mode blocks updating '{}': outside bound plan documents.",
+                        path.display()
+                    )));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn deny(message: impl Into<String>) -> ToolExecutionResult {

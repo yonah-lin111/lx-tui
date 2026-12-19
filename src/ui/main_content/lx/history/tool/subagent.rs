@@ -391,6 +391,11 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
             if view.agents.is_empty() {
                 if let Some(err) = non_empty_error(call) {
                     built.nodes.push(Node::text(err, style::md_read_body()));
+                } else if let Some(note) = view.unchanged_note.as_deref() {
+                    built.nodes.push(Node::text(
+                        single_line(note, TEXT_SAMPLE_CHARS),
+                        style::agent_step_detail(),
+                    ));
                 } else {
                     built.nodes.push(Node::text(
                         text::LX_TASK_AGENTS_EMPTY,

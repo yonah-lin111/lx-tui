@@ -55,9 +55,9 @@ mod tests;
 /// 工具面：决定一次请求声明哪些工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSurface {
-    /// 主 agent：现有内置工具 + 8 个控制工具（18 项）。
+    /// 主 agent：内置工具 + 7 个子代理控制工具（21 项）。
     Main,
-    /// Hybrid 主 agent：18 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（19 项）。
+    /// Hybrid 主 agent：21 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（22 项）。
     HybridMain,
     /// 只读调查。
     Explorer,
@@ -508,6 +508,8 @@ pub enum SubagentOutcome {
     },
     /// 当前父会话下的子 agent 列表。
     Listed { agents: Vec<AgentListItemView> },
+    /// 同轮重复 `list_agents` 且状态无变化时的紧凑去重回执。
+    ListedUnchanged { summary: String },
     /// 排队输入取消结果（仅 queued 转为 cancelled；running/done 返回现状）。
     InputCancelled {
         submission_id: String,
@@ -561,7 +563,7 @@ impl SubagentOutcome {
             Self::Resumed { .. } => "resume_agent",
             Self::Waited { .. } => "wait_agent",
             Self::Closed { .. } => "close_agent",
-            Self::Listed { .. } => "list_agents",
+            Self::Listed { .. } | Self::ListedUnchanged { .. } => "list_agents",
             Self::InputCancelled { .. } => "cancel_agent_input",
         }
     }
@@ -748,6 +750,11 @@ impl SubagentOutcome {
                     })
                     .collect::<Vec<_>>(),
             }),
+            Self::ListedUnchanged { summary } => json!({
+                "tool": "list_agents",
+                "unchanged": true,
+                "summary": summary,
+            }),
             Self::InputCancelled {
                 submission_id,
                 agent_id,
@@ -917,6 +924,16 @@ impl SubagentOutcome {
                 previous_status: value.get("previous_status")?.as_str()?.to_string(),
             }),
             "list_agents" => {
+                if value.get("unchanged").and_then(Value::as_bool) == Some(true) {
+                    let summary = value
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .unwrap_or(
+                            "Agent states are unchanged since your previous list_agents call.",
+                        )
+                        .to_string();
+                    return Some(Self::ListedUnchanged { summary });
+                }
                 let entries = value.get("agents")?.as_array()?;
                 let mut agents = Vec::with_capacity(entries.len());
                 for entry in entries {

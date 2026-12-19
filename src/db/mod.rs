@@ -44,7 +44,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// 当前 Schema 版本；v54 新增 `agent_context_injection` 轮中上下文注入表。
+/// 当前 Schema 版本；v55 新增会话工作模式、实施审批与轮内压缩游标表。
 pub const SCHEMA_VERSION: i64 = 55;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。

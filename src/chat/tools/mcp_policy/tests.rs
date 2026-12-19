@@ -66,7 +66,11 @@ fn read_only_policy_allows_hinted_and_audited_graph_tools_and_blocks_writers() {
     destructive.destructive_hint = true;
     assert!(!is_mcp_tool_read_only(&destructive));
     assert!(!is_mcp_tool_read_only(&entry("custom", "run_shell", true)));
-    assert!(!is_mcp_tool_read_only(&entry("custom", "create_file", true)));
+    assert!(!is_mcp_tool_read_only(&entry(
+        "custom",
+        "create_file",
+        true
+    )));
     assert!(!is_mcp_tool_read_only(&entry("custom", "patch_file", true)));
 
     // query_graph Cypher 只读参数校验。

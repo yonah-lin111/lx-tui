@@ -222,6 +222,12 @@ fn effective_detail(call: &ToolCallView) -> WorkModeToolDetailView {
 
 fn build_sections(call: &ToolCallView, width: u16, expanded: bool) -> Vec<Section> {
     let detail = effective_detail(call);
+    if matches!(call.status, ToolStatus::Cancelled) {
+        return vec![Section::fixed(vec![Node::text(
+            "Cancelled before completion",
+            style::muted(),
+        )])];
+    }
     if matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
         let target = match &detail {
             WorkModeToolDetailView::RequestBuild { title, .. } if !title.trim().is_empty() => {

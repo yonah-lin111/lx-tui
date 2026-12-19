@@ -295,18 +295,32 @@ pub(super) fn start_stream(
             supports_image_input: frozen.supports_image_input,
         });
         let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
+        let mut plan_persist_error: Option<String> = None;
         if work_mode == crate::chat::work_mode::WorkMode::Plan
             && let Some(db) = persistence.database()
-            && db
-                .session_work_mode(&key.session)
-                .is_ok_and(|s| s.mode != crate::chat::work_mode::WorkMode::Plan)
         {
-            let _ = db.set_session_work_mode(
-                &key.session,
-                crate::chat::work_mode::WorkMode::Plan,
-                Some(&plan_bound_docs),
-                false,
-            );
+            match db.session_work_mode(&key.session) {
+                Ok(s) if s.mode == crate::chat::work_mode::WorkMode::Plan => {}
+                Ok(_) => {
+                    if let Err(err) = db.set_session_work_mode(
+                        &key.session,
+                        crate::chat::work_mode::WorkMode::Plan,
+                        Some(&plan_bound_docs),
+                        false,
+                    ) {
+                        tracing::warn!(%err, session = %key.session, "failed to persist initial Plan mode");
+                        plan_persist_error = Some(format!("failed to persist Plan mode: {err}"));
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(%err, session = %key.session, "failed to read session work_mode before start");
+                    plan_persist_error = Some(format!("failed to verify Plan mode: {err}"));
+                }
+            }
+        }
+        if let Some(err) = plan_persist_error {
+            fail_turn(sender, key, &err);
+            return true;
         }
         let tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
@@ -659,7 +673,8 @@ pub(super) fn start_stream(
                     report_turn(
                         net_sender,
                         stream_key,
-                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default()),
+                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default())
+                            .with_partial_reason("hook_stopped"),
                         turn_index,
                     );
                     return;
@@ -704,7 +719,8 @@ pub(super) fn start_stream(
                     report_turn(
                         net_sender,
                         stream_key,
-                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default()),
+                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default())
+                            .with_partial_reason("hook_stopped"),
                         turn_index,
                     );
                     return;

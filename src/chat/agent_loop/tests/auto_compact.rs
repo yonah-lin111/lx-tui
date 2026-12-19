@@ -281,7 +281,12 @@ fn apply_auto_compact_skips_synthetic_injections_and_retains_full_4_call_paralle
         .collect();
     ctx.push_response(String::new(), &calls);
     for i in 1..=4 {
-        ctx.push_tool_result(&format!("p{i}"), format!("sentinel-p{i}"), false, Vec::new());
+        ctx.push_tool_result(
+            &format!("p{i}"),
+            format!("sentinel-p{i}"),
+            false,
+            Vec::new(),
+        );
     }
 
     ctx.apply_auto_compact("handoff summary".into());
@@ -297,9 +302,9 @@ fn apply_auto_compact_skips_synthetic_injections_and_retains_full_4_call_paralle
     for i in 1..=4 {
         let sentinel = format!("sentinel-p{i}");
         assert!(
-            ctx.items
-                .iter()
-                .any(|it| matches!(it, ModelItem::ToolResult { content, .. } if content == &sentinel)),
+            ctx.items.iter().any(
+                |it| matches!(it, ModelItem::ToolResult { content, .. } if content == &sentinel)
+            ),
             "4 并发工具结果 {sentinel} 必须完整保留: {:?}",
             ctx.items
         );

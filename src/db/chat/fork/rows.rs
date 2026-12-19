@@ -76,6 +76,7 @@ struct AttachmentRow {
 struct CheckpointRow {
     external_id: String,
     sequence: i64,
+    operation_id: String,
     base_checkpoint_id: Option<String>,
     start_sequence: i64,
     end_sequence: i64,
@@ -333,7 +334,7 @@ pub(super) fn copy_checkpoints(
     boundary: i64,
 ) -> Result<()> {
     let mut statement = conn.prepare(
-        r#"SELECT external_id, sequence, base_checkpoint_id, start_sequence, end_sequence,
+        r#"SELECT external_id, sequence, operation_id, base_checkpoint_id, start_sequence, end_sequence,
                   summary_text, model_label, kind, created_at_ms
            FROM agent_compact_checkpoint
            WHERE session_id = ?1 AND state = 'active'
@@ -347,19 +348,26 @@ pub(super) fn copy_checkpoints(
             Ok(CheckpointRow {
                 external_id: row.get(0)?,
                 sequence: row.get(1)?,
-                base_checkpoint_id: row.get(2)?,
-                start_sequence: row.get(3)?,
-                end_sequence: row.get(4)?,
-                summary_text: row.get(5)?,
-                model_label: row.get(6)?,
-                kind: row.get(7)?,
-                created_at_ms: row.get(8)?,
+                operation_id: row.get(2)?,
+                base_checkpoint_id: row.get(3)?,
+                start_sequence: row.get(4)?,
+                end_sequence: row.get(5)?,
+                summary_text: row.get(6)?,
+                model_label: row.get(7)?,
+                kind: row.get(8)?,
+                created_at_ms: row.get(9)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut ids: HashMap<String, String> = HashMap::new();
     for row in &rows {
         let new_id = new_external_id("compact");
+        // 自动压缩检查点保留 `autocompact-` 前缀，防止分叉后误变为可手动撤销的目标。
+        let new_op_id = if row.operation_id.starts_with("autocompact-") {
+            new_external_id("autocompact")
+        } else {
+            new_external_id("cop")
+        };
         conn.execute(
             r#"INSERT INTO agent_compact_checkpoint
                    (external_id, session_id, sequence, operation_id, base_checkpoint_id,
@@ -370,7 +378,7 @@ pub(super) fn copy_checkpoints(
                 new_id,
                 new_session_id,
                 row.sequence,
-                new_external_id("cop"),
+                new_op_id,
                 row.base_checkpoint_id
                     .as_ref()
                     .and_then(|id| ids.get(id))

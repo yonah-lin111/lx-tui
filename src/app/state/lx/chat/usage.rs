@@ -150,6 +150,9 @@ impl LxChat {
             let output = message.output_tokens.unwrap_or(0).max(0);
             Some(u64::try_from(input.saturating_add(output)).unwrap_or(u64::MAX))
         });
+        if self.context_tokens.is_none() {
+            self.last_tokens_model = None;
+        }
     }
 
     /// 流中已产生的**输出 token 估算值**（rough）：ASCII 约 4 字符 1 token，

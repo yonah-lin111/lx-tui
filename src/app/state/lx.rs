@@ -309,6 +309,8 @@ pub struct Lx {
     pub plan_bound_docs: Vec<String>,
     /// 当前会话尚未消费的待审实施提案（关闭面板时保留，`/build` 可重开）。
     pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+    /// 用户通过 `Esc` / `Stay in plan` 主动关闭过的提案 ID，防止 SSE 重连重复弹出同一面板。
+    pub dismissed_build_review_id: Option<String>,
     /// 旁路问答（`/btw`）视图缓存：按主 QA 隔离的线程与独立草稿。
     pub btw: LxBtw,
     /// `Automation`（OpenClaw）窗格级状态、发送策略与待发队列。
@@ -484,6 +486,7 @@ impl Lx {
             work_mode_epoch: 0,
             plan_bound_docs: Vec::new(),
             pending_build_review: None,
+            dismissed_build_review_id: None,
             btw: LxBtw::default(),
             openclaw: LxOpenClawState::default(),
             web_report: None,

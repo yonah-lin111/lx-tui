@@ -187,6 +187,14 @@ impl Database {
             params![commit.to_cwd, commit.session_id, workspace_external],
         )?;
         let changed = commit.from_cwd != commit.to_cwd;
+        if changed {
+            // 切换会话工作目录后，旧目录下绑定的待审提案失效（design §4.2）。
+            transaction.execute(
+                "UPDATE agent_build_review SET status = 'stale', resolved_at_ms = ?1 \
+                 WHERE session_id = ?2 AND status = 'pending'",
+                params![now_ms(), commit.session_id],
+            )?;
+        }
         let message_count: i64 = transaction.query_row(
             "SELECT COUNT(*) FROM agent_message WHERE session_id = ?1",
             params![commit.session_id],
