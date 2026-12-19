@@ -275,6 +275,13 @@ impl Database {
             "UPDATE agent_session SET revision = revision + 1, updated_at_ms = ?1 WHERE external_id = ?2",
             params![now, commit.session_id],
         )?;
+        // 正式 compact 检查点推进后，旧活跃轮临时压缩游标已被覆盖，立即清理避免残留。
+        if !kind.is_report() {
+            transaction.execute(
+                "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1",
+                params![commit.session_id],
+            )?;
+        }
         let checkpoint = CompactCheckpoint {
             id,
             sequence,

@@ -238,3 +238,70 @@ fn effective_work_mode_before_tracks_mode_switches_across_turns() {
         WorkMode::Plan
     );
 }
+
+#[test]
+fn rewind_restores_session_work_mode_and_bumps_epoch() {
+    let (db, ws) = temp_db("rewind-work-mode");
+    let sid = create_session(&db, &ws);
+    // 轮次 1 后切入 Plan（seq 2）。
+    db.set_session_work_mode(&sid, WorkMode::Plan, Some(&["docs/plan.md".into()]), true)
+        .expect("to plan");
+    // 轮次 2（在 Plan 下，seq 3, 4），随后批准切回 Build（seq 5）。
+    let t2 = db
+        .begin_turn(&ws, Some(&sid), "plan turn", &model())
+        .expect("t2");
+    db.finish(
+        &ws,
+        &t2.assistant_message_id,
+        &[],
+        &TurnOutcome::Complete {
+            stop_reason: Some("complete".into()),
+        },
+        Usage::default(),
+    )
+    .expect("finish t2");
+    let body = ReviewBody::Proposal {
+        text: "Build plan".into(),
+    };
+    let req = BuildReviewRequest::new(sid.clone(), "rev-rewind".into(), 1, "Plan".into(), body);
+    db.create_build_review(&req).expect("create review");
+    assert!(matches!(
+        db.approve_build_review(&sid, &req.request_id, 1, &req.content_version, "op-approve")
+            .expect("approve"),
+        ApproveReviewOutcome::Approved { .. }
+    ));
+    assert_eq!(db.session_work_mode(&sid).expect("wm").mode, WorkMode::Build);
+
+    // 撤销轮次 2（包含其后的 Build 切换）：session.work_mode 必须回滚到 Plan 且 epoch 递增。
+    let rev = db.session_revision(&sid).expect("rev");
+    db.begin_operation(
+        &ws,
+        "op-rewind-wm",
+        &sid,
+        &t2.user_message_id,
+        rev,
+        "delete_only",
+        "plan turn",
+    )
+    .expect("begin rewind op");
+    db.commit_rewind(
+        &ws,
+        &crate::db::chat::rewind::RewindCommit {
+            operation_id: "op-rewind-wm".into(),
+            session_id: sid.clone(),
+            target_user_message_id: t2.user_message_id,
+            expected_revision: rev,
+            delete_conversation: true,
+            revert_files: false,
+            kind: "delete_only".into(),
+            restored_file_count: 0,
+            files_already_restored: false,
+        },
+    )
+    .expect("rewind");
+    let after = db.session_work_mode(&sid).expect("after rewind");
+    assert_eq!(after.mode, WorkMode::Plan, "撤销 Build 轮次后必须回到 Plan");
+    assert!(after.epoch >= 3, "epoch 必须单调递增以废止旧审批");
+    assert!(after.bound_docs.is_empty());
+    assert!(after.pending_review.is_none());
+}

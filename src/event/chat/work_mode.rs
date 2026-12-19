@@ -42,10 +42,28 @@ pub(super) fn persist_work_mode(
                 bound_docs.map(<[String]>::to_vec),
                 None,
             );
+            state
+                .effects
+                .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                    session_id: session_id.to_string(),
+                });
             true
         }
         Err(err) => {
             tracing::warn!(%err, session_id, ?mode, "persist_work_mode failed");
+            // 落库失败必须按 DB 权威状态回滚乐观内存修改，避免 UI 显示与真实模式分裂。
+            if let Ok(authoritative) = db.session_work_mode(session_id) {
+                update::work_mode::sync_work_mode_across_panes(
+                    state,
+                    session_id,
+                    ModeSnapshot {
+                        mode: authoritative.mode,
+                        epoch: authoritative.epoch,
+                    },
+                    Some(authoritative.bound_docs),
+                    authoritative.pending_review,
+                );
+            }
             update::show_lx_toast(
                 state,
                 pane,
@@ -79,37 +97,124 @@ pub(super) fn resolve_build_review(
     };
     match decision {
         BuildReviewDecision::RequestChanges { feedback } => {
-            let _ = db.reject_build_review(session_id, request_id, epoch);
-            let mut dirty_panes = Vec::new();
-            for pane_id in state.all_pane_ids() {
-                if let Some(target) = state.pane_mut_anywhere(pane_id)
-                    && target.lx.chat.session_id.as_deref() == Some(session_id)
-                {
-                    target.lx.pending_build_review = None;
-                    dirty_panes.push(pane_id);
+            match db.reject_build_review(session_id, request_id, epoch) {
+                Ok(true) => {
+                    let mut dirty_panes = Vec::new();
+                    for pane_id in state.all_pane_ids() {
+                        if let Some(target) = state.pane_mut_anywhere(pane_id)
+                            && target.lx.chat.session_id.as_deref() == Some(session_id)
+                        {
+                            target.lx.pending_build_review = None;
+                            dirty_panes.push(pane_id);
+                        }
+                    }
+                    for pane_id in dirty_panes {
+                        update::mark_pane_layout_dirty(state, pane_id);
+                    }
+                    state
+                        .effects
+                        .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                            session_id: session_id.to_string(),
+                        });
+                    if !feedback.trim().is_empty()
+                        && let Some(target) = state.pane_mut_anywhere(pane)
+                        && target.lx.chat.session_id.as_deref() == Some(session_id)
+                        && !target.lx.chat.request.is_busy()
+                    {
+                        target.lx.replace_input(&feedback);
+                        update::try_send(state, pane);
+                    }
+                    true
+                }
+                Ok(false) => {
+                    // 并发裁决下另一端已批准/消费该提案：回读 DB 权威模式，绝不把计划修订误发为 Build 轮次。
+                    if let Ok(authoritative) = db.session_work_mode(session_id) {
+                        update::work_mode::sync_work_mode_across_panes(
+                            state,
+                            session_id,
+                            ModeSnapshot {
+                                mode: authoritative.mode,
+                                epoch: authoritative.epoch,
+                            },
+                            Some(authoritative.bound_docs),
+                            authoritative.pending_review,
+                        );
+                    }
+                    update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(
+                            ToastKind::Warning,
+                            txt::LX_WORK_MODE_REVIEW_STALE,
+                            Some(pane),
+                            Instant::now(),
+                        ),
+                    );
+                    true
+                }
+                Err(err) => {
+                    tracing::warn!(%err, session_id, request_id, "reject_build_review failed");
+                    update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(
+                            ToastKind::Danger,
+                            format!("Failed to reject build review: {err}"),
+                            Some(pane),
+                            Instant::now(),
+                        ),
+                    );
+                    true
                 }
             }
-            for pane_id in dirty_panes {
-                update::mark_pane_layout_dirty(state, pane_id);
-            }
-            if !feedback.trim().is_empty()
-                && state
-                    .pane_anywhere(pane)
-                    .is_some_and(|t| !t.lx.input.trim().is_empty() && !t.lx.chat.request.is_busy())
-            {
-                update::try_send(state, pane);
-            }
-            true
         }
-        BuildReviewDecision::ApproveAndBuild => {
-            // 批准前重新核验绑定文档内容指纹：文档被修改过则拒绝批准并要求重审。
-            if let Ok(Some(pending)) = db.load_pending_build_review(session_id, epoch)
+        BuildReviewDecision::ApproveAndBuild
+        | BuildReviewDecision::ApproveAndBuildWithMessage { .. } => {
+            let custom_message = match &decision {
+                BuildReviewDecision::ApproveAndBuildWithMessage { message } => {
+                    let trimmed = message.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_string())
+                }
+                _ => None,
+            };
+            // 批准前重新核验绑定文档内容指纹：查询失败或文档型提案缺少 cwd 时必须 Fail-Closed。
+            let pending = match db.load_pending_build_review(session_id, epoch) {
+                Ok(pending) => pending,
+                Err(err) => {
+                    tracing::warn!(%err, session_id, request_id, "load_pending_build_review failed");
+                    update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(
+                            ToastKind::Danger,
+                            format!("Build approval verification failed: {err}"),
+                            Some(pane),
+                            Instant::now(),
+                        ),
+                    );
+                    return true;
+                }
+            };
+            if let Some(pending) = pending
                 && pending.request_id == request_id
                 && let ReviewBody::Documents { files } = &pending.body
-                && let Some(root) = state
+            {
+                let Some(root) = state
                     .session_cwd_for_pane(pane)
                     .or_else(|| state.chat_session_key_for_pane(pane))
-            {
+                else {
+                    update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(
+                            ToastKind::Warning,
+                            "Cannot verify bound plan documents without an active workspace directory",
+                            Some(pane),
+                            Instant::now(),
+                        ),
+                    );
+                    return true;
+                };
                 let rels: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
                 let current_version = verify_bound_documents(&root, &rels)
                     .ok()
@@ -123,6 +228,11 @@ pub(super) fn resolve_build_review(
                             target.lx.pending_build_review = None;
                         }
                     }
+                    state
+                        .effects
+                        .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                            session_id: session_id.to_string(),
+                        });
                     update::show_lx_toast(
                         state,
                         pane,
@@ -152,6 +262,11 @@ pub(super) fn resolve_build_review(
                         Some(Vec::new()),
                         None,
                     );
+                    state
+                        .effects
+                        .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                            session_id: session_id.to_string(),
+                        });
                     update::show_lx_toast(
                         state,
                         pane,
@@ -162,17 +277,29 @@ pub(super) fn resolve_build_review(
                             Instant::now(),
                         ),
                     );
-                    // 批准后仅提交一次新的 Build 实施轮次（重装 Build 工具面，不在旧轮放权）。
-                    // 若用户是通过草稿拦截面板批准并发送，保留其输入正文直接发出；否则填默认批准指令。
+                    // 批准后仅在目标窗格仍绑定同一会话且空闲时提交一次新的 Build 实施轮次：
+                    // - 草稿拦截批准（ApproveAndBuildWithMessage）：发送冻结草稿并清空输入框；
+                    // - 常规批准（ApproveAndBuild）：发送默认批准指令，同时保留用户可能尚未发出的无关草稿。
                     if let Some(target) = state.pane_mut_anywhere(pane)
+                        && target.lx.chat.session_id.as_deref() == Some(session_id)
                         && !target.lx.chat.request.is_busy()
                     {
-                        if target.lx.input.trim().is_empty() {
+                        if let Some(msg) = custom_message {
+                            target.lx.replace_input(&msg);
+                            update::try_send(state, pane);
+                        } else {
+                            let saved_draft = (!target.lx.input.is_empty())
+                                .then(|| target.lx.serialized_input());
                             target.lx.replace_input(
                                 "Approved. Proceed with implementing the reviewed plan in Build mode.",
                             );
+                            update::try_send(state, pane);
+                            if let Some(draft) = saved_draft
+                                && let Some(target) = state.pane_mut_anywhere(pane)
+                            {
+                                target.lx.import_full_text(&draft);
+                            }
                         }
-                        update::try_send(state, pane);
                     }
                     true
                 }

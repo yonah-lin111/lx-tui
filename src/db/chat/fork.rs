@@ -696,8 +696,26 @@ fn copy_referenced_images_before_boundary(
     new_session_id: &str,
     boundary: i64,
 ) -> Result<Option<(String, String)>> {
-    let Ok(root) = crate::platform::sessions_root_dir() else {
-        return Ok(None);
+    let root = match crate::platform::sessions_root_dir() {
+        Ok(root) => root,
+        Err(error) => {
+            // 仅当分叉点前确实无图片附件引用时允许静默跳过；存在受管图片引用但根目录不可用必须报错。
+            let has_image_attachment: bool = conn.query_row(
+                r#"SELECT EXISTS(
+                       SELECT 1 FROM agent_message_attachment a
+                       JOIN agent_message m ON m.external_id = a.message_id
+                       WHERE m.session_id = ?1 AND m.sequence < ?2
+                         AND a.kind = 'image' AND a.source_path IS NOT NULL
+                   )"#,
+                params![source_session, boundary],
+                |r| r.get(0),
+            )?;
+            if has_image_attachment {
+                tracing::warn!(%error, source_session, "sessions_root_dir unavailable for image fork");
+                return Err(DbError::AttachmentMissing);
+            }
+            return Ok(None);
+        }
     };
     let source_dir = crate::platform::session_image_dir(&root, source_session);
     let source_prefix = source_dir.to_string_lossy().into_owned();
@@ -726,6 +744,51 @@ fn copy_referenced_images_before_boundary(
     }
 }
 
+/// 从结构化路径字符串提取位于 `source_prefix` 下的受管图片文件名（支持含空格文件名，拒绝非受管日志纯文本误判）。
+fn extract_managed_filename(path_str: &str, source_prefix: &str) -> Option<String> {
+    let norm_prefix = source_prefix
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string();
+    if norm_prefix.is_empty() {
+        return None;
+    }
+    let norm_path = path_str.trim().replace('\\', "/");
+    let rest = norm_path.strip_prefix(&norm_prefix)?;
+    let rest = rest.strip_prefix('/')?;
+    if rest.is_empty() || rest.contains('/') {
+        return None;
+    }
+    Some(rest.to_string())
+}
+
+fn collect_managed_from_json(
+    value: &serde_json::Value,
+    source_prefix: &str,
+    found: &mut Vec<String>,
+) {
+    match value {
+        serde_json::Value::String(s) => {
+            if let Some(name) = extract_managed_filename(s, source_prefix)
+                && !found.contains(&name)
+            {
+                found.push(name);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_managed_from_json(item, source_prefix, found);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for v in map.values() {
+                collect_managed_from_json(v, source_prefix, found);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn collect_managed_image_filenames(
     conn: &Connection,
     source_session: &str,
@@ -733,28 +796,6 @@ fn collect_managed_image_filenames(
     source_prefix: &str,
 ) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    let mut collect_from = |text: &str| {
-        for needle in [
-            source_prefix.to_string(),
-            source_prefix.replace('\\', "\\\\"),
-        ] {
-            if needle.is_empty() {
-                continue;
-            }
-            let mut rest = text;
-            while let Some(idx) = rest.find(&needle) {
-                rest = &rest[idx + needle.len()..];
-                let trimmed = rest.trim_start_matches(['/', '\\']);
-                let name: String = trimmed
-                    .chars()
-                    .take_while(|c| !matches!(c, '"' | '\'' | '\\' | '/' | '\n' | '\r' | ' ' | '}'))
-                    .collect();
-                if !name.is_empty() && !found.contains(&name) {
-                    found.push(name);
-                }
-            }
-        }
-    };
     let mut att_stmt = conn.prepare(
         r#"SELECT a.source_path
            FROM agent_message_attachment a
@@ -762,26 +803,23 @@ fn collect_managed_image_filenames(
            WHERE m.session_id = ?1 AND m.sequence < ?2 AND a.source_path IS NOT NULL"#,
     )?;
     for path in att_stmt.query_map(params![source_session, boundary], |r| r.get::<_, String>(0))? {
-        collect_from(&path?);
+        if let Some(name) = extract_managed_filename(&path?, source_prefix)
+            && !found.contains(&name)
+        {
+            found.push(name);
+        }
     }
+    // 仅解析结构化 `result_json` 字符串字段（如 read 图片归档路径），
+    // 不扫描自由文本 `model_output`，防止 `ls`/报错日志里的非受管路径引发误报。
     let mut tool_stmt = conn.prepare(
-        r#"SELECT t.result_json, t.model_output
+        r#"SELECT t.result_json
            FROM agent_tool_call t
            JOIN agent_message m ON m.external_id = t.message_id
-           WHERE m.session_id = ?1 AND m.sequence < ?2"#,
+           WHERE m.session_id = ?1 AND m.sequence < ?2 AND t.result_json IS NOT NULL"#,
     )?;
-    for pair in tool_stmt.query_map(params![source_session, boundary], |r| {
-        Ok((
-            r.get::<_, Option<String>>(0)?,
-            r.get::<_, Option<String>>(1)?,
-        ))
-    })? {
-        let (res, out) = pair?;
-        if let Some(s) = res.as_deref() {
-            collect_from(s);
-        }
-        if let Some(s) = out.as_deref() {
-            collect_from(s);
+    for res in tool_stmt.query_map(params![source_session, boundary], |r| r.get::<_, String>(0))? {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&res?) {
+            collect_managed_from_json(&json, source_prefix, &mut found);
         }
     }
     Ok(found)

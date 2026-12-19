@@ -486,8 +486,14 @@ async fn main_turn_auto_compact_persists_a_checkpoint() {
     let summary = run_exec_turn(&db, config, &mut processor, factory, cancel_rx).await;
 
     assert_eq!(summary.outcome, TurnOutcome::Complete);
-    // T3.2：单段流式轮次的自动压缩必须写入临时游标 `agent_turn_compact_cursor`，
-    // 绝不提前把仍在流式的 assistant 标进 `agent_compact_checkpoint` 吃掉后续最终答复。
+    // P0-1：内部 CompactSummary 流式 delta 绝不能泄漏到用户 stdout 或助手正文。
+    let stdout_text = String::from_utf8_lossy(&stdout);
+    assert!(
+        !stdout_text.contains("summary of the investigation"),
+        "内部自动压缩摘要不得泄漏到用户输出: {stdout_text}"
+    );
+    // P0-3 / T3.2：单段流式轮次的自动压缩绝不提前把未结束 assistant 写入 `agent_compact_checkpoint`；
+    // P1-7：轮次完结后临时游标应随终态自动清理，不遗留孤儿游标。
     let checkpoints = db
         .compact_checkpoints(&dir.path, &session_id)
         .expect("compact checkpoints");
@@ -499,16 +505,24 @@ async fn main_turn_auto_compact_persists_a_checkpoint() {
         .load_chat_session(&dir.path, &session_id)
         .expect("load session")
         .expect("session exists");
-    let asst_id = msgs
+    let asst = msgs
         .iter()
         .find(|m| m.role == "assistant")
-        .map(|m| m.external_id.as_str())
         .expect("assistant message");
-    let cursor = db
-        .load_turn_compact_cursor(&session_id, asst_id)
-        .expect("load cursor")
-        .expect("transient turn compact cursor must be persisted");
-    assert_eq!(cursor.summary_text, "summary of the investigation");
+    assert!(
+        !asst
+            .parts
+            .iter()
+            .any(|p| p.content.contains("summary of the investigation")),
+        "内部自动压缩摘要不得落入 assistant 正文 parts: {:?}",
+        asst.parts
+    );
+    assert!(
+        db.load_turn_compact_cursor(&session_id, &asst.external_id)
+            .expect("load cursor")
+            .is_none(),
+        "轮次正常完结后必须清理对应的轮内临时压缩游标"
+    );
 }
 
 /// P0-3 + P1-5：相对 `-i` 按 `-C` 解析；resume 时历史图片必须回填字节，

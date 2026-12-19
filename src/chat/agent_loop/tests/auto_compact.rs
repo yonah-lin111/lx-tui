@@ -253,3 +253,100 @@ async fn main_turn_compact_failure_backs_off_under_hard_limit_and_fails_at_hard_
     .expect_err("hard window exceeded must fail explicitly");
     assert!(matches!(err, HostError::Failed { code } if code == "context_limit_exceeded"));
 }
+
+#[test]
+fn apply_auto_compact_skips_synthetic_injections_and_retains_full_4_call_parallel_batch() {
+    let mut ctx = main_context(1_000, Some(0));
+    // 早期普通工具对。
+    ctx.push_response(
+        String::new(),
+        &[ReadyToolCall {
+            call_id: "early".into(),
+            name: "read".into(),
+            arguments_json: r#"{"path":"old.rs"}"#.into(),
+            ordinal: 0,
+        }],
+    );
+    ctx.push_tool_result("early", "old-body".into(), false, Vec::new());
+    // 注入一条合成后台通知（绝不能顶替真实人类首条 prompt）。
+    ctx.push_user_context("<background-result>Curie done</background-result>".into());
+    // 紧接着一个 4 并发工具批次（4 Call + 4 Result = 8 项）。
+    let calls: Vec<ReadyToolCall> = (1..=4)
+        .map(|i| ReadyToolCall {
+            call_id: format!("p{i}"),
+            name: "read".into(),
+            arguments_json: format!(r#"{{"path":"f{i}.rs"}}"#),
+            ordinal: i,
+        })
+        .collect();
+    ctx.push_response(String::new(), &calls);
+    for i in 1..=4 {
+        ctx.push_tool_result(&format!("p{i}"), format!("sentinel-p{i}"), false, Vec::new());
+    }
+
+    ctx.apply_auto_compact("handoff summary".into());
+    // 首条真实人类提示必须保留（未被 synthetic background-result 替换）。
+    assert!(
+        ctx.items
+            .iter()
+            .any(|it| matches!(it, ModelItem::UserText(t) if t.contains("early-rule"))),
+        "真实人类 prompt 不得被合成注入替换: {:?}",
+        ctx.items
+    );
+    // 4 并发批次的全部 4 个结果必须完整保留（不因落到 Result1 向后跳过而清零）。
+    for i in 1..=4 {
+        let sentinel = format!("sentinel-p{i}");
+        assert!(
+            ctx.items
+                .iter()
+                .any(|it| matches!(it, ModelItem::ToolResult { content, .. } if content == &sentinel)),
+            "4 并发工具结果 {sentinel} 必须完整保留: {:?}",
+            ctx.items
+        );
+    }
+}
+
+#[tokio::test]
+async fn soft_threshold_compact_failure_backs_off_across_minor_item_growth() {
+    let mut ctx = main_context(100_000, Some(0));
+    ctx.push_tool_result("c1", "keep".into(), false, Vec::new());
+    ctx.record_measured_step(Usage {
+        input: Some(90_000),
+        output: Some(1_000),
+        ..Default::default()
+    });
+    let mut host = RecordingHost::new();
+    let (_tx, cancel) = watch::channel(false);
+    let summary_calls = Arc::new(Mutex::new(0usize));
+    let calls_ref = Arc::clone(&summary_calls);
+
+    let fail_stream = move |_req: ChatRequest, _c: watch::Receiver<bool>| {
+        let calls_ref = Arc::clone(&calls_ref);
+        async move {
+            *calls_ref.lock().expect("lock") += 1;
+            StreamOutcome {
+                deltas: Vec::new(),
+                stop: StopReason::Failed {
+                    code: "timeout".into(),
+                },
+                metrics: Default::default(),
+            }
+        }
+    };
+
+    auto_compact::maybe_auto_compact(&mut ctx, &mut host, &fail_stream, &cancel)
+        .await
+        .expect("first soft failure");
+    assert_eq!(*summary_calls.lock().expect("lock"), 1);
+
+    // 新增一条小工具结果（items.len() 变了但预测增量远低于 5% 窗口）：必须退避不再重复调摘要模型！
+    ctx.push_tool_result("c2", "tiny".into(), false, Vec::new());
+    auto_compact::maybe_auto_compact(&mut ctx, &mut host, &fail_stream, &cancel)
+        .await
+        .expect("backed off");
+    assert_eq!(
+        *summary_calls.lock().expect("lock"),
+        1,
+        "软阈值失败后小幅增长不得每步重试摘要模型"
+    );
+}

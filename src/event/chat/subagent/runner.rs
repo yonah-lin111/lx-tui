@@ -252,6 +252,11 @@ pub(super) fn spawn(
     streams
         .subagent_budgets
         .insert(committed.agent_id.clone(), effective_max_tokens);
+    if let Some(level) = thoroughness {
+        streams
+            .subagent_thoroughness
+            .insert(committed.agent_id.clone(), level);
+    }
     if resolved_model.pinned {
         streams
             .pinned_subagent_models
@@ -819,11 +824,12 @@ pub(crate) fn schedule_next_queued_input_with_done(
         .get(agent_id)
         .copied()
         .unwrap_or(state.subagents_config.default_max_tokens);
+    let explorer_thoroughness = streams.subagent_thoroughness.get(agent_id).copied();
     let limits = ChildTurnLimits {
         depth: crate::chat::agent::path_depth(&record.agent_path),
         max_depth,
         max_tokens,
-        explorer_thoroughness: None,
+        explorer_thoroughness,
     };
 
     // 若该子会话有显式/角色绑定的固定模型，优先沿用固定模型；

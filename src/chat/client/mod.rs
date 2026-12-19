@@ -321,7 +321,7 @@ pub async fn run_stream_with_log(
             deltas = attempt_deltas;
             break reason;
         };
-        if code == "timeout" {
+        if retry::is_timeout_code(&code) {
             timeout_retries += 1;
         }
         attempt += 1;

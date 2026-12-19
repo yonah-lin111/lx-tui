@@ -32,8 +32,13 @@ pub struct ModelContext {
     pub(super) context_limit: Option<u64>,
     /// 运行时自动压缩或持久化检查点恢复的摘要；非空时注入系统提示，替代被丢掉的旧 items。
     pub(super) compact_summary: Option<String>,
-    /// 上一次自动压缩失败时的 items 数量（避免同一批 items 压缩失败后死循环重试）。
-    pub(super) last_failed_compact_items: Option<usize>,
+    /// 上次自动压缩失败时的预测 Token 基线：软阈值下未显著增长（+5% 窗口）且未到硬上限前退避，防止每步死循环重试。
+    pub(super) last_failed_compact_tokens: Option<u64>,
+    /// 本轮是否已对软阈值压缩失败记录过一次告警（避免刷屏）。
+    pub(super) soft_compact_warned: bool,
+    /// 通过 `push_user_context` 注入的合成 `UserText` 索引集合（如后台汇报/预算提醒/Hook 上下文），
+    /// 自动压缩保留“最近真实人类用户输入”时必须跳过这些合成项。
+    pub(super) synthetic_user_indices: std::collections::BTreeSet<usize>,
     /// 当前会话所在的子 agent 深度（根会话为 0，子为 1，孙为 2）。
     pub(super) subagent_depth: usize,
     /// 允许派发子 agent 的最大深度（到达后不再声明控制工具）。
@@ -66,7 +71,9 @@ impl ModelContext {
             cwd: cwd.into(),
             context_limit: None,
             compact_summary: None,
-            last_failed_compact_items: None,
+            last_failed_compact_tokens: None,
+            soft_compact_warned: false,
+            synthetic_user_indices: std::collections::BTreeSet::new(),
             // 默认按“第一层子 agent、不可再派发”处理：未显式配置深度的调用方
             // （旧测试与旧路径）不会意外获得递归控制工具。
             subagent_depth: 1,
@@ -347,6 +354,7 @@ impl ModelContext {
     /// 同时进入 `turns` 纯文本视图与 `items` 结构化视图：不支持 item 的 transport
     /// 也能读到命令事实。
     pub(super) fn push_user_context(&mut self, text: String) {
+        self.synthetic_user_indices.insert(self.items.len());
         self.items.push(ModelItem::UserText(text.clone()));
         self.request.turns.push(crate::chat::events::ChatTurn {
             role: "user".into(),

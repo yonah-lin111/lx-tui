@@ -8,6 +8,18 @@ use crate::chat::events::RequestPurpose;
 use crate::chat::hooks::{HookContextPayload, HookDispatchRequest};
 use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 
+use crate::chat::work_mode::WorkMode;
+
+/// 判断当前轮次用途与工作模式是否允许触发运行时 Hook（跳过 `/btw`、摘要、报告及 Plan 模式）。
+///
+/// Plan 模式下严禁执行可能产生外部副作用的生命周期/异步 Hook（design §4.3）。
+pub(super) const fn hooks_enabled(purpose: RequestPurpose, work_mode: WorkMode) -> bool {
+    if work_mode.is_plan() {
+        return false;
+    }
+    hooks_enabled_for_purpose(purpose)
+}
+
 /// 判断当前轮次用途是否允许触发运行时 Hook（跳过 `/btw`、摘要与报告）。
 pub(super) const fn hooks_enabled_for_purpose(purpose: RequestPurpose) -> bool {
     matches!(
@@ -21,7 +33,7 @@ pub(super) const fn hooks_enabled_for_purpose(purpose: RequestPurpose) -> bool {
 
 /// 在循环边界拉取已完成的异步 Hook 上下文并注入模型历史。
 pub(super) async fn drain_async_hooks<H: AgentHost>(host: &mut H, context: &mut ModelContext) {
-    if !hooks_enabled_for_purpose(context.request.purpose) {
+    if !hooks_enabled(context.request.purpose, context.work_mode) {
         return;
     }
     for payload in host.drain_async_hooks().await {
@@ -46,9 +58,9 @@ fn push_hook_payload(context: &mut ModelContext, payload: HookContextPayload) {
     ));
 }
 
-/// 主会话中断时触发 `Interrupt` Hook（子 agent 不触发）。
+/// 主会话中断时触发 `Interrupt` Hook（子 agent 与 Plan 模式不触发）。
 pub(super) async fn fire_interrupt_if_main<H: AgentHost>(host: &mut H, context: &ModelContext) {
-    if !context.is_subagent() && hooks_enabled_for_purpose(context.request.purpose) {
+    if !context.is_subagent() && hooks_enabled(context.request.purpose, context.work_mode) {
         let _ = host.run_hook(HookDispatchRequest::Interrupt).await;
     }
 }
@@ -57,10 +69,11 @@ pub(super) async fn fire_interrupt_if_main<H: AgentHost>(host: &mut H, context: 
 pub(super) async fn pre_model_request<H: AgentHost>(
     host: &mut H,
     purpose: RequestPurpose,
+    work_mode: WorkMode,
     request_id: &str,
     attempt_number: u32,
 ) -> bool {
-    if !hooks_enabled_for_purpose(purpose) {
+    if !hooks_enabled(purpose, work_mode) {
         return false;
     }
     host.run_hook(HookDispatchRequest::PreModelRequest {
@@ -76,12 +89,13 @@ pub(super) async fn pre_model_request<H: AgentHost>(
 pub(super) async fn post_model_request<H: AgentHost>(
     host: &mut H,
     purpose: RequestPurpose,
+    work_mode: WorkMode,
     request_id: String,
     attempt_number: u32,
     stop: &crate::chat::events::StopReason,
     usage: Option<crate::db::chat::Usage>,
 ) {
-    if !hooks_enabled_for_purpose(purpose) {
+    if !hooks_enabled(purpose, work_mode) {
         return;
     }
     let (status, error) = match stop {
@@ -110,10 +124,11 @@ pub(super) async fn post_model_request<H: AgentHost>(
 pub(super) async fn run_pre_tool_use<H: AgentHost>(
     host: &mut H,
     purpose: RequestPurpose,
+    work_mode: WorkMode,
     call: &mut ReadyToolCall,
     pending_contexts: &mut Vec<HookContextPayload>,
 ) -> Option<ToolExecutionResult> {
-    if !hooks_enabled_for_purpose(purpose) {
+    if !hooks_enabled(purpose, work_mode) {
         return None;
     }
     let tool_input: Value = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
@@ -161,11 +176,12 @@ pub(super) async fn run_pre_tool_use<H: AgentHost>(
 pub(super) async fn run_post_tool_use<H: AgentHost>(
     host: &mut H,
     purpose: RequestPurpose,
+    work_mode: WorkMode,
     call: &ReadyToolCall,
     result: &ToolExecutionResult,
     pending_contexts: &mut Vec<HookContextPayload>,
 ) -> (Option<String>, bool) {
-    if !hooks_enabled_for_purpose(purpose) || result.is_failure() {
+    if !hooks_enabled(purpose, work_mode) || result.is_failure() {
         return (None, false);
     }
     let tool_input: Value = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
@@ -197,7 +213,7 @@ pub(super) async fn handle_stop_hook<H: AgentHost>(
     stop_hook_active: &mut bool,
     consecutive_stop_blocks: &mut u8,
 ) -> Option<StopHookAction> {
-    if !hooks_enabled_for_purpose(context.request.purpose) {
+    if !hooks_enabled(context.request.purpose, context.work_mode) {
         return None;
     }
     let stop_resp = host

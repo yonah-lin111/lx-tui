@@ -175,6 +175,8 @@ pub(crate) struct ExecSubagentPool {
     child_models: HashMap<String, ExecModelTarget>,
     /// 本次派发生效的单轮 Token 预算（`agent_id -> limit`；队列轮复用）。
     agent_budgets: HashMap<String, Option<u64>>,
+    /// Explorer 子代理三档探索深度（`agent_id -> thoroughness`；队列/恢复轮沿用）。
+    agent_thoroughness: HashMap<String, crate::chat::agent::ExplorerThoroughness>,
     subagents_config: crate::config::subagents::SubagentsSection,
     waits: HashMap<u64, PendingWait>,
     next_wait_id: u64,
@@ -222,6 +224,7 @@ impl ExecSubagentPool {
             closed: HashSet::new(),
             child_models: HashMap::new(),
             agent_budgets: HashMap::new(),
+            agent_thoroughness: HashMap::new(),
             subagents_config,
             waits: HashMap::new(),
             next_wait_id: 1,
@@ -284,7 +287,7 @@ impl ExecSubagentPool {
                 max_tokens,
                 model,
                 reasoning_effort,
-                thoroughness: _,
+                thoroughness,
             } => {
                 let out = self.spawn(
                     db,
@@ -300,6 +303,7 @@ impl ExecSubagentPool {
                     max_tokens,
                     model.as_deref(),
                     reasoning_effort.as_deref(),
+                    thoroughness,
                 );
                 let _ = reply.send(out);
             }

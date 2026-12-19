@@ -654,6 +654,24 @@ impl SessionCoordinator {
         });
     }
 
+    /// 从 SQLite 读取会话权威工作模式并广播给所有已连接客户端（用于 TUI 侧 `/plan`、审批裁决与 `/rewind` 同步）。
+    pub fn sync_work_mode_from_db(&self, session_id: &str) -> Result<(), CoordinatorError> {
+        let db = Database::open(&self.inner.db_path)
+            .map_err(|e| CoordinatorError::Internal(format!("open db failed: {e}")))?;
+        let wm = db
+            .session_work_mode(session_id)
+            .map_err(|e| CoordinatorError::Internal(format!("load work_mode failed: {e}")))?;
+        self.emit_work_mode_updated(
+            session_id,
+            wm.mode,
+            wm.epoch,
+            wm.bound_docs,
+            wm.pending_review,
+            false,
+        );
+        Ok(())
+    }
+
     /// 挂起一条人工介入请求（沙箱审批 / `ask` 提问），返回等待回执的 `oneshot::Receiver`。
     pub fn raise_attention(
         &self,

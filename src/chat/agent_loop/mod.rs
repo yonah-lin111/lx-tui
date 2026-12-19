@@ -646,6 +646,7 @@ where
         if hooks::pre_model_request(
             &mut host,
             context.request.purpose,
+            context.work_mode,
             &request_id,
             model_attempt_number,
         )
@@ -658,6 +659,7 @@ where
         hooks::post_model_request(
             &mut host,
             context.request.purpose,
+            context.work_mode,
             request_id,
             model_attempt_number,
             &outcome.stop,
@@ -939,6 +941,7 @@ where
             } else if let Some(blocked) = hooks::run_pre_tool_use(
                 &mut host,
                 context.request.purpose,
+                context.work_mode,
                 &mut call,
                 &mut step_hook_contexts,
             )
@@ -1218,6 +1221,7 @@ where
                 hooks::run_post_tool_use(
                     &mut host,
                     context.request.purpose,
+                    context.work_mode,
                     &call,
                     &result,
                     &mut step_hook_contexts,

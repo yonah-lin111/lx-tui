@@ -268,6 +268,8 @@ pub enum Effect {
         operation_id: String,
         decision: crate::chat::work_mode::BuildReviewDecision,
     },
+    /// 通知守护进程从 DB 重新广播会话工作模式与待审状态，使同会话多客户端实时同步。
+    NotifyDaemonWorkModeSync { session_id: String },
     /// 手动 `/cd` 切换会话工作目录（由事件层在后台解析目录并同步落库/状态/Toast）。
     ChangeSessionCwd {
         pane: crate::tiling::PaneId,

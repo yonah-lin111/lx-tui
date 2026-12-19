@@ -786,6 +786,11 @@ impl Database {
                      )"#,
                 params![now, session],
             )?;
+            // 崩溃/重启恢复后清理遗留的活跃轮临时压缩游标，重载时从完整原始记录重新装配。
+            transaction.execute(
+                "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1",
+                params![session],
+            )?;
         }
         transaction.commit()?;
         Ok(updated)

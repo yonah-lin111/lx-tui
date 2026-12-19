@@ -1094,19 +1094,28 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             pending_build_review,
             open_review_panel,
         } => {
-            let snapshot = crate::chat::work_mode::ModeSnapshot {
-                mode: work_mode,
-                epoch: work_mode_epoch,
-            };
-            super::work_mode::sync_work_mode_across_panes(
-                state,
-                &session_id,
-                snapshot,
-                Some(bound_docs),
-                pending_build_review.clone(),
-            );
             let mut changed = false;
             for pane in panes_bound_to_session(state, &session_id) {
+                let stale = state
+                    .pane_anywhere(pane)
+                    .is_some_and(|t| work_mode_epoch < t.lx.work_mode_epoch);
+                if stale {
+                    continue;
+                }
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.work_mode = work_mode;
+                    target.lx.work_mode_epoch = work_mode_epoch;
+                    target.lx.plan_bound_docs = bound_docs.clone();
+                    target.lx.pending_build_review = pending_build_review.clone();
+                    if pending_build_review.is_none()
+                        && matches!(
+                            target.lx.slash,
+                            Some(crate::app::state::SlashPanel::BuildReview(_))
+                        )
+                    {
+                        target.lx.slash = None;
+                    }
+                }
                 if open_review_panel && let Some(req) = pending_build_review.as_ref() {
                     super::work_mode::open_build_review_panel(state, pane, req.clone());
                 }

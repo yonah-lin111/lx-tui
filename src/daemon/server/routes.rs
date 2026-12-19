@@ -208,6 +208,12 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
             let dispatched = ctx.coordinator.control_background(sid, payload);
             JsonResponse::ok(&serde_json::json!({ "dispatched": dispatched }))
         }
+        ("POST", ["api", "sessions", sid, "work-mode", "sync"]) => {
+            match ctx.coordinator.sync_work_mode_from_db(sid) {
+                Ok(()) => JsonResponse::ok(&serde_json::json!({ "synced": true })),
+                Err(e) => JsonResponse::err(e.status_code(), e.message()),
+            }
+        }
         ("POST", ["api", "sessions", _, "preview", _, "reply"]) => {
             JsonResponse::err(410, "preview tab and tool are no longer supported")
         }

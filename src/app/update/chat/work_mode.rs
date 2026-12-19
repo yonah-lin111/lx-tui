@@ -325,8 +325,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             );
             true
         }
-        BuildReviewOptionKind::ApproveAndBuild
-        | BuildReviewOptionKind::ApproveAndBuildWithDraft => {
+        BuildReviewOptionKind::ApproveAndBuild => {
             let Some(req) = panel.request else {
                 return true;
             };
@@ -339,6 +338,31 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 content_version: req.content_version.clone(),
                 operation_id,
                 decision: BuildReviewDecision::ApproveAndBuild,
+            });
+            true
+        }
+        BuildReviewOptionKind::ApproveAndBuildWithDraft => {
+            let Some(req) = panel.request else {
+                return true;
+            };
+            let draft = state
+                .pane_anywhere(pane)
+                .map(|t| t.lx.input.trim().to_string())
+                .unwrap_or_default();
+            let operation_id = crate::db::new_external_id("approve-build");
+            let decision = if draft.is_empty() {
+                BuildReviewDecision::ApproveAndBuild
+            } else {
+                BuildReviewDecision::ApproveAndBuildWithMessage { message: draft }
+            };
+            state.effects.push(Effect::ResolveBuildReview {
+                pane,
+                session_id: req.session_id.clone(),
+                request_id: req.request_id.clone(),
+                epoch: req.epoch,
+                content_version: req.content_version.clone(),
+                operation_id,
+                decision,
             });
             true
         }

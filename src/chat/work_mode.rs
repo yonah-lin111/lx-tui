@@ -204,8 +204,10 @@ impl ReviewStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BuildReviewDecision {
-    /// 批准当前版本并切换到 Build 模式。
+    /// 批准当前版本并切换到 Build 模式（使用默认批准指令，不误发无关草稿）。
     ApproveAndBuild,
+    /// 批准当前版本并切换到 Build 模式，携带用户冻结的草稿消息发起实施轮。
+    ApproveAndBuildWithMessage { message: String },
     /// 留在 Plan 模式并提交修订反馈。
     RequestChanges { feedback: String },
     /// 留在 Plan 模式（仅关闭审批面板）。

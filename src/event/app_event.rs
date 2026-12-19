@@ -85,6 +85,8 @@ pub enum AppEvent {
         reason: crate::chat::events::StopReason,
         /// 多步累计 Token 预算耗尽（子轮专用）；与普通取消区分。
         budget_exceeded: bool,
+        /// 细分部分/中断原因（如 Explorer 触顶无工具总结 `step_limit`）。
+        partial_reason: Option<String>,
         usage: crate::db::chat::Usage,
         billing: crate::db::chat::Usage,
         /// 整轮累计吞吐（tok/s 口径）。

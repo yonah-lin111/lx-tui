@@ -111,8 +111,10 @@ impl ExecSubagentPool {
                 .list_changed_paths(&self.workspace, child_session_id, child_user_message_id)
                 .unwrap_or_default();
             let mut body = last_text_body(&handle.parts);
-            // 非正常收尾：即使已有正文也补上半程汇报头，让父 agent 明确这是截断结果。
-            if !matches!(summary.outcome, LoopOutcome::Complete)
+            // 非正常收尾或 Explorer 触顶无工具总结（`partial_reason == Some("step_limit")`）：
+            // 即使已有正文也补上半程汇报头，让父 agent 明确这是截断/未查全结果。
+            let is_step_limit_partial = summary.partial_reason.as_deref() == Some("step_limit");
+            if (!matches!(summary.outcome, LoopOutcome::Complete) || is_step_limit_partial)
                 && !body.starts_with("[Partial report")
             {
                 body = synthesize_partial_report_body(
@@ -828,6 +830,9 @@ fn completed_tools(
 
 /// 半程汇报的停止原因标签（英文稳定值，写进正文）。
 fn partial_reason_label(summary: &TurnSummary) -> &'static str {
+    if summary.partial_reason.as_deref() == Some("step_limit") {
+        return "step_limit";
+    }
     if summary.budget_exceeded {
         return "budget_exceeded";
     }

@@ -103,15 +103,15 @@ impl ModelContext {
     }
 
     /// 应用一次自动压缩：
-    /// - 存在较新的用户轮次段时保留最后一段连续 User 项；
-    /// - 主轮单段长对话（无更新用户段、仅有大量工具组）额外保留末尾最新完整工具组，
+    /// - 存在较新的真实人类用户轮次段时保留最后一段连续真实 User 项（跳过 `push_user_context` 合成注入）；
+    /// - 主轮单段长对话（无更新用户段、仅有大量工具组）额外保留末尾最新完整工具组（支持 4 并发完整批次），
     ///   避免单轮内压缩后丢失最近工具结果；
-    /// - 清空 `measured_anchor`，等待下一次供应商真实实报。
+    /// - 清空 `measured_anchor` 与退避状态，等待下一次供应商真实实报。
     pub(crate) fn apply_auto_compact(&mut self, summary: String) {
-        let mut kept = match last_user_run_range(&self.items) {
+        let mut kept = match last_human_user_run_range(&self.items, &self.synthetic_user_indices) {
             Some((start, end)) => {
                 let mut base = self.items[start..end].to_vec();
-                // 主轮长单段：若在最后用户段之后还有多步工具调用/结果，保留末尾若干完整项，
+                // 主轮长单段：若在最后真实用户段之后还有多步工具调用/结果，保留末尾若干完整项，
                 // 且确保不出现悬空的 `ToolResult`（孤立结果必须被跳过）。
                 if !self.is_subagent() && end < self.items.len() {
                     let tail_raw = &self.items[end..];
@@ -126,15 +126,19 @@ impl ModelContext {
         };
         strip_orphaned_leading_tool_results(&mut kept);
         self.items = kept;
+        self.synthetic_user_indices.clear();
         self.compact_summary = Some(summary);
-        self.last_failed_compact_items = None;
+        self.last_failed_compact_tokens = None;
+        self.soft_compact_warned = false;
         self.measured_anchor = None;
     }
 
     /// 子 agent 自动压缩失败时的降级收缩：严格保护当前轮用户任务段，优先从最旧的历史轮次/步骤成对裁剪至预算内。
     pub(crate) fn shrink_uncompressed_to_budget(&mut self, budget_tokens: u64) {
         while self.estimated_tokens() > budget_tokens {
-            let Some((cur_start, cur_end)) = last_user_run_range(&self.items) else {
+            let Some((cur_start, cur_end)) =
+                last_human_user_run_range(&self.items, &self.synthetic_user_indices)
+            else {
                 break;
             };
             let remove_at = if cur_start > 0 {
@@ -145,19 +149,35 @@ impl ModelContext {
                 break;
             };
             remove_item_or_pair(&mut self.items, remove_at);
+            self.synthetic_user_indices.clear();
         }
         self.measured_anchor = None;
     }
 }
 
 /// 在单段工具尾部中选择最多 `max_tail` 条且从非 `ToolResult` 边界开始的安全切片起点。
+///
+/// 若落点在 `ToolResult` 上，优先向前对齐到同一并发批次的第一个 `AssistantToolCall`，
+/// 避免 4 并发工具批次（`4 Call + 4 Result`）因向后越过所有结果而被清空。
 fn compute_safe_tail_start(tail: &[ModelItem], max_tail: usize) -> usize {
     if tail.len() <= max_tail {
         return tail.len();
     }
     let mut start = tail.len().saturating_sub(max_tail);
-    while start < tail.len() && matches!(tail[start], ModelItem::ToolResult { .. }) {
-        start += 1;
+    if matches!(tail[start], ModelItem::ToolResult { .. }) {
+        let mut back = start;
+        while back > 0 && matches!(tail[back], ModelItem::ToolResult { .. }) {
+            back -= 1;
+        }
+        while back > 0 && matches!(tail[back - 1], ModelItem::AssistantToolCall { .. }) {
+            back -= 1;
+        }
+        if matches!(tail[back], ModelItem::AssistantToolCall { .. }) {
+            return back;
+        }
+        while start < tail.len() && matches!(tail[start], ModelItem::ToolResult { .. }) {
+            start += 1;
+        }
     }
     start
 }
@@ -178,6 +198,23 @@ fn strip_orphaned_leading_tool_results(items: &mut Vec<ModelItem>) {
 /// 判断是否为 User 消息项。
 fn is_user_item(item: &ModelItem) -> bool {
     matches!(item, ModelItem::UserText(_) | ModelItem::UserContent { .. })
+}
+
+/// 定位 `items` 中最后一段连续**真实人类** User 项的半开区间 `(start, end)`，
+/// 跳过 `push_user_context` 注入的合成系统/后台通知项；仅当全部 User 项均为合成项时回退 `last_user_run_range`。
+fn last_human_user_run_range(
+    items: &[ModelItem],
+    synthetic: &std::collections::BTreeSet<usize>,
+) -> Option<(usize, usize)> {
+    let is_human_user = |idx: usize| is_user_item(&items[idx]) && !synthetic.contains(&idx);
+    if let Some(last_idx) = (0..items.len()).rev().find(|&idx| is_human_user(idx)) {
+        let mut start_idx = last_idx;
+        while start_idx > 0 && is_human_user(start_idx - 1) {
+            start_idx -= 1;
+        }
+        return Some((start_idx, last_idx + 1));
+    }
+    last_user_run_range(items)
 }
 
 /// 定位 `items` 中最后一段连续 User 项的半开区间 `(start, end)`（即当前轮用户输入）。
@@ -270,12 +307,18 @@ where
     if context.items.len() <= 1 || !has_compactable_prefix(&context.items) {
         return Ok(());
     }
-    if context.last_failed_compact_items == Some(context.items.len()) {
-        return Ok(());
-    }
     let (due, predicted, window) = context.auto_compact_trigger_state();
     if !due {
         return Ok(());
+    }
+    // 软阈值压缩失败后实施实质退避：在未触达硬窗口且增量不足 5% 窗口前不原地反复请求摘要模型。
+    if let Some(failed_at) = context.last_failed_compact_tokens
+        && predicted < window
+    {
+        let retry_step = (window / 20).max(4_096);
+        if predicted < failed_at.saturating_add(retry_step) {
+            return Ok(());
+        }
     }
     let chunks = context.compact_transcript_chunks();
     if chunks.is_empty() {
@@ -296,6 +339,7 @@ where
     }
 
     let threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+    let total_chunk_items: usize = chunks.iter().map(|(_, n)| *n).sum();
     let mut rolling_summary = context.compact_summary.clone();
     for (idx, (chunk_body, chunk_items)) in chunks.iter().enumerate() {
         let mut transcript = String::new();
@@ -305,13 +349,24 @@ where
         if chunks.len() > 1 {
             transcript.push_str(&format!("### Chunk {} of {}\n", idx + 1, chunks.len()));
         }
-        transcript.push_str(chunk_body);
+        // 扣除前续 rolling_summary 已占用的字符数，防止单次摘要请求总长超过 120k 预算。
+        let remaining_budget = MAX_TRANSCRIPT_CHARS
+            .saturating_sub(transcript.chars().count())
+            .max(4_096);
+        if chunk_body.chars().count() > remaining_budget {
+            let truncated: String = chunk_body.chars().take(remaining_budget).collect();
+            transcript.push_str(&truncated);
+            transcript.push_str("\n[chunk trimmed to fit summary budget]\n");
+        } else {
+            transcript.push_str(chunk_body);
+        }
+        let omitted_items = total_chunk_items.saturating_sub(*chunk_items);
         let request = crate::chat::compact::summary_request_from_transcript(
             &transcript,
             0,
-            i64::try_from(*chunk_items).unwrap_or(i64::MAX),
+            i64::try_from(total_chunk_items).unwrap_or(i64::MAX),
             *chunk_items,
-            0,
+            omitted_items,
             &context.request.model,
             context.request.variant_params.clone(),
         );
@@ -407,14 +462,23 @@ fn handle_compact_failure(
 ) -> Result<(), HostError> {
     if context.is_subagent() {
         context.shrink_uncompressed_to_budget(threshold.max(1));
-        context.last_failed_compact_items = Some(context.items.len());
+        context.last_failed_compact_tokens = Some(predicted);
         return Ok(());
     }
-    context.last_failed_compact_items = Some(context.items.len());
+    context.last_failed_compact_tokens = Some(predicted);
     if predicted >= window {
         return Err(HostError::Failed {
             code: "context_limit_exceeded".to_string(),
         });
+    }
+    if !context.soft_compact_warned {
+        context.soft_compact_warned = true;
+        tracing::warn!(
+            target: "lx::agent",
+            predicted,
+            window,
+            "auto compact failed below hard context limit; backing off retry until further growth"
+        );
     }
     Ok(())
 }

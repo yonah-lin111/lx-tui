@@ -81,7 +81,14 @@ where
             pre_blocked.push(Some(denied));
             continue;
         }
-        let blocked = super::hooks::run_pre_tool_use(host, purpose, call, pending_contexts).await;
+        let blocked = super::hooks::run_pre_tool_use(
+            host,
+            purpose,
+            context.work_mode,
+            call,
+            pending_contexts,
+        )
+        .await;
         if blocked.is_some() {
             pre_blocked.push(blocked);
         } else if let Some(denied) =
@@ -124,7 +131,15 @@ where
             continue;
         }
         let (feedback, should_stop) = if blocked.is_none() && allowed {
-            super::hooks::run_post_tool_use(host, purpose, &call, &result, pending_contexts).await
+            super::hooks::run_post_tool_use(
+                host,
+                purpose,
+                context.work_mode,
+                &call,
+                &result,
+                pending_contexts,
+            )
+            .await
         } else {
             (None, false)
         };

@@ -338,8 +338,12 @@ impl ExecSubagentPool {
             .with_subagent_depth(depth, max_depth)
             .with_token_budget(max_tokens);
         if role == crate::chat::agent::AgentRole::Explorer {
-            context =
-                context.with_explorer_budget(crate::chat::agent::ExplorerThoroughness::default());
+            let level = self
+                .agent_thoroughness
+                .get(agent_id)
+                .copied()
+                .unwrap_or_default();
+            context = context.with_explorer_budget(level);
         }
         Ok(match checkpoint {
             Some(checkpoint) => context.with_compact_summary(Some(checkpoint.summary_text)),

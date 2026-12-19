@@ -72,7 +72,8 @@ impl DaemonBridge {
         for eff in std::mem::take(&mut state.effects) {
             let take = match &eff {
                 Effect::ToggleChatSessionFavorite { .. }
-                | Effect::RequestDaemonSessionSnapshot { .. } => true,
+                | Effect::RequestDaemonSessionSnapshot { .. }
+                | Effect::NotifyDaemonWorkModeSync { .. } => true,
                 Effect::BeginChatTurn { pane, .. } => {
                     has_client
                         && state.pane_anywhere(*pane).is_some_and(|p| {
@@ -514,6 +515,19 @@ impl DaemonBridge {
                                 pane,
                                 snapshot: Box::new(snapshot),
                             }));
+                        }
+                    });
+                }
+                Effect::NotifyDaemonWorkModeSync { session_id } => {
+                    if !state.daemon.connected {
+                        continue;
+                    }
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.sync_work_mode(&session_id).await {
+                            tracing::warn!(%err, session = %session_id, "daemon sync_work_mode failed");
                         }
                     });
                 }

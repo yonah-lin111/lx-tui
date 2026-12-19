@@ -763,6 +763,7 @@ pub(crate) fn stop_all_subagents_for_session(
             key,
             StopReason::Cancelled,
             false,
+            None,
             Default::default(),
             Default::default(),
             Default::default(),

@@ -1303,6 +1303,7 @@ async fn multi_step_token_budget_exceeded_marks_subagent_idle_with_partial_repor
         child_key(&key, &child_session),
         crate::chat::events::StopReason::Cancelled,
         true,
+        None,
         crate::db::chat::Usage::default(),
         crate::db::chat::Usage::default(),
         Default::default(),

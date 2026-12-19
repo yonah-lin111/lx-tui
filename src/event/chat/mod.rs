@@ -176,6 +176,8 @@ pub struct ChatStreams {
     /// spawn 时冻结的单轮 Token 预算覆写（`agent_id -> max_tokens`），
     /// 供后续排队/恢复轮次沿用，避免多轮累计预算退回默认值。
     pub(crate) subagent_budgets: HashMap<String, Option<u64>>,
+    /// Explorer 子代理三档探索深度（`agent_id -> thoroughness`），供排队/恢复轮次沿用。
+    pub(crate) subagent_thoroughness: HashMap<String, crate::chat::agent::ExplorerThoroughness>,
     /// OpenClaw Gateway 后台桥接句柄（由事件循环在启动时注入）。
     openclaw: Option<openclaw::OpenClawBridge>,
     /// 本地设置页 `#/settings` 基础 URL（由工作区/独立窗口事件循环按需注入）。
