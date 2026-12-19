@@ -1,16 +1,17 @@
 //! `enter_plan` / `request_build` 系统工具卡片：
 //!
 //! ```text
-//! ■ Enter plan
+//! ◆ Enter plan
 //!   ├─ docs: lx-verify/docs/design.md, lx-verify/docs/task.md
 //!   └─ reason: Plan first and confirm boundaries before editing code
 //!
-//! ■ Request build · v:57be78a1
+//! ◆ Request build · v:57be78a1
 //!   ├─ lx-verify 增加 --version 并补充 README
 //!   └─ docs: lx-verify/docs/design.md, lx-verify/docs/task.md
 //! ```
 //!
-//! - 不纳入折叠摘要组、不参与同名合并分组，直接作为一等系统工具卡片展示；
+//! - 使用与 `/compact`、`/model`、`/permission` 一致的菱形系统事件标记 `◆`/`◇`（`StepKind::System`）；
+//! - 不纳入折叠摘要组、不参与同名合并分组，直接作为一等系统事件卡片展示；
 //! - 绝不在 `└─` 中裸露 JSON 参数：优先读取 `ToolDetailView::WorkMode`，
 //!   流式期或旧历史缺 `detail` 时从 `arguments_json` 抽取结构化字段兜底；
 //! - 纯文本 `proposal` 采用思考块同款的压暗 Markdown 排版（`muted_markdown_lines`），
@@ -21,13 +22,15 @@ use serde_json::Value;
 
 use crate::app::state::{ToolCallView, ToolDetailView, ToolStatus, WorkModeToolDetailView};
 use crate::chat::work_mode::{ENTER_PLAN_TOOL, REQUEST_BUILD_TOOL};
+use crate::ui::main_content::lx::history::{StepKind, StepMark, truncate_with_ellipsis};
 use crate::ui::{style, text};
 
 use super::super::{Grid, visible_row};
+use super::header::mark_of;
 use super::tree::{self, Node, Section};
 use super::{
-    MAX_FALLBACK_PARSE_BYTES, Segment, TEXT_SAMPLE_CHARS, file_summary, header_with_verb,
-    muted_markdown_lines, put_segments, sample_markdown_source, single_line, title_rows,
+    MAX_FALLBACK_PARSE_BYTES, Segment, TEXT_SAMPLE_CHARS, file_summary, muted_markdown_lines,
+    put_segments, sample_markdown_source, segments_cols, single_line, title_rows,
 };
 
 /// 提案正文折叠态最多展示的物理行数（与普通工具输出默认 3 行一致）。
@@ -79,14 +82,75 @@ fn header_segments(
     loading_frame: usize,
     animating: bool,
 ) -> Vec<Segment> {
-    header_with_verb(
-        call,
-        width,
-        loading_frame,
-        animating,
-        verb_for(call),
-        header_status(call),
-    )
+    let limit = usize::from(width);
+    let mark = mark_of(call.status, loading_frame);
+    let (tint, fallback_status) = match mark {
+        StepMark::Failed => (
+            Some(style::agent_fail()),
+            Some(text::tool_status_label(ToolStatus::Failed).to_string()),
+        ),
+        StepMark::Interrupted => (
+            Some(style::agent_warn()),
+            Some(text::tool_status_label(ToolStatus::Interrupted).to_string()),
+        ),
+        StepMark::Cancelled => (
+            Some(style::muted()),
+            Some(text::tool_status_label(ToolStatus::Cancelled).to_string()),
+        ),
+        StepMark::Running | StepMark::Alive | StepMark::Done => (None, None),
+    };
+    let running = matches!(mark, StepMark::Running | StepMark::Alive);
+    let lead_style = tint.unwrap_or_else(|| {
+        if running {
+            style::chat_step_mark_alive()
+        } else {
+            style::chat_system_event()
+        }
+    });
+    let verb_style = tint.unwrap_or_else(|| {
+        if running {
+            style::chat_step_label_alive()
+        } else {
+            style::chat_system_event()
+        }
+    });
+    let lead = Segment::new(
+        mark.segment(StepKind::System, loading_frame, animating),
+        lead_style,
+    );
+    if segments_cols(std::slice::from_ref(&lead)) > limit {
+        return vec![lead];
+    }
+    let verb = Segment::new(verb_for(call), verb_style);
+    let mut segments = vec![lead, verb];
+    while segments_cols(&segments) > limit && segments.len() > 1 {
+        let remaining = limit.saturating_sub(segments[0].cols());
+        let text = truncate_with_ellipsis(&segments[1].text, remaining);
+        if text.is_empty() {
+            segments.truncate(1);
+        } else {
+            segments[1] = Segment::new(text, segments[1].style);
+        }
+    }
+    if let Some(status) = header_status(call).or(fallback_status)
+        && segments.len() == 2
+    {
+        let status_style = tint.unwrap_or_else(|| {
+            if running {
+                style::chat_step_label_alive()
+            } else {
+                style::muted()
+            }
+        });
+        let tail = Segment::new(
+            format!("{}{status}", text::LX_CHAT_TOOL_STATUS_SEP),
+            status_style,
+        );
+        if segments_cols(&segments) + tail.cols() <= limit {
+            segments.push(tail);
+        }
+    }
+    segments
 }
 
 pub(super) fn header_cols(call: &ToolCallView, width: u16) -> Option<(u16, u16)> {

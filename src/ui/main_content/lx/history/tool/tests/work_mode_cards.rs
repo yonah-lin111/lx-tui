@@ -57,6 +57,14 @@ fn enter_plan_renders_structured_docs_and_reason_never_raw_json() {
 
     let lines = render_lines(&call, 80, false);
     let joined = lines.join("\n");
+    assert!(
+        lines[0].starts_with(crate::ui::text::agent::STEP_MARK_DIAMOND_FILLED),
+        "enter_plan 必须使用与 /compact 一致的菱形 ◆ 图标，不能使用方块：{joined}"
+    );
+    assert!(
+        !lines[0].starts_with(crate::ui::text::agent::STEP_MARK_FILLED),
+        "{joined}"
+    );
     assert!(joined.contains("Enter plan"), "{joined}");
     assert!(
         joined.contains("docs: lx-verify/docs/design.md, lx-verify/docs/task.md"),
@@ -89,6 +97,10 @@ fn request_build_renders_title_docs_version_and_legacy_fallback_without_json() {
 
     let lines = render_lines(&call, 80, false);
     let joined = lines.join("\n");
+    assert!(
+        lines[0].starts_with(crate::ui::text::agent::STEP_MARK_DIAMOND_FILLED),
+        "request_build 必须使用菱形 ◆ 图标：{joined}"
+    );
     assert!(joined.contains("Request build · v:57be78a1"), "{joined}");
     assert!(joined.contains("lx-verify --version"), "{joined}");
     assert!(
