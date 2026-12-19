@@ -179,6 +179,7 @@ fn validate_rg_args(args: &[String]) -> Result<(), String> {
         "-m",
         "--max-count",
         "--max-depth",
+        "--sort",
         "-A",
         "-B",
         "-C",
@@ -245,6 +246,14 @@ fn validate_rg_args(args: &[String]) -> Result<(), String> {
                 ) && next.parse::<u32>().is_err()
                 {
                     return Err(format!("rg option '{arg}' requires an unsigned integer"));
+                }
+                if arg == "--sort"
+                    && !matches!(
+                        next.as_str(),
+                        "none" | "path" | "modified" | "accessed" | "created"
+                    )
+                {
+                    return Err(format!("disallowed rg --sort value '{next}'"));
                 }
                 i += 2;
                 continue;

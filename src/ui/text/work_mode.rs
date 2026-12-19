@@ -3,6 +3,7 @@
 pub const LX_PLAN_COMMAND_DESC: &str = "Switch to read-only Plan mode (optional task)";
 pub const LX_BUILD_COMMAND_DESC: &str = "Review pending plan and approve switching to Build mode";
 pub const LX_PLAN_ARG_HINT: &str = "[task]";
+pub const LX_BUILD_ARG_HINT: &str = "[enter to review]";
 
 pub const LX_WORK_MODE_ENTERED_PLAN: &str = "Switched to Plan mode (read-only)";
 pub const LX_WORK_MODE_ALREADY_PLAN: &str = "Already in Plan mode";

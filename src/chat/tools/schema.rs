@@ -519,6 +519,17 @@ pub fn filter_tools_for_work_mode(
                 }
                 false
             });
+            // 从 Build 轮中通过 `enter_plan` 切入 Plan 时，`request_build` 此前在 Build 装配阶段已被裁剪，
+            // 这里必须补回 `request_build` 声明，确保模型在同一轮内可以正常提交审批提案。
+            if !decls
+                .iter()
+                .any(|d| d.name == crate::chat::work_mode::REQUEST_BUILD_TOOL)
+                && let Some(spec) = available_tools()
+                    .iter()
+                    .find(|s| s.name == crate::chat::work_mode::REQUEST_BUILD_TOOL)
+            {
+                decls.push(super::types::ToolDecl::from(spec));
+            }
             decls
         }
     }

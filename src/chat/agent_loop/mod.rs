@@ -1047,11 +1047,13 @@ where
                             context.work_mode_epoch = snapshot.epoch;
                             context.plan_bound_docs = bound_docs.clone();
                             let has_bound = !bound_docs.is_empty();
+                            let empty_mcp = crate::mcp::McpToolSnapshot::default();
+                            let live_mcp = executor.mcp_snapshot().unwrap_or(&empty_mcp);
                             let filtered = crate::chat::tools::filter_tools_for_work_mode(
                                 (*context.request.tools).clone(),
                                 snapshot.mode,
                                 has_bound,
-                                &crate::mcp::McpToolSnapshot::default(),
+                                live_mcp,
                             );
                             context.request.tools = std::sync::Arc::new(filtered);
                             work_mode_cancel_rest = true;

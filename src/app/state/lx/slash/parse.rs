@@ -84,7 +84,13 @@ pub fn active_argument_hint_for(input: &str, allow_report: bool) -> Option<&'sta
     }
     let trimmed = input.trim_start_matches([' ', '\t']);
     let line = trimmed.strip_prefix('/')?;
-    for command in [SlashCommand::Rename, SlashCommand::Btw, SlashCommand::Cd] {
+    for command in [
+        SlashCommand::Rename,
+        SlashCommand::Btw,
+        SlashCommand::Plan,
+        SlashCommand::Build,
+        SlashCommand::Cd,
+    ] {
         let matched = std::iter::once(command.name())
             .chain(command.aliases().iter().copied())
             .any(|keyword| {

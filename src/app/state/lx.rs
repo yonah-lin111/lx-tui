@@ -763,8 +763,12 @@ impl Lx {
     pub fn active_argument_hint(&self) -> Option<&'static str> {
         let allow_report = self.entry == LxEntry::AiWeb || self.no_shell;
         let hint = slash::active_argument_hint_for(&self.input, allow_report)?;
-        if hint == crate::ui::text::LX_CD_ARG_HINT
-            && (self.plain || self.no_shell || !self.entry.uses_local_chat())
+        if matches!(
+            hint,
+            crate::ui::text::LX_CD_ARG_HINT
+                | crate::ui::text::work_mode::LX_PLAN_ARG_HINT
+                | crate::ui::text::work_mode::LX_BUILD_ARG_HINT
+        ) && (self.plain || self.no_shell || !self.entry.uses_local_chat())
         {
             return None;
         }

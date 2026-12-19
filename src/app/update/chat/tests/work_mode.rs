@@ -243,4 +243,52 @@ fn work_mode_tool_surface_filters_plan_and_build_tools_strictly() {
     assert!(plan_docs_names.contains(&"write"));
     assert!(!plan_docs_names.contains(&"exec_command"));
     assert!(!plan_docs_names.contains(&"update_plan"));
+
+    // 回归 sess-18f285dba644d4b0-23：Build 轮次初始已剔除 request_build，
+    // 轮中经 enter_plan 切入 Plan 后，二次过滤必须重新补回 request_build。
+    let mid_turn_plan =
+        crate::chat::tools::filter_tools_for_work_mode(build_tools, WorkMode::Plan, true, &mcp);
+    let mid_turn_names: Vec<&str> = mid_turn_plan.iter().map(|d| d.name.as_str()).collect();
+    assert!(
+        mid_turn_names.contains(&"request_build"),
+        "Build -> enter_plan -> Plan 必须重新暴露 request_build: {mid_turn_names:?}"
+    );
+    assert!(mid_turn_names.contains(&"write"));
+    assert!(!mid_turn_names.contains(&"exec_command"));
+}
+
+#[test]
+fn plan_and_build_commands_echo_prefix_and_render_placeholder_hints() {
+    assert_eq!(SlashCommand::Plan.echo_prefix(), Some("/plan "));
+    assert_eq!(SlashCommand::Build.echo_prefix(), Some("/build "));
+    assert_eq!(
+        crate::app::state::lx::slash::active_argument_hint("/plan "),
+        Some(crate::ui::text::work_mode::LX_PLAN_ARG_HINT)
+    );
+    assert_eq!(
+        crate::app::state::lx::slash::active_argument_hint("/build "),
+        Some(crate::ui::text::work_mode::LX_BUILD_ARG_HINT)
+    );
+    assert_eq!(
+        crate::app::state::lx::slash::active_argument_hint("/plan design auth"),
+        None
+    );
+
+    let mut native = crate::app::state::Lx::new();
+    native.replace_input("/plan ");
+    assert_eq!(
+        native.active_argument_hint(),
+        Some(crate::ui::text::work_mode::LX_PLAN_ARG_HINT)
+    );
+    native.replace_input("/build ");
+    assert_eq!(
+        native.active_argument_hint(),
+        Some(crate::ui::text::work_mode::LX_BUILD_ARG_HINT)
+    );
+
+    let mut web = crate::app::state::Lx::web_only();
+    web.replace_input("/plan ");
+    assert_eq!(web.active_argument_hint(), None);
+    web.replace_input("/build ");
+    assert_eq!(web.active_argument_hint(), None);
 }

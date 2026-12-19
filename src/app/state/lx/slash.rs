@@ -334,6 +334,8 @@ impl SlashCommand {
         match self {
             Self::Rename => Some("/rename "),
             Self::Btw => Some("/btw "),
+            Self::Plan => Some("/plan "),
+            Self::Build => Some("/build "),
             Self::Cd => Some("/cd "),
             Self::Report => Some("/report "),
             _ => None,
@@ -346,6 +348,7 @@ impl SlashCommand {
             Self::Rename => Some(crate::ui::text::LX_RENAME_ARG_HINT),
             Self::Btw => Some(crate::ui::text::LX_BTW_ARG_HINT),
             Self::Plan => Some(crate::ui::text::work_mode::LX_PLAN_ARG_HINT),
+            Self::Build => Some(crate::ui::text::work_mode::LX_BUILD_ARG_HINT),
             Self::Cd => Some(crate::ui::text::LX_CD_ARG_HINT),
             Self::Report => Some(crate::ui::text::detail::LX_REPORT_ARG_HINT),
             _ => None,
