@@ -378,6 +378,11 @@ async fn handle_start_turn(
         persistence.load_chat_session_into_pane(state, pane, &req.env.workspace, sid);
     }
 
+    // 既有会话每次启动新轮次都必须以 DB 权威工作模式为准（例如客户端刚刚通过审批切回 Build 或 `/plan` 切入 Plan）；
+    // 仅新会话按客户端传入的 `req.env.work_mode` 初始化。
+    let db_work_mode = session_id
+        .as_deref()
+        .and_then(|sid| persistence.with_db(|db| db.session_work_mode(sid)));
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.entry = if req.env.entry_mode.eq_ignore_ascii_case("hybrid") {
             LxEntry::Hybrid
@@ -392,8 +397,16 @@ async fn handle_start_turn(
                 None
             };
         target.lx.sandbox_allow_all = req.env.sandbox_allow_all;
-        if req.env.work_mode == crate::chat::work_mode::WorkMode::Plan {
-            target.lx.work_mode = crate::chat::work_mode::WorkMode::Plan;
+        if let Some(wm) = db_work_mode {
+            target.lx.work_mode = wm.mode;
+            target.lx.work_mode_epoch = wm.epoch;
+            target.lx.plan_bound_docs = wm.bound_docs;
+            target.lx.pending_build_review = wm.pending_review;
+        } else {
+            target.lx.work_mode = req.env.work_mode;
+            target.lx.work_mode_epoch = 0;
+            target.lx.plan_bound_docs.clear();
+            target.lx.pending_build_review = None;
         }
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
@@ -481,6 +494,14 @@ async fn handle_start_turn(
         .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
 
     session_panes.insert(bound_sid.clone(), pane);
+    let initial_wm = state.pane_anywhere(pane).map(|p| {
+        (
+            p.lx.work_mode,
+            p.lx.work_mode_epoch,
+            p.lx.plan_bound_docs.clone(),
+            p.lx.pending_build_review.clone(),
+        )
+    });
     let (resp, _cancel_rx, steer_rx) = coordinator.begin_run_with_reports(
         bound_sid.clone(),
         req.env.workspace.to_string_lossy().into_owned(),
@@ -497,6 +518,9 @@ async fn handle_start_turn(
         req.env,
         false,
     )?;
+    if let Some((mode, epoch, bound_docs, pending_review)) = initial_wm {
+        coordinator.sync_live_work_mode(&bound_sid, mode, epoch, bound_docs, pending_review);
+    }
     steer_rxs.insert(bound_sid, steer_rx);
     Ok(resp)
 }
@@ -696,24 +720,41 @@ fn handle_engine_event(
                     .map(|h| h.root_session.as_str())
                     .unwrap_or(&key.session);
                 let first = questions.first();
+                let required = vec![true; questions.len()];
                 let prompt = AttentionPrompt::AskUser {
                     question: first.map(|q| q.question.clone()).unwrap_or_default(),
                     options: first
                         .map(|q| q.options.iter().map(|o| o.label.clone()).collect())
                         .unwrap_or_default(),
                     allow_custom: true,
+                    questions: questions.clone(),
+                    required,
+                    source: None,
                 };
                 let first_id = first.map(|q| q.id.clone()).unwrap_or_else(|| "q1".into());
                 if let Some(rx) = coordinator.raise_attention(target_sid, call_id, prompt) {
                     tokio::spawn(async move {
                         match rx.await {
                             Ok(AttentionReply::AskUser {
-                                answer: Some(ans),
+                                answers,
+                                answer,
                                 cancelled: false,
                             }) => {
-                                let mut map = std::collections::BTreeMap::new();
-                                map.insert(first_id, vec![ans]);
-                                let _ = reply.send(Ok(map));
+                                let map = if !answers.is_empty() {
+                                    answers
+                                } else if let Some(ans) = answer {
+                                    let mut fallback = std::collections::BTreeMap::new();
+                                    fallback.insert(first_id, vec![ans]);
+                                    fallback
+                                } else {
+                                    std::collections::BTreeMap::new()
+                                };
+                                if map.is_empty() {
+                                    let _ = reply
+                                        .send(Err(crate::chat::agent_loop::HostError::Cancelled));
+                                } else {
+                                    let _ = reply.send(Ok(map));
+                                }
                             }
                             _ => {
                                 let _ =
@@ -794,9 +835,63 @@ fn handle_engine_event(
                     }
                     _ => None,
                 };
+                let work_mode_probe = match &other {
+                    AgentHostEvent::EnterPlan { key, .. } => {
+                        let prev = state.pane_anywhere(key.pane).map(|p| {
+                            (
+                                p.lx.work_mode,
+                                p.lx.work_mode_epoch,
+                                p.lx.plan_bound_docs.clone(),
+                                p.lx.pending_build_review
+                                    .as_ref()
+                                    .map(|r| r.request_id.clone()),
+                            )
+                        });
+                        Some((key.clone(), false, prev))
+                    }
+                    AgentHostEvent::RequestBuild { key, .. } => {
+                        let prev = state.pane_anywhere(key.pane).map(|p| {
+                            (
+                                p.lx.work_mode,
+                                p.lx.work_mode_epoch,
+                                p.lx.plan_bound_docs.clone(),
+                                p.lx.pending_build_review
+                                    .as_ref()
+                                    .map(|r| r.request_id.clone()),
+                            )
+                        });
+                        Some((key.clone(), true, prev))
+                    }
+                    _ => None,
+                };
                 let prev_subagent_count = streams.subagents.len();
                 chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
+                if let Some((key, is_request_build, prev)) = work_mode_probe
+                    && let Some(p) = state.pane_anywhere(key.pane)
+                {
+                    let cur_review_id =
+                        p.lx.pending_build_review
+                            .as_ref()
+                            .map(|r| r.request_id.clone());
+                    let changed = prev.is_none_or(|(pm, pe, pdocs, prev_rev)| {
+                        pm != p.lx.work_mode
+                            || pe != p.lx.work_mode_epoch
+                            || pdocs != p.lx.plan_bound_docs
+                            || prev_rev != cur_review_id
+                    });
+                    if changed {
+                        let open_review = is_request_build && p.lx.pending_build_review.is_some();
+                        coordinator.emit_work_mode_updated(
+                            &key.session,
+                            p.lx.work_mode,
+                            p.lx.work_mode_epoch,
+                            p.lx.plan_bound_docs.clone(),
+                            p.lx.pending_build_review.clone(),
+                            open_review,
+                        );
+                    }
+                }
                 if let Some((key, prev_count)) = injection_probe
                     && let Some(p) = state.pane_anywhere(key.pane)
                     && let crate::app::state::RequestState::Streaming { assistant_id, .. } =

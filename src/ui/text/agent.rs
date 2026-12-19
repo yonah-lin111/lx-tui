@@ -420,6 +420,12 @@ pub const CWD_TOOL_FROM_LABEL: &str = "from:";
 pub const CWD_TOOL_TO_LABEL: &str = "to:";
 pub const CWD_TOOL_REASON_LABEL: &str = "reason:";
 pub const CWD_TOOL_UNCHANGED: &str = "already in directory";
+/// `enter_plan` / `request_build` 系统工具卡片动词与详情标签。
+pub const VERB_ENTER_PLAN: &str = "Enter plan";
+pub const VERB_REQUEST_BUILD: &str = "Request build";
+pub const WORK_MODE_DOCS_LABEL: &str = "docs:";
+pub const WORK_MODE_REASON_LABEL: &str = "reason:";
+pub const WORK_MODE_READ_ONLY: &str = "read-only";
 
 /// 历史内**行内动作文字**（常态次要色、悬停默认前景，见 `style::chat_action_label`）。
 ///

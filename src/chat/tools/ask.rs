@@ -42,7 +42,7 @@ pub const MAX_ASK_PREVIEW_TOTAL_BYTES: usize = 24576;
 pub const MAX_ASK_CUSTOM_BYTES: usize = 8192;
 
 /// 一道提问（已校验的模型参数）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AskQuestion {
     pub id: String,
     pub header: String,
@@ -52,7 +52,7 @@ pub struct AskQuestion {
 }
 
 /// 一个选项。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AskOption {
     pub label: String,
     pub description: String,

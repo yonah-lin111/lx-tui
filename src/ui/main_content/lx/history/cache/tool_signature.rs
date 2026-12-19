@@ -267,6 +267,28 @@ pub(super) fn tool_signature(
             hash.write_u8(u8::from(view.changed));
             hash.write_str(view.reason.as_deref().unwrap_or(""));
         }
+        Some(ToolDetailView::WorkMode(view)) => {
+            hash.write_u8(14);
+            match view {
+                crate::app::state::WorkModeToolDetailView::EnterPlan { bound_docs, reason } => {
+                    hash.write_u8(1);
+                    hash_lines(hash, bound_docs);
+                    hash.write_str(reason.as_deref().unwrap_or(""));
+                }
+                crate::app::state::WorkModeToolDetailView::RequestBuild {
+                    title,
+                    files,
+                    proposal,
+                    content_version,
+                } => {
+                    hash.write_u8(2);
+                    hash.write_str(title);
+                    hash_lines(hash, files);
+                    hash.write_str(proposal.as_deref().unwrap_or(""));
+                    hash.write_str(content_version.as_deref().unwrap_or(""));
+                }
+            }
+        }
         Some(ToolDetailView::File(view)) => {
             hash.write_u8(4);
             hash.write_usize(view.files.len());

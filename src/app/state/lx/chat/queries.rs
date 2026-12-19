@@ -22,6 +22,8 @@ pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
             | "ask"
             | "update_plan"
             | "change_directory"
+            | "enter_plan"
+            | "request_build"
             | "spawn_agent"
             | "send_input"
             | "interrupt_agent"

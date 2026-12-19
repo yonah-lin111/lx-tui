@@ -53,6 +53,9 @@ fn live_buffer_merges_parts_tracks_tools_and_ranks_attention_priority() {
     buf.raise_attention(
         "req-ask".into(),
         AttentionPrompt::AskUser {
+            questions: vec![],
+            required: vec![],
+            source: None,
             question: "Which env?".into(),
             options: vec!["dev".into(), "prod".into()],
             allow_custom: true,

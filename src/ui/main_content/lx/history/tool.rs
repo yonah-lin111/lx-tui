@@ -49,6 +49,7 @@ mod search;
 mod subagent;
 pub(crate) mod tree;
 mod web_search;
+mod work_mode;
 
 pub(crate) use group::{
     GroupMode, body_agent_links, body_card_regions, body_rows, body_tree_rows, draw_body_animated,
@@ -158,6 +159,9 @@ pub(super) fn rows_with_group(
             web_search::rows_with_group(call, view, width, folds, in_group)
         }
         Some(crate::app::state::ToolDetailView::Cwd(_)) => cwd::rows(call, width, folds.body),
+        Some(crate::app::state::ToolDetailView::WorkMode(_)) => {
+            work_mode::rows(call, width, folds.body)
+        }
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::rows_with_group(call, width, folds.body, in_group)
         }
@@ -167,6 +171,9 @@ pub(super) fn rows_with_group(
             ask::rows(call, width, folds.body)
         }
         None if call.name == "change_directory" => cwd::rows(call, width, folds.body),
+        None if work_mode::is_work_mode_tool_name(&call.name) => {
+            work_mode::rows(call, width, folds.body)
+        }
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             HEADER_ROWS + file_summary::detail_rows_with_group(call, width, folds.body, in_group)
         }
@@ -479,6 +486,19 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        Some(crate::app::state::ToolDetailView::WorkMode(_)) => {
+            work_mode::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                folds.body,
+                animating,
+            );
+            return;
+        }
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::draw(
                 grid,
@@ -531,6 +551,19 @@ pub(super) fn draw_animated(
         }
         None if call.name == "change_directory" => {
             cwd::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                folds.body,
+                animating,
+            );
+            return;
+        }
+        None if work_mode::is_work_mode_tool_name(&call.name) => {
+            work_mode::draw(
                 grid,
                 rect,
                 scroll,
@@ -673,10 +706,12 @@ pub(super) fn has_expandable_content_with_group(
             layout.queries_expandable || layout.result_expandable
         }
         Some(crate::app::state::ToolDetailView::Cwd(_)) => cwd::has_more(call, width),
+        Some(crate::app::state::ToolDetailView::WorkMode(_)) => work_mode::has_more(call, width),
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::has_more_content_with_group(call, width, in_group)
         }
         None if call.name == "change_directory" => cwd::has_more(call, width),
+        None if work_mode::is_work_mode_tool_name(&call.name) => work_mode::has_more(call, width),
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             file_summary::detail_content_rows_with_group(call, width, true, in_group)
                 > file_summary::detail_content_rows_with_group(call, width, false, in_group)
@@ -986,6 +1021,44 @@ pub(super) fn card_regions_with_group(
         }
         Some(crate::app::state::ToolDetailView::Cwd(_)) => Vec::new(),
         None if call.name == "change_directory" => Vec::new(),
+        Some(crate::app::state::ToolDetailView::WorkMode(_)) => {
+            if !work_mode::has_more(call, width) {
+                return Vec::new();
+            }
+            let cols = card_text_cols(
+                work_mode::header_cols(call, width),
+                work_mode::body_cols(call, width, folds.body),
+                step_rows,
+            );
+            vec![CardRegion {
+                section: CardSection::Body,
+                card: RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                cols,
+                clickable: true,
+            }]
+        }
+        None if work_mode::is_work_mode_tool_name(&call.name) => {
+            if !work_mode::has_more(call, width) {
+                return Vec::new();
+            }
+            let cols = card_text_cols(
+                work_mode::header_cols(call, width),
+                work_mode::body_cols(call, width, folds.body),
+                step_rows,
+            );
+            vec![CardRegion {
+                section: CardSection::Body,
+                card: RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                cols,
+                clickable: true,
+            }]
+        }
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             // 展开前后行数不变就不登记：留下一个点了没反应的点击面只会误导。
             if !has_expandable_content_with_group(call, width, in_group) {

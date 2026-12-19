@@ -292,3 +292,232 @@ fn plan_and_build_commands_echo_prefix_and_render_placeholder_hints() {
     web.replace_input("/build ");
     assert_eq!(web.active_argument_hint(), None);
 }
+
+#[test]
+fn daemon_work_mode_updated_switches_badge_immediately_and_opens_build_review() {
+    use crate::app::state::SlashPanel;
+    use crate::app::update::chat::daemon::on_daemon_client_event;
+    use crate::chat::work_mode::{BuildReviewRequest, ReviewBody, ReviewedFile};
+    use crate::daemon::DaemonClientEvent;
+    use crate::daemon::protocol::{DaemonEvent, EventEnvelope};
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-wm-live".into());
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.work_mode,
+        WorkMode::Build
+    );
+
+    // 轮中 Agent 主动调用 enter_plan：收到 WorkModeUpdated 后输入框右上角模式必须立即切到 Plan。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-wm-live".into(),
+                work_mode: WorkMode::Plan,
+                work_mode_epoch: 1,
+                bound_docs: vec!["docs/design.md".into()],
+                pending_build_review: None,
+                open_review_panel: false,
+            },
+        }]),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.work_mode, WorkMode::Plan);
+    assert_eq!(lx.work_mode_epoch, 1);
+    assert_eq!(lx.plan_bound_docs, vec!["docs/design.md".to_string()]);
+    assert!(lx.slash.is_none());
+
+    // 轮中 Agent 调用 request_build：收到 WorkModeUpdated(open_review_panel=true) 后立即弹出 BuildReview 面板。
+    let review = BuildReviewRequest::new(
+        "sess-wm-live".into(),
+        "req-1".into(),
+        1,
+        "Add --version".into(),
+        ReviewBody::Documents {
+            files: vec![ReviewedFile {
+                path: "docs/design.md".into(),
+                sha256: "abc".into(),
+                bytes: 42,
+            }],
+        },
+    );
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 2,
+            timestamp_ms: 2_000,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-wm-live".into(),
+                work_mode: WorkMode::Plan,
+                work_mode_epoch: 1,
+                bound_docs: vec!["docs/design.md".into()],
+                pending_build_review: Some(review.clone()),
+                open_review_panel: true,
+            },
+        }]),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.pending_build_review, Some(review));
+    assert!(
+        matches!(lx.slash, Some(SlashPanel::BuildReview(_))),
+        "request_build 后 TUI 必须立即弹出 Build Approval 面板"
+    );
+}
+
+#[test]
+fn daemon_multi_question_ask_projects_all_questions_and_collects_both_answers() {
+    use crate::app::actions::LxInput;
+    use crate::app::effects::Effect;
+    use crate::app::update::chat::daemon::on_daemon_client_event;
+    use crate::chat::tools::ask::{AskOption, AskQuestion};
+    use crate::daemon::DaemonClientEvent;
+    use crate::daemon::protocol::{AttentionPrompt, DaemonEvent, EventEnvelope};
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-ask-multi".into());
+
+    let questions = vec![
+        AskQuestion {
+            id: "version_source".into(),
+            header: "Version".into(),
+            question: "Where should version come from?".into(),
+            multi_select: false,
+            options: vec![
+                AskOption {
+                    label: "Const".into(),
+                    description: "Hardcoded const".into(),
+                    preview: Some("const VERSION = \"0.1.0\";".into()),
+                },
+                AskOption {
+                    label: "Cargo".into(),
+                    description: "From Cargo.toml".into(),
+                    preview: None,
+                },
+            ],
+        },
+        AskQuestion {
+            id: "cli_behavior".into(),
+            header: "CLI".into(),
+            question: "How to parse --version?".into(),
+            multi_select: false,
+            options: vec![
+                AskOption {
+                    label: "Any position".into(),
+                    description: "Match anywhere".into(),
+                    preview: None,
+                },
+                AskOption {
+                    label: "First arg".into(),
+                    description: "Only argv[1]".into(),
+                    preview: None,
+                },
+            ],
+        },
+    ];
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::AttentionRaised {
+                session_id: "sess-ask-multi".into(),
+                workspace: "/ws".into(),
+                title: "Ask test".into(),
+                request_id: "call-ask-2q".into(),
+                prompt: AttentionPrompt::AskUser {
+                    questions: questions.clone(),
+                    required: vec![true, true],
+                    source: None,
+                    question: questions[0].question.clone(),
+                    options: vec!["Const".into(), "Cargo".into()],
+                    allow_custom: true,
+                },
+            },
+        }]),
+    ));
+
+    let ask = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .ask
+        .as_ref()
+        .expect("ask state");
+    assert_eq!(ask.questions.len(), 2, "多题 ask 必须完整投影全部题目");
+    assert_eq!(ask.questions[0].id, "version_source");
+    assert_eq!(ask.questions[1].id, "cli_behavior");
+    assert_eq!(ask.questions[0].options[0].description, "Hardcoded const");
+    assert!(ask.questions[0].options[0].preview.is_some());
+
+    // 回答第 1 题：只前进到第 2 题，绝不提前提交！
+    state.effects.clear();
+    assert!(crate::app::update::chat::ask::apply_input(
+        &mut state,
+        pane,
+        LxInput::Enter
+    ));
+    assert!(
+        state.effects.is_empty(),
+        "回答第 1 题后不应提前提交 AnswerAsk"
+    );
+    let ask = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .ask
+        .as_ref()
+        .expect("still asking q2");
+    assert_eq!(ask.current, 1);
+
+    // 回答第 2 题：进入 Submit 汇总页，再按 Enter 提交全部两题答案。
+    assert!(crate::app::update::chat::ask::apply_input(
+        &mut state,
+        pane,
+        LxInput::Enter
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ask
+            .as_ref()
+            .expect("confirm tab")
+            .is_confirm()
+    );
+    assert!(crate::app::update::chat::ask::apply_input(
+        &mut state,
+        pane,
+        LxInput::Enter
+    ));
+
+    let answered = state.effects.iter().find_map(|eff| match eff {
+        Effect::AnswerAsk { answers, .. } => Some(answers.clone()),
+        _ => None,
+    });
+    let answers = answered.expect("AnswerAsk effect");
+    assert_eq!(
+        answers.get("version_source"),
+        Some(&vec!["Const".to_string()])
+    );
+    assert_eq!(
+        answers.get("cli_behavior"),
+        Some(&vec!["Any position".to_string()])
+    );
+}

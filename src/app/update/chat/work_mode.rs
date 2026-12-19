@@ -247,6 +247,7 @@ pub fn open_build_review_panel(state: &mut AppState, pane: PaneId, req: BuildRev
             BuildReviewPanel::for_review(req),
         )));
     }
+    crate::app::update::mark_pane_layout_dirty(state, pane);
 }
 
 /// 确认独立 Build Approval 面板当前高亮选项。
@@ -371,6 +372,7 @@ pub fn sync_work_mode_across_panes(
     bound_docs: Option<Vec<String>>,
     pending_review: Option<BuildReviewRequest>,
 ) {
+    let mut updated = Vec::new();
     for pane_id in state.all_pane_ids() {
         if let Some(target) = state.pane_mut_anywhere(pane_id)
             && target.lx.chat.session_id.as_deref() == Some(session_id)
@@ -388,6 +390,10 @@ pub fn sync_work_mode_across_panes(
             {
                 target.lx.slash = None;
             }
+            updated.push(pane_id);
         }
+    }
+    for pane_id in updated {
+        crate::app::update::mark_pane_layout_dirty(state, pane_id);
     }
 }

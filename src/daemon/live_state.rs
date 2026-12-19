@@ -39,6 +39,10 @@ pub struct LiveTurnBuffer {
     pub tools: Vec<LiveToolSnapshot>,
     pub context_injections: Vec<LiveContextInjectionSnapshot>,
     pub pending_attentions: BTreeMap<String, AttentionPrompt>,
+    pub work_mode: crate::chat::work_mode::WorkMode,
+    pub work_mode_epoch: u64,
+    pub plan_bound_docs: Vec<String>,
+    pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
 }
 
 impl LiveTurnBuffer {
@@ -78,6 +82,10 @@ impl LiveTurnBuffer {
             tools: Vec::new(),
             context_injections: Vec::new(),
             pending_attentions: BTreeMap::new(),
+            work_mode: crate::chat::work_mode::WorkMode::Build,
+            work_mode_epoch: 0,
+            plan_bound_docs: Vec::new(),
+            pending_build_review: None,
         }
     }
 
@@ -242,6 +250,10 @@ impl LiveTurnBuffer {
             tools: self.tools.clone(),
             context_injections: self.context_injections.clone(),
             pending_attentions: self.pending_attentions.clone(),
+            work_mode: self.work_mode,
+            work_mode_epoch: self.work_mode_epoch,
+            plan_bound_docs: self.plan_bound_docs.clone(),
+            pending_build_review: self.pending_build_review.clone(),
         }
     }
 }

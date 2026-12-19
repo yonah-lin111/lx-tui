@@ -81,7 +81,8 @@ impl DaemonBridge {
                 }
                 Effect::CancelChatStream { key }
                 | Effect::AnswerApproval { key, .. }
-                | Effect::AnswerAsk { key, .. } => {
+                | Effect::AnswerAsk { key, .. }
+                | Effect::CancelExternalAsk { key, .. } => {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
                 Effect::SubmitDaemonSteer { .. } | Effect::CancelDaemonSteer { .. } => has_client,
@@ -422,12 +423,29 @@ impl DaemonBridge {
                         .collect::<Vec<_>>()
                         .join(", ");
                     let reply = AttentionReply::AskUser {
+                        answers,
                         answer: (!joined.is_empty()).then_some(joined),
                         cancelled: false,
                     };
                     tokio::spawn(async move {
                         if let Err(err) = client.reply_attention(&sid, &call_id, &reply).await {
                             tracing::warn!(%err, session = %sid, "daemon reply_attention failed");
+                        }
+                    });
+                }
+                Effect::CancelExternalAsk { key, call_id } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let sid = key.session;
+                    let reply = AttentionReply::AskUser {
+                        answers: std::collections::BTreeMap::new(),
+                        answer: None,
+                        cancelled: true,
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.reply_attention(&sid, &call_id, &reply).await {
+                            tracing::warn!(%err, session = %sid, "daemon cancel external ask failed");
                         }
                     });
                 }

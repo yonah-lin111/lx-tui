@@ -1086,5 +1086,34 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
             changed
         }
+        DaemonEvent::WorkModeUpdated {
+            session_id,
+            work_mode,
+            work_mode_epoch,
+            bound_docs,
+            pending_build_review,
+            open_review_panel,
+        } => {
+            let snapshot = crate::chat::work_mode::ModeSnapshot {
+                mode: work_mode,
+                epoch: work_mode_epoch,
+            };
+            super::work_mode::sync_work_mode_across_panes(
+                state,
+                &session_id,
+                snapshot,
+                Some(bound_docs),
+                pending_build_review.clone(),
+            );
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if open_review_panel && let Some(req) = pending_build_review.as_ref() {
+                    super::work_mode::open_build_review_panel(state, pane, req.clone());
+                }
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                changed = true;
+            }
+            changed
+        }
     }
 }

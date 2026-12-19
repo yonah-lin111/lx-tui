@@ -69,7 +69,7 @@ pub use chat::{
     PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, QueuedSubmission,
     RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, StickyTargetSurface,
     SubagentDetailView, ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView,
-    WebSearchDetailView,
+    WebSearchDetailView, WorkModeToolDetailView,
 };
 pub use compact::{CompactNoticeView, LxCompact};
 pub use composer::DetailComposer;

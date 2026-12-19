@@ -228,7 +228,8 @@ impl ToolCallView {
             | super::tool_view::ToolDetailView::Search(_)
             | super::tool_view::ToolDetailView::Mcp(_)
             | super::tool_view::ToolDetailView::WebSearch(_)
-            | super::tool_view::ToolDetailView::Cwd(_) => None,
+            | super::tool_view::ToolDetailView::Cwd(_)
+            | super::tool_view::ToolDetailView::WorkMode(_) => None,
         }
     }
 

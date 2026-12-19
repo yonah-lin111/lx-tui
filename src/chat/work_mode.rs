@@ -229,6 +229,22 @@ pub struct RequestBuildArgs {
     pub files: Vec<String>,
 }
 
+/// `enter_plan` / `request_build` 工具结果的结构化详情（供结果 JSON 落库与历史系统卡片渲染）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkModeToolDetail {
+    EnterPlan {
+        reason: Option<String>,
+        bound_docs: Vec<String>,
+    },
+    RequestBuild {
+        title: String,
+        files: Vec<String>,
+        proposal: Option<String>,
+        content_version: Option<String>,
+    },
+    Notice,
+}
+
 /// 解析 `enter_plan` 参数（严格白名单）。
 pub fn parse_enter_plan_args(raw: &str) -> Result<EnterPlanArgs, String> {
     let val: serde_json::Value =

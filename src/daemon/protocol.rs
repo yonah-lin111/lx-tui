@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::ai::ModelSelection;
 
 /// 当前 Daemon 协议版本；不兼容变更时递增，用于版本漂移检查。
-pub const DAEMON_PROTOCOL_VERSION: u32 = 1;
+pub const DAEMON_PROTOCOL_VERSION: u32 = 2;
 /// 零客户端连接且零活跃任务/后台进程时的空闲自动退出时长（秒）。
 pub const DAEMON_IDLE_TIMEOUT_SECS: u64 = 120;
 /// SSE 心跳注释帧间隔（秒），与 `opencode-v2` 保持一致。
@@ -132,8 +132,21 @@ pub enum AttentionPrompt {
         cwd: String,
     },
     AskUser {
+        /// 完整多题结构（含 `id`、`header`、`multi_select`、选项说明与预览）。
+        #[serde(default)]
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
+        /// 每题是否必填（与 `questions` 等长；缺省全 `true`）。
+        #[serde(default)]
+        required: Vec<bool>,
+        /// 外部 ACP 提问来源头（主 Agent 提问为 `None`）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+        /// 兼容旧单题摘要字段。
+        #[serde(default)]
         question: String,
+        #[serde(default)]
         options: Vec<String>,
+        #[serde(default)]
         allow_custom: bool,
     },
 }
@@ -147,7 +160,13 @@ pub enum AttentionReply {
         decision: String,
     },
     AskUser {
+        /// 按题目 `id` 映射的完整作答数组（支持多题与多选）。
+        #[serde(default)]
+        answers: BTreeMap<String, Vec<String>>,
+        /// 兼容旧单题答案字段。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<String>,
+        #[serde(default)]
         cancelled: bool,
     },
 }
@@ -217,6 +236,14 @@ pub struct LiveTurnSnapshot {
     #[serde(default)]
     pub context_injections: Vec<LiveContextInjectionSnapshot>,
     pub pending_attentions: BTreeMap<String, AttentionPrompt>,
+    #[serde(default)]
+    pub work_mode: crate::chat::work_mode::WorkMode,
+    #[serde(default)]
+    pub work_mode_epoch: u64,
+    #[serde(default)]
+    pub plan_bound_docs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
 }
 
 /// `GET /api/sessions/:id/snapshot` 响应体：带 `snapshot_seq` 防止 SSE 竞态丢/重帧。
@@ -495,5 +522,18 @@ pub enum DaemonEvent {
     SessionProcessesUpdated {
         session_id: String,
         running_count: usize,
+    },
+    /// 会话工作模式（Plan / Build）、绑定文档或待审 Build 提案变更（实时推送到所有挂载窗格）。
+    WorkModeUpdated {
+        session_id: String,
+        work_mode: crate::chat::work_mode::WorkMode,
+        work_mode_epoch: u64,
+        #[serde(default)]
+        bound_docs: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+        /// 是否由 `request_build` 刚刚提交提案，需要客户端立即弹出 `Build Approval` 面板。
+        #[serde(default)]
+        open_review_panel: bool,
     },
 }

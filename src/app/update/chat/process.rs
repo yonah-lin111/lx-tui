@@ -653,7 +653,18 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
             call.detail.as_deref(),
             Some(crate::app::state::ToolDetailView::Mcp(_))
                 | Some(crate::app::state::ToolDetailView::Cwd(_))
-        ) || call.name == "change_directory")
+                | Some(crate::app::state::ToolDetailView::WorkMode(
+                    crate::app::state::WorkModeToolDetailView::EnterPlan { .. }
+                ))
+        ) || matches!(
+            call.detail.as_deref(),
+            Some(crate::app::state::ToolDetailView::WorkMode(
+                crate::app::state::WorkModeToolDetailView::RequestBuild { proposal: None, .. }
+            ))
+        ) || matches!(
+            call.name.as_str(),
+            "change_directory" | crate::chat::work_mode::ENTER_PLAN_TOOL
+        ))
     {
         return false;
     }
@@ -663,9 +674,12 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
         }
         Some(crate::app::state::ToolDetailView::Search(_))
         | Some(crate::app::state::ToolDetailView::Subagent(_))
-        | Some(crate::app::state::ToolDetailView::Hybrid(_)) => {
-            Some(crate::app::state::CardSection::Body)
-        }
+        | Some(crate::app::state::ToolDetailView::Hybrid(_))
+        | Some(crate::app::state::ToolDetailView::WorkMode(
+            crate::app::state::WorkModeToolDetailView::RequestBuild {
+                proposal: Some(_), ..
+            },
+        )) => Some(crate::app::state::CardSection::Body),
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             if view.result.is_empty() && call.error.is_none() {
                 Some(crate::app::state::CardSection::Body)
@@ -774,8 +788,16 @@ pub fn is_expandable(call: &crate::app::state::ToolCallView) -> bool {
         call.detail.as_deref(),
         Some(crate::app::state::ToolDetailView::Mcp(_))
             | Some(crate::app::state::ToolDetailView::Cwd(_))
-    ) || call.name == "change_directory"
-    {
+            | Some(crate::app::state::ToolDetailView::WorkMode(
+                crate::app::state::WorkModeToolDetailView::EnterPlan { .. }
+            ))
+            | Some(crate::app::state::ToolDetailView::WorkMode(
+                crate::app::state::WorkModeToolDetailView::RequestBuild { proposal: None, .. }
+            ))
+    ) || matches!(
+        call.name.as_str(),
+        "change_directory" | crate::chat::work_mode::ENTER_PLAN_TOOL
+    ) {
         return false;
     }
     if call.detail.is_some() {

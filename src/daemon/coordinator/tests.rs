@@ -128,6 +128,9 @@ async fn begin_run_rejects_duplicate_and_delete_rejects_busy() {
             "s-busy",
             "ask-1".into(),
             AttentionPrompt::AskUser {
+                questions: vec![],
+                required: vec![],
+                source: None,
                 question: "ok?".into(),
                 options: vec![],
                 allow_custom: true,
@@ -139,6 +142,7 @@ async fn begin_run_rejects_duplicate_and_delete_rejects_busy() {
     assert_eq!(
         rx.await.expect("woken"),
         AttentionReply::AskUser {
+            answers: Default::default(),
             answer: None,
             cancelled: true,
         }

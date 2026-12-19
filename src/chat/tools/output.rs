@@ -747,10 +747,56 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             "tool": "curr_time",
             "current_time": current_time,
         }),
-        ToolExecutionResult::WorkMode { action, summary } => json!({
-            "tool": action,
-            "summary": summary,
-        }),
+        ToolExecutionResult::WorkMode {
+            action,
+            summary,
+            detail,
+        } => match detail {
+            crate::chat::work_mode::WorkModeToolDetail::EnterPlan { reason, bound_docs } => {
+                let mut object = json!({
+                    "tool": action,
+                    "summary": summary,
+                    "bound_docs": bound_docs,
+                });
+                if let Some(reason) = reason.as_deref().filter(|text| !text.trim().is_empty())
+                    && let Some(map) = object.as_object_mut()
+                {
+                    map.insert("reason".into(), Value::String(reason.to_string()));
+                }
+                object
+            }
+            crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
+                title,
+                files,
+                proposal,
+                content_version,
+            } => {
+                let mut object = json!({
+                    "tool": action,
+                    "summary": summary,
+                    "title": title,
+                    "files": files,
+                });
+                if let Some(map) = object.as_object_mut() {
+                    if let Some(proposal) =
+                        proposal.as_deref().filter(|text| !text.trim().is_empty())
+                    {
+                        map.insert("proposal".into(), Value::String(proposal.to_string()));
+                    }
+                    if let Some(ver) = content_version
+                        .as_deref()
+                        .filter(|text| !text.trim().is_empty())
+                    {
+                        map.insert("content_version".into(), Value::String(ver.to_string()));
+                    }
+                }
+                object
+            }
+            crate::chat::work_mode::WorkModeToolDetail::Notice => json!({
+                "tool": action,
+                "summary": summary,
+            }),
+        },
         ToolExecutionResult::InspectCommand(res) => json!({
             "tool": super::inspect_command::INSPECT_COMMAND_TOOL,
             "program": res.program.as_str(),

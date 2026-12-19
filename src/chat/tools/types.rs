@@ -399,6 +399,7 @@ pub enum ToolExecutionResult {
     WorkMode {
         action: &'static str,
         summary: String,
+        detail: crate::chat::work_mode::WorkModeToolDetail,
     },
     /// 受限只读查询命令（`inspect_command`）结果。
     InspectCommand(super::inspect_command::InspectCommandResult),

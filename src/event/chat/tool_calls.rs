@@ -493,6 +493,35 @@ pub(crate) fn detail_of(
                     },
                 ))
             }),
+        ToolExecutionResult::WorkMode { detail, .. } => {
+            crate::app::state::ToolDetailView::from_result_json(result_json)
+                .filter(|d| matches!(d, crate::app::state::ToolDetailView::WorkMode(_)))
+                .or_else(|| match detail {
+                    crate::chat::work_mode::WorkModeToolDetail::EnterPlan {
+                        reason,
+                        bound_docs,
+                    } => Some(crate::app::state::ToolDetailView::WorkMode(
+                        crate::app::state::WorkModeToolDetailView::EnterPlan {
+                            bound_docs: bound_docs.clone(),
+                            reason: reason.clone(),
+                        },
+                    )),
+                    crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
+                        title,
+                        files,
+                        proposal,
+                        content_version,
+                    } => Some(crate::app::state::ToolDetailView::WorkMode(
+                        crate::app::state::WorkModeToolDetailView::RequestBuild {
+                            title: title.clone(),
+                            files: files.clone(),
+                            proposal: proposal.clone(),
+                            content_version: content_version.clone(),
+                        },
+                    )),
+                    crate::chat::work_mode::WorkModeToolDetail::Notice => None,
+                })
+        }
         _ => None,
     }
 }

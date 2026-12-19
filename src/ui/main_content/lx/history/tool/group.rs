@@ -58,10 +58,17 @@ pub(crate) fn group_mode(call: &ToolCallView) -> GroupMode {
 pub(crate) fn is_groupable(call: &ToolCallView) -> bool {
     !(matches!(
         call.name.as_str(),
-        "ask" | "preview" | "wait_agent" | "change_directory"
+        "ask"
+            | "preview"
+            | "wait_agent"
+            | "change_directory"
+            | crate::chat::work_mode::ENTER_PLAN_TOOL
+            | crate::chat::work_mode::REQUEST_BUILD_TOOL
     ) || matches!(
         call.detail.as_deref(),
-        Some(ToolDetailView::External(_)) | Some(ToolDetailView::Cwd(_))
+        Some(ToolDetailView::External(_))
+            | Some(ToolDetailView::Cwd(_))
+            | Some(ToolDetailView::WorkMode(_))
     ) || (call.name == crate::chat::hybrid::HYBRID_TOOL_NAME
         && super::hybrid::action_of(call).as_deref() == Some("wait")))
 }
@@ -86,6 +93,7 @@ pub(crate) fn display_verb(call: &ToolCallView) -> String {
         Some(ToolDetailView::Mcp(_)) => text::agent::VERB_MCP.to_string(),
         Some(ToolDetailView::WebSearch(_)) => text::agent::VERB_TOOL_WEB_SEARCH.to_string(),
         Some(ToolDetailView::Cwd(_)) => text::agent::VERB_CHANGE_DIR.to_string(),
+        Some(ToolDetailView::WorkMode(_)) => super::work_mode::verb_for(call).to_string(),
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
             super::file_diff::verb_of(call).to_string()
         }
@@ -375,6 +383,9 @@ pub(crate) fn draw_body_animated(
         Some(ToolDetailView::Cwd(_)) => {
             super::cwd::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
+        Some(ToolDetailView::WorkMode(_)) => {
+            super::work_mode::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
+        }
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
             super::file_diff::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
@@ -404,6 +415,9 @@ pub(crate) fn draw_body_animated(
         }
         None if call.name == "change_directory" => {
             super::cwd::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
+        }
+        None if super::work_mode::is_work_mode_tool_name(&call.name) => {
+            super::work_mode::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
         Some(ToolDetailView::File(_)) | None => {
             super::file_summary::draw_body(grid, rect, scroll, row_index, call, folds.body, last);

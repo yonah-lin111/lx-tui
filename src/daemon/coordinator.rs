@@ -607,6 +607,53 @@ impl SessionCoordinator {
         });
     }
 
+    /// 仅更新内存实时投影中的工作模式快照（不广播 SSE，供轮次初始化对齐）。
+    pub fn sync_live_work_mode(
+        &self,
+        session_id: &str,
+        work_mode: crate::chat::work_mode::WorkMode,
+        work_mode_epoch: u64,
+        bound_docs: Vec<String>,
+        pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+    ) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(run) = st.active.get_mut(session_id) {
+            run.live.work_mode = work_mode;
+            run.live.work_mode_epoch = work_mode_epoch;
+            run.live.plan_bound_docs = bound_docs;
+            run.live.pending_build_review = pending_build_review;
+        }
+    }
+
+    /// 广播会话工作模式（Plan / Build）与待审提案变化，并同步写入内存实时投影。
+    pub fn emit_work_mode_updated(
+        &self,
+        session_id: &str,
+        work_mode: crate::chat::work_mode::WorkMode,
+        work_mode_epoch: u64,
+        bound_docs: Vec<String>,
+        pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+        open_review_panel: bool,
+    ) {
+        {
+            let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(run) = st.active.get_mut(session_id) {
+                run.live.work_mode = work_mode;
+                run.live.work_mode_epoch = work_mode_epoch;
+                run.live.plan_bound_docs = bound_docs.clone();
+                run.live.pending_build_review = pending_build_review.clone();
+            }
+        }
+        self.inner.bus.publish(DaemonEvent::WorkModeUpdated {
+            session_id: session_id.to_string(),
+            work_mode,
+            work_mode_epoch,
+            bound_docs,
+            pending_build_review,
+            open_review_panel,
+        });
+    }
+
     /// 挂起一条人工介入请求（沙箱审批 / `ask` 提问），返回等待回执的 `oneshot::Receiver`。
     pub fn raise_attention(
         &self,
@@ -775,6 +822,7 @@ impl SessionCoordinator {
                     decision: "deny".into(),
                 },
                 _ => AttentionReply::AskUser {
+                    answers: std::collections::BTreeMap::new(),
                     answer: None,
                     cancelled: true,
                 },

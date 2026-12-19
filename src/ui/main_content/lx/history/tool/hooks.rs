@@ -87,10 +87,14 @@ fn header_cols_of(call: &ToolCallView, width: u16) -> Option<(u16, u16)> {
         Some(ToolDetailView::Mcp(_)) => super::mcp::header_cols(call, width),
         Some(ToolDetailView::WebSearch(view)) => super::web_search::header_cols(call, view, width),
         Some(ToolDetailView::Cwd(_)) => super::cwd::header_cols(call, width),
+        Some(ToolDetailView::WorkMode(_)) => super::work_mode::header_cols(call, width),
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
             super::file_diff::header_cols(call, width)
         }
         None if call.name == "change_directory" => super::cwd::header_cols(call, width),
+        None if super::work_mode::is_work_mode_tool_name(&call.name) => {
+            super::work_mode::header_cols(call, width)
+        }
         Some(ToolDetailView::File(_)) | None => super::file_summary::header_cols(call, width),
     }
 }
