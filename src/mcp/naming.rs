@@ -20,6 +20,7 @@ pub struct McpToolEntry {
     pub description: String,
     pub parameters: serde_json::Value,
     pub read_only_hint: bool,
+    pub destructive_hint: bool,
 }
 
 /// 反查：qualified name → (server, raw tool)。

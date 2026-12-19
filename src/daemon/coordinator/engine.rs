@@ -379,10 +379,19 @@ async fn handle_start_turn(
     }
 
     // 既有会话每次启动新轮次都必须以 DB 权威工作模式为准（例如客户端刚刚通过审批切回 Build 或 `/plan` 切入 Plan）；
-    // 仅新会话按客户端传入的 `req.env.work_mode` 初始化。
-    let db_work_mode = session_id
-        .as_deref()
-        .and_then(|sid| persistence.with_db(|db| db.session_work_mode(sid)));
+    // 读库失败或未知枚举必须 Fail-Closed 拒绝启动，绝不回退默认 Build；仅新会话按客户端传入的 `req.env.work_mode` 初始化。
+    let db_work_mode = match session_id.as_deref() {
+        Some(sid) => match persistence.db_result(|db| db.session_work_mode(sid)) {
+            Ok(wm) => Some(wm),
+            Err(crate::db::DbError::Unavailable) => None,
+            Err(err) => {
+                return Err(CoordinatorError::Internal(format!(
+                    "failed to load authoritative work_mode for session {sid}: {err}"
+                )));
+            }
+        },
+        None => None,
+    };
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.entry = if req.env.entry_mode.eq_ignore_ascii_case("hybrid") {
             LxEntry::Hybrid

@@ -13,7 +13,7 @@ use crate::chat::work_mode::{BuildReviewRequest, ModeSnapshot, ReviewBody, WorkM
 use super::{Database, DbError, Result, new_external_id, now_ms};
 
 /// 会话级工作模式完整持久化快照。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SessionWorkModeState {
     pub mode: WorkMode,
     pub epoch: u64,
@@ -448,18 +448,9 @@ impl Database {
     }
 }
 
-/// 在事务内取当前会话下一个时间线 `sequence`（与 `agent_message` 共享编号空间）。
+/// 在事务内取当前会话下一个时间线 `sequence`（与主时间线共用统一编号空间）。
 fn next_timeline_sequence(tx: &rusqlite::Transaction<'_>, session_id: &str) -> Result<i64> {
-    let max_seq: Option<i64> = tx.query_row(
-        "SELECT MAX(seq) FROM (
-            SELECT sequence AS seq FROM agent_message WHERE session_id = ?1
-            UNION ALL
-            SELECT sequence AS seq FROM agent_work_mode_switch WHERE session_id = ?1
-        )",
-        params![session_id],
-        |r| r.get(0),
-    )?;
-    Ok(max_seq.map_or(0, |s| s + 1))
+    crate::db::chat::next_session_sequence(tx, session_id)
 }
 
 #[cfg(test)]

@@ -29,6 +29,52 @@ fn inspect_args_allow_safe_rg_git_wc_and_reject_unsafe_flags_or_traversal() {
     assert!(parse_inspect_args(r#"{"program":"wc","args":["-l"]}"#).is_err());
     assert!(parse_inspect_args(r#"{"program":"sh","args":["-c","echo hi"]}"#).is_err());
     assert!(parse_inspect_args(r#"{"program":"python3","args":["-c","print(1)"]}"#).is_err());
+
+    // 拒绝 rg --sort=<invalid> 绕过与 git 含 `...` 的路径穿越绕过。
+    assert!(parse_inspect_args(r#"{"program":"rg","args":["--sort=path","--files"]}"#).is_ok());
+    assert!(parse_inspect_args(r#"{"program":"rg","args":["--sort=bogus","--files"]}"#).is_err());
+    assert!(
+        parse_inspect_args(r#"{"program":"git","args":["diff","HEAD.../../etc/passwd"]}"#).is_err()
+    );
+    assert!(parse_inspect_args(r#"{"program":"git","args":["diff","main...HEAD"]}"#).is_ok());
+
+    // 验证 Git 参数注入了 fsmonitor/hooksPath/--no-ext-diff/--no-textconv 安全加固。
+    let git_parsed =
+        parse_inspect_args(r#"{"program":"git","args":["diff","--stat"]}"#).expect("git");
+    let argv: Vec<String> = build_program_argv(&git_parsed)
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert!(argv.contains(&"core.fsmonitor=false".to_string()));
+    assert!(argv.contains(&"core.hooksPath=/dev/null".to_string()));
+    assert!(argv.contains(&"--no-ext-diff".to_string()));
+    assert!(argv.contains(&"--no-textconv".to_string()));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn inspect_command_blocks_symlink_escape_outside_workspace() {
+    let root = std::env::temp_dir().join(format!("lx-inspect-sym-{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("lx-inspect-outside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::create_dir_all(&root).expect("mkdir root");
+    std::fs::create_dir_all(&outside).expect("mkdir outside");
+    let secret = outside.join("secret.txt");
+    std::fs::write(&secret, "top-secret\n").expect("write secret");
+    std::os::unix::fs::symlink(&secret, root.join("leak.txt")).expect("symlink");
+
+    let res = execute_inspect_command(&root, r#"{"program":"wc","args":["-l","leak.txt"]}"#).await;
+    match res {
+        ToolExecutionResult::Failed { code, message, .. } => {
+            assert_eq!(code, ToolErrorCode::PermissionDenied);
+            assert!(message.contains("outside workspace"), "message: {message}");
+        }
+        other => panic!("expected PermissionDenied for symlink escape, got {other:?}"),
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
 }
 
 #[tokio::test]

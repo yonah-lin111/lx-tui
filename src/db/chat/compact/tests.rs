@@ -609,14 +609,14 @@ fn persist_auto_compact_boundary_never_marks_active_streaming_assistant_as_compa
         .expect("finish tool");
 
     let persisted = database
-        .persist_auto_compact_boundary(&workspace, &t1.session_id, "summary up to t1", "M")
+        .persist_auto_compact_boundary(&workspace, &t1.session_id, "summary up to t2", "M")
         .expect("persist auto compact");
 
-    // 正式检查点只能覆盖到已完结的轮次 1（end_sequence == 1），绝不能覆盖仍在流式的 sequence 3！
-    let cp = persisted
-        .formal_checkpoint
-        .expect("formal checkpoint for completed turn 1");
-    assert_eq!(cp.end_sequence, 1);
+    // 活跃流式轮内自动压缩：绝不把含活跃轮内容的摘要写入旧轮的正式检查点！
+    assert!(
+        persisted.formal_checkpoint.is_none(),
+        "活跃流式段自动压缩不得污染旧完成轮的 formal checkpoint"
+    );
 
     // 活跃流式段必须落在独立临时游标 `agent_turn_compact_cursor`。
     let cur = persisted
@@ -628,9 +628,9 @@ fn persist_auto_compact_boundary_never_marks_active_streaming_assistant_as_compa
         .load_turn_compact_cursor(&t1.session_id, &t2.assistant_message_id)
         .expect("load cursor")
         .expect("cursor exists");
-    assert_eq!(loaded_cur.summary_text, "summary up to t1");
+    assert_eq!(loaded_cur.summary_text, "summary up to t2");
 
-    // 清理临时游标后，正式检查点不受影响。
+    // 清理临时游标后，仍不存在被污染的正式检查点。
     assert_eq!(
         database
             .delete_turn_compact_cursors(&t1.session_id)
@@ -641,8 +641,29 @@ fn persist_auto_compact_boundary_never_marks_active_streaming_assistant_as_compa
         database
             .active_checkpoint(&workspace, &t1.session_id)
             .expect("active")
-            .is_some_and(|c| c.end_sequence == 1)
+            .is_none()
     );
+
+    // 轮次 2 完结后，再做完成轮边界压缩才允许推进正式检查点（无临时游标）。
+    database
+        .finish(
+            &workspace,
+            &t2.assistant_message_id,
+            &[part(1, "done t2")],
+            &TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            Usage::default(),
+        )
+        .expect("finish t2");
+    let completed = database
+        .persist_auto_compact_boundary(&workspace, &t1.session_id, "summary completed t1+t2", "M")
+        .expect("persist completed boundary");
+    let cp = completed
+        .formal_checkpoint
+        .expect("formal checkpoint for completed turns");
+    assert_eq!(cp.end_sequence, 3);
+    assert!(completed.cursor.is_none());
 }
 
 #[test]

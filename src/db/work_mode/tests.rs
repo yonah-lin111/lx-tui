@@ -194,10 +194,19 @@ fn effective_work_mode_before_tracks_mode_switches_across_turns() {
     // sequence 0 (user), 1 (assistant) 均在 Build；随后切到 Plan（sequence 2）。
     db.set_session_work_mode(&sid, WorkMode::Plan, None, true)
         .expect("to plan");
-    // 在 Plan 下再发一轮（sequence 3, 4）。
+    // 在 Plan 下再发一轮：必须分配 sequence 3, 4，绝不能与 sequence 2 的 mode_switch 碰撞！
     let t2 = db
         .begin_turn(&ws, Some(&sid), "plan turn", &model())
         .expect("t2");
+    let msgs = db.load_chat_session(&ws, &sid).expect("load").expect("msgs");
+    let t2_user = msgs
+        .iter()
+        .find(|m| m.external_id == t2.user_message_id)
+        .expect("t2 user");
+    assert_eq!(
+        t2_user.sequence, 3,
+        "新用户消息序号不得与 agent_work_mode_switch(2) 碰撞"
+    );
     db.finish(
         &ws,
         &t2.assistant_message_id,
@@ -208,11 +217,16 @@ fn effective_work_mode_before_tracks_mode_switches_across_turns() {
         Usage::default(),
     )
     .expect("finish t2");
-    // 在边界 2 之前是 Build；在边界 4 之前是 Plan。
+    // 在边界 2 之前是 Build；在 t2 用户消息（边界 3）之前已经是 Plan！
     assert_eq!(
         db.effective_work_mode_before(&sid, Some(1))
             .expect("before 1"),
         WorkMode::Build
+    );
+    assert_eq!(
+        db.effective_work_mode_before(&sid, Some(t2_user.sequence))
+            .expect("before t2 user"),
+        WorkMode::Plan
     );
     assert_eq!(
         db.effective_work_mode_before(&sid, Some(4))

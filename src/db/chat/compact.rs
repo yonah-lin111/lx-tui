@@ -519,9 +519,11 @@ impl Database {
     }
 
     /// 主轮自动压缩安全边界持久化（T3.2）：
-    /// - 仅对严格早于当前活跃流式轮次的**已完结轮**推进正式 `agent_compact_checkpoint`；
-    /// - 绝不把仍在流式执行的 assistant `sequence` 标为已压缩；
-    /// - 对活跃流式段已结算的工具组写入独立临时游标 `agent_turn_compact_cursor`。
+    /// - 当活跃流式轮已有已落库的工具或正文进度时，`summary_text` 已包含当前流式轮内容，
+    ///   **只写入独立临时游标 `agent_turn_compact_cursor`**，绝不把含活跃轮内容的摘要写入旧轮的正式
+    ///   `agent_compact_checkpoint`（避免重启/Fork 时重复回放当前轮前缀）；
+    /// - 仅当无活跃流式轮（或活跃轮尚无任何工具/正文产出，摘要只覆盖严格早于当前轮的已完成轮）时，
+    ///   才推进正式 `agent_compact_checkpoint`。
     pub fn persist_auto_compact_boundary(
         &self,
         workspace: &Path,
@@ -536,16 +538,41 @@ impl Database {
             .iter()
             .rev()
             .find(|m| m.role == "assistant" && m.status == "streaming");
-        let active_turn_index = active_streaming.map(|m| m.turn_index);
         let active_cp = self.active_checkpoint(workspace, session_id)?;
         let prev_upto = active_cp.as_ref().map(|c| c.end_sequence);
 
-        // 仅选取严格早于当前流式轮次的已完结消息作为正式检查点上界。
+        // 活跃流式轮内自动压缩：摘要覆盖了当前未完结流式段，仅写入独立临时游标
+        // `agent_turn_compact_cursor`，绝不污染旧完成轮的正式 `agent_compact_checkpoint`。
+        if let Some(streaming) = active_streaming {
+            let covered_position = streaming
+                .tools
+                .iter()
+                .filter(|t| t.status != "pending" && t.status != "running")
+                .map(|t| t.position)
+                .max()
+                .unwrap_or(0);
+            let cur = TurnCompactCursor {
+                id: new_external_id("turn-compact"),
+                session_id: session_id.to_string(),
+                assistant_message_id: streaming.external_id.clone(),
+                covered_position,
+                base_checkpoint_id: active_cp.as_ref().map(|c| c.id.clone()),
+                operation_id: new_external_id("turn-compact-op"),
+                summary_text: summary_text.to_string(),
+                model_label: model_label.to_string(),
+                created_at_ms: now_ms(),
+            };
+            self.upsert_turn_compact_cursor(&cur)?;
+            return Ok(AutoCompactPersisted {
+                formal_checkpoint: None,
+                cursor: Some(cur),
+            });
+        }
+
+        // 无活跃流式轮：所有历史轮次均已完结，安全推进正式检查点。
         let completed_end_seq = messages
             .iter()
-            .filter(|m| {
-                m.status != "streaming" && active_turn_index.is_none_or(|ti| m.turn_index < ti)
-            })
+            .filter(|m| m.status != "streaming")
             .map(|m| m.sequence)
             .max();
 
@@ -571,37 +598,9 @@ impl Database {
             None
         };
 
-        let cursor = if let Some(streaming) = active_streaming {
-            let covered_position = streaming
-                .tools
-                .iter()
-                .filter(|t| t.status != "pending" && t.status != "running")
-                .map(|t| t.position)
-                .max()
-                .unwrap_or(0);
-            let cur = TurnCompactCursor {
-                id: new_external_id("turn-compact"),
-                session_id: session_id.to_string(),
-                assistant_message_id: streaming.external_id.clone(),
-                covered_position,
-                base_checkpoint_id: formal_checkpoint
-                    .as_ref()
-                    .map(|c| c.id.clone())
-                    .or_else(|| active_cp.as_ref().map(|c| c.id.clone())),
-                operation_id: new_external_id("turn-compact-op"),
-                summary_text: summary_text.to_string(),
-                model_label: model_label.to_string(),
-                created_at_ms: now_ms(),
-            };
-            self.upsert_turn_compact_cursor(&cur)?;
-            Some(cur)
-        } else {
-            None
-        };
-
         Ok(AutoCompactPersisted {
             formal_checkpoint,
-            cursor,
+            cursor: None,
         })
     }
 

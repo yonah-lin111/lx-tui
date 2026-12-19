@@ -362,6 +362,7 @@ async fn hooks_api_lists_enabled_mcp_servers_without_disabled_or_untrusted_ones(
                 description: "ok".into(),
                 parameters: serde_json::json!({"type": "object"}),
                 read_only_hint: true,
+                destructive_hint: false,
             },
             McpToolEntry {
                 qualified: "mcp__srv-disabled__secret".into(),
@@ -370,6 +371,7 @@ async fn hooks_api_lists_enabled_mcp_servers_without_disabled_or_untrusted_ones(
                 description: "secret".into(),
                 parameters: serde_json::json!({"type": "object"}),
                 read_only_hint: true,
+                destructive_hint: false,
             },
         ],
     );
@@ -387,6 +389,7 @@ async fn hooks_api_lists_enabled_mcp_servers_without_disabled_or_untrusted_ones(
             description: "ping".into(),
             parameters: serde_json::json!({"type": "object"}),
             read_only_hint: true,
+            destructive_hint: false,
         }],
     );
 

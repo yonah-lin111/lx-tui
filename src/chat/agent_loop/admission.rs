@@ -14,6 +14,7 @@ use crate::chat::agent::{AgentRole, BaseRole};
 use crate::chat::events::RequestPurpose;
 use crate::chat::tools::{
     APPLY_PATCH_TOOL, ToolErrorCode, ToolExecutionResult, ToolFailure, is_mcp_tool_read_only,
+    is_read_only_mcp_arguments,
 };
 use crate::chat::work_mode::{WorkMode, is_path_allowed_in_plan};
 
@@ -52,20 +53,29 @@ pub(super) fn check_tool_admission(
     let is_btw = matches!(context.request.purpose, RequestPurpose::Btw);
     let read_only_mcp_required = context.work_mode == WorkMode::Plan || is_explorer || is_btw;
 
-    if read_only_mcp_required
-        && call.name.starts_with("mcp__")
-        && let Some(snap) = live_mcp
-    {
-        let allowed = snap
-            .tools()
-            .iter()
-            .find(|t| t.qualified == call.name)
-            .is_some_and(is_mcp_tool_read_only);
-        if !allowed {
+    if read_only_mcp_required && call.name.starts_with("mcp__") {
+        let Some(snap) = live_mcp else {
+            return Some(deny(format!(
+                "MCP tool '{}' cannot be verified against a live read-only snapshot.",
+                call.name
+            )));
+        };
+        let Some(entry) = snap.tools().iter().find(|t| t.qualified == call.name) else {
+            return Some(deny(format!(
+                "MCP tool '{}' is not present in the active MCP snapshot.",
+                call.name
+            )));
+        };
+        if !is_mcp_tool_read_only(entry) {
             return Some(deny(format!(
                 "MCP tool '{}' is not permitted in read-only mode.",
                 call.name
             )));
+        }
+        if let Err(reason) =
+            is_read_only_mcp_arguments(&entry.server, &entry.raw_name, &call.arguments_json)
+        {
+            return Some(deny(reason));
         }
     }
 

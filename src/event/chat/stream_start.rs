@@ -729,6 +729,7 @@ pub(super) fn start_stream(
             let api_key = api_key.clone();
             let stream_log = stream_log.clone();
             async move {
+                let emit = request.purpose != crate::chat::events::RequestPurpose::CompactSummary;
                 let api_key = connect::chat_api_key(&provider, api_key).await;
                 crate::chat::client::run_stream_with_log(
                     &transport,
@@ -739,6 +740,9 @@ pub(super) fn start_stream(
                     &stream_log,
                     cancel,
                     move |deltas| {
+                        if !emit {
+                            return;
+                        }
                         let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
                             key: key.clone(),
                             deltas: deltas.to_vec(),

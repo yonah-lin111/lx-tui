@@ -58,7 +58,7 @@ pub use inspect_command::{
     INSPECT_COMMAND_TOOL, InspectCommandArgs, InspectCommandResult, InspectProgram,
     execute_inspect_command, format_inspect_for_model, parse_inspect_args,
 };
-pub use mcp_policy::is_mcp_tool_read_only;
+pub use mcp_policy::{is_mcp_tool_read_only, is_read_only_mcp_arguments};
 pub use mutation::{
     MutationError, MutationOperation, MutationRecorder, MutationRecorderFactory, MutationTicket,
     ObservedMutation, ObservedPath, PathMutation, PreparedMutation,

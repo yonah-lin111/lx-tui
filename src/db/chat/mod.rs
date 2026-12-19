@@ -970,6 +970,7 @@ pub(crate) fn next_session_sequence(transaction: &Connection, session_id: &str) 
         SELECT sequence FROM agent_model_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_permission_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_cwd_switch WHERE session_id = ?1 UNION ALL \
+        SELECT sequence FROM agent_work_mode_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_hook_event WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_context_injection WHERE session_id = ?1 AND sequence IS NOT NULL)";
     transaction

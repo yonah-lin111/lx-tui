@@ -7,11 +7,13 @@
 //!   `--ext-diff` / `--output` / `--textconv`）、路径逃逸（`..` 或工作区外绝对路径）；
 //! - 固定关闭 pager / external diff / optional locks / interactive prompt，带硬超时与 64 KiB 输出截断。
 
-use std::path::{Component, Path};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::AsyncReadExt;
 
 use super::types::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 
@@ -271,6 +273,11 @@ fn validate_rg_args(args: &[String]) -> Result<(), String> {
                 {
                     return Err(format!("rg option '{flag}' requires an unsigned integer"));
                 }
+                if flag == "--sort"
+                    && !matches!(val, "none" | "path" | "modified" | "accessed" | "created")
+                {
+                    return Err(format!("disallowed rg --sort value '{val}'"));
+                }
                 i += 1;
                 continue;
             }
@@ -396,11 +403,14 @@ fn validate_git_args(args: &[String]) -> Result<(), String> {
         if after_double_dash {
             validate_workspace_relative_path(arg)?;
         } else if arg.starts_with('/')
-            || arg.contains("..")
-                && !arg.contains("...")
-                && Path::new(arg)
-                    .components()
-                    .any(|c| matches!(c, Component::ParentDir))
+            || arg == ".."
+            || arg.starts_with("../")
+            || arg.ends_with("/..")
+            || arg.contains("/../")
+            || arg.contains("\\..\\")
+            || Path::new(arg)
+                .components()
+                .any(|c| matches!(c, Component::ParentDir))
         {
             return Err(format!("disallowed git argument '{arg}'"));
         }
@@ -438,7 +448,293 @@ fn validate_wc_args(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// 执行已校验的只读查询命令（直接 execve，不经 shell，固定工作区边界与受控环境）。
+/// 执行 `inspect_command` 时必须清除的危险环境变量（防配置注入、预处理器、外部 diff、动态库劫持）。
+const STRIPPED_INSPECT_ENV: &[&str] = &[
+    "RIPGREP_CONFIG_PATH",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_EXEC_PATH",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_PAGER",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+    "BASH_ENV",
+    "ENV",
+    "CDPATH",
+];
+
+struct SandboxArtifactCleanup {
+    synthetic_targets: Vec<PathBuf>,
+    spec_file: Option<PathBuf>,
+}
+
+impl Drop for SandboxArtifactCleanup {
+    fn drop(&mut self) {
+        for path in &self.synthetic_targets {
+            if let Ok(meta) = std::fs::symlink_metadata(path)
+                && !meta.file_type().is_symlink()
+                && meta.is_file()
+                && meta.len() == 0
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        if let Some(path) = self.spec_file.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// 收集参数中所有显式路径参数，用于运行期符号链接/工作区边界核验。
+fn collect_path_args(parsed: &InspectCommandArgs) -> Vec<&str> {
+    let mut paths = Vec::new();
+    match parsed.program {
+        InspectProgram::Rg => {
+            const VALUE_FLAGS: &[&str] = &[
+                "-g",
+                "--glob",
+                "-t",
+                "--type",
+                "-T",
+                "--type-not",
+                "-e",
+                "--regexp",
+                "-m",
+                "--max-count",
+                "--max-depth",
+                "--sort",
+                "-A",
+                "-B",
+                "-C",
+            ];
+            let mut i = 0usize;
+            let mut after_double_dash = false;
+            let mut saw_pattern = false;
+            let mut is_files_only = false;
+            while i < parsed.args.len() {
+                let arg = &parsed.args[i];
+                if !after_double_dash && arg == "--" {
+                    after_double_dash = true;
+                    i += 1;
+                    continue;
+                }
+                if !after_double_dash && arg.starts_with('-') {
+                    if arg == "--files" {
+                        is_files_only = true;
+                        i += 1;
+                        continue;
+                    }
+                    if VALUE_FLAGS.contains(&arg.as_str()) {
+                        if matches!(arg.as_str(), "-e" | "--regexp") {
+                            saw_pattern = true;
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    if let Some((flag, _)) = arg.split_once('=')
+                        && matches!(flag, "-e" | "--regexp")
+                    {
+                        saw_pattern = true;
+                    }
+                    i += 1;
+                    continue;
+                }
+                if !is_files_only && !saw_pattern {
+                    saw_pattern = true;
+                } else {
+                    paths.push(arg.as_str());
+                }
+                i += 1;
+            }
+        }
+        InspectProgram::Git => {
+            let mut after_double_dash = false;
+            for arg in parsed.args.iter().skip(1) {
+                if !after_double_dash && arg == "--" {
+                    after_double_dash = true;
+                    continue;
+                }
+                if after_double_dash {
+                    paths.push(arg.as_str());
+                }
+            }
+        }
+        InspectProgram::Wc => {
+            let mut after_double_dash = false;
+            for arg in &parsed.args {
+                if !after_double_dash && arg == "--" {
+                    after_double_dash = true;
+                    continue;
+                }
+                if !after_double_dash && arg.starts_with('-') {
+                    continue;
+                }
+                paths.push(arg.as_str());
+            }
+        }
+    }
+    paths
+}
+
+/// 核验所有显式路径参数及其祖先不通过符号链接逃逸工作区根目录。
+fn verify_paths_within_workspace(
+    effective_cwd: &Path,
+    canon_root: &Path,
+    parsed: &InspectCommandArgs,
+) -> Result<(), String> {
+    for raw in collect_path_args(parsed) {
+        let joined = effective_cwd.join(raw);
+        let mut cursor = effective_cwd.to_path_buf();
+        for comp in Path::new(raw).components() {
+            if let Component::Normal(part) = comp {
+                cursor.push(part);
+                if std::fs::symlink_metadata(&cursor).is_ok() {
+                    let canon = std::fs::canonicalize(&cursor).map_err(|_| {
+                        format!("inspect_command path '{raw}' cannot be resolved inside workspace")
+                    })?;
+                    if !canon.starts_with(canon_root) {
+                        return Err(format!(
+                            "inspect_command path '{raw}' resolves outside workspace root"
+                        ));
+                    }
+                }
+            }
+        }
+        if std::fs::symlink_metadata(&joined).is_ok() {
+            let canon = std::fs::canonicalize(&joined).map_err(|_| {
+                format!("inspect_command path '{raw}' cannot be resolved inside workspace")
+            })?;
+            if !canon.starts_with(canon_root) {
+                return Err(format!(
+                    "inspect_command path '{raw}' resolves outside workspace root"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 从 `PATH` 的绝对目录中解析受控程序，拒绝工作区内或相对路径下的同名二进制劫持。
+fn resolve_trusted_program(program: InspectProgram, canon_root: &Path) -> Result<PathBuf, String> {
+    let bin = program.as_str();
+    let candidates = [
+        #[cfg(target_os = "windows")]
+        format!("{bin}.exe"),
+        bin.to_string(),
+    ];
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if !dir.is_absolute() {
+                continue;
+            }
+            if let Ok(canon_dir) = std::fs::canonicalize(&dir)
+                && canon_dir.starts_with(canon_root)
+            {
+                continue;
+            }
+            for name in &candidates {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    Err(format!(
+        "trusted binary for '{}' not found on PATH; use built-in read/search tools instead",
+        bin
+    ))
+}
+
+/// 组装实际传给目标程序的受控参数（Git 自动注入安全配置与 `--no-ext-diff --no-textconv`）。
+fn build_program_argv(parsed: &InspectCommandArgs) -> Vec<OsString> {
+    let mut argv = Vec::new();
+    if parsed.program == InspectProgram::Git {
+        for flag in [
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "diff.external=",
+            "-c",
+            "diff.textconv=",
+            "--no-optional-locks",
+        ] {
+            argv.push(OsString::from(flag));
+        }
+        if let Some((sub, rest)) = parsed.args.split_first() {
+            argv.push(OsString::from(sub));
+            if matches!(sub.as_str(), "diff" | "log") {
+                argv.push(OsString::from("--no-ext-diff"));
+                argv.push(OsString::from("--no-textconv"));
+            }
+            for arg in rest {
+                argv.push(OsString::from(arg));
+            }
+        }
+    } else {
+        for arg in &parsed.args {
+            argv.push(OsString::from(arg));
+        }
+    }
+    argv
+}
+
+/// 有界流式读取管道，最多保留 `cap` 字节；超过时立即返回 `(buf, true)` 避免无上限内存缓冲。
+async fn read_bounded<R>(reader: Option<R>, cap: usize) -> std::io::Result<(Vec<u8>, bool)>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let Some(mut reader) = reader else {
+        return Ok((Vec::new(), false));
+    };
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let mut truncated = false;
+    loop {
+        let n = reader.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        let remaining = cap.saturating_sub(out.len());
+        if n > remaining {
+            out.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        out.extend_from_slice(&chunk[..n]);
+        if out.len() >= cap {
+            // 再探测 1 字节确认是否确实还有更多输出。
+            let mut probe = [0u8; 1];
+            if reader.read(&mut probe).await? > 0 {
+                truncated = true;
+            }
+            break;
+        }
+    }
+    Ok((out, truncated))
+}
+
+/// 执行已校验的只读查询命令（直接 execve + OS 只读沙箱 + 清理危险环境 + 有界流式读取）。
 pub async fn execute_inspect_command(
     workspace_cwd: &Path,
     raw_arguments: &str,
@@ -474,31 +770,69 @@ pub async fn execute_inspect_command(
         }
         None => canon_root.clone(),
     };
+    if let Err(msg) = verify_paths_within_workspace(&effective_cwd, &canon_root, &parsed) {
+        return ToolFailure::new(ToolErrorCode::PermissionDenied, msg).into_result(Vec::new());
+    }
+    let trusted_program = match resolve_trusted_program(parsed.program, &canon_root) {
+        Ok(path) => path,
+        Err(msg) => {
+            return ToolFailure::new(ToolErrorCode::Io, msg).into_result(Vec::new());
+        }
+    };
 
-    let mut cmd = tokio::process::Command::new(parsed.program.as_str());
-    cmd.current_dir(&effective_cwd)
+    let inner_argv = build_program_argv(&parsed);
+    let sandbox_spec = crate::platform::sandbox::SandboxSpec {
+        cwd: &effective_cwd,
+        writable_roots: &[],
+        ephemeral_writable_roots: &[],
+        read_only_paths: &[],
+        ephemeral_read_only_paths: &[],
+        deny_paths: &[],
+        deny_globs: &[],
+        glob_scan_max_depth: 0,
+        network_access: false,
+    };
+    let wrapped = match crate::platform::sandbox::wrap(
+        &sandbox_spec,
+        trusted_program.as_os_str(),
+        &inner_argv,
+    ) {
+        Ok(wrapped) => wrapped,
+        Err(err) => {
+            return ToolFailure::new(
+                ToolErrorCode::PermissionDenied,
+                format!(
+                    "read-only sandbox unavailable for inspect_command ({err}); use built-in read/search tools instead"
+                ),
+            )
+            .into_result(Vec::new());
+        }
+    };
+    let _cleanup = SandboxArtifactCleanup {
+        synthetic_targets: wrapped.synthetic_targets,
+        spec_file: wrapped.spec_file,
+    };
+
+    let mut cmd = tokio::process::Command::new(&wrapped.program);
+    cmd.args(&wrapped.args)
+        .current_dir(&effective_cwd)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    for key in STRIPPED_INSPECT_ENV {
+        cmd.env_remove(key);
+    }
     if parsed.program == InspectProgram::Git {
         cmd.env("GIT_PAGER", "cat")
             .env("GIT_EXTERNAL_DIFF", "")
             .env("GIT_TERMINAL_PROMPT", "0")
-            .args([
-                "-c",
-                "core.pager=cat",
-                "-c",
-                "diff.external=",
-                "-c",
-                "diff.textconv=",
-                "--no-optional-locks",
-            ]);
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_OPTIONAL_LOCKS", "0");
     }
-    cmd.args(&parsed.args);
 
     let start = Instant::now();
-    let child = match cmd.spawn() {
+    let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
             return ToolFailure::new(
@@ -511,14 +845,31 @@ pub async fn execute_inspect_command(
             .into_result(Vec::new());
         }
     };
-    let output_res = tokio::time::timeout(
-        Duration::from_millis(INSPECT_TIMEOUT_MS),
-        child.wait_with_output(),
-    )
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let run_res = tokio::time::timeout(Duration::from_millis(INSPECT_TIMEOUT_MS), async {
+        let (out_res, err_res) = tokio::join!(
+            read_bounded(stdout, MAX_INSPECT_OUTPUT_BYTES),
+            read_bounded(stderr, MAX_INSPECT_OUTPUT_BYTES),
+        );
+        let (out_bytes, out_trunc) = out_res?;
+        let (err_bytes, err_trunc) = err_res?;
+        let killed_for_cap = out_trunc || err_trunc;
+        let status = if killed_for_cap {
+            if let Some(signal) = wrapped.stop_signal.as_ref() {
+                signal.trigger();
+            }
+            let _ = child.kill().await;
+            child.wait().await?
+        } else {
+            child.wait().await?
+        };
+        Ok::<_, std::io::Error>((out_bytes, err_bytes, killed_for_cap, status))
+    })
     .await;
     let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let output = match output_res {
-        Ok(Ok(out)) => out,
+    let (stdout_bytes, stderr_bytes, killed_for_cap, status) = match run_res {
+        Ok(Ok(data)) => data,
         Ok(Err(err)) => {
             return ToolFailure::new(
                 ToolErrorCode::Io,
@@ -527,6 +878,10 @@ pub async fn execute_inspect_command(
             .into_result(Vec::new());
         }
         Err(_) => {
+            if let Some(signal) = wrapped.stop_signal.as_ref() {
+                signal.trigger();
+            }
+            let _ = child.kill().await;
             return ToolFailure::new(
                 ToolErrorCode::Io,
                 format!("inspect_command timed out after {INSPECT_TIMEOUT_MS}ms"),
@@ -535,19 +890,23 @@ pub async fn execute_inspect_command(
         }
     };
 
-    let mut combined = output.stdout;
-    if !output.stderr.is_empty() {
+    let mut combined = stdout_bytes;
+    if !stderr_bytes.is_empty() {
         if !combined.is_empty() && !combined.ends_with(b"\n") {
             combined.push(b'\n');
         }
-        combined.extend_from_slice(&output.stderr);
+        combined.extend_from_slice(&stderr_bytes);
     }
-    let truncated = combined.len() > MAX_INSPECT_OUTPUT_BYTES;
-    if truncated {
+    let truncated = killed_for_cap || combined.len() > MAX_INSPECT_OUTPUT_BYTES;
+    if combined.len() > MAX_INSPECT_OUTPUT_BYTES {
         combined.truncate(MAX_INSPECT_OUTPUT_BYTES);
     }
     let text = String::from_utf8_lossy(&combined).into_owned();
-    let exit_code = output.status.code().unwrap_or(-1);
+    let exit_code = if killed_for_cap {
+        0
+    } else {
+        status.code().unwrap_or(-1)
+    };
     ToolExecutionResult::InspectCommand(InspectCommandResult {
         program: parsed.program,
         args: parsed.args,

@@ -215,6 +215,13 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         None => None,
     };
 
+    // 恢复会话时先校验持久化 WorkMode（未知枚举或读库失败 Fail-Closed，绝不在开轮后放行 Build）。
+    let session_work_mode = match existing_session {
+        Some(session_id) => db
+            .session_work_mode(session_id)
+            .map_err(|err| format!("failed to load session work_mode: {err}"))?,
+        None => crate::db::work_mode::SessionWorkModeState::default(),
+    };
     let committed = db
         .begin_turn_with_attachments(
             workspace,
@@ -313,11 +320,17 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     );
     request.purpose = RequestPurpose::ExecTurn;
     request.system_prompt = Some(assembly.system_prompt);
-    let tool_decls = crate::chat::tools::turn_tools_with_subagents_for_model(
+    let all_tools = crate::chat::tools::turn_tools_with_subagents_for_model(
         crate::chat::agent::ToolSurface::ExecMain,
         &mcp_snapshot,
         Some(&subagents_config),
         Some((&model.provider, &model.model)),
+    );
+    let tool_decls = crate::chat::tools::filter_tools_for_work_mode(
+        all_tools,
+        session_work_mode.mode,
+        !session_work_mode.bound_docs.is_empty(),
+        &mcp_snapshot,
     );
     request.tools = Arc::new(tool_decls);
     let ai_settings = crate::config::ai::ai_config_path()
@@ -340,8 +353,14 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         cache_policy.send_openai_cache_key,
         cache_policy.force_openai_cache_key,
     );
-    let context =
-        ModelContext::new(request, effective_cwd.clone()).with_context_limit(model.context_limit);
+    let context = ModelContext::new(request, effective_cwd.clone())
+        .with_context_limit(model.context_limit)
+        .with_output_reserve(model.output_limit)
+        .with_work_mode(
+            session_work_mode.mode,
+            session_work_mode.epoch,
+            session_work_mode.bound_docs,
+        );
 
     Ok(ExecTurnConfig {
         workspace: workspace.to_path_buf(),

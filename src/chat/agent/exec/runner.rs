@@ -694,6 +694,7 @@ pub async fn run_exec_turn(
                 ..crate::chat::client::StreamLog::default()
             };
             async move {
+                let emit = request.purpose != crate::chat::events::RequestPurpose::CompactSummary;
                 factory
                     .stream_with_log(
                         &model,
@@ -701,6 +702,9 @@ pub async fn run_exec_turn(
                         stream_log,
                         cancel,
                         Box::new(move |deltas| {
+                            if !emit {
+                                return;
+                            }
                             let _ = sender.send(ExecLoopEvent::MainDelta(deltas.to_vec()));
                         }),
                     )

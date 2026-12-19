@@ -168,3 +168,62 @@ fn explicitly_disabled_tools_reject_even_builtin_read_without_fallback() {
         "显式禁用工具表后绝不能回退到角色默认面放行 read"
     );
 }
+
+#[test]
+fn plan_mode_mcp_admission_fails_closed_without_snapshot_and_blocks_cypher_writes() {
+    let root = std::env::temp_dir();
+    let entry = crate::mcp::McpToolEntry {
+        qualified: "mcp__codebase-memory-mcp__query_graph".into(),
+        server: "codebase-memory-mcp".into(),
+        raw_name: "query_graph".into(),
+        description: "query graph".into(),
+        parameters: json!({"type": "object"}),
+        read_only_hint: false,
+        destructive_hint: false,
+    };
+    let snap = crate::mcp::McpToolSnapshot::for_test(vec![entry]);
+    let mut req = bare_request();
+    req.tools = Arc::new(vec![ToolDecl {
+        name: "mcp__codebase-memory-mcp__query_graph".into(),
+        description: "query graph".into(),
+        parameters: json!({"type": "object"}),
+    }]);
+    let ctx = ModelContext::new(req, &root).with_work_mode(WorkMode::Plan, 1, Vec::new());
+
+    // live_mcp 为 None 时必须 Fail-Closed 拒绝。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "mcp__codebase-memory-mcp__query_graph",
+                json!({"query": "MATCH (n) RETURN n LIMIT 1"})
+            ),
+            None,
+        )
+        .is_some()
+    );
+    // 有 live_mcp 且只读 Cypher 放行。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "mcp__codebase-memory-mcp__query_graph",
+                json!({"query": "MATCH (n) RETURN n LIMIT 1"})
+            ),
+            Some(&snap),
+        )
+        .is_none()
+    );
+    // Cypher 写子句拒绝。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "mcp__codebase-memory-mcp__query_graph",
+                json!({"query": "MATCH (n) DELETE n"})
+            ),
+            Some(&snap),
+        )
+        .is_some()
+    );
+}
