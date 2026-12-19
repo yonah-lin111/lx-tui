@@ -27,7 +27,6 @@ async fn direct_drain_subagent_report_run_is_mirrored_to_coordinator_without_dra
         target.view = PaneView::Lx;
         target.lx.entry = crate::app::state::LxEntry::Hybrid;
         target.lx.sandbox_allow_all = true;
-        target.lx.preview_enabled_override = Some(true);
         target.lx.chat.selection = Some(crate::config::ai::ModelSelection {
             provider: "anthropic".into(),
             model: "claude-sonnet".into(),

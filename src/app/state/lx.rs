@@ -30,7 +30,6 @@ pub mod openclaw;
 mod panels;
 pub mod pending_action;
 pub mod permission_switch;
-pub mod preview;
 pub mod recap;
 pub mod refer;
 pub mod report;
@@ -43,6 +42,7 @@ pub mod stop;
 pub mod task;
 pub mod usage;
 pub mod web;
+pub mod work_mode;
 
 use history::HistoryBrowse;
 pub(crate) use history::HistoryMove;
@@ -69,7 +69,7 @@ pub use chat::{
     PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, QueuedSubmission,
     RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, StickyTargetSurface,
     SubagentDetailView, ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView,
-    WebSearchDetailView,
+    WebSearchDetailView, WorkModeToolDetailView,
 };
 pub use compact::{CompactNoticeView, LxCompact};
 pub use composer::DetailComposer;
@@ -301,12 +301,18 @@ pub struct Lx {
     pub sandbox_prefix_rules: Vec<Vec<String>>,
     /// 本会话内存态自动放行全部权限审批（不落库、不写 `default.rules`，切会话/切档/重启失效）。
     pub sandbox_allow_all: bool,
-    /// 是否允许暴露 `preview` 工具（`Some(b)` 由 Daemon 引擎按客户端环境注入；`None` 时按本地 `nested_in_tui` 判定）。
-    pub preview_enabled_override: Option<bool>,
+    /// 当前会话工作模式（Build / Plan；独立于 `entry`、`sandbox_mode` 与 `chat.plan` 进度清单）。
+    pub work_mode: crate::chat::work_mode::WorkMode,
+    /// 工作模式单调版本号（模式或绑定文档变更时递增，用于使旧工具/旧审批失效）。
+    pub work_mode_epoch: u64,
+    /// Plan 模式下允许写入的规范化相对文档路径列表。
+    pub plan_bound_docs: Vec<String>,
+    /// 当前会话尚未消费的待审实施提案（关闭面板时保留，`/build` 可重开）。
+    pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+    /// 用户通过 `Esc` / `Stay in plan` 主动关闭过的提案 ID，防止 SSE 重连重复弹出同一面板。
+    pub dismissed_build_review_id: Option<String>,
     /// 旁路问答（`/btw`）视图缓存：按主 QA 隔离的线程与独立草稿。
     pub btw: LxBtw,
-    /// 右侧 `Preview` Tab 绑定的本会话交互式预览轮次（如 `grill_me`）。
-    pub preview: preview::LxPreviewState,
     /// `Automation`（OpenClaw）窗格级状态、发送策略与待发队列。
     pub openclaw: LxOpenClawState,
     /// AI Web `/report` 报告生成在途状态。
@@ -476,9 +482,12 @@ impl Lx {
             sandbox_exact_rules: Vec::new(),
             sandbox_prefix_rules: Vec::new(),
             sandbox_allow_all: false,
-            preview_enabled_override: None,
+            work_mode: crate::chat::work_mode::WorkMode::Build,
+            work_mode_epoch: 0,
+            plan_bound_docs: Vec::new(),
+            pending_build_review: None,
+            dismissed_build_review_id: None,
             btw: LxBtw::default(),
-            preview: preview::LxPreviewState::default(),
             openclaw: LxOpenClawState::default(),
             web_report: None,
             plain,
@@ -757,8 +766,12 @@ impl Lx {
     pub fn active_argument_hint(&self) -> Option<&'static str> {
         let allow_report = self.entry == LxEntry::AiWeb || self.no_shell;
         let hint = slash::active_argument_hint_for(&self.input, allow_report)?;
-        if hint == crate::ui::text::LX_CD_ARG_HINT
-            && (self.plain || self.no_shell || !self.entry.uses_local_chat())
+        if matches!(
+            hint,
+            crate::ui::text::LX_CD_ARG_HINT
+                | crate::ui::text::work_mode::LX_PLAN_ARG_HINT
+                | crate::ui::text::work_mode::LX_BUILD_ARG_HINT
+        ) && (self.plain || self.no_shell || !self.entry.uses_local_chat())
         {
             return None;
         }

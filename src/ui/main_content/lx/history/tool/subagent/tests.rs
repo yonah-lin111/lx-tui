@@ -28,6 +28,7 @@ fn empty_detail() -> SubagentDetailView {
         agents: Vec::new(),
         report: None,
         closed_status: None,
+        unchanged_note: None,
     }
 }
 

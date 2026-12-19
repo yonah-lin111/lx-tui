@@ -628,3 +628,52 @@ CREATE INDEX IF NOT EXISTS idx_agent_context_injection_session
 CREATE INDEX IF NOT EXISTS idx_agent_context_injection_seq
     ON agent_context_injection(session_id, sequence);
 "#;
+
+/// v55：工作模式（Build/Plan）切换历史、独立实施审批记录与主轮临时自动压缩游标。
+pub(in crate::db::migration) const SCHEMA_V55_WORK_MODE_AND_AUTO_COMPACT: &str = r#"
+CREATE TABLE IF NOT EXISTS agent_work_mode_switch (
+    id            TEXT PRIMARY KEY,
+    session_id    TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
+    sequence      INTEGER NOT NULL CHECK (sequence >= 0),
+    from_mode     TEXT NOT NULL CHECK (from_mode IN ('build', 'plan')),
+    to_mode       TEXT NOT NULL CHECK (to_mode IN ('build', 'plan')),
+    epoch         INTEGER NOT NULL CHECK (epoch >= 0),
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_work_mode_switch_session
+    ON agent_work_mode_switch(session_id, sequence, id);
+
+CREATE TABLE IF NOT EXISTS agent_build_review (
+    request_id      TEXT PRIMARY KEY,
+    session_id      TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
+    epoch           INTEGER NOT NULL CHECK (epoch >= 0),
+    body_kind       TEXT NOT NULL CHECK (body_kind IN ('proposal', 'documents')),
+    title           TEXT NOT NULL,
+    body_json       TEXT NOT NULL,
+    content_version TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'stale')),
+    operation_id    TEXT UNIQUE,
+    created_at_ms   INTEGER NOT NULL,
+    resolved_at_ms  INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_build_review_session
+    ON agent_build_review(session_id, status, created_at_ms DESC);
+
+CREATE TABLE IF NOT EXISTS agent_turn_compact_cursor (
+    id                   TEXT PRIMARY KEY,
+    session_id           TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
+    assistant_message_id TEXT NOT NULL REFERENCES agent_message(external_id) ON DELETE CASCADE,
+    covered_position     INTEGER NOT NULL CHECK (covered_position >= 0),
+    base_checkpoint_id   TEXT,
+    operation_id         TEXT NOT NULL UNIQUE,
+    summary_text         TEXT NOT NULL,
+    model_label          TEXT NOT NULL,
+    created_at_ms        INTEGER NOT NULL,
+    UNIQUE(session_id, assistant_message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_turn_compact_cursor_session
+    ON agent_turn_compact_cursor(session_id, assistant_message_id);
+"#;

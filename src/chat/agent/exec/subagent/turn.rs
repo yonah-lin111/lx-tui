@@ -478,8 +478,15 @@ impl ExecSubagentPool {
             AgentHostRequest::AskUser { reply, .. } => {
                 let _ = reply.send(Err(failed("unsupported in subagent")));
             }
-            AgentHostRequest::PreviewPrompt { reply, .. } => {
-                let _ = reply.send(Err(failed("unsupported in subagent")));
+            AgentHostRequest::EnterPlan { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
+                    reason: "subagents cannot change work mode".into(),
+                }));
+            }
+            AgentHostRequest::RequestBuild { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::RequestBuildOutcome::Rejected {
+                    reason: "subagents cannot request build approval".into(),
+                }));
             }
             AgentHostRequest::Subagent { call_id, op, reply } => {
                 let Some(cancel_rx) = self
@@ -553,6 +560,7 @@ impl ExecSubagentPool {
         max_tokens: Option<u64>,
         model_override: Option<&str>,
         reasoning_effort_override: Option<&str>,
+        thoroughness: Option<crate::chat::agent::ExplorerThoroughness>,
     ) -> Result<SubagentOutcome, HostError> {
         let role_spec = self
             .subagents_config
@@ -690,6 +698,10 @@ impl ExecSubagentPool {
         self.resumed.insert(committed.agent_id.clone());
         self.agent_budgets
             .insert(committed.agent_id.clone(), effective_max_tokens);
+        if let Some(level) = thoroughness {
+            self.agent_thoroughness
+                .insert(committed.agent_id.clone(), level);
+        }
         let parent_session_id = self.parent_session_id.clone();
         let started = self.start_child(
             db,

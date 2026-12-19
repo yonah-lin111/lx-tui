@@ -12,9 +12,13 @@ fn available_tools_are_the_seventeen_stable_names() {
         .chain(crate::chat::tools::SUBAGENT_TOOL_NAMES.iter())
         .copied()
         .chain(std::iter::once(crate::chat::hybrid::HYBRID_TOOL_NAME))
-        .chain(std::iter::once("preview"))
+        .chain([
+            crate::chat::work_mode::ENTER_PLAN_TOOL,
+            crate::chat::work_mode::REQUEST_BUILD_TOOL,
+        ])
         .collect();
     assert_eq!(names, expected);
+    assert!(!names.contains(&"preview"));
     for spec in available_tools() {
         assert!(
             !spec.description.is_empty(),
@@ -514,7 +518,13 @@ fn parallel_safe_tools_are_a_subset_of_tool_names() {
 fn parallel_safe_tools_are_exactly_the_read_only_builtins() {
     assert_eq!(
         PARALLEL_SAFE_TOOL_NAMES,
-        ["read", "search", "web_search", "curr_time"]
+        [
+            "read",
+            "search",
+            "web_search",
+            "curr_time",
+            "inspect_command"
+        ]
     );
     for name in [
         "edit",

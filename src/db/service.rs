@@ -728,7 +728,7 @@ impl Persistence {
 
     /// 执行一次数据库操作并透出错误类型；库不可用时返回 [`super::DbError::Unavailable`]。
     /// 与 [`Self::with_db`] 同样记录警告，区别只在调用方能按错误分流文案。
-    fn db_result<T>(
+    pub(crate) fn db_result<T>(
         &self,
         operation: impl FnOnce(&Database) -> super::Result<T>,
     ) -> super::Result<T> {
@@ -765,6 +765,9 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerApproval { .. }
+            | Effect::PersistWorkMode { .. }
+            | Effect::ResolveBuildReview { .. }
+            | Effect::NotifyDaemonWorkModeSync { .. }
             | Effect::AnswerExternalApproval { .. }
             | Effect::AnswerExternalUrl { .. }
             | Effect::CancelExternalAsk { .. }

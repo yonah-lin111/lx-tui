@@ -168,6 +168,7 @@ pub(crate) fn handle_subagent_op_with_call(
             max_tokens,
             model,
             reasoning_effort,
+            thoroughness,
         } => {
             let effective_items = if items.is_empty() {
                 vec![SubagentInputItem::Text { text: task.clone() }]
@@ -190,6 +191,7 @@ pub(crate) fn handle_subagent_op_with_call(
                 max_tokens,
                 model.as_deref(),
                 reasoning_effort.as_deref(),
+                thoroughness,
             );
             match result {
                 Ok(outcome) => {
@@ -716,6 +718,7 @@ pub(crate) fn handle_subagent_net_event(
             key,
             reason,
             budget_exceeded,
+            interrupt_reason,
             usage,
             billing,
             throughput,
@@ -725,6 +728,7 @@ pub(crate) fn handle_subagent_net_event(
                     key,
                     reason,
                     budget_exceeded,
+                    partial_reason: interrupt_reason,
                     usage,
                     billing,
                     throughput,

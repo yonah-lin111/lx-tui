@@ -96,6 +96,7 @@ async fn spawn_with(
             max_tokens: None,
             model: model.map(str::to_string),
             reasoning_effort: effort.map(str::to_string),
+            thoroughness: None,
         },
     )
     .await
@@ -431,6 +432,7 @@ async fn interrupted_turn_is_replayed_with_turn_aborted_and_followup_envelope() 
             depth: 1,
             max_depth: 2,
             max_tokens: None,
+            explorer_thoroughness: None,
         },
     )
     .expect("assemble child context");
@@ -576,6 +578,7 @@ async fn trigger_turn_false_stays_idle_after_running_turn_and_uses_message_envel
             model: None,
             reasoning_effort: None,
             max_tokens: None,
+            thoroughness: None,
         },
     )
     .await
@@ -691,6 +694,7 @@ async fn trigger_turn_false_stays_idle_after_running_turn_and_uses_message_envel
             depth: 1,
             max_depth: 2,
             max_tokens: None,
+            explorer_thoroughness: None,
         },
     )
     .expect("assemble child context");

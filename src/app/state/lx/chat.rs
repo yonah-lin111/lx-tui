@@ -43,7 +43,7 @@ pub use tool_view::{
     AskAnsweredView, AskDetailView, CommandView, CwdToolDetailView, ExternalToolDetailView,
     HybridToolDetailView, InteractionAction, McpDetailView, McpImageView, PlanSnapshotView,
     PlanStepView, ProcessInteractionView, ProcessStateView, SearchDetailView, SearchMatchView,
-    SubagentDetailView, ToolDetailView, WebSearchDetailView,
+    SubagentDetailView, ToolDetailView, WebSearchDetailView, WorkModeToolDetailView,
 };
 
 mod models;

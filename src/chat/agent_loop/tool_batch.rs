@@ -68,13 +68,33 @@ where
         return BatchOutcome::Interrupted;
     }
 
-    // 1.5) PreToolUse Hook：可阻断单个调用或改写 arguments_json（随后仍走白名单/路径校验）。
+    // 1.5) 先做参数级准入闸门检查，再跑 PreToolUse Hook；Hook 改写参数后再次重判。
     let mut pre_blocked: Vec<Option<ToolExecutionResult>> = Vec::with_capacity(begun.len());
     for (call, _ticket, allowed) in &mut begun {
-        if *allowed {
-            let blocked =
-                super::hooks::run_pre_tool_use(host, purpose, call, pending_contexts).await;
+        if !*allowed {
+            pre_blocked.push(None);
+            continue;
+        }
+        if let Some(denied) =
+            super::admission::check_tool_admission(context, call, executor.mcp_snapshot())
+        {
+            pre_blocked.push(Some(denied));
+            continue;
+        }
+        let blocked = super::hooks::run_pre_tool_use(
+            host,
+            purpose,
+            context.work_mode,
+            call,
+            pending_contexts,
+        )
+        .await;
+        if blocked.is_some() {
             pre_blocked.push(blocked);
+        } else if let Some(denied) =
+            super::admission::check_tool_admission(context, call, executor.mcp_snapshot())
+        {
+            pre_blocked.push(Some(denied));
         } else {
             pre_blocked.push(None);
         }
@@ -91,7 +111,9 @@ where
             } else if *allowed {
                 Box::pin(run_one(executor, &cwd, call, ticket, cancel.clone()))
             } else {
-                Box::pin(std::future::ready(unavailable_result()))
+                Box::pin(std::future::ready(disallowed_tool_result(
+                    context, &call.name,
+                )))
             };
             future
         })
@@ -109,7 +131,15 @@ where
             continue;
         }
         let (feedback, should_stop) = if blocked.is_none() && allowed {
-            super::hooks::run_post_tool_use(host, purpose, &call, &result, pending_contexts).await
+            super::hooks::run_post_tool_use(
+                host,
+                purpose,
+                context.work_mode,
+                &call,
+                &result,
+                pending_contexts,
+            )
+            .await
         } else {
             (None, false)
         };
@@ -291,6 +321,9 @@ async fn cancel_tickets<H: AgentHost>(
 
 /// 本轮冻结工具面是否允许该调用（与串行路径同一判定）。
 pub(super) fn call_allowed(context: &ModelContext, name: &str) -> bool {
+    if context.tools_explicitly_disabled {
+        return false;
+    }
     if context.request.tools.is_empty() {
         context
             .request
@@ -317,8 +350,32 @@ where
     }
 }
 
-/// 工具面不允许的调用：与串行路径同一条失败结果。
-fn unavailable_result() -> ToolExecutionResult {
+/// 工具面不允许的调用：Plan 模式与无工具收尾阶段返回精确模式说明，
+/// 不再对 `exec_command` 等主代理工具误报 `subagent tools unavailable`。
+pub(super) fn disallowed_tool_result(context: &ModelContext, name: &str) -> ToolExecutionResult {
+    if context.tools_explicitly_disabled {
+        return ToolFailure::new(
+            ToolErrorCode::PermissionDenied,
+            "Tool calls are disabled during the final summary step.",
+        )
+        .into_result(Vec::new());
+    }
+    if context.work_mode == crate::chat::work_mode::WorkMode::Plan
+        && !crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&name)
+    {
+        let message = match name {
+            "exec_command" | "write_stdin" => format!(
+                "Tool '{name}' is not available in Plan mode; use 'inspect_command' for read-only checks."
+            ),
+            "write" | "edit" | crate::chat::tools::APPLY_PATCH_TOOL => {
+                format!(
+                    "Tool '{name}' is not available in Plan mode; no writable plan documents are bound."
+                )
+            }
+            _ => format!("Tool '{name}' is not available in Plan mode."),
+        };
+        return ToolFailure::new(ToolErrorCode::PermissionDenied, message).into_result(Vec::new());
+    }
     ToolFailure::new(ToolErrorCode::Io, UNAVAILABLE_CODE).into_result(Vec::new())
 }
 

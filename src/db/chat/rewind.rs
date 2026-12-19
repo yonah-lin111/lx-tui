@@ -733,6 +733,22 @@ impl Database {
         } else {
             None
         };
+        let deleted_first_work_mode: Option<String> = if commit.delete_conversation {
+            transaction
+                .query_row(
+                    r#"SELECT from_mode
+                       FROM agent_work_mode_switch
+                       WHERE session_id = ?1 AND sequence >= ?2
+                       ORDER BY sequence ASC, id ASC
+                       LIMIT 1"#,
+                    params![commit.session_id, target_sequence],
+                    |row| row.get(0),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        let mut invalidated_reviews = 0usize;
         if commit.delete_conversation {
             transaction.execute(
                 "DELETE FROM agent_message WHERE session_id = ?1 AND turn_index >= ?2",
@@ -760,7 +776,19 @@ impl Database {
                 &commit.session_id,
                 target_sequence,
             )?;
-            crate::db::preview::reconcile_preview_on_rewind(&transaction, &commit.session_id)?;
+            invalidated_reviews = transaction.execute(
+                "UPDATE agent_build_review SET status = 'stale', resolved_at_ms = ?1 \
+                 WHERE session_id = ?2 AND status = 'pending'",
+                params![crate::db::now_ms(), commit.session_id],
+            )?;
+            transaction.execute(
+                "DELETE FROM agent_work_mode_switch WHERE session_id = ?1 AND sequence >= ?2",
+                params![commit.session_id, target_sequence],
+            )?;
+            transaction.execute(
+                "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1",
+                params![commit.session_id],
+            )?;
         }
         // 删掉最后一轮后会话只剩提示（或什么都没有）：整体移除会话及其提示、快照、
         // mutation、操作日志与进程记录；不保留“只剩 Rewind 提示”的空会话。
@@ -833,6 +861,33 @@ impl Database {
                 )?;
                 transaction.execute(
                     "DELETE FROM agent_session_sandbox_rule WHERE session_id = ?1",
+                    params![commit.session_id],
+                )?;
+            }
+            // 会话存活但历史被截断：同步回滚 `work_mode`、递增 `work_mode_epoch` 并清空过期绑定文档。
+            let surviving_work_mode: Option<String> = transaction
+                .query_row(
+                    r#"SELECT to_mode
+                       FROM agent_work_mode_switch
+                       WHERE session_id = ?1
+                       ORDER BY sequence DESC, id DESC
+                       LIMIT 1"#,
+                    params![commit.session_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(mode) = surviving_work_mode.or(deleted_first_work_mode) {
+                transaction.execute(
+                    "UPDATE agent_session \
+                     SET work_mode = ?1, work_mode_epoch = work_mode_epoch + 1, plan_bound_docs_json = NULL \
+                     WHERE external_id = ?2",
+                    params![mode, commit.session_id],
+                )?;
+            } else if invalidated_reviews > 0 {
+                transaction.execute(
+                    "UPDATE agent_session \
+                     SET work_mode_epoch = work_mode_epoch + 1, plan_bound_docs_json = NULL \
+                     WHERE external_id = ?1",
                     params![commit.session_id],
                 )?;
             }

@@ -243,6 +243,23 @@ impl DaemonClient {
         Ok(())
     }
 
+    /// 通知守护进程从 DB 重新广播会话工作模式与待审状态，使同会话多客户端实时同步。
+    pub async fn sync_work_mode(&self, session_id: &str) -> Result<(), String> {
+        let info = self.resolve_service().await?;
+        let url = format!(
+            "{}/api/sessions/{session_id}/work-mode/sync",
+            base_url(&info)
+        );
+        let resp = self
+            .send_authed(
+                "sync_work_mode",
+                self.http.post(&url).bearer_auth(&info.token),
+            )
+            .await?;
+        let _: serde_json::Value = parse_json_response(resp).await?;
+        Ok(())
+    }
+
     /// 提交对等审批或 `ask` 回执。
     pub async fn reply_attention(
         &self,
@@ -254,7 +271,6 @@ impl DaemonClient {
         let kind = match reply {
             AttentionReply::SandboxApproval { .. } => "approval",
             AttentionReply::AskUser { .. } => "ask",
-            AttentionReply::Preview { .. } => "preview",
         };
         let url = format!(
             "{}/api/sessions/{session_id}/{kind}/{request_id}/reply",

@@ -147,6 +147,7 @@ fn effective_status_freezes_completed_tools_despite_post_hoc_child_or_process_st
             agents: Vec::new(),
             report: None,
             closed_status: None,
+            unchanged_note: None,
         },
     )));
     assert_eq!(effective_status(&spawn), ToolStatus::Completed);

@@ -555,6 +555,10 @@ impl ToolExecutor for AgentTools {
     fn supports_image_input(&self) -> bool {
         self.supports_image_input
     }
+
+    fn mcp_snapshot(&self) -> Option<&crate::mcp::McpToolSnapshot> {
+        self.mcp.as_ref().map(|m| m.snapshot.as_ref())
+    }
 }
 
 impl AgentTools {
@@ -595,6 +599,9 @@ impl AgentTools {
                     cancel,
                 )
                 .await
+            }
+            name if name == crate::chat::tools::INSPECT_COMMAND_TOOL => {
+                crate::chat::tools::execute_inspect_command(cwd, &call.arguments_json).await
             }
             "update_plan" => {
                 // 修订号先取号后校验：校验失败不消耗可观察的提交（顶层不落库）。

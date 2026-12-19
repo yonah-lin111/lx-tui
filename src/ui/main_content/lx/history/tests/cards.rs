@@ -362,6 +362,7 @@ fn agent_link_wins_over_the_whole_card_fold_region() {
         agents: Vec::new(),
         report: Some(report),
         closed_status: None,
+        unchanged_note: None,
     })));
     let lx = lx_with_command(call);
     let area = Rect::new(0, 0, 80, 40);

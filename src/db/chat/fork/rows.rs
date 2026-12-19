@@ -76,6 +76,7 @@ struct AttachmentRow {
 struct CheckpointRow {
     external_id: String,
     sequence: i64,
+    operation_id: String,
     base_checkpoint_id: Option<String>,
     start_sequence: i64,
     end_sequence: i64,
@@ -333,10 +334,12 @@ pub(super) fn copy_checkpoints(
     boundary: i64,
 ) -> Result<()> {
     let mut statement = conn.prepare(
-        r#"SELECT external_id, sequence, base_checkpoint_id, start_sequence, end_sequence,
+        r#"SELECT external_id, sequence, operation_id, base_checkpoint_id, start_sequence, end_sequence,
                   summary_text, model_label, kind, created_at_ms
            FROM agent_compact_checkpoint
            WHERE session_id = ?1 AND state = 'active'
+             AND sequence >= ?2 AND sequence < ?3
+             AND start_sequence >= ?2
              AND end_sequence >= ?2 AND end_sequence < ?3
            ORDER BY sequence"#,
     )?;
@@ -345,19 +348,26 @@ pub(super) fn copy_checkpoints(
             Ok(CheckpointRow {
                 external_id: row.get(0)?,
                 sequence: row.get(1)?,
-                base_checkpoint_id: row.get(2)?,
-                start_sequence: row.get(3)?,
-                end_sequence: row.get(4)?,
-                summary_text: row.get(5)?,
-                model_label: row.get(6)?,
-                kind: row.get(7)?,
-                created_at_ms: row.get(8)?,
+                operation_id: row.get(2)?,
+                base_checkpoint_id: row.get(3)?,
+                start_sequence: row.get(4)?,
+                end_sequence: row.get(5)?,
+                summary_text: row.get(6)?,
+                model_label: row.get(7)?,
+                kind: row.get(8)?,
+                created_at_ms: row.get(9)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut ids: HashMap<String, String> = HashMap::new();
     for row in &rows {
         let new_id = new_external_id("compact");
+        // 自动压缩检查点保留 `autocompact-` 前缀，防止分叉后误变为可手动撤销的目标。
+        let new_op_id = if row.operation_id.starts_with("autocompact-") {
+            new_external_id("autocompact")
+        } else {
+            new_external_id("cop")
+        };
         conn.execute(
             r#"INSERT INTO agent_compact_checkpoint
                    (external_id, session_id, sequence, operation_id, base_checkpoint_id,
@@ -368,7 +378,7 @@ pub(super) fn copy_checkpoints(
                 new_id,
                 new_session_id,
                 row.sequence,
-                new_external_id("cop"),
+                new_op_id,
                 row.base_checkpoint_id
                     .as_ref()
                     .and_then(|id| ids.get(id))
@@ -382,6 +392,198 @@ pub(super) fn copy_checkpoints(
             ],
         )?;
         ids.insert(row.external_id.clone(), new_id);
+    }
+    Ok(())
+}
+
+/// 复制分叉前缀内的 `agent_hook_event`（同时覆盖独立 `sequence` 与按 `message_id + step_position` 绑定两类），
+/// 重映射消息 ID 与新 `external_id`；只保留历史记录与已有上下文，绝不重跑 Hook。
+pub(super) fn copy_hook_events(
+    conn: &Connection,
+    new_session_id: &str,
+    source_session: &str,
+    message_ids: &HashMap<String, String>,
+    start_seq: i64,
+    boundary: i64,
+) -> Result<()> {
+    type HookRow = (
+        i64,
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+    );
+    let mut stmt = conn.prepare(
+        r#"SELECT sequence, event_name, handler_type, source, source_label, status,
+                  status_message, summary_text, entries_json, injected_context, visible,
+                  duration_ms, created_at_ms, message_id, step_position, detail_json
+           FROM agent_hook_event
+           WHERE session_id = ?1 AND sequence >= ?2 AND sequence < ?3
+           ORDER BY sequence ASC, id ASC"#,
+    )?;
+    let rows: Vec<HookRow> = stmt
+        .query_map(params![source_session, start_seq, boundary], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
+                row.get(11)?,
+                row.get(12)?,
+                row.get(13)?,
+                row.get(14)?,
+                row.get(15)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for row in rows {
+        let remapped_msg = match row.13.as_deref() {
+            Some(old_msg_id) => {
+                let Some(mapped) = message_ids.get(old_msg_id) else {
+                    continue;
+                };
+                Some(mapped.clone())
+            }
+            None => None,
+        };
+        conn.execute(
+            r#"INSERT INTO agent_hook_event
+                   (external_id, session_id, sequence, event_name, handler_type, source,
+                    source_label, status, status_message, summary_text, entries_json,
+                    injected_context, visible, duration_ms, created_at_ms,
+                    message_id, step_position, detail_json)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"#,
+            params![
+                new_external_id("hook"),
+                new_session_id,
+                row.0,
+                row.1,
+                row.2,
+                row.3,
+                row.4,
+                row.5,
+                row.6,
+                row.7,
+                row.8,
+                row.9,
+                row.10,
+                row.11,
+                row.12,
+                remapped_msg,
+                row.14,
+                row.15,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// 复制分叉前缀内的 `/usage` 历史卡片快照（同时满足消息在前缀内且 `end_sequence < boundary`），
+/// 绝不写入 `usage_log` 产生重复计费。
+pub(super) fn copy_usage_cards(
+    conn: &Connection,
+    new_session_id: &str,
+    source_session: &str,
+    message_ids: &HashMap<String, String>,
+    boundary: i64,
+) -> Result<()> {
+    let mut stmt = conn.prepare(
+        r#"SELECT message_id, payload_json, end_turn, end_sequence, created_at_ms
+           FROM agent_message_usage
+           WHERE session_id = ?1 AND end_sequence < ?2
+           ORDER BY end_sequence ASC, created_at_ms ASC, id ASC"#,
+    )?;
+    let rows: Vec<(String, String, i64, i64, i64)> = stmt
+        .query_map(params![source_session, boundary], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (old_msg_id, payload_json, end_turn, end_sequence, created_at_ms) in rows {
+        let Some(new_msg_id) = message_ids.get(&old_msg_id) else {
+            continue;
+        };
+        conn.execute(
+            r#"INSERT INTO agent_message_usage
+                   (external_id, session_id, message_id, payload_json, end_turn, end_sequence, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+            params![
+                new_external_id("usage"),
+                new_session_id,
+                new_msg_id,
+                payload_json,
+                end_turn,
+                end_sequence,
+                created_at_ms,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// 复制分叉前缀内的工作模式切换历史（供多级分叉准确回溯边界时刻模式；不复制任何待批/已批记录）。
+pub(super) fn copy_work_mode_switches(
+    conn: &Connection,
+    new_session_id: &str,
+    source_session: &str,
+    start_seq: i64,
+    boundary: i64,
+) -> Result<()> {
+    let mut stmt = conn.prepare(
+        r#"SELECT sequence, from_mode, to_mode, epoch, created_at_ms
+           FROM agent_work_mode_switch
+           WHERE session_id = ?1 AND sequence >= ?2 AND sequence < ?3
+           ORDER BY sequence ASC, id ASC"#,
+    )?;
+    let rows: Vec<(i64, String, String, i64, i64)> = stmt
+        .query_map(params![source_session, start_seq, boundary], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (sequence, from_mode, to_mode, epoch, created_at_ms) in rows {
+        conn.execute(
+            r#"INSERT INTO agent_work_mode_switch
+                   (id, session_id, sequence, from_mode, to_mode, epoch, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+            params![
+                new_external_id("wms"),
+                new_session_id,
+                sequence,
+                from_mode,
+                to_mode,
+                epoch,
+                created_at_ms,
+            ],
+        )?;
     }
     Ok(())
 }

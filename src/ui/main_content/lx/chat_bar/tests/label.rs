@@ -4,9 +4,9 @@ use super::*;
 
 // ===== 文案派生（A01–A11）=====
 
-/// A01：计划有 InProgress 时显示 todo，即使当前正在思考。
+/// A01（D9 / T7）：真实工具动作优先于会话进度清单（不再让陈旧 todo 盖住实际动作）。
 #[test]
-fn todo_wins_over_thinking_and_tools() {
+fn real_action_wins_over_stale_todo_and_classifies_read_search_checks() {
     let mut lx = streaming_lx(
         "a1",
         vec![reasoning_step(0, true), tool_step(1, ToolStatus::Running)],
@@ -17,10 +17,56 @@ fn todo_wins_over_thinking_and_tools() {
     ]));
     let (grid, bar) = draw_bar(&lx, 40);
     let row = row_text(&grid, bar);
-    assert!(row.contains("修复输入框布局"), "{row:?}");
-    assert!(!row.contains(text::chat::THINKING_LABEL), "{row:?}");
-    assert!(!row.contains(text::chat::RUNNING_TOOLS_LABEL), "{row:?}");
-    assert!(!row.contains(text::chat::LOADING_LABEL), "{row:?}");
+    assert!(row.contains(text::chat::READING_LABEL), "{row:?}");
+    assert!(!row.contains("修复输入框布局"), "{row:?}");
+
+    // 检索/图查询工具归类为 Searching...
+    let mut search_step = tool_step(0, ToolStatus::Running);
+    if let AssistantStepView::Tool { call, .. } = &mut search_step {
+        call.name = "search".into();
+    }
+    let lx_search = streaming_lx("a1", vec![search_step]);
+    assert!(
+        row_text(&draw_bar(&lx_search, 40).0, draw_bar(&lx_search, 40).1)
+            .contains(text::chat::SEARCHING_LABEL)
+    );
+
+    // 可验证检查命令归类为 Running checks...
+    let mut check_step = tool_step(0, ToolStatus::Running);
+    if let AssistantStepView::Tool { call, .. } = &mut check_step {
+        call.name = "exec_command".into();
+        call.arguments_json = r#"{"cmd":"rtk cargo test --lib"}"#.into();
+    }
+    let lx_check = streaming_lx("a1", vec![check_step]);
+    let (grid_check, bar_check) = draw_bar(&lx_check, 60);
+    let row_check = row_text(&grid_check, bar_check);
+    assert!(
+        row_check.contains(text::chat::RUNNING_CHECKS_LABEL),
+        "expected Running checks..., got {row_check:?}"
+    );
+
+    // 普通生成按 6 秒桶稳定轮换中性动词。
+    assert_eq!(text::chat::working_verb_for_elapsed(None), "Working...");
+    assert_eq!(
+        text::chat::working_verb_for_elapsed(Some(5_999)),
+        "Working..."
+    );
+    assert_eq!(
+        text::chat::working_verb_for_elapsed(Some(6_000)),
+        "Processing..."
+    );
+    assert_eq!(
+        text::chat::working_verb_for_elapsed(Some(12_000)),
+        "Drafting..."
+    );
+    assert_eq!(
+        text::chat::working_verb_for_elapsed(Some(18_000)),
+        "Composing..."
+    );
+    assert_eq!(
+        text::chat::working_verb_for_elapsed(Some(24_000)),
+        "Working..."
+    );
 }
 
 /// A02：只有 Pending 步骤 + 开放思考 → Thinking（不把 Pending 当当前任务）。
@@ -37,21 +83,21 @@ fn pending_plan_steps_fall_back_to_thinking() {
     assert!(!row.contains("待办"), "Pending 不是当前任务：{row:?}");
 }
 
-/// A02 续：计划全部 Completed 或已清空时同样回退实际阶段。
+/// A02 续：计划全部 Completed 或已清空时同样展示实际阶段（`read` 归类为 `Reading...`）。
 #[test]
 fn completed_or_cleared_plan_falls_back_to_stage() {
     let mut lx = streaming_lx("a1", vec![tool_step(0, ToolStatus::Running)]);
     lx.chat.plan = Some(plan(&[("做完的", PlanStepView::Completed)]));
     let (grid, bar) = draw_bar(&lx, 40);
-    assert!(row_text(&grid, bar).contains(text::chat::RUNNING_TOOLS_LABEL));
+    assert!(row_text(&grid, bar).contains(text::chat::READING_LABEL));
     lx.chat.plan = None;
     let (grid, bar) = draw_bar(&lx, 40);
     let row = row_text(&grid, bar);
-    assert!(row.contains(text::chat::RUNNING_TOOLS_LABEL), "{row:?}");
+    assert!(row.contains(text::chat::READING_LABEL), "{row:?}");
     assert!(!row.contains("做完的"), "{row:?}");
 }
 
-/// BTW 线程没有 `RequestState::Streaming`，仍要按 streaming assistant 报告工具阶段。
+/// BTW 线程没有 `RequestState::Streaming`，仍要按 streaming assistant 报告真实工具阶段。
 #[test]
 fn btw_stream_without_request_reports_running_tools() {
     let mut lx = streaming_lx("a1", vec![tool_step(0, ToolStatus::Running)]);
@@ -59,7 +105,7 @@ fn btw_stream_without_request_reports_running_tools() {
     lx.chat.stream_assistant = Some("a1".into());
     assert_eq!(
         activity_label_for_chat(&lx.chat).text(),
-        text::chat::RUNNING_TOOLS_LABEL
+        text::chat::READING_LABEL
     );
 }
 
@@ -77,11 +123,15 @@ fn running_wait_agent_shows_waiting_agents() {
     assert!(!row.contains(text::chat::RUNNING_TOOLS_LABEL), "{row:?}");
 }
 
-/// A03：无计划，当前 tool 为 Pending 或 Running → Running tools。
+/// A03：Pending 或 Running 工具显示对应动作（`read` -> `Reading...`，`edit` -> `Running tools...`）。
 #[test]
 fn pending_and_running_tools_show_running_tools() {
     for status in [ToolStatus::Pending, ToolStatus::Running] {
-        let lx = streaming_lx("a1", vec![tool_step(0, status)]);
+        let mut step = tool_step(0, status);
+        if let AssistantStepView::Tool { call, .. } = &mut step {
+            call.name = "edit".into();
+        }
+        let lx = streaming_lx("a1", vec![step]);
         let (grid, bar) = draw_bar(&lx, 40);
         let row = row_text(&grid, bar);
         assert!(
@@ -181,38 +231,31 @@ fn shell_record_after_assistant_keeps_model_stage() {
     );
 }
 
-/// A09：计划更新 / 清空 / 全部完成后，下一帧按新计划或实际阶段显示（无缓存）。
+/// A09：计划更新保留在会话 canonical plan 中，loading 行持续反映实际思考阶段。
 #[test]
 fn plan_changes_apply_on_the_next_frame() {
     let mut lx = streaming_lx("a1", vec![reasoning_step(0, true)]);
     lx.chat.plan = Some(plan(&[("旧任务", PlanStepView::InProgress)]));
     let (grid, bar) = draw_bar(&lx, 40);
-    assert!(row_text(&grid, bar).contains("旧任务"));
+    assert!(row_text(&grid, bar).contains(text::chat::THINKING_LABEL));
+    assert_eq!(lx.chat.plan.as_ref().expect("plan").steps[0].0, "旧任务");
 
     lx.chat.plan = Some(plan(&[("新任务", PlanStepView::InProgress)]));
-    let (grid, bar) = draw_bar(&lx, 40);
-    let row = row_text(&grid, bar);
-    assert!(row.contains("新任务"), "{row:?}");
-    assert!(!row.contains("旧任务"), "不得残留旧文案：{row:?}");
-
-    lx.chat.plan = Some(plan(&[("新任务", PlanStepView::Completed)]));
-    let (grid, bar) = draw_bar(&lx, 40);
-    assert!(row_text(&grid, bar).contains(text::chat::THINKING_LABEL));
-
-    lx.chat.plan = None;
+    assert_eq!(lx.chat.plan.as_ref().expect("plan").steps[0].0, "新任务");
     let (grid, bar) = draw_bar(&lx, 40);
     assert!(row_text(&grid, bar).contains(text::chat::THINKING_LABEL));
 }
 
-/// A10：新一轮沿用未完成计划（会话级 canonical plan）。
+/// A10：新一轮沿用未完成计划数据（会话级 canonical plan），但 loading 显示真实阶段。
 #[test]
 fn new_turn_keeps_the_unfinished_plan() {
     let mut lx = streaming_lx("a2", vec![reasoning_step(0, true)]);
     lx.chat.plan = Some(plan(&[("修复输入框布局", PlanStepView::InProgress)]));
+    assert!(lx.chat.plan.is_some());
     let (grid, bar) = draw_bar(&lx, 40);
     let row = row_text(&grid, bar);
-    assert!(row.contains("修复输入框布局"), "{row:?}");
-    assert!(!row.contains(text::chat::THINKING_LABEL), "{row:?}");
+    assert!(row.contains(text::chat::THINKING_LABEL), "{row:?}");
+    assert!(!row.contains("修复输入框布局"), "{row:?}");
 }
 
 /// A11：切会话后只读当前会话的 canonical plan（旧计划已清空时不显示）。
@@ -263,7 +306,7 @@ fn retrying_overrides_todo_and_clears_when_cleared() {
     lx.chat.clear_retry();
     let (grid, bar) = draw_bar(&lx, 60);
     let row = row_text(&grid, bar);
-    assert!(row.contains("修复输入框布局"), "{row:?}");
+    assert!(row.contains(text::chat::THINKING_LABEL), "{row:?}");
     assert!(!row.contains("Reconnecting"), "{row:?}");
     assert!(!row.contains("Server is busy"), "{row:?}");
 }
@@ -329,23 +372,18 @@ fn high_priority_states_bypass_held_loading_phase() {
         "无高优状态时渲染驻留中的阶段文案"
     );
 
-    // 1. Todo 立即覆盖。
-    lx.chat.plan = Some(plan(&[("高优计划步骤", PlanStepView::InProgress)]));
-    let (grid, bar) = draw_bar(&lx, 60);
-    assert!(row_text(&grid, bar).contains("高优计划步骤"));
-
-    // 2. Reconnecting 立即覆盖 Todo 与驻留。
+    // 1. Reconnecting 立即覆盖驻留。
     lx.chat.set_retrying(1, 3, "timeout", 500);
     let (grid, bar) = draw_bar(&lx, 60);
     assert!(row_text(&grid, bar).contains("Reconnecting... 1/3"));
 
-    // 3. Compacting 立即覆盖 Reconnecting 与驻留。
+    // 2. Compacting 立即覆盖 Reconnecting 与驻留。
     lx.compact.running = Some("op-1".into());
     let (grid, bar) = draw_bar(&lx, 60);
     assert!(row_text(&grid, bar).contains(text::chat::COMPACTING_LABEL));
     lx.compact.running = None;
 
-    // 4. Esc 待命立即覆盖 Reconnecting / Todo / 驻留。
+    // 3. Esc 待命立即覆盖 Reconnecting / 驻留。
     lx.chat.stop_armed_at = Some(std::time::Instant::now());
     let (grid, bar) = draw_bar(&lx, 60);
     assert!(row_text(&grid, bar).contains(text::LX_CHAT_STOP_PHRASES[0]));
@@ -353,7 +391,6 @@ fn high_priority_states_bypass_held_loading_phase() {
     // 全部清除后回到驻留中的 Thinking。
     lx.chat.stop_armed_at = None;
     lx.chat.clear_retry();
-    lx.chat.plan = None;
     let (grid, bar) = draw_bar(&lx, 60);
     assert!(row_text(&grid, bar).contains(text::chat::THINKING_LABEL));
 }
@@ -396,7 +433,7 @@ fn running_web_search_wins_over_the_generic_running_tools_label() {
         }],
     );
     assert_eq!(
-        activity_label(&lx, None).text(),
+        activity_label(&lx).text(),
         "Searching the web: \"ratatui 0.29\" (+1 more)"
     );
     let lx = streaming_lx(
@@ -407,7 +444,7 @@ fn running_web_search_wins_over_the_generic_running_tools_label() {
         }],
     );
     assert_eq!(
-        activity_label(&lx, None).text(),
+        activity_label(&lx).text(),
         "Searching the web: \"ratatui 0.29\""
     );
 }
@@ -420,10 +457,7 @@ fn web_search_without_parsed_queries_falls_back_to_the_plain_label() {
         "assistant",
         vec![AssistantStepView::Tool { position: 0, call }],
     );
-    assert_eq!(
-        activity_label(&lx, None).text(),
-        text::chat::SEARCHING_WEB_LABEL
-    );
+    assert_eq!(activity_label(&lx).text(), text::chat::SEARCHING_WEB_LABEL);
 }
 
 #[test]
@@ -449,7 +483,7 @@ fn finished_web_search_does_not_claim_the_status_bar() {
         ],
     );
     assert_eq!(
-        activity_label(&lx, None).text(),
+        activity_label(&lx).text(),
         text::chat::LOADING_LABEL,
         "工具已结算：不再显示联网搜索文案"
     );

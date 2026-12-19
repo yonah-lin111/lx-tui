@@ -807,3 +807,239 @@ fn subagent_history_clone_clears_turn_stats_but_keeps_context() {
         Some("read a\nline")
     );
 }
+
+#[test]
+fn fork_copies_hook_events_and_usage_cards_within_boundary_without_billing() {
+    let (database, workspace) = database("hooks-usage-fork");
+    let t1 = complete_turn(&database, &workspace, None, "q1", "a1", Usage::default());
+    // 在轮次 1 写入一条按消息绑定的 hook 事件、一条独立 sequence hook 事件，以及一条 usage 卡片。
+    database
+        .conn
+        .execute(
+            r#"INSERT INTO agent_hook_event
+               (external_id, session_id, sequence, event_name, handler_type, source, source_label,
+                status, status_message, summary_text, entries_json, injected_context, visible,
+                duration_ms, created_at_ms, message_id, step_position, detail_json)
+               VALUES
+               ('hk-msg-1', ?1, 1, 'PostToolUse', 'command', 'repo', 'lint', 'completed', NULL,
+                'lint ok', '[]', 'hook-ctx-1', 1, 12, 100, ?2, 0, NULL),
+               ('hk-seq-1', ?1, 2, 'SessionStart', 'command', 'user', 'init', 'completed', NULL,
+                'init ok', '[]', NULL, 1, 5, 101, NULL, NULL, NULL)"#,
+            rusqlite::params![t1.session_id, t1.assistant_message_id],
+        )
+        .expect("insert hooks before boundary");
+    database
+        .conn
+        .execute(
+            r#"INSERT INTO agent_message_usage
+               (external_id, session_id, message_id, payload_json, end_turn, end_sequence, created_at_ms)
+               VALUES ('uc-1', ?1, ?2, '{}', 0, 1, 105)"#,
+            rusqlite::params![t1.session_id, t1.assistant_message_id],
+        )
+        .expect("insert usage card before boundary");
+
+    let t2 = complete_turn(
+        &database,
+        &workspace,
+        Some(&t1.session_id),
+        "q2",
+        "a2",
+        Usage::default(),
+    );
+    // 轮次 2（边界之后）的 hook 事件与 usage 卡绝不能泄漏进 before-t2 分叉。
+    database
+        .conn
+        .execute(
+            r#"INSERT INTO agent_hook_event
+               (external_id, session_id, sequence, event_name, handler_type, source, source_label,
+                status, status_message, summary_text, entries_json, injected_context, visible,
+                duration_ms, created_at_ms, message_id, step_position, detail_json)
+               VALUES ('hk-after', ?1, 5, 'Stop', 'command', 'repo', 'after', 'completed', NULL,
+                'after', '[]', 'after-fork-only', 1, 1, 200, ?2, 0, NULL)"#,
+            rusqlite::params![t1.session_id, t2.assistant_message_id],
+        )
+        .expect("insert hook after boundary");
+    database
+        .conn
+        .execute(
+            r#"INSERT INTO agent_message_usage
+               (external_id, session_id, message_id, payload_json, end_turn, end_sequence, created_at_ms)
+               VALUES ('uc-after', ?1, ?2, '{}', 1, 4, 205)"#,
+            rusqlite::params![t1.session_id, t2.assistant_message_id],
+        )
+        .expect("insert usage card after boundary");
+
+    let forked = database
+        .fork_chat_session(&workspace, &t1.session_id, Some(&t2.user_message_id))
+        .expect("fork before t2");
+
+    let forked_msgs = database
+        .load_chat_session(&workspace, &forked.session_id)
+        .expect("load msgs")
+        .expect("exists");
+    let new_asst_id = &forked_msgs[1].external_id;
+
+    let hooks = database
+        .load_hook_events(&workspace, &forked.session_id)
+        .expect("load forked hooks");
+    assert_eq!(hooks.len(), 2, "应仅复制边界前两条 hook 事件: {hooks:?}");
+    assert_eq!(hooks[0].message_id.as_deref(), Some(new_asst_id.as_str()));
+    assert_eq!(hooks[1].message_id, None);
+    assert!(hooks.iter().all(|h| h.id != "hk-msg-1"));
+
+    let cards = database
+        .load_usage_cards(&workspace, &forked.session_id)
+        .expect("load forked usage cards");
+    assert_eq!(cards.len(), 1, "应仅复制边界前一张 usage 卡");
+    assert_eq!(cards[0].message_id, *new_asst_id);
+    assert_ne!(cards[0].id, "uc-1");
+
+    let billable: i64 = database
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM usage_log WHERE session_id = ?1",
+            rusqlite::params![forked.session_id],
+            |r| r.get(0),
+        )
+        .expect("usage_log count");
+    assert_eq!(billable, 0, "fork 不得向 usage_log 写入任何计费记录");
+}
+
+#[test]
+fn fork_excludes_late_checkpoint_created_after_boundary_even_when_end_seq_is_earlier() {
+    let (database, workspace) = database("late-checkpoint");
+    let t1 = complete_turn(&database, &workspace, None, "q1", "a1", Usage::default());
+    let t2 = complete_turn(
+        &database,
+        &workspace,
+        Some(&t1.session_id),
+        "q2",
+        "a2",
+        Usage::default(),
+    );
+    // 在 t2 之后（sequence = 4 >= t2.user_sequence = 2）写入一张 end_sequence = 1 的晚到检查点/报告卡。
+    let rev = database.session_revision(&t1.session_id).expect("revision");
+    database
+        .commit_compact(
+            &workspace,
+            &CompactCommit {
+                session_id: t1.session_id.clone(),
+                expected_revision: rev,
+                base_checkpoint_id: None,
+                start_sequence: 0,
+                end_sequence: 1,
+                summary_text: "late-summary-after-t2".into(),
+                model_label: "M".into(),
+                operation_id: "late-op".into(),
+            },
+        )
+        .expect("commit late compact");
+
+    let forked = database
+        .fork_chat_session(&workspace, &t1.session_id, Some(&t2.user_message_id))
+        .expect("fork before t2");
+    let cps = database
+        .compact_checkpoints(&workspace, &forked.session_id)
+        .expect("checkpoints");
+    assert!(
+        cps.is_empty(),
+        "创建 sequence 晚于分叉点的检查点绝不能泄漏进更早的分叉: {cps:?}"
+    );
+}
+
+#[test]
+fn fork_preserves_plan_work_mode_and_isolates_reviews_and_turn_cursors() {
+    let (database, workspace) = database("plan-mode-fork");
+    let t1 = complete_turn(&database, &workspace, None, "q1", "a1", Usage::default());
+    let snap = database
+        .set_session_work_mode(
+            &t1.session_id,
+            crate::chat::work_mode::WorkMode::Plan,
+            Some(&["docs/feature/x/design.md".into()]),
+            true,
+        )
+        .expect("enter plan");
+    let review = crate::chat::work_mode::BuildReviewRequest::new(
+        t1.session_id.clone(),
+        "rev-src".into(),
+        snap.epoch,
+        "Plan".into(),
+        crate::chat::work_mode::ReviewBody::Proposal {
+            text: "Do X".into(),
+        },
+    );
+    database.create_build_review(&review).expect("review");
+    database
+        .upsert_turn_compact_cursor(&crate::db::chat::compact::TurnCompactCursor {
+            id: "cur-1".into(),
+            session_id: t1.session_id.clone(),
+            assistant_message_id: t1.assistant_message_id.clone(),
+            covered_position: 0,
+            base_checkpoint_id: None,
+            operation_id: "cur-op-1".into(),
+            summary_text: "transient".into(),
+            model_label: "M".into(),
+            created_at_ms: 100,
+        })
+        .expect("cursor");
+
+    let forked = database
+        .fork_chat_session(&workspace, &t1.session_id, None)
+        .expect("fork plan session");
+    let wm = database
+        .session_work_mode(&forked.session_id)
+        .expect("forked work mode");
+    assert_eq!(wm.mode, crate::chat::work_mode::WorkMode::Plan);
+    assert_eq!(wm.epoch, 0);
+    assert!(wm.bound_docs.is_empty(), "分支不继承源绑定文档授权");
+    assert!(wm.pending_review.is_none(), "分支不继承源待批提案");
+
+    let cursor_count: i64 = database
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM agent_turn_compact_cursor WHERE session_id = ?1",
+            rusqlite::params![forked.session_id],
+            |r| r.get(0),
+        )
+        .expect("cursor count");
+    assert_eq!(cursor_count, 0, "分支不得复制临时压缩游标");
+}
+
+#[test]
+fn fork_selected_managed_images_copies_only_prefix_and_fails_cleanly_on_missing() {
+    let root = std::env::temp_dir().join(format!("lx-fork-img-sel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let src_dir = crate::platform::session_image_dir(&root, "sess-src");
+    std::fs::create_dir_all(&src_dir).expect("mkdir");
+    std::fs::write(src_dir.join("before.png"), b"png-before").expect("before");
+    std::fs::write(src_dir.join("after.png"), b"png-after").expect("after");
+
+    let copied = crate::platform::fork_selected_session_images_in(
+        &root,
+        "sess-src",
+        "sess-dst-ok",
+        &["before.png".to_string()],
+    )
+    .expect("copy selected");
+    assert!(copied);
+    let dst_dir = crate::platform::session_image_dir(&root, "sess-dst-ok");
+    assert!(dst_dir.join("before.png").is_file());
+    assert!(
+        !dst_dir.join("after.png").exists(),
+        "边界之后的图片绝不能被误带入分支"
+    );
+
+    // 缺失任一被引用图片时必须报错并清理已创建的目标目录。
+    let err = crate::platform::fork_selected_session_images_in(
+        &root,
+        "sess-src",
+        "sess-dst-fail",
+        &["before.png".to_string(), "missing.png".to_string()],
+    );
+    assert!(err.is_err());
+    assert!(
+        !crate::platform::session_image_dir(&root, "sess-dst-fail").exists(),
+        "复制失败后必须清理残留目标图片目录"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

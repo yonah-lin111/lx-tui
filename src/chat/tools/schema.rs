@@ -14,11 +14,6 @@ use super::ask::{
     MAX_ASK_OPTIONS, MAX_ASK_PREVIEW_BYTES, MAX_ASK_PREVIEW_LINE_CHARS, MAX_ASK_PREVIEW_LINES,
     MAX_ASK_QUESTION_CHARS, MAX_ASK_QUESTIONS,
 };
-use super::preview::{
-    FORMAT_GRILL_ME, MAX_GRILL_BODY_CHARS, MAX_GRILL_EXAMPLE_CHARS, MAX_GRILL_ID_CHARS,
-    MAX_GRILL_OPTION_CHARS, MAX_GRILL_OPTIONS, MAX_GRILL_QUESTIONS, MAX_GRILL_REC_CHARS,
-    MAX_GRILL_TITLE_CHARS, MAX_PREVIEW_TITLE_CHARS, PREVIEW_TOOL,
-};
 use super::types::ToolSpec;
 use super::{MAX_READ_LINES, MAX_SEARCH_RESULTS};
 use crate::chat::plan::{MAX_EXPLANATION_CHARS, MAX_PLAN_STEPS, MAX_STEP_CHARS};
@@ -28,7 +23,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 20] = [
+static TOOLS: [ToolSpec; 22] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -151,6 +146,14 @@ static TOOLS: [ToolSpec; 20] = [
          roots may ask the user for approval.",
         change_directory_parameters,
     ),
+    ToolSpec::new(
+        super::inspect_command::INSPECT_COMMAND_TOOL,
+        "Run a restricted read-only repository inspection command without a shell. \
+         Supports structured argv for `rg` (file/line/match counting and listing), \
+         `git` (`status`, `diff`, `log` only), and `wc` (explicit workspace files). \
+         No pipes, redirects, interpreters, config overrides, or writes are permitted.",
+        inspect_command_parameters,
+    ),
     super::subagent::spawn_agent_spec(),
     super::subagent::send_input_spec(),
     super::subagent::interrupt_agent_spec(),
@@ -160,19 +163,24 @@ static TOOLS: [ToolSpec; 20] = [
     super::subagent::cancel_agent_input_spec(),
     crate::chat::hybrid::schema::hybrid_agent_spec(),
     ToolSpec::new(
-        PREVIEW_TOOL,
-        "Publish structured interactive content to the right-panel Preview tab bound to the current \
-         lx session (only available inside nested lx-tui / lxc). Currently supports \
-         `format: \"grill_me\"` for multi-question frontier interview rounds (each question with \
-         `id`, `title`, `body`, `recommended`, optional `example`, and optional `options`). \
-         This tool is NON-BLOCKING: it returns immediately once published. End your turn right away \
-         without repeating the questions in chat; you will be automatically woken up with a \
-         `<preview-result>` report once the user submits their answers.",
-        preview_parameters,
+        crate::chat::work_mode::ENTER_PLAN_TOOL,
+        "Enter read-only Plan mode before planning or when the user asks to review a plan before \
+         implementation. Fails if another writable task is running. Optionally bind specific \
+         workspace-relative .md/.txt plan documents (for example design.md and task.md) that may \
+         be written during Plan mode. Call enter_plan alone in its own step; any sibling tool \
+         calls in the same batch will be cancelled.",
+        enter_plan_parameters,
+    ),
+    ToolSpec::new(
+        crate::chat::work_mode::REQUEST_BUILD_TOOL,
+        "Submit a completed plan proposal or verified bound plan documents for explicit user \
+         approval to switch from Plan mode to Build mode. End your turn immediately after calling \
+         this tool; only the user's explicit approval transitions the session to Build mode.",
+        request_build_parameters,
     ),
 ];
 
-/// 全部可用工具规格（固定十九个：18 项原生工具 + `hybrid_agent`）。
+/// 全部可用工具规格（固定二十一个：20 项原生工具 + `hybrid_agent`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
@@ -422,11 +430,17 @@ pub fn turn_tools_for_subagent_model(
         decls.retain(|decl| decl.name != "web_search");
     }
     if capabilities.allow_mcp {
-        decls.extend(mcp.tools().iter().map(|tool| super::types::ToolDecl {
-            name: tool.qualified.clone(),
-            description: tool.description.clone(),
-            parameters: tool.parameters.clone(),
-        }));
+        let read_only_only = matches!(surface, crate::chat::agent::ToolSurface::Explorer);
+        decls.extend(
+            mcp.tools()
+                .iter()
+                .filter(|tool| !read_only_only || super::is_mcp_tool_read_only(tool))
+                .map(|tool| super::types::ToolDecl {
+                    name: tool.qualified.clone(),
+                    description: tool.description.clone(),
+                    parameters: tool.parameters.clone(),
+                }),
+        );
         if mcp.has_resources() {
             decls.extend(resource_tools());
         }
@@ -434,15 +448,15 @@ pub fn turn_tools_for_subagent_model(
     decls
 }
 
-/// 旁路问答（`/btw`）的完整工具声明：只读内置工具 + 标记为只读的 MCP 工具。
+/// 旁路问答（`/btw`）的完整工具声明：只读内置工具 + 只读策略允许的 MCP 工具。
 ///
-/// 未标记 `read_only_hint` 的 MCP 工具一律不声明；resources 三个工具本身只读。
+/// 未通过只读策略的 MCP 工具一律不声明；resources 三个工具本身只读。
 pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types::ToolDecl> {
     let mut decls = builtin_tools(crate::chat::agent::ToolSurface::Btw);
     decls.extend(
         mcp.tools()
             .iter()
-            .filter(|tool| tool.read_only_hint)
+            .filter(|tool| super::is_mcp_tool_read_only(tool))
             .map(|tool| super::types::ToolDecl {
                 name: tool.qualified.clone(),
                 description: tool.description.clone(),
@@ -453,6 +467,154 @@ pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types
         decls.extend(resource_tools());
     }
     decls
+}
+
+/// 按当前工作模式（Build / Plan）与绑定文档集合裁剪工具声明面。
+///
+/// - Build：隐藏 `request_build`，保留 `enter_plan` 与既有全部 Build 工具；
+/// - Plan：隐藏 `update_plan`、`enter_plan`、`exec_command`、`write_stdin`、`change_directory`、
+///   `hybrid_agent`、`send_input`、`resume_agent`；无绑定文档时也隐藏 `edit`/`write`/`apply_patch`；
+///   MCP 仅保留只读工具与只读资源工具。
+pub fn filter_tools_for_work_mode(
+    mut decls: Vec<super::types::ToolDecl>,
+    mode: crate::chat::work_mode::WorkMode,
+    has_bound_docs: bool,
+    mcp: &crate::mcp::McpToolSnapshot,
+) -> Vec<super::types::ToolDecl> {
+    match mode {
+        crate::chat::work_mode::WorkMode::Build => {
+            decls.retain(|d| d.name != crate::chat::work_mode::REQUEST_BUILD_TOOL);
+            decls
+        }
+        crate::chat::work_mode::WorkMode::Plan => {
+            decls.retain(|d| {
+                let name = d.name.as_str();
+                if matches!(
+                    name,
+                    "read"
+                        | "search"
+                        | "web_search"
+                        | "inspect_command"
+                        | "curr_time"
+                        | "ask"
+                        | "spawn_agent"
+                        | "interrupt_agent"
+                        | "close_agent"
+                        | "list_agents"
+                        | "cancel_agent_input"
+                        | "list_resources"
+                        | "list_resource_templates"
+                        | "read_resource"
+                ) || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+                {
+                    return true;
+                }
+                if has_bound_docs && matches!(name, "edit" | "write" | "apply_patch") {
+                    return true;
+                }
+                if name.starts_with("mcp__") {
+                    return mcp
+                        .tools()
+                        .iter()
+                        .any(|t| t.qualified == name && super::is_mcp_tool_read_only(t));
+                }
+                false
+            });
+            // 从 Build 轮中通过 `enter_plan` 切入 Plan 时，`request_build` 此前在 Build 装配阶段已被裁剪，
+            // 这里必须补回 `request_build` 声明，确保模型在同一轮内可以正常提交审批提案。
+            if !decls
+                .iter()
+                .any(|d| d.name == crate::chat::work_mode::REQUEST_BUILD_TOOL)
+                && let Some(spec) = available_tools()
+                    .iter()
+                    .find(|s| s.name == crate::chat::work_mode::REQUEST_BUILD_TOOL)
+            {
+                decls.push(super::types::ToolDecl::from(spec));
+            }
+            decls
+        }
+    }
+}
+
+fn inspect_command_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "program": {
+                "type": "string",
+                "enum": ["rg", "git", "wc"],
+                "description": "Restricted read-only binary to run directly without a shell."
+            },
+            "args": {
+                "type": "array",
+                "maxItems": super::inspect_command::MAX_INSPECT_ARGS,
+                "items": {
+                    "type": "string",
+                    "maxLength": super::inspect_command::MAX_INSPECT_ARG_CHARS
+                },
+                "description": "Structured argv list (for git, first arg must be status, diff, or log)."
+            },
+            "cwd": {
+                "type": "string",
+                "description": "Optional workspace-relative subdirectory."
+            }
+        },
+        "required": ["program", "args"],
+        "additionalProperties": false
+    })
+}
+
+fn enter_plan_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "reason": {
+                "type": "string",
+                "maxLength": crate::chat::work_mode::MAX_ENTER_PLAN_REASON_CHARS,
+                "description": "Concise reason for entering read-only Plan mode."
+            },
+            "bound_docs": {
+                "type": "array",
+                "maxItems": crate::chat::work_mode::MAX_BOUND_PLAN_DOCS,
+                "items": {
+                    "type": "string",
+                    "maxLength": crate::chat::work_mode::MAX_BOUND_DOC_PATH_CHARS
+                },
+                "description": "Optional workspace-relative .md/.txt plan document paths explicitly requested by the user."
+            }
+        },
+        "required": [],
+        "additionalProperties": false
+    })
+}
+
+fn request_build_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "maxLength": crate::chat::work_mode::MAX_REVIEW_TITLE_CHARS,
+                "description": "Short title of the plan ready for user review."
+            },
+            "proposal": {
+                "type": "string",
+                "maxLength": crate::chat::work_mode::MAX_REVIEW_PROPOSAL_CHARS,
+                "description": "Complete proposal summary when no bound plan documents are used."
+            },
+            "files": {
+                "type": "array",
+                "maxItems": crate::chat::work_mode::MAX_BOUND_PLAN_DOCS,
+                "items": {
+                    "type": "string",
+                    "maxLength": crate::chat::work_mode::MAX_BOUND_DOC_PATH_CHARS
+                },
+                "description": "Workspace-relative bound plan document paths to verify and submit for user approval."
+            }
+        },
+        "required": ["title"],
+        "additionalProperties": false
+    })
 }
 
 /// `read` 参数 schema。
@@ -727,74 +889,6 @@ fn exec_command_parameters() -> Value {
             }
         },
         "required": ["cmd"],
-        "additionalProperties": false
-    })
-}
-
-/// `preview` 参数 schema（支持多格式扩展，当前支持 `grill_me`）。
-fn preview_parameters() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "format": {
-                "type": "string",
-                "enum": [FORMAT_GRILL_ME],
-                "description": "Preview renderer format. Currently supports `grill_me` for multi-question frontier rounds."
-            },
-            "title": {
-                "type": "string",
-                "maxLength": MAX_PREVIEW_TITLE_CHARS,
-                "description": "Optional round heading shown in the Preview panel."
-            },
-            "questions": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": MAX_GRILL_QUESTIONS,
-                "description": "Questions in the current grill-me frontier round.",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "id": {
-                            "type": "string",
-                            "maxLength": MAX_GRILL_ID_CHARS,
-                            "description": "Unique question identifier within this round (e.g. Q1, Q2)."
-                        },
-                        "title": {
-                            "type": "string",
-                            "maxLength": MAX_GRILL_TITLE_CHARS,
-                            "description": "Short question title."
-                        },
-                        "body": {
-                            "type": "string",
-                            "maxLength": MAX_GRILL_BODY_CHARS,
-                            "description": "Detailed question body (supports multi-paragraph Markdown)."
-                        },
-                        "recommended": {
-                            "type": "string",
-                            "maxLength": MAX_GRILL_REC_CHARS,
-                            "description": "Recommended answer accepted when the user chooses Yes / Accept."
-                        },
-                        "example": {
-                            "type": "string",
-                            "maxLength": MAX_GRILL_EXAMPLE_CHARS,
-                            "description": "Optional concrete example illustrating the recommended answer."
-                        },
-                        "options": {
-                            "type": "array",
-                            "maxItems": MAX_GRILL_OPTIONS,
-                            "items": {
-                                "type": "string",
-                                "maxLength": MAX_GRILL_OPTION_CHARS
-                            },
-                            "description": "Optional quick-pick choices shown alongside custom text input."
-                        }
-                    },
-                    "required": ["id", "title", "body", "recommended"],
-                    "additionalProperties": false
-                }
-            }
-        },
-        "required": ["format", "questions"],
         "additionalProperties": false
     })
 }

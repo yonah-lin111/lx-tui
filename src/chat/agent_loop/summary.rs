@@ -26,6 +26,8 @@ pub struct TurnSummary {
     pub throughput: TurnThroughput,
     /// 是否因 Token 预算耗尽而熔断（终态仍为 `Interrupted`，可恢复）。
     pub budget_exceeded: bool,
+    /// 若本轮以部分结果收尾（如 Explorer 触及采样步数上限），记录稳定原因（如 `"step_limit"`）。
+    pub partial_reason: Option<String>,
 }
 
 impl TurnSummary {
@@ -37,6 +39,7 @@ impl TurnSummary {
             billing: usage,
             throughput: TurnThroughput::default(),
             budget_exceeded: false,
+            partial_reason: None,
         }
     }
 
@@ -48,6 +51,7 @@ impl TurnSummary {
             billing: usage,
             throughput: TurnThroughput::default(),
             budget_exceeded: false,
+            partial_reason: None,
         }
     }
 
@@ -59,6 +63,7 @@ impl TurnSummary {
             billing: usage,
             throughput: TurnThroughput::default(),
             budget_exceeded: false,
+            partial_reason: None,
         }
     }
 
@@ -70,7 +75,14 @@ impl TurnSummary {
             billing: usage,
             throughput: TurnThroughput::default(),
             budget_exceeded: true,
+            partial_reason: Some("token_budget".into()),
         }
+    }
+
+    /// 标记部分结果收尾原因（保留业务终态兼容性，供报告与 UI 展示 `partial`）。
+    pub fn with_partial_reason(mut self, reason: impl Into<String>) -> Self {
+        self.partial_reason = Some(reason.into());
+        self
     }
 
     /// 附加整轮累计吞吐；未采集时保持空累计。
@@ -211,7 +223,9 @@ pub(super) fn is_retryable_partial_stream(deltas: &[ChatDelta], code: &str) -> b
     if !matches!(
         code,
         "timeout" | "stream ended without completion" | "connection failed"
-    ) && !code.starts_with("request failed:")
+    ) && !code.starts_with("timeout · ")
+        && !code.starts_with("connection failed · ")
+        && !code.starts_with("request failed:")
     {
         return false;
     }
@@ -303,9 +317,19 @@ pub(super) fn interrupted_turn(
     billing: Usage,
     throughput: TurnThroughput,
 ) -> TurnSummary {
+    interrupted_turn_with_reason("user_cancelled", usage, billing, throughput)
+}
+
+pub(super) fn interrupted_turn_with_reason(
+    reason: &str,
+    usage: Usage,
+    billing: Usage,
+    throughput: TurnThroughput,
+) -> TurnSummary {
     TurnSummary::interrupted(usage)
         .with_billing(billing)
         .with_throughput(throughput)
+        .with_partial_reason(reason)
 }
 
 pub(super) fn failed_turn(

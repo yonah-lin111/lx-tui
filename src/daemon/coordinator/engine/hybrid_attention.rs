@@ -224,26 +224,47 @@ fn handle_daemon_elicitation(
     );
     let fallback_message = match req.mode {
         AcpElicitationMode::Form { message, form, .. } => {
-            if form.questions.len() == 1
-                && let Some(first) = form.questions.first()
-            {
+            if !form.questions.is_empty() {
+                let first = form.questions.first();
+                let source = streams
+                    .hybrid
+                    .runs
+                    .get(agent_id)
+                    .map(|h| format!("{} · {}", h.provider, h.title));
                 let prompt = AttentionPrompt::AskUser {
-                    question: first.question.clone(),
-                    options: first.options.iter().map(|o| o.label.clone()).collect(),
+                    question: first.map(|q| q.question.clone()).unwrap_or_default(),
+                    options: first
+                        .map(|q| q.options.iter().map(|o| o.label.clone()).collect())
+                        .unwrap_or_default(),
                     allow_custom: true,
+                    questions: form.questions.clone(),
+                    required: form.required.clone(),
+                    source,
                 };
-                let first_id = first.id.clone();
+                let first_id = first.map(|q| q.id.clone()).unwrap_or_else(|| "q1".into());
                 if let Some(rx) = coordinator.raise_attention(parent_session, call_id, prompt) {
                     tokio::spawn(async move {
                         let decision = match rx.await {
                             Ok(AttentionReply::AskUser {
-                                answer: Some(ans),
+                                answers,
+                                answer,
                                 cancelled: false,
                             }) => {
-                                let mut answers = std::collections::BTreeMap::new();
-                                answers.insert(first_id, vec![ans]);
-                                AcpElicitationDecision::Accept {
-                                    content: Some(form.encode_answers(&answers)),
+                                let map = if !answers.is_empty() {
+                                    answers
+                                } else if let Some(ans) = answer {
+                                    let mut fallback = std::collections::BTreeMap::new();
+                                    fallback.insert(first_id, vec![ans]);
+                                    fallback
+                                } else {
+                                    std::collections::BTreeMap::new()
+                                };
+                                if map.is_empty() {
+                                    AcpElicitationDecision::Cancel
+                                } else {
+                                    AcpElicitationDecision::Accept {
+                                        content: Some(form.encode_answers(&map)),
+                                    }
                                 }
                             }
                             _ => AcpElicitationDecision::Cancel,
@@ -258,7 +279,7 @@ fn handle_daemon_elicitation(
         AcpElicitationMode::Url { message, .. } => message,
     };
 
-    // 无法经单问审批协议桥接（多题表单 / URL 授权 / 父会话空闲），立即回绝并记录提示，杜绝死锁。
+    // 无法经交互式 AskUser 协议桥接（URL 授权 / 非单选表单 / 父会话空闲），立即回绝并记录提示，杜绝死锁。
     let _ = reply.send(AcpElicitationDecision::Decline);
     push_notice_and_notify(
         streams,

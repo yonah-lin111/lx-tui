@@ -26,6 +26,7 @@ mod extras;
 mod hook_cards;
 mod structure;
 mod width;
+mod work_mode_cards;
 
 /// 两块按同一个开关折叠：文件工具只有主体一块，命令卡片测试按需显式给两块。
 fn folds(expanded: bool) -> Folds {

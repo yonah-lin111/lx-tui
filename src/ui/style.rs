@@ -138,6 +138,19 @@ pub fn sandbox_mode_on_border(mode: crate::config::sandbox::SandboxMode) -> Styl
         .remove_modifier(Modifier::BOLD)
 }
 
+/// lx 主输入框顶边框工作模式色（显式去掉 DIM/BOLD、无背景色）：
+/// `plan` 青色强调、`build` 默认前景色。
+pub fn work_mode_on_border(mode: crate::chat::work_mode::WorkMode) -> Style {
+    let fg = match mode {
+        crate::chat::work_mode::WorkMode::Plan => Color::Cyan,
+        crate::chat::work_mode::WorkMode::Build => Color::Reset,
+    };
+    Style::default()
+        .fg(fg)
+        .remove_modifier(Modifier::DIM)
+        .remove_modifier(Modifier::BOLD)
+}
+
 /// 边框上的正文（页重命名输入、页控件空白位）：显式重置前景，
 /// 避免继承聚焦态边框的强调色；不带 dim，保证可编辑内容清晰。
 pub fn text_on_border() -> Style {

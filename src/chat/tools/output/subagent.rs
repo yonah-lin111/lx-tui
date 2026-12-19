@@ -227,6 +227,7 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
             }
             text
         }
+        SubagentOutcome::ListedUnchanged { summary } => format!("{summary}\n"),
         SubagentOutcome::InputCancelled {
             submission_id,
             agent_id,

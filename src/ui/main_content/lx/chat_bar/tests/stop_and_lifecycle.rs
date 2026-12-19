@@ -50,7 +50,7 @@ fn clearing_stop_armed_restores_the_todo() {
     lx.chat.stop_armed_at = None;
     let (grid, bar) = draw_bar(&lx, 60);
     let row = row_text(&grid, bar);
-    assert!(row.contains("修复输入框布局"), "{row:?}");
+    assert!(row.contains(text::chat::LOADING_LABEL), "{row:?}");
     assert!(!row.contains("Press esc again"), "{row:?}");
 }
 
@@ -79,7 +79,7 @@ fn jump_bottom_coexists_with_the_dynamic_label() {
     lx.chat.follow_bottom = false;
     let (grid, bar) = draw_bar(&lx, 60);
     let row = row_text(&grid, bar);
-    assert!(row.contains("修复输入框布局"), "{row:?}");
+    assert!(row.contains(text::chat::LOADING_LABEL), "{row:?}");
     assert!(row.contains(text::LX_JUMP_BOTTOM), "{row:?}");
     assert!(row.contains(text::LX_JUMP_BOTTOM_HINT), "{row:?}");
 }

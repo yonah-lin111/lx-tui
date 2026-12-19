@@ -26,6 +26,7 @@ fn test_tool(server: &str, raw_name: &str) -> McpToolEntry {
         description: format!("{server} {raw_name}"),
         parameters: serde_json::json!({"type": "object"}),
         read_only_hint: true,
+        destructive_hint: false,
     }
 }
 

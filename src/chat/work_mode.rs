@@ -1,0 +1,533 @@
+//! 会话工作模式（Build / Plan）与实施审批领域契约。
+//!
+//! 纯数据与纯校验逻辑，无 `app`/`ui`/`event` 依赖：
+//! - [`WorkMode`] 独立于 `entry_mode`（Native/Hybrid）、`SandboxMode`（权限上限）与
+//!   `PlanSnapshot`（`update_plan` 进度清单）；
+//! - 未知模式字符串一律返回 `None`（由调用方拒绝放行），绝不静默回退 `Build`；
+//! - Plan 下仅允许写入显式绑定的计划文档路径，且在真正写入与提审前做规范化路径与内容指纹核验；
+//! - 模型工具（`enter_plan` / `request_build`）只允许申请进入 Plan 或提交待审提案，
+//!   没有任何 `approved: bool` 或 `switch_to_build` 字段。
+
+use std::fmt;
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// 模型工具名：主动进入 Plan 模式。
+pub const ENTER_PLAN_TOOL: &str = "enter_plan";
+/// 模型工具名：在 Plan 模式下提交提案/计划文档以申请用户批准进入 Build。
+pub const REQUEST_BUILD_TOOL: &str = "request_build";
+
+/// 计划文档路径最大条数。
+pub const MAX_BOUND_PLAN_DOCS: usize = 8;
+/// 单个绑定文档路径最大字符数。
+pub const MAX_BOUND_DOC_PATH_CHARS: usize = 256;
+/// 提案标题最大字符数。
+pub const MAX_REVIEW_TITLE_CHARS: usize = 160;
+/// 提案正文最大字符数。
+pub const MAX_REVIEW_PROPOSAL_CHARS: usize = 24_000;
+/// `enter_plan` 原因最大字符数。
+pub const MAX_ENTER_PLAN_REASON_CHARS: usize = 500;
+
+/// 会话工作模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkMode {
+    /// 默认执行模式：可按现有沙箱策略读写文件与运行命令。
+    #[default]
+    Build,
+    /// 规划模式：默认只读；仅允许显式绑定的计划文档写入，必须经用户独立批准才可切回 Build。
+    Plan,
+}
+
+impl WorkMode {
+    /// 稳定持久化/协议字符串（全小写）。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::Plan => "plan",
+        }
+    }
+
+    /// 输入框顶边框左侧小写标签。
+    pub const fn badge_label(self) -> &'static str {
+        self.as_str()
+    }
+
+    /// 严格解析持久化/协议字符串；未知值返回 `None`，绝不默认放行 Build。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "build" => Some(Self::Build),
+            "plan" => Some(Self::Plan),
+            _ => None,
+        }
+    }
+
+    /// 是否处于 Plan 模式。
+    pub const fn is_plan(self) -> bool {
+        matches!(self, Self::Plan)
+    }
+}
+
+impl fmt::Display for WorkMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// 带单调版本号的模式快照：旧 epoch 下发出的工具或审批必须重判/失效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ModeSnapshot {
+    pub mode: WorkMode,
+    pub epoch: u64,
+}
+
+/// 经主机读取并核验过内容版本的绑定计划文档快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewedFile {
+    /// 相对工作区根的规范化路径（统一 `/` 分隔）。
+    pub path: String,
+    /// 文件正文 SHA-256 十六进制摘要。
+    pub sha256: String,
+    /// 文件字节数（提审时必须 > 0）。
+    pub bytes: u64,
+}
+
+/// 待审提案正文：文档型（绑定文档集合）或纯对话方案正文。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReviewBody {
+    Proposal { text: String },
+    Documents { files: Vec<ReviewedFile> },
+}
+
+impl ReviewBody {
+    /// 持久化 `body_kind` 字段值。
+    pub const fn kind_str(&self) -> &'static str {
+        match self {
+            Self::Proposal { .. } => "proposal",
+            Self::Documents { .. } => "documents",
+        }
+    }
+
+    /// 计算稳定的内容版本指纹（用于审批前与实施前一致性核验）。
+    pub fn content_version(&self) -> String {
+        let mut hasher = Sha256::new();
+        match self {
+            Self::Proposal { text } => {
+                hasher.update(b"proposal\0");
+                hasher.update(text.as_bytes());
+            }
+            Self::Documents { files } => {
+                hasher.update(b"documents\0");
+                let mut sorted: Vec<&ReviewedFile> = files.iter().collect();
+                sorted.sort_by(|a, b| a.path.cmp(&b.path));
+                for file in sorted {
+                    hasher.update(file.path.as_bytes());
+                    hasher.update(b"\0");
+                    hasher.update(file.sha256.as_bytes());
+                    hasher.update(b"\0");
+                    hasher.update(file.bytes.to_string().as_bytes());
+                    hasher.update(b"\n");
+                }
+            }
+        }
+        format_sha256_hex(&hasher.finalize())
+    }
+}
+
+/// 绑定到 `(session_id, epoch, request_id, content_version)` 的待审实施请求。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildReviewRequest {
+    pub session_id: String,
+    pub request_id: String,
+    pub epoch: u64,
+    pub title: String,
+    pub body: ReviewBody,
+    pub content_version: String,
+}
+
+impl BuildReviewRequest {
+    /// 构造并自动计算稳定 `content_version`。
+    pub fn new(
+        session_id: String,
+        request_id: String,
+        epoch: u64,
+        title: String,
+        body: ReviewBody,
+    ) -> Self {
+        let content_version = body.content_version();
+        Self {
+            session_id,
+            request_id,
+            epoch,
+            title,
+            body,
+            content_version,
+        }
+    }
+}
+
+/// 审批记录状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    Pending,
+    Approved,
+    Rejected,
+    Stale,
+}
+
+impl ReviewStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+            Self::Stale => "stale",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "pending" => Some(Self::Pending),
+            "approved" => Some(Self::Approved),
+            "rejected" => Some(Self::Rejected),
+            "stale" => Some(Self::Stale),
+            _ => None,
+        }
+    }
+}
+
+/// 用户在独立审批界面中的类型化裁决（绝不通过文本或 XML 推断）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BuildReviewDecision {
+    /// 批准当前版本并切换到 Build 模式（使用默认批准指令，不误发无关草稿）。
+    ApproveAndBuild,
+    /// 批准当前版本并切换到 Build 模式，携带用户冻结的草稿消息发起实施轮。
+    ApproveAndBuildWithMessage { message: String },
+    /// 留在 Plan 模式并提交修订反馈。
+    RequestChanges { feedback: String },
+    /// 留在 Plan 模式（仅关闭审批面板）。
+    StayInPlan,
+    /// 空白 Plan（无提案且无绑定文档）下的显式退出，仅切回 Build，不启动新任务。
+    ReturnToBuildEmpty,
+}
+
+/// `enter_plan` 模型工具参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnterPlanArgs {
+    pub reason: Option<String>,
+    pub bound_docs: Vec<String>,
+}
+
+/// `request_build` 模型工具参数（无 `approved` 字段）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestBuildArgs {
+    pub title: String,
+    pub proposal: Option<String>,
+    pub files: Vec<String>,
+}
+
+/// `enter_plan` / `request_build` 工具结果的结构化详情（供结果 JSON 落库与历史系统卡片渲染）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkModeToolDetail {
+    EnterPlan {
+        reason: Option<String>,
+        bound_docs: Vec<String>,
+    },
+    RequestBuild {
+        title: String,
+        files: Vec<String>,
+        proposal: Option<String>,
+        content_version: Option<String>,
+    },
+    Notice,
+}
+
+/// 解析 `enter_plan` 参数（严格白名单）。
+pub fn parse_enter_plan_args(raw: &str) -> Result<EnterPlanArgs, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid enter_plan arguments: {e}"))?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "enter_plan arguments must be a JSON object".to_string())?;
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "reason" | "bound_docs") {
+            return Err(format!("unknown enter_plan field: {key}"));
+        }
+    }
+    let reason = match obj.get("reason") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.chars().count() > MAX_ENTER_PLAN_REASON_CHARS {
+                return Err(format!(
+                    "reason exceeds {MAX_ENTER_PLAN_REASON_CHARS} characters"
+                ));
+            }
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        _ => return Err("reason must be a string".to_string()),
+    };
+    let bound_docs = parse_doc_list(obj.get("bound_docs"), "bound_docs")?;
+    Ok(EnterPlanArgs { reason, bound_docs })
+}
+
+/// 解析 `request_build` 参数（严格白名单，绝不接受 `approved` 字段）。
+pub fn parse_request_build_args(raw: &str) -> Result<RequestBuildArgs, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid request_build arguments: {e}"))?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request_build arguments must be a JSON object".to_string())?;
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "title" | "proposal" | "files") {
+            return Err(format!("unknown request_build field: {key}"));
+        }
+    }
+    let title = obj
+        .get("title")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "title is required and must be non-empty".to_string())?;
+    if title.chars().count() > MAX_REVIEW_TITLE_CHARS {
+        return Err(format!("title exceeds {MAX_REVIEW_TITLE_CHARS} characters"));
+    }
+    let proposal = match obj.get("proposal") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.chars().count() > MAX_REVIEW_PROPOSAL_CHARS {
+                return Err(format!(
+                    "proposal exceeds {MAX_REVIEW_PROPOSAL_CHARS} characters"
+                ));
+            }
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        _ => return Err("proposal must be a string".to_string()),
+    };
+    let files = parse_doc_list(obj.get("files"), "files")?;
+    if proposal.is_none() && files.is_empty() {
+        return Err("either non-empty proposal text or files must be provided".to_string());
+    }
+    Ok(RequestBuildArgs {
+        title: title.to_string(),
+        proposal,
+        files,
+    })
+}
+
+fn parse_doc_list(val: Option<&serde_json::Value>, field: &str) -> Result<Vec<String>, String> {
+    let Some(val) = val else {
+        return Ok(Vec::new());
+    };
+    if val.is_null() {
+        return Ok(Vec::new());
+    }
+    let arr = val
+        .as_array()
+        .ok_or_else(|| format!("{field} must be an array of relative file paths"))?;
+    if arr.len() > MAX_BOUND_PLAN_DOCS {
+        return Err(format!("{field} exceeds max {MAX_BOUND_PLAN_DOCS} entries"));
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let raw = item
+            .as_str()
+            .ok_or_else(|| format!("{field} entries must be strings"))?;
+        let norm = normalize_plan_doc_relative(raw)?;
+        if !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    Ok(out)
+}
+
+/// 规范化 Plan 绑定文档相对路径：
+/// - 必须是非空相对路径（无 `..`、无控制字符、无根前缀）；
+/// - 禁止绑定规则/脚本/配置文件（如 `AGENTS.md`、`.git/`、`Cargo.toml`、`*.sh`/`*.rs`/`*.py`/`*.js`/`*.ts`）；
+/// - 必须是 `.md` / `.txt` 计划文档文件。
+pub fn normalize_plan_doc_relative(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().replace('\\', "/");
+    if trimmed.is_empty() || trimmed.chars().count() > MAX_BOUND_DOC_PATH_CHARS {
+        return Err("plan document path is empty or too long".to_string());
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("plan document path contains control characters".to_string());
+    }
+    let path = Path::new(&trimmed);
+    if path.is_absolute() {
+        return Err("plan document path must be relative to workspace root".to_string());
+    }
+    let mut parts = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(seg) => {
+                let s = seg
+                    .to_str()
+                    .ok_or_else(|| "plan document path must be valid UTF-8".to_string())?;
+                parts.push(s);
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("disallowed path component in '{trimmed}'"));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Err("plan document path must identify a file".to_string());
+    }
+    if matches!(
+        parts[0].to_ascii_lowercase().as_str(),
+        ".git" | ".lx" | ".github" | ".opencode" | ".claude" | ".cursor"
+    ) {
+        return Err(format!("cannot bind protected directory in '{trimmed}'"));
+    }
+    let file_name = *parts.last().unwrap_or(&"");
+    let lower_name = file_name.to_ascii_lowercase();
+    if matches!(
+        lower_name.as_str(),
+        "agents.md"
+            | "claude.md"
+            | "gemini.md"
+            | "readme.md"
+            | "changelog.md"
+            | "license.md"
+            | "license.txt"
+            | "cargo.toml"
+            | "package.json"
+    ) {
+        return Err(format!(
+            "cannot bind protected instruction file '{file_name}'"
+        ));
+    }
+    if !(lower_name.ends_with(".md") || lower_name.ends_with(".txt")) {
+        return Err(format!(
+            "plan document '{file_name}' must be a .md or .txt file"
+        ));
+    }
+    Ok(parts.join("/"))
+}
+
+/// 检查给定目标路径是否严格命中 Plan 绑定文档列表（防止软链接逃逸与父目录逃逸）。
+pub fn is_path_allowed_in_plan(root: &Path, target: &Path, bound_docs: &[String]) -> bool {
+    if bound_docs.is_empty() {
+        return false;
+    }
+    let Ok(canon_root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    let resolved = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        root.join(target)
+    };
+    let Some(canon_target) = canonicalize_allowing_missing_leaf(&resolved) else {
+        return false;
+    };
+    let Ok(rel) = canon_target.strip_prefix(&canon_root) else {
+        return false;
+    };
+    let rel_str = rel
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    if rel_str.is_empty() {
+        return false;
+    }
+    // 禁止经软链接指向外部或指向另一文件。
+    if let Ok(meta) = std::fs::symlink_metadata(&resolved)
+        && meta.file_type().is_symlink()
+    {
+        return false;
+    }
+    bound_docs.iter().any(|allowed| allowed == &rel_str)
+}
+
+/// 核验绑定文档列表均存在于工作区根内、非软链接、且正文非空；返回带 SHA-256 的只读快照。
+pub fn verify_bound_documents(
+    root: &Path,
+    relative_paths: &[String],
+) -> Result<Vec<ReviewedFile>, String> {
+    if relative_paths.is_empty() {
+        return Err("no bound plan documents to verify".to_string());
+    }
+    let canon_root =
+        std::fs::canonicalize(root).map_err(|e| format!("workspace root unavailable: {e}"))?;
+    let mut out = Vec::with_capacity(relative_paths.len());
+    for raw in relative_paths {
+        let norm = normalize_plan_doc_relative(raw)?;
+        let full = root.join(&norm);
+        let meta = std::fs::symlink_metadata(&full)
+            .map_err(|_| format!("required plan document is missing: {norm}"))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(format!("plan document must be a regular file: {norm}"));
+        }
+        let canon = std::fs::canonicalize(&full)
+            .map_err(|e| format!("failed to resolve plan document '{norm}': {e}"))?;
+        if !canon.starts_with(&canon_root) {
+            return Err(format!("plan document escapes workspace root: {norm}"));
+        }
+        let bytes = std::fs::read(&canon)
+            .map_err(|e| format!("failed to read plan document '{norm}': {e}"))?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| format!("plan document is not valid UTF-8: {norm}"))?;
+        if text.trim().is_empty() {
+            return Err(format!("plan document is empty: {norm}"));
+        }
+        let sha256 = sha256_hex(&bytes);
+        out.push(ReviewedFile {
+            path: norm,
+            sha256,
+            bytes: bytes.len() as u64,
+        });
+    }
+    Ok(out)
+}
+
+/// 计算字节切片的 SHA-256 小写十六进制字符串。
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format_sha256_hex(&hasher.finalize())
+}
+
+fn format_sha256_hex(digest: &[u8]) -> String {
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// 解析尚不存在的新文件/子目录路径：沿父目录上溯到最近已存在的祖先做 `canonicalize`，
+/// 再拼接剩余相对段；若路径中出现 `..` 或软链接祖先逃逸，将在 `strip_prefix` 被拦截。
+fn canonicalize_allowing_missing_leaf(path: &Path) -> Option<PathBuf> {
+    if let Ok(existing) = std::fs::canonicalize(path) {
+        return Some(existing);
+    }
+    let mut missing = Vec::new();
+    let mut cursor = path;
+    while std::fs::symlink_metadata(cursor).is_err() {
+        let name = cursor.file_name()?.to_os_string();
+        missing.push(name);
+        cursor = cursor.parent()?;
+    }
+    let mut base = std::fs::canonicalize(cursor).ok()?;
+    for seg in missing.into_iter().rev() {
+        base.push(seg);
+    }
+    Some(base)
+}
+
+#[cfg(test)]
+mod tests;

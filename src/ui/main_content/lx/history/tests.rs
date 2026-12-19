@@ -239,10 +239,10 @@ fn failed_message_shows_error_notice_with_code_at_bottom() {
     let mut message = message("assistant", "failed", vec![text_part("出错了")]);
     message.error_code = Some("http 503".into());
     let lx = lx_with(vec![message]);
-    let area = Rect::new(0, 0, 60, 10);
+    let area = Rect::new(0, 0, 100, 10);
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-    // 正文 → 空行（块间）→ `■ Failed` → `└─ 失败码`（旧 `[failed: …]` 标记不再出现在顶部）。
+    // 正文 → 空行（块间）→ `◆ Failed` → `└─ 分类失败说明（含原始错误码）`。
     let rows: Vec<String> = (0..4).map(|row| row_text(&buf, area, row)).collect();
     assert!(rows[0].contains("出错了"), "正文：{rows:?}");
     assert_eq!(rows[1], "", "与正文隔一行");
@@ -250,7 +250,10 @@ fn failed_message_shows_error_notice_with_code_at_bottom() {
         rows[2], "◆ Failed",
         "行首为菱形（系统事件通知与步骤标记同款）"
     );
-    assert_eq!(rows[3], "  └─ http 503");
+    assert!(
+        rows[3].starts_with("  └─ Provider error (http 503)"),
+        "按错误类别给出详细说明：{rows:?}"
+    );
     assert!(
         !rows.iter().any(|row| row.contains("[failed")),
         "不再有方括号标记：{rows:?}"

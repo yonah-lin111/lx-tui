@@ -7,9 +7,9 @@
 use serde_json::Value;
 
 use super::{
-    AgentRole, DEFAULT_WAIT_TIMEOUT_MS, MAX_FORK_TURNS, MAX_INPUT_ITEMS, MAX_TASK_CHARS,
-    MAX_TITLE_CHARS, MAX_WAIT_TARGETS, MAX_WAIT_TIMEOUT_MS, SubagentInputItem, SubagentOp,
-    WaitMode, is_valid_path_segment, joined_input_text,
+    AgentRole, DEFAULT_WAIT_TIMEOUT_MS, ExplorerThoroughness, MAX_FORK_TURNS, MAX_INPUT_ITEMS,
+    MAX_TASK_CHARS, MAX_TITLE_CHARS, MAX_WAIT_TARGETS, MAX_WAIT_TIMEOUT_MS, SubagentInputItem,
+    SubagentOp, WaitMode, is_valid_path_segment, joined_input_text,
 };
 use crate::chat::tools::{ToolErrorCode, ToolFailure};
 use crate::config::subagents::MIN_SUBAGENT_MAX_TOKENS;
@@ -60,6 +60,7 @@ fn parse_spawn(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
             "max_tokens",
             "model",
             "reasoning_effort",
+            "thoroughness",
         ],
     )?;
     let role_text = object
@@ -151,6 +152,25 @@ fn parse_spawn(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
     let model = parse_optional_string_field(object.get("model"), "model", 128)?;
     let reasoning_effort =
         parse_optional_string_field(object.get("reasoning_effort"), "reasoning_effort", 64)?;
+    let thoroughness = match object.get("thoroughness") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            if role != AgentRole::Explorer {
+                return Err(ToolFailure::invalid(
+                    "`thoroughness` is only supported for the built-in `explorer` role",
+                ));
+            }
+            let raw = value
+                .as_str()
+                .ok_or_else(|| ToolFailure::invalid("`thoroughness` must be a string"))?;
+            let tier = ExplorerThoroughness::parse(raw).ok_or_else(|| {
+                ToolFailure::invalid(
+                    "`thoroughness` must be one of `quick`, `medium`, or `very_thorough`",
+                )
+            })?;
+            Some(tier)
+        }
+    };
     let has_task = object.contains_key("task");
     let has_items = object.contains_key("items");
     if has_task && has_items {
@@ -186,6 +206,7 @@ fn parse_spawn(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
         max_tokens,
         model,
         reasoning_effort,
+        thoroughness,
     })
 }
 

@@ -108,8 +108,11 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     // 对齐 Codex `/new`：清空旧会话钉住的模型选择，让新会话立即采用磁盘最新的 defaultModel。
     target.lx.chat.selection = None;
     target.lx.reset_session_sandbox_state();
+    target.lx.work_mode = crate::chat::work_mode::WorkMode::Build;
+    target.lx.work_mode_epoch = 0;
+    target.lx.plan_bound_docs.clear();
+    target.lx.pending_build_review = None;
     target.lx.btw.clear();
-    target.lx.preview.clear();
     target.lx.clear_agents();
     target.lx.clear_external_agents();
     if let Some(page) = target.lx.task.as_mut() {
@@ -480,10 +483,13 @@ pub fn on_session_loaded_full(
     if session_changed {
         // Agents 面板属于会话：不清理会把上一会话的 run、计数和 ^d 目标带过来。
         target.lx.reset_session_sandbox_state();
+        target.lx.work_mode = crate::chat::work_mode::WorkMode::Build;
+        target.lx.work_mode_epoch = 0;
+        target.lx.plan_bound_docs.clear();
+        target.lx.pending_build_review = None;
         target.lx.cwd_switch.reset();
         target.lx.sandbox_allow_all = inherited_allow_all;
         target.lx.btw.clear();
-        target.lx.preview.clear();
         target.lx.clear_agents();
         target.lx.clear_external_agents();
         target.lx.clear_all_asks();
@@ -703,8 +709,11 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.chat.reset_session_view();
         target.lx.pending_actions.clear();
         target.lx.reset_session_sandbox_state();
+        target.lx.work_mode = crate::chat::work_mode::WorkMode::Build;
+        target.lx.work_mode_epoch = 0;
+        target.lx.plan_bound_docs.clear();
+        target.lx.pending_build_review = None;
         target.lx.btw.clear();
-        target.lx.preview.clear();
         target.lx.clear_agents();
         target.lx.clear_external_agents();
         target.lx.clear_all_asks();

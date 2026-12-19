@@ -768,7 +768,10 @@ impl Database {
         let mut updated = 0usize;
         for session in sessions {
             updated += transaction.execute(
-                "UPDATE agent_message SET status = 'interrupted', completed_at_ms = ?1
+                "UPDATE agent_message
+                 SET status = 'interrupted',
+                     error_code = COALESCE(error_code, 'process_exited'),
+                     completed_at_ms = ?1
                  WHERE status = 'streaming' AND session_id = ?2",
                 params![now, session],
             )?;
@@ -782,6 +785,11 @@ impl Database {
                          WHERE status = 'interrupted' AND session_id = ?2
                      )"#,
                 params![now, session],
+            )?;
+            // 崩溃/重启恢复后清理遗留的活跃轮临时压缩游标，重载时从完整原始记录重新装配。
+            transaction.execute(
+                "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1",
+                params![session],
             )?;
         }
         transaction.commit()?;
@@ -967,6 +975,7 @@ pub(crate) fn next_session_sequence(transaction: &Connection, session_id: &str) 
         SELECT sequence FROM agent_model_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_permission_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_cwd_switch WHERE session_id = ?1 UNION ALL \
+        SELECT sequence FROM agent_work_mode_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_hook_event WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_context_injection WHERE session_id = ?1 AND sequence IS NOT NULL)";
     transaction

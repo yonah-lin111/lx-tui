@@ -365,6 +365,9 @@ impl Database {
         if version < 54 {
             self.migrate_v54_context_injection()?;
         }
+        if version < 55 {
+            self.migrate_v55_work_mode_and_auto_compact()?;
+        }
         self.ensure_cwd_switch_allows_move()?;
         self.ensure_preview_submit_message_column()?;
         self.ensure_context_injection_standalone_columns()?;
@@ -413,6 +416,30 @@ impl Database {
         transaction.execute_batch(schema::SCHEMA_V54_CONTEXT_INJECTION)?;
         ensure_no_foreign_key_violation(&transaction)?;
         transaction.pragma_update(None, "user_version", 54)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v55：为 `agent_session` 增量增加工作模式三列，并新增工作模式历史、实施审批与轮内压缩游标表。
+    fn migrate_v55_work_mode_and_auto_compact(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        if !column_exists(&transaction, "agent_session", "work_mode")? {
+            transaction.execute_batch(
+                "ALTER TABLE agent_session ADD COLUMN work_mode TEXT NOT NULL DEFAULT 'build' CHECK (work_mode IN ('build', 'plan'));",
+            )?;
+        }
+        if !column_exists(&transaction, "agent_session", "work_mode_epoch")? {
+            transaction.execute_batch(
+                "ALTER TABLE agent_session ADD COLUMN work_mode_epoch INTEGER NOT NULL DEFAULT 0 CHECK (work_mode_epoch >= 0);",
+            )?;
+        }
+        if !column_exists(&transaction, "agent_session", "plan_bound_docs_json")? {
+            transaction
+                .execute_batch("ALTER TABLE agent_session ADD COLUMN plan_bound_docs_json TEXT;")?;
+        }
+        transaction.execute_batch(schema::SCHEMA_V55_WORK_MODE_AND_AUTO_COMPACT)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 55)?;
         transaction.commit()?;
         Ok(())
     }

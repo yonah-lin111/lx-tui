@@ -55,9 +55,9 @@ mod tests;
 /// 工具面：决定一次请求声明哪些工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSurface {
-    /// 主 agent：现有内置工具 + 8 个控制工具（19 项）。
+    /// 主 agent：内置工具 + 7 个子代理控制工具（21 项）。
     Main,
-    /// Hybrid 主 agent：19 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（20 项）。
+    /// Hybrid 主 agent：21 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（22 项）。
     HybridMain,
     /// 只读调查。
     Explorer,
@@ -74,17 +74,17 @@ pub enum ToolSurface {
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 19] = [
+const MAIN_TOOLS: [&str; 21] = [
     "read",
     "search",
     "web_search",
+    "inspect_command",
     "edit",
     "write",
     "exec_command",
     "write_stdin",
     "update_plan",
     "ask",
-    "preview",
     "curr_time",
     "change_directory",
     "spawn_agent",
@@ -94,20 +94,22 @@ const MAIN_TOOLS: [&str; 19] = [
     "close_agent",
     "list_agents",
     "cancel_agent_input",
+    crate::chat::work_mode::ENTER_PLAN_TOOL,
+    crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 19 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 20] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 21 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 22] = [
     "read",
     "search",
     "web_search",
+    "inspect_command",
     "edit",
     "write",
     "exec_command",
     "write_stdin",
     "update_plan",
     "ask",
-    "preview",
     "curr_time",
     "change_directory",
     "spawn_agent",
@@ -118,13 +120,16 @@ const HYBRID_MAIN_TOOLS: [&str; 20] = [
     "list_agents",
     "cancel_agent_input",
     crate::chat::hybrid::HYBRID_TOOL_NAME,
+    crate::chat::work_mode::ENTER_PLAN_TOOL,
+    crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`，顺序保持一致。
-const EXEC_MAIN_TOOLS: [&str; 17] = [
+/// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask` 与 `enter_plan`/`request_build`，顺序保持一致。
+const EXEC_MAIN_TOOLS: [&str; 18] = [
     "read",
     "search",
     "web_search",
+    "inspect_command",
     "edit",
     "write",
     "exec_command",
@@ -142,7 +147,7 @@ const EXEC_MAIN_TOOLS: [&str; 17] = [
 ];
 
 /// explorer 工具名。
-const EXPLORER_TOOLS: [&str; 3] = ["read", "search", "web_search"];
+const EXPLORER_TOOLS: [&str; 4] = ["read", "search", "web_search", "inspect_command"];
 
 /// executor 工具名。
 const EXECUTOR_TOOLS: [&str; 7] = [
@@ -405,6 +410,8 @@ pub enum SubagentOp {
         model: Option<String>,
         /// 可选思考等级覆写（对应模型 `variants` key）。
         reasoning_effort: Option<String>,
+        /// 可选探索深度档位（仅内建 `explorer` 有效；缺省等价 `medium`）。
+        thoroughness: Option<ExplorerThoroughness>,
     },
     /// 向已恢复或运行中的子 agent 发送输入（持久排队或插队中断当前轮）。
     SendInput {
@@ -501,6 +508,8 @@ pub enum SubagentOutcome {
     },
     /// 当前父会话下的子 agent 列表。
     Listed { agents: Vec<AgentListItemView> },
+    /// 同轮重复 `list_agents` 且状态无变化时的紧凑去重回执。
+    ListedUnchanged { summary: String },
     /// 排队输入取消结果（仅 queued 转为 cancelled；running/done 返回现状）。
     InputCancelled {
         submission_id: String,
@@ -554,7 +563,7 @@ impl SubagentOutcome {
             Self::Resumed { .. } => "resume_agent",
             Self::Waited { .. } => "wait_agent",
             Self::Closed { .. } => "close_agent",
-            Self::Listed { .. } => "list_agents",
+            Self::Listed { .. } | Self::ListedUnchanged { .. } => "list_agents",
             Self::InputCancelled { .. } => "cancel_agent_input",
         }
     }
@@ -741,6 +750,11 @@ impl SubagentOutcome {
                     })
                     .collect::<Vec<_>>(),
             }),
+            Self::ListedUnchanged { summary } => json!({
+                "tool": "list_agents",
+                "unchanged": true,
+                "summary": summary,
+            }),
             Self::InputCancelled {
                 submission_id,
                 agent_id,
@@ -910,6 +924,16 @@ impl SubagentOutcome {
                 previous_status: value.get("previous_status")?.as_str()?.to_string(),
             }),
             "list_agents" => {
+                if value.get("unchanged").and_then(Value::as_bool) == Some(true) {
+                    let summary = value
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .unwrap_or(
+                            "Agent states are unchanged since your previous list_agents call.",
+                        )
+                        .to_string();
+                    return Some(Self::ListedUnchanged { summary });
+                }
                 let entries = value.get("agents")?.as_array()?;
                 let mut agents = Vec::with_capacity(entries.len());
                 for entry in entries {

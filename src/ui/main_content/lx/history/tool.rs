@@ -49,6 +49,7 @@ mod search;
 mod subagent;
 pub(crate) mod tree;
 mod web_search;
+mod work_mode;
 
 pub(crate) use group::{
     GroupMode, body_agent_links, body_card_regions, body_rows, body_tree_rows, draw_body_animated,
@@ -158,15 +159,21 @@ pub(super) fn rows_with_group(
             web_search::rows_with_group(call, view, width, folds, in_group)
         }
         Some(crate::app::state::ToolDetailView::Cwd(_)) => cwd::rows(call, width, folds.body),
+        Some(crate::app::state::ToolDetailView::WorkMode(_)) => {
+            work_mode::rows(call, width, folds.body)
+        }
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::rows_with_group(call, width, folds.body, in_group)
         }
         None if call.name == "update_plan" => plan::rows(call, width, folds.body),
-        None if call.name == crate::chat::tools::preview::PREVIEW_TOOL => preview::rows(width),
+        None if call.name == "preview" => preview::rows(width),
         None if call.name == crate::chat::tools::ask::ASK_TOOL => {
             ask::rows(call, width, folds.body)
         }
         None if call.name == "change_directory" => cwd::rows(call, width, folds.body),
+        None if work_mode::is_work_mode_tool_name(&call.name) => {
+            work_mode::rows(call, width, folds.body)
+        }
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             HEADER_ROWS + file_summary::detail_rows_with_group(call, width, folds.body, in_group)
         }
@@ -479,6 +486,19 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        Some(crate::app::state::ToolDetailView::WorkMode(_)) => {
+            work_mode::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                folds.body,
+                animating,
+            );
+            return;
+        }
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::draw(
                 grid,
@@ -517,7 +537,7 @@ pub(super) fn draw_animated(
             );
             return;
         }
-        None if call.name == crate::chat::tools::preview::PREVIEW_TOOL => {
+        None if call.name == "preview" => {
             preview::draw(
                 grid,
                 rect,
@@ -531,6 +551,19 @@ pub(super) fn draw_animated(
         }
         None if call.name == "change_directory" => {
             cwd::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                folds.body,
+                animating,
+            );
+            return;
+        }
+        None if work_mode::is_work_mode_tool_name(&call.name) => {
+            work_mode::draw(
                 grid,
                 rect,
                 scroll,
@@ -648,7 +681,7 @@ pub(super) fn has_expandable_content_with_group(
         | Some(crate::app::state::ToolDetailView::Ask(_)) => false,
         None if call.name == "update_plan"
             || call.name == crate::chat::tools::ask::ASK_TOOL
-            || call.name == crate::chat::tools::preview::PREVIEW_TOOL =>
+            || call.name == "preview" =>
         {
             false
         }
@@ -673,10 +706,12 @@ pub(super) fn has_expandable_content_with_group(
             layout.queries_expandable || layout.result_expandable
         }
         Some(crate::app::state::ToolDetailView::Cwd(_)) => cwd::has_more(call, width),
+        Some(crate::app::state::ToolDetailView::WorkMode(_)) => work_mode::has_more(call, width),
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::has_more_content_with_group(call, width, in_group)
         }
         None if call.name == "change_directory" => cwd::has_more(call, width),
+        None if work_mode::is_work_mode_tool_name(&call.name) => work_mode::has_more(call, width),
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             file_summary::detail_content_rows_with_group(call, width, true, in_group)
                 > file_summary::detail_content_rows_with_group(call, width, false, in_group)
@@ -687,17 +722,6 @@ pub(super) fn has_expandable_content_with_group(
 /// 子 agent 卡片里的 agent 链接（相对步骤块首的行偏移）。
 pub(super) fn agent_links(call: &ToolCallView, width: u16) -> Vec<(usize, String)> {
     agent_links_with_group(call, width, false)
-}
-
-/// 返回 `preview` 工具调用的右侧 Preview 跳转行 `(行偏移, round_index, call_id)`。
-pub(super) fn preview_links(
-    call: &ToolCallView,
-    width: u16,
-) -> Option<(usize, Option<u32>, String)> {
-    if call.name != crate::chat::tools::preview::PREVIEW_TOOL {
-        return None;
-    }
-    preview::link_row(call, width)
 }
 
 /// 外部 ACP Agent 卡片里的 agent 链接（相对步骤块首的行偏移）。
@@ -997,6 +1021,44 @@ pub(super) fn card_regions_with_group(
         }
         Some(crate::app::state::ToolDetailView::Cwd(_)) => Vec::new(),
         None if call.name == "change_directory" => Vec::new(),
+        Some(crate::app::state::ToolDetailView::WorkMode(_)) => {
+            if !work_mode::has_more(call, width) {
+                return Vec::new();
+            }
+            let cols = card_text_cols(
+                work_mode::header_cols(call, width),
+                work_mode::body_cols(call, width, folds.body),
+                step_rows,
+            );
+            vec![CardRegion {
+                section: CardSection::Body,
+                card: RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                cols,
+                clickable: true,
+            }]
+        }
+        None if work_mode::is_work_mode_tool_name(&call.name) => {
+            if !work_mode::has_more(call, width) {
+                return Vec::new();
+            }
+            let cols = card_text_cols(
+                work_mode::header_cols(call, width),
+                work_mode::body_cols(call, width, folds.body),
+                step_rows,
+            );
+            vec![CardRegion {
+                section: CardSection::Body,
+                card: RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                cols,
+                clickable: true,
+            }]
+        }
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             // 展开前后行数不变就不登记：留下一个点了没反应的点击面只会误导。
             if !has_expandable_content_with_group(call, width, in_group) {

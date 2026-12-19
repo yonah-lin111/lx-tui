@@ -254,6 +254,28 @@ fn should_retry_respects_header_override_and_terminal_error() {
         0,
         0
     ));
+    // 带细分传输原因后缀的超时码同样受 MAX_TIMEOUT_RETRIES（3 次）约束。
+    let classified_timeout = StopReason::Failed {
+        code: "timeout · tls handshake failed".into(),
+    };
+    assert!(should_retry_attempt(
+        &[],
+        &classified_timeout,
+        &AttemptMeta::default(),
+        1,
+        2
+    ));
+    assert!(!should_retry_attempt(
+        &[],
+        &classified_timeout,
+        &AttemptMeta::default(),
+        3,
+        3
+    ));
+    assert_eq!(
+        effective_max_attempts("timeout · tls handshake failed", 1, 1),
+        MAX_TIMEOUT_RETRIES
+    );
     assert!(should_retry_attempt(
         &[],
         &s429,

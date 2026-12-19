@@ -275,6 +275,13 @@ impl Database {
             "UPDATE agent_session SET revision = revision + 1, updated_at_ms = ?1 WHERE external_id = ?2",
             params![now, commit.session_id],
         )?;
+        // 正式 compact 检查点推进后，旧活跃轮临时压缩游标已被覆盖，立即清理避免残留。
+        if !kind.is_report() {
+            transaction.execute(
+                "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1",
+                params![commit.session_id],
+            )?;
+        }
         let checkpoint = CompactCheckpoint {
             id,
             sequence,
@@ -441,6 +448,169 @@ impl Database {
         Ok(checkpoint)
     }
 
+    /// 写入或推进活跃 assistant 段的临时轮内压缩游标（绝不冒充完整消息检查点）。
+    pub fn upsert_turn_compact_cursor(&self, cursor: &TurnCompactCursor) -> Result<()> {
+        if cursor.summary_text.trim().is_empty() {
+            return Err(DbError::InvalidDraft);
+        }
+        let tx = self.write_transaction()?;
+        tx.execute(
+            r#"INSERT INTO agent_turn_compact_cursor
+               (id, session_id, assistant_message_id, covered_position, base_checkpoint_id,
+                operation_id, summary_text, model_label, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+               ON CONFLICT(session_id, assistant_message_id) DO UPDATE SET
+                   id = excluded.id,
+                   covered_position = excluded.covered_position,
+                   base_checkpoint_id = excluded.base_checkpoint_id,
+                   operation_id = excluded.operation_id,
+                   summary_text = excluded.summary_text,
+                   model_label = excluded.model_label,
+                   created_at_ms = excluded.created_at_ms"#,
+            params![
+                cursor.id,
+                cursor.session_id,
+                cursor.assistant_message_id,
+                cursor.covered_position,
+                cursor.base_checkpoint_id,
+                cursor.operation_id,
+                cursor.summary_text,
+                cursor.model_label,
+                cursor.created_at_ms,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 读取指定活跃 assistant 段的临时轮内压缩游标。
+    pub fn load_turn_compact_cursor(
+        &self,
+        session_id: &str,
+        assistant_message_id: &str,
+    ) -> Result<Option<TurnCompactCursor>> {
+        Ok(self
+            .conn
+            .query_row(
+                r#"SELECT id, session_id, assistant_message_id, covered_position, base_checkpoint_id,
+                          operation_id, summary_text, model_label, created_at_ms
+                   FROM agent_turn_compact_cursor
+                   WHERE session_id = ?1 AND assistant_message_id = ?2"#,
+                params![session_id, assistant_message_id],
+                |row| {
+                    Ok(TurnCompactCursor {
+                        id: row.get(0)?,
+                        session_id: row.get(1)?,
+                        assistant_message_id: row.get(2)?,
+                        covered_position: row.get(3)?,
+                        base_checkpoint_id: row.get(4)?,
+                        operation_id: row.get(5)?,
+                        summary_text: row.get(6)?,
+                        model_label: row.get(7)?,
+                        created_at_ms: row.get(8)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// 清理会话的全部临时轮内压缩游标（段结束合并、手动 `/compact`、rewind 时调用）。
+    pub fn delete_turn_compact_cursors(&self, session_id: &str) -> Result<usize> {
+        let tx = self.write_transaction()?;
+        let deleted = tx.execute(
+            "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    /// 主轮自动压缩安全边界持久化（T3.2）：
+    /// - 当活跃流式轮已有已落库的工具或正文进度时，`summary_text` 已包含当前流式轮内容，
+    ///   **只写入独立临时游标 `agent_turn_compact_cursor`**，绝不把含活跃轮内容的摘要写入旧轮的正式
+    ///   `agent_compact_checkpoint`（避免重启/Fork 时重复回放当前轮前缀）；
+    /// - 仅当无活跃流式轮（或活跃轮尚无任何工具/正文产出，摘要只覆盖严格早于当前轮的已完成轮）时，
+    ///   才推进正式 `agent_compact_checkpoint`。
+    pub fn persist_auto_compact_boundary(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        summary_text: &str,
+        model_label: &str,
+    ) -> Result<AutoCompactPersisted> {
+        let messages = self
+            .load_chat_session(workspace, session_id)?
+            .unwrap_or_default();
+        let active_streaming = messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "assistant" && m.status == "streaming");
+        let active_cp = self.active_checkpoint(workspace, session_id)?;
+        let prev_upto = active_cp.as_ref().map(|c| c.end_sequence);
+
+        // 活跃流式轮内自动压缩：摘要覆盖了当前未完结流式段，仅写入独立临时游标
+        // `agent_turn_compact_cursor`，绝不污染旧完成轮的正式 `agent_compact_checkpoint`。
+        if let Some(streaming) = active_streaming {
+            let covered_position = streaming
+                .tools
+                .iter()
+                .filter(|t| t.status != "pending" && t.status != "running")
+                .map(|t| t.position)
+                .max()
+                .unwrap_or(0);
+            let cur = TurnCompactCursor {
+                id: new_external_id("turn-compact"),
+                session_id: session_id.to_string(),
+                assistant_message_id: streaming.external_id.clone(),
+                covered_position,
+                base_checkpoint_id: active_cp.as_ref().map(|c| c.id.clone()),
+                operation_id: new_external_id("turn-compact-op"),
+                summary_text: summary_text.to_string(),
+                model_label: model_label.to_string(),
+                created_at_ms: now_ms(),
+            };
+            self.upsert_turn_compact_cursor(&cur)?;
+            return Ok(AutoCompactPersisted {
+                formal_checkpoint: None,
+                cursor: Some(cur),
+            });
+        }
+
+        // 无活跃流式轮：所有历史轮次均已完结，安全推进正式检查点。
+        let completed_end_seq = messages
+            .iter()
+            .filter(|m| m.status != "streaming")
+            .map(|m| m.sequence)
+            .max();
+
+        let formal_checkpoint = if let Some(end_seq) = completed_end_seq
+            && prev_upto.is_none_or(|upto| end_seq > upto)
+        {
+            let expected_revision = self.session_revision(session_id)?;
+            let committed = self.commit_compact(
+                workspace,
+                &CompactCommit {
+                    session_id: session_id.to_string(),
+                    expected_revision,
+                    base_checkpoint_id: active_cp.as_ref().map(|c| c.id.clone()),
+                    start_sequence: 0,
+                    end_sequence: end_seq,
+                    summary_text: summary_text.to_string(),
+                    model_label: model_label.to_string(),
+                    operation_id: new_external_id("autocompact"),
+                },
+            )?;
+            Some(committed.checkpoint)
+        } else {
+            None
+        };
+
+        Ok(AutoCompactPersisted {
+            formal_checkpoint,
+            cursor: None,
+        })
+    }
+
     /// 会话归属校验：返回 internal id 或 None。
     fn owned_session(&self, workspace: &Path, session_id: &str) -> Result<Option<i64>> {
         let Some(workspace_external) = self.workspace_external_id(workspace)? else {
@@ -455,6 +625,27 @@ impl Database {
             )
             .optional()?)
     }
+}
+
+/// 活跃长轮次的临时轮内压缩游标（与正式 `agent_compact_checkpoint` 严格隔离）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnCompactCursor {
+    pub id: String,
+    pub session_id: String,
+    pub assistant_message_id: String,
+    pub covered_position: i64,
+    pub base_checkpoint_id: Option<String>,
+    pub operation_id: String,
+    pub summary_text: String,
+    pub model_label: String,
+    pub created_at_ms: i64,
+}
+
+/// 一次自动压缩持久化后的边界结果：区分已完结轮正式检查点与活跃段临时游标。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoCompactPersisted {
+    pub formal_checkpoint: Option<CompactCheckpoint>,
+    pub cursor: Option<TurnCompactCursor>,
 }
 
 /// 读一行检查点。

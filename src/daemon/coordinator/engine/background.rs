@@ -281,7 +281,6 @@ pub(super) fn mirror_background_started_runs(
             },
             sandbox_mode: "default".into(),
             sandbox_allow_all: p.lx.sandbox_allow_all,
-            preview_enabled: p.lx.preview_enabled_override.unwrap_or(false),
             ..Default::default()
         };
         let model =

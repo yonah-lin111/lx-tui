@@ -65,6 +65,7 @@ mod viewport;
 mod viewport_task;
 pub mod web;
 pub mod web_report;
+pub mod work_mode;
 
 pub use approval::{
     apply_input as apply_approval_input, hover_approval as hover_lx_approval,
@@ -292,6 +293,10 @@ fn try_send_internal(
     if slash_move::try_submit_move_command(state, pane) {
         return true;
     }
+    // `/plan [task]` 与 `/build` 在排队/steer 之前拦截：忙时拒绝并保留草稿。
+    if work_mode::try_submit_work_mode_command(state, pane) {
+        return true;
+    }
     let has_non_empty_lx_draft = state
         .pane_anywhere(pane)
         .is_some_and(|target| state.is_lx_pane(pane) && !target.lx.input.trim().is_empty());
@@ -305,6 +310,27 @@ fn try_send_internal(
     }
     // `/btw` 在排队/steer 之前拦截：生成期间也必须进入旁路，不注入主任务。
     if btw::try_submit_btw_command(state, pane) {
+        return true;
+    }
+    // Plan 模式存在未决 Build Approval 提案时，用户关闭面板后手动发普通文本消息：
+    // 不盲目以 Plan 模式发出（避免浪费一轮再被权限拦截），也不按自然语言隐式放权，
+    // 而是保留草稿并弹出二选一审批面板（批准切 Build 发送 / 按 Plan 修订反馈发送）。
+    if record_history
+        && prebuilt_attachments.is_none()
+        && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
+            let local = matches!(
+                target.lx.entry,
+                crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+            );
+            let idle = !target.lx.chat.request.is_busy();
+            let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
+            let has_text = !target.lx.input.trim().is_empty();
+            (state.is_lx_pane(pane) && local && idle && in_plan && has_text)
+                .then(|| target.lx.pending_build_review.clone())
+                .flatten()
+        })
+    {
+        work_mode::open_build_review_with_draft(state, pane, req);
         return true;
     }
     // 仅本地命令在跑：普通聊天冻结入队，等结果落库后再发送。
@@ -839,6 +865,19 @@ pub fn on_stream_finished(
     billing: Usage,
     throughput: crate::chat::agent_loop::TurnThroughput,
 ) -> bool {
+    on_stream_finished_with_interrupt_reason(state, key, reason, None, usage, billing, throughput)
+}
+
+/// 同 [`on_stream_finished`]，附带可选中断细分原因（如 `user_cancelled` / `hook_stopped` / `token_budget`）。
+pub fn on_stream_finished_with_interrupt_reason(
+    state: &mut AppState,
+    key: &RequestKey,
+    reason: &StopReason,
+    interrupt_reason: Option<String>,
+    usage: Usage,
+    billing: Usage,
+    throughput: crate::chat::agent_loop::TurnThroughput,
+) -> bool {
     // 失焦期间完成的轮次把自动 recap 计时起点推到本轮结束（对齐 codex 30min）。
     let recap_unfocused = state.recap_due_at.is_some();
     let Some(target) = state.pane_mut_anywhere(key.pane) else {
@@ -890,10 +929,15 @@ pub fn on_stream_finished(
             StopReason::Cancelled => "interrupted".into(),
             StopReason::Failed { .. } => "failed".into(),
         };
-        // 失败原因（脱敏码）随消息保留，供历史行与提示显示。
+        // 失败/中断原因（脱敏码）随消息保留，供历史行与提示分类展示。
         message.error_code = match reason {
             StopReason::Failed { code } => Some(code.clone()),
-            _ => None,
+            StopReason::Cancelled => interrupt_reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            StopReason::Complete => None,
         };
         // 本轮统计：供应商用量 + 耗时（tok/s 由渲染层按输出/耗时派生）。
         message.input_tokens = usage.input;
@@ -955,6 +999,9 @@ pub fn on_stream_finished(
                 decode_ms: (throughput.decode_ms > 0).then_some(throughput.decode_ms),
                 duration_ms,
             },
+            interrupt_reason: matches!(reason, StopReason::Cancelled)
+                .then_some(interrupt_reason)
+                .flatten(),
         });
     if usage_updated {
         refresh_lx_status(state, key.pane);

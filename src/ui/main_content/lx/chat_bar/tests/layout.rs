@@ -2,6 +2,21 @@
 
 use super::*;
 
+fn set_hook_label(lx: &mut Lx, message: impl Into<String>) {
+    lx.hooks.live_runs.clear();
+    lx.hooks
+        .live_runs
+        .push(crate::app::state::lx::hooks::LiveHookRun {
+            run_id: "h-1".into(),
+            event_name: crate::config::hooks::HookEventName::PreToolUse,
+            handler_type: crate::chat::hooks::HookHandlerType::Command,
+            source_label: "test".into(),
+            status_message: Some(message.into()),
+            started_at_ms: 0,
+            phase: crate::app::state::lx::hooks::LiveHookPhase::PendingReveal { started_at_ms: 0 },
+        });
+}
+
 // ===== 统计优先布局（A12–A14）=====
 
 /// 换算让 `available == target`（3/4 上限生效时）所需的最小栏宽。
@@ -17,10 +32,7 @@ fn bar_width_for_available(target: u16) -> u16 {
 #[test]
 fn long_todo_keeps_the_full_stats() {
     let mut lx = streaming_lx("a1", vec![text_step("答")]);
-    lx.chat.plan = Some(plan(&[(
-        "修复输入框布局与中文截断",
-        PlanStepView::InProgress,
-    )]));
+    set_hook_label(&mut lx, "修复输入框布局与中文截断");
     with_stats(&mut lx);
     let (grid, bar) = draw_bar(&lx, 40);
     let row = row_text(&grid, bar);
@@ -55,7 +67,7 @@ fn very_long_mixed_todo_truncates_and_keeps_stats() {
     let long: String = (0..512)
         .map(|index| if index % 3 == 0 { '修' } else { 'a' })
         .collect();
-    lx.chat.plan = Some(plan(&[(long.as_str(), PlanStepView::InProgress)]));
+    set_hook_label(&mut lx, long);
     with_stats(&mut lx);
     for width in [24u16, 40, 80] {
         let (grid, bar) = draw_bar(&lx, width);
@@ -216,30 +228,25 @@ fn loading_capped_at_three_quarters_preserves_right_quarter_and_jump_bottom() {
 #[test]
 fn unsafe_todo_text_stays_single_line() {
     let mut lx = streaming_lx("a1", vec![text_step("答")]);
-    lx.chat.plan = Some(plan(&[(
-        "修复\n输入框\t布局\r\u{1b}[31m",
-        PlanStepView::InProgress,
-    )]));
+    set_hook_label(&mut lx, "修复\n输入框\t布局\r\u{1b}[31m");
     let (grid, bar) = draw_bar(&lx, 60);
     let row = row_text(&grid, bar);
     assert!(row.contains("修复 输入框 布局 [31m"), "{row:?}");
     assert!(!row.contains('\n') && !row.contains('\t') && !row.contains('\r'));
     assert!(!row.contains('\u{1b}'), "不得写入终端转义：{row:?}");
-    // 原计划未被改写。
-    let original = &lx.chat.plan.as_ref().expect("plan").steps[0].0;
-    assert_eq!(original, "修复\n输入框\t布局\r\u{1b}[31m");
 }
 
 /// A17：净化后为空回退 Working（不留空白动画）；零宽字符不占列。
 #[test]
 fn blank_or_zero_width_todo_falls_back_to_working() {
-    let mut lx = streaming_lx("a1", vec![text_step("答")]);
-    lx.chat.plan = Some(plan(&[(" \n\t ", PlanStepView::InProgress)]));
-    let (grid, bar) = draw_bar(&lx, 40);
-    assert!(row_text(&grid, bar).contains(text::chat::LOADING_LABEL));
+    assert_eq!(
+        text::chat::single_line_label(" \n\t "),
+        text::chat::LOADING_LABEL
+    );
 
+    let mut lx = streaming_lx("a1", vec![text_step("答")]);
     // 可见字符之间夹零宽字符：可正常绘制，且不额外推进列。
-    lx.chat.plan = Some(plan(&[("修复\u{200b}布局", PlanStepView::InProgress)]));
+    set_hook_label(&mut lx, "修复\u{200b}布局");
     let (grid, bar) = draw_bar(&lx, 40);
     let row = row_text(&grid, bar);
     assert!(row.contains("修复布局"), "零宽字符不占列：{row:?}");
@@ -311,10 +318,10 @@ fn idle_jump_bottom_never_hides_across_narrow_widths() {
 fn loading_with_jump_bottom_degrades_cleanly_across_all_widths() {
     let mut lx = streaming_lx("a1", vec![text_step("答")]);
     lx.chat.follow_bottom = false;
-    lx.chat.plan = Some(plan(&[(
+    set_hook_label(
+        &mut lx,
         "Refactor loading bar width budget and debounce phase transitions",
-        PlanStepView::InProgress,
-    )]));
+    );
     with_stats(&mut lx);
 
     for width in [80u16, 48, 30, 17, 16, 8, 2, 1] {

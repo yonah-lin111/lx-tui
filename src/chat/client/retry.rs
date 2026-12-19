@@ -30,6 +30,11 @@ pub(super) struct AttemptMeta {
     pub terminal_error: bool,
 }
 
+/// 错误码是否属于请求超时（含细分传输原因后缀 `timeout · <detail>`）。
+pub(super) fn is_timeout_code(code: &str) -> bool {
+    code == "timeout" || code.starts_with("timeout · ")
+}
+
 /// 判定本次尝试失败后是否应继续重试。
 ///
 /// `deltas` 是本次调用累计的增量（跨尝试累积），一旦出现任一输出或工具输入增量，
@@ -47,7 +52,7 @@ pub(super) fn should_retry_attempt(
     let StopReason::Failed { code } = reason else {
         return false;
     };
-    if code == "timeout" && timeout_retries >= MAX_TIMEOUT_RETRIES {
+    if is_timeout_code(code) && timeout_retries >= MAX_TIMEOUT_RETRIES {
         return false;
     }
     if let Some(explicit) = meta.should_retry_header {
@@ -61,7 +66,7 @@ pub(super) fn should_retry_attempt(
 
 /// 返回本次重试展示用的有效最大次数（对齐总预算，混合故障下保持单调）。
 pub(super) fn effective_max_attempts(code: &str, attempt: u32, timeout_retries: u32) -> u32 {
-    if code == "timeout" {
+    if is_timeout_code(code) {
         let non_timeout = attempt.saturating_sub(timeout_retries);
         non_timeout
             .saturating_add(MAX_TIMEOUT_RETRIES)
@@ -73,7 +78,9 @@ pub(super) fn effective_max_attempts(code: &str, attempt: u32, timeout_retries: 
 
 /// 错误码是否属于连接或传输层读流失败。
 fn is_connection_failure(code: &str) -> bool {
-    code == "connection failed" || code.starts_with("request failed:")
+    code == "connection failed"
+        || code.starts_with("connection failed · ")
+        || code.starts_with("request failed:")
 }
 
 /// 断连或传输层读流失败后，下次重试应跳过连接池建立干净 socket。
@@ -102,7 +109,9 @@ pub(super) fn is_transient_code(code: &str) -> bool {
     if matches!(
         code,
         "timeout" | "connection failed" | "stream ended without completion"
-    ) || code.starts_with("request failed:")
+    ) || code.starts_with("timeout · ")
+        || code.starts_with("connection failed · ")
+        || code.starts_with("request failed:")
     {
         return true;
     }

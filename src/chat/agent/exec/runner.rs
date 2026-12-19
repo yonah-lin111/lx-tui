@@ -27,7 +27,7 @@ use crate::chat::process::{ProcessManager, ProcessOwner};
 use crate::chat::tools::cwd::paths_same;
 use crate::chat::tools::{ToolExecutionResult, read_registry};
 use crate::db::Database;
-use crate::db::chat::{ChatPart, CompactCommit, ToolCallResult, ToolTerminalStatus, Usage};
+use crate::db::chat::{ChatPart, ToolCallResult, ToolTerminalStatus, Usage};
 
 use super::cli::ExecModelTarget;
 use super::cwd_switch::ExecCwdContext;
@@ -332,9 +332,16 @@ impl ExecRunner<'_> {
                 }));
                 None
             }
-            AgentHostRequest::PreviewPrompt { reply, .. } => {
-                let _ = reply.send(Err(HostError::Failed {
-                    code: EXEC_ASK_UNSUPPORTED_CODE.to_string(),
+            AgentHostRequest::EnterPlan { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
+                    reason: "enter_plan is unsupported in headless exec mode".into(),
+                }));
+                None
+            }
+            AgentHostRequest::RequestBuild { reply, .. } => {
+                let _ = reply.send(Ok(crate::chat::agent_loop::RequestBuildOutcome::Rejected {
+                    reason: "request_build requires an interactive host for explicit user approval"
+                        .into(),
                 }));
                 None
             }
@@ -687,6 +694,7 @@ pub async fn run_exec_turn(
                 ..crate::chat::client::StreamLog::default()
             };
             async move {
+                let emit = request.purpose != crate::chat::events::RequestPurpose::CompactSummary;
                 factory
                     .stream_with_log(
                         &model,
@@ -694,6 +702,9 @@ pub async fn run_exec_turn(
                         stream_log,
                         cancel,
                         Box::new(move |deltas| {
+                            if !emit {
+                                return;
+                            }
                             let _ = sender.send(ExecLoopEvent::MainDelta(deltas.to_vec()));
                         }),
                     )
@@ -772,7 +783,7 @@ pub async fn run_exec_turn(
         decode_ms: (summary.throughput.decode_ms > 0).then_some(summary.throughput.decode_ms),
         duration_ms: Some(duration_ms),
     };
-    if let Err(error) = db.finish_with_billing_and_stats(
+    if let Err(error) = db.finish_with_billing_stats_and_reason(
         &workspace,
         &assistant_id,
         Some(&parts),
@@ -780,6 +791,7 @@ pub async fn run_exec_turn(
         summary.usage,
         summary.billing,
         stats,
+        summary.partial_reason.as_deref(),
     ) {
         tracing::warn!(target: "lx::exec", code = error.code(), "turn completion failed");
     }
@@ -816,31 +828,7 @@ fn commit_main_compact(
     session_id: &str,
     notice: &AutoCompactNotice,
 ) -> Result<(), crate::db::DbError> {
-    let messages = db
-        .load_chat_session(workspace, session_id)?
-        .unwrap_or_default();
-    let end_sequence = messages
-        .iter()
-        .map(|message| message.sequence)
-        .max()
-        .unwrap_or(0);
-    let base_checkpoint_id = db
-        .active_checkpoint(workspace, session_id)?
-        .map(|checkpoint| checkpoint.id);
-    let expected_revision = db.session_revision(session_id)?;
-    db.commit_compact(
-        workspace,
-        &CompactCommit {
-            session_id: session_id.to_string(),
-            expected_revision,
-            base_checkpoint_id,
-            start_sequence: 0,
-            end_sequence,
-            summary_text: notice.summary.clone(),
-            model_label: notice.model_label.clone(),
-            operation_id: crate::db::new_external_id("autocompact"),
-        },
-    )?;
+    db.persist_auto_compact_boundary(workspace, session_id, &notice.summary, &notice.model_label)?;
     Ok(())
 }
 

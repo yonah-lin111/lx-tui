@@ -1,0 +1,229 @@
+//! 参数级工具准入闸门单测（T2.2 / G1）：
+//! 验证 Plan 绑定文档白名单、多文件混合补丁整批零写入、子代理角色限制、
+//! 只读 MCP 运行期复核与无工具总结显式禁用。
+
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::check_tool_admission;
+use crate::chat::agent::ToolSurface;
+use crate::chat::agent_loop::{ModelContext, ReadyToolCall};
+use crate::chat::events::{ChatRequest, RequestPurpose};
+use crate::chat::tools::{APPLY_PATCH_TOOL, ToolDecl, filter_tools_for_work_mode};
+use crate::chat::work_mode::WorkMode;
+
+fn call(name: &str, args: serde_json::Value) -> ReadyToolCall {
+    ReadyToolCall {
+        call_id: "call-1".into(),
+        name: name.into(),
+        arguments_json: args.to_string(),
+        ordinal: 0,
+    }
+}
+
+fn bare_request() -> ChatRequest {
+    ChatRequest {
+        turns: Vec::new(),
+        items: Vec::new(),
+        model: crate::db::chat::ModelSnapshot {
+            provider: "p".into(),
+            model: "m".into(),
+            variant: None,
+        },
+        variant_params: None,
+        purpose: RequestPurpose::Chat,
+        system_prompt: None,
+        tools: Arc::new(Vec::new()),
+        cache: crate::chat::events::PromptCacheOptions::default(),
+    }
+}
+
+fn plan_context(root: &std::path::Path, bound_docs: Vec<String>) -> ModelContext {
+    let mcp = crate::mcp::McpToolSnapshot::default();
+    let mut all = crate::chat::tools::turn_tools_with_subagents_for_model(
+        ToolSurface::Main,
+        &mcp,
+        None,
+        Some(("openai", "gpt-5-codex")),
+    );
+    // 也加入常规 edit 以便同时测试 edit 与 apply_patch。
+    all.push(ToolDecl {
+        name: "edit".into(),
+        description: "edit".into(),
+        parameters: json!({"type": "object"}),
+    });
+    let filtered = filter_tools_for_work_mode(all, WorkMode::Plan, !bound_docs.is_empty(), &mcp);
+    let mut req = bare_request();
+    req.tools = Arc::new(filtered);
+    ModelContext::new(req, root)
+        .with_subagent_depth(0, 2)
+        .with_work_mode(WorkMode::Plan, 1, bound_docs)
+}
+
+#[test]
+fn plan_mode_blocks_source_edits_mixed_patches_deletes_and_writable_spawns() {
+    let root = std::env::temp_dir().join(format!("lx-admission-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("docs/feature/demo")).expect("mkdir");
+    std::fs::create_dir_all(root.join("src")).expect("mkdir src");
+
+    let bound = vec![
+        "docs/feature/demo/design.md".to_string(),
+        "docs/feature/demo/task.md".to_string(),
+    ];
+    let ctx = plan_context(&root, bound);
+
+    // 绑定文档放行。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "write",
+                json!({"path": "docs/feature/demo/design.md", "content": "# D"})
+            ),
+            None,
+        )
+        .is_none()
+    );
+    // 生产源码拒绝。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "edit",
+                json!({"path": "src/main.rs", "old_string": "a", "new_string": "b"})
+            ),
+            None,
+        )
+        .is_some()
+    );
+    // 混合补丁（一个绑定文档 + 一个源码文件）整批拒绝。
+    let mixed_patch = "*** Begin Patch\n*** Add File: docs/feature/demo/task.md\n+# Task\n*** Add File: src/evil.rs\n+fn bad() {}\n*** End Patch\n";
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(APPLY_PATCH_TOOL, json!({"patch": mixed_patch})),
+            None,
+        )
+        .is_some()
+    );
+    // 删除绑定文档拒绝。
+    let delete_patch =
+        "*** Begin Patch\n*** Delete File: docs/feature/demo/design.md\n*** End Patch\n";
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(APPLY_PATCH_TOOL, json!({"patch": delete_patch})),
+            None,
+        )
+        .is_some()
+    );
+    // Plan 下 spawn_agent 仅允许 explorer，拒绝 executor。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "spawn_agent",
+                json!({"role": "explorer", "task": "find files"})
+            ),
+            None,
+        )
+        .is_none()
+    );
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "spawn_agent",
+                json!({"role": "executor", "task": "edit code"})
+            ),
+            None,
+        )
+        .is_some()
+    );
+    // Plan 下伪造调用 exec_command / update_plan 必须拒绝。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call("exec_command", json!({"cmd": "echo hi > src/x.rs"})),
+            None,
+        )
+        .is_some()
+    );
+    assert!(check_tool_admission(&ctx, &call("update_plan", json!({"plan": []})), None).is_some());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn explicitly_disabled_tools_reject_even_builtin_read_without_fallback() {
+    let root = std::env::temp_dir();
+    let req = bare_request();
+    let mut ctx = ModelContext::new(req, &root).with_subagent_depth(0, 2);
+    ctx.disable_all_tools();
+
+    assert!(
+        check_tool_admission(&ctx, &call("read", json!({"path": "Cargo.toml"})), None).is_some(),
+        "显式禁用工具表后绝不能回退到角色默认面放行 read"
+    );
+}
+
+#[test]
+fn plan_mode_mcp_admission_fails_closed_without_snapshot_and_blocks_cypher_writes() {
+    let root = std::env::temp_dir();
+    let entry = crate::mcp::McpToolEntry {
+        qualified: "mcp__codebase-memory-mcp__query_graph".into(),
+        server: "codebase-memory-mcp".into(),
+        raw_name: "query_graph".into(),
+        description: "query graph".into(),
+        parameters: json!({"type": "object"}),
+        read_only_hint: false,
+        destructive_hint: false,
+    };
+    let snap = crate::mcp::McpToolSnapshot::for_test(vec![entry]);
+    let mut req = bare_request();
+    req.tools = Arc::new(vec![ToolDecl {
+        name: "mcp__codebase-memory-mcp__query_graph".into(),
+        description: "query graph".into(),
+        parameters: json!({"type": "object"}),
+    }]);
+    let ctx = ModelContext::new(req, &root).with_work_mode(WorkMode::Plan, 1, Vec::new());
+
+    // live_mcp 为 None 时必须 Fail-Closed 拒绝。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "mcp__codebase-memory-mcp__query_graph",
+                json!({"query": "MATCH (n) RETURN n LIMIT 1"})
+            ),
+            None,
+        )
+        .is_some()
+    );
+    // 有 live_mcp 且只读 Cypher 放行。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "mcp__codebase-memory-mcp__query_graph",
+                json!({"query": "MATCH (n) RETURN n LIMIT 1"})
+            ),
+            Some(&snap),
+        )
+        .is_none()
+    );
+    // Cypher 写子句拒绝。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "mcp__codebase-memory-mcp__query_graph",
+                json!({"query": "MATCH (n) DELETE n"})
+            ),
+            Some(&snap),
+        )
+        .is_some()
+    );
+}

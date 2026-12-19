@@ -221,6 +221,19 @@ impl Persistence {
             update::refresh_lx_status(state, pane);
             update::mark_pane_layout_dirty(state, pane);
         }
+        // 恢复会话的工作模式（Build / Plan）、单调 epoch、绑定文档与待审提案；
+        // 读取失败或未知枚举时保守保持 Plan，绝不默认放行 Build。
+        if let Some(work_mode_state) = self.with_db(|db| db.session_work_mode(session_id)) {
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.work_mode = work_mode_state.mode;
+                target.lx.work_mode_epoch = work_mode_state.epoch;
+                target.lx.plan_bound_docs = work_mode_state.bound_docs;
+                target.lx.pending_build_review = work_mode_state.pending_review;
+            }
+        } else if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.work_mode = crate::chat::work_mode::WorkMode::Plan;
+            target.lx.pending_build_review = None;
+        }
         // 恢复会话的沙箱覆盖（NULL = 跟随全局默认）。
         let sandbox_mode = self
             .with_db(|db| db.session_sandbox_mode(workspace, session_id))

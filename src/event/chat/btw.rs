@@ -816,8 +816,16 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             let _ = reply.send(Err(HostError::Cancelled));
             true
         }
-        AgentHostEvent::PreviewPrompt { reply, .. } => {
-            let _ = reply.send(Err(HostError::Cancelled));
+        AgentHostEvent::EnterPlan { reply, .. } => {
+            let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
+                reason: "btw cannot change work mode".into(),
+            }));
+            true
+        }
+        AgentHostEvent::RequestBuild { reply, .. } => {
+            let _ = reply.send(Ok(crate::chat::agent_loop::RequestBuildOutcome::Rejected {
+                reason: "btw cannot request build approval".into(),
+            }));
             true
         }
         AgentHostEvent::Subagent { reply, .. } => {

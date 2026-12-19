@@ -10,7 +10,7 @@ use ratatui::style::Style;
 use crate::app::state::Lx;
 use crate::app::state::SlashPanel;
 use crate::ui::widgets::command_panel::{
-    self, CommandItem, CommandPanelView, PanelLayout, PanelPlacement,
+    self, CommandItem, CommandPanelView, PanelContextLine, PanelLayout, PanelPlacement,
 };
 use crate::ui::{style, text};
 
@@ -110,6 +110,15 @@ fn items_with_extra<'a>(
                 })
                 .collect()
         }
+        SlashPanel::BuildReview(panel) => panel
+            .options
+            .iter()
+            .map(|opt| CommandItem::Inline {
+                label: opt.label,
+                preview: opt.preview.as_str(),
+                tag: "",
+            })
+            .collect(),
         SlashPanel::History(history) => {
             if history.loading {
                 return vec![CommandItem::Inline {
@@ -368,7 +377,6 @@ fn action_label(action: crate::app::state::RewindAction) -> &'static str {
         RewindAction::DeleteRecap => text::LX_REWIND_ACTION_DELETE_RECAP,
         RewindAction::DeleteUsage => text::LX_REWIND_ACTION_DELETE_USAGE,
         RewindAction::DeleteUserShell => text::LX_REWIND_ACTION_DELETE_USER_SHELL,
-        RewindAction::RestorePreviewReport => text::LX_REWIND_ACTION_RESTORE_PREVIEW_REPORT,
     }
 }
 
@@ -538,6 +546,7 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
         crate::app::state::SlashPanel::Hooks(p) => p.item_count() == 0,
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
+        crate::app::state::SlashPanel::BuildReview(_) => false,
         crate::app::state::SlashPanel::Cd(p) => super::slash_cd::is_placeholder(p),
         crate::app::state::SlashPanel::Move(p) => {
             p.loading || p.active_candidates().is_empty() || !p.has_matches()
@@ -585,6 +594,18 @@ fn disabled_mask(
     }
 }
 
+/// 从面板状态构造只读上下文行（位于无边框面板标题行之下、可选项之上）。
+fn panel_context_lines<'a>(panel: &'a crate::app::state::SlashPanel) -> Vec<PanelContextLine<'a>> {
+    match panel {
+        SlashPanel::BuildReview(review) => review
+            .context_lines
+            .iter()
+            .map(|(label, value)| PanelContextLine::new(label, value.as_str()))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// `/` 命令面板视图：与 `@` 面板同款宽度/放置/高度口径，窗口取自面板状态。
 #[allow(clippy::too_many_arguments)]
 fn view<'a>(
@@ -592,6 +613,7 @@ fn view<'a>(
     panel: &'a crate::app::state::SlashPanel,
     disabled: Option<&'a [bool]>,
     grouped_model: Option<&GroupedPanelModel>,
+    context_lines: &'a [PanelContextLine<'a>],
     entry: crate::app::state::LxEntry,
     input: Rect,
     area: Rect,
@@ -615,6 +637,15 @@ fn view<'a>(
         SlashPanel::Permission(picker) => (
             text::LX_PERMISSION_PANEL_TITLE,
             picker.window,
+            text::LX_SLASH_PANEL_FOOTER,
+        ),
+        SlashPanel::BuildReview(panel) => (
+            if panel.request.is_some() {
+                text::work_mode::LX_BUILD_REVIEW_HEADER
+            } else {
+                text::work_mode::LX_BUILD_REVIEW_EMPTY_HEADER
+            },
+            panel.window,
             text::LX_SLASH_PANEL_FOOTER,
         ),
         SlashPanel::Cd(panel) => (
@@ -706,6 +737,9 @@ fn view<'a>(
     // 撤销面板顶边右侧固定说明恢复范围。
     let right_title = match panel {
         SlashPanel::Stop(_) => Some(text::LX_STOP_SCOPE),
+        SlashPanel::BuildReview(panel) => {
+            (!panel.header_meta.is_empty()).then_some(panel.header_meta.as_str())
+        }
         SlashPanel::Report(panel) => Some(match panel.target {
             crate::app::state::DetailTarget::Agent(_) => text::detail::LX_REPORT_SCOPE_AGENT,
             crate::app::state::DetailTarget::Btw(_) => text::detail::LX_REPORT_SCOPE_BTW,
@@ -720,7 +754,6 @@ fn view<'a>(
                 RewindScope::Recap => text::LX_RECAP_SCOPE,
                 RewindScope::Usage => text::LX_USAGE_SCOPE,
                 RewindScope::UserShell => text::LX_USER_SHELL_SCOPE,
-                RewindScope::PreviewReport => text::LX_PREVIEW_REPORT_SCOPE,
                 RewindScope::Detail if panel.report => text::LX_REPORT_REWIND_SCOPE,
                 RewindScope::Detail if panel.actions.contains(&RewindAction::RestoreCompact) => {
                     text::LX_COMPACT_SCOPE
@@ -777,7 +810,7 @@ fn view<'a>(
         hide_active_marker: is_placeholder(panel),
         disabled,
         disabled_label_style,
-        context_lines: &[],
+        context_lines,
     }
 }
 
@@ -830,6 +863,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
+    let context_lines = panel_context_lines(panel);
     let mut panel_layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -837,6 +871,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
+            &context_lines,
             lx.entry,
             input,
             area,
@@ -896,6 +931,7 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
+    let context_lines = panel_context_lines(panel);
     let layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -903,6 +939,7 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
+            &context_lines,
             lx.entry,
             input,
             area,
@@ -975,6 +1012,7 @@ pub(super) fn render_with_openclaw(
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
+    let context_lines = panel_context_lines(panel);
     command_panel::render(
         area_of(input, area),
         buf,
@@ -983,6 +1021,7 @@ pub(super) fn render_with_openclaw(
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
+            &context_lines,
             lx.entry,
             input,
             area,

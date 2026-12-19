@@ -243,23 +243,6 @@ pub enum Effect {
         call_id: String,
         answers: crate::chat::tools::AskAnswers,
     },
-    /// 提交右侧 Preview 轮次作答；事件层原子锁库并唤醒挂起的 agent_loop。
-    SubmitPreview {
-        pane: crate::tiling::PaneId,
-        session_id: String,
-        call_id: String,
-        submission: crate::chat::tools::preview::PreviewSubmission,
-    },
-    /// 取消右侧 Preview 挂起轮次；事件层标取消并唤醒 `HostError::Cancelled`。
-    CancelPreview {
-        pane: crate::tiling::PaneId,
-        call_id: String,
-    },
-    /// 按需从数据库加载指定 `lx` 会话的 Preview 历史。
-    LoadPreview {
-        pane: crate::tiling::PaneId,
-        session_id: String,
-    },
     /// 持久化会话沙箱模式覆盖（`None` = 跟随全局默认）；已有消息且模式变化时记录切换时间线。
     PersistSandboxMode {
         workspace: PathBuf,
@@ -267,6 +250,26 @@ pub enum Effect {
         mode: Option<crate::config::sandbox::SandboxMode>,
         switch_commit: Option<crate::db::chat::PermissionSwitchCommit>,
     },
+    /// 持久化会话工作模式（Build / Plan）切换并同步同会话多窗格。
+    PersistWorkMode {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        mode: crate::chat::work_mode::WorkMode,
+        bound_docs: Option<Vec<String>>,
+        record_switch: bool,
+    },
+    /// 提交用户在独立 Build Approval 面板中的类型化裁决（批准 / 要求修订 / 退回）。
+    ResolveBuildReview {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        request_id: String,
+        epoch: u64,
+        content_version: String,
+        operation_id: String,
+        decision: crate::chat::work_mode::BuildReviewDecision,
+    },
+    /// 通知守护进程从 DB 重新广播会话工作模式与待审状态，使同会话多客户端实时同步。
+    NotifyDaemonWorkModeSync { session_id: String },
     /// 手动 `/cd` 切换会话工作目录（由事件层在后台解析目录并同步落库/状态/Toast）。
     ChangeSessionCwd {
         pane: crate::tiling::PaneId,
@@ -320,6 +323,8 @@ pub enum Effect {
         billing: crate::db::chat::Usage,
         /// 整轮吞吐与墙钟：写入消息行供重启后复算 tok/s。
         stats: crate::db::chat::TurnStats,
+        /// 中断细分原因（如 `user_cancelled` / `hook_stopped` / `token_budget` / `step_limit`）。
+        interrupt_reason: Option<String>,
     },
     /// 流中 checkpoint：完整 parts 快照幂等覆盖 streaming 行（≤500ms/4KiB 合并）。
     CheckpointChatTurn {

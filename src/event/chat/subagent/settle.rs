@@ -36,6 +36,7 @@ pub(crate) fn finish_subagent(
         key,
         reason,
         false,
+        None,
         usage,
         usage,
         Default::default(),
@@ -52,6 +53,7 @@ pub(crate) fn finish_subagent_with_billing(
     key: RequestKey,
     reason: StopReason,
     budget_exceeded: bool,
+    partial_reason: Option<String>,
     usage: Usage,
     billing: Usage,
     throughput: crate::chat::agent_loop::TurnThroughput,
@@ -112,14 +114,23 @@ pub(crate) fn finish_subagent_with_billing(
                 )
                 .unwrap_or_default();
             let mut body = report_body(&handle);
-            // 非正常终态一律补半程汇报头（已带前缀的除外），否则多步/预算中断
-            // 会退化成普通助手正文，父 agent 无法区分这是中断产物。
-            if handle.status != STATUS_COMPLETED && !body.starts_with("[Partial report") {
+            // 非正常终态或 Explorer 触顶无工具总结（`partial_reason == Some("step_limit")`）
+            // 一律补半程汇报头（已带前缀的除外），避免父 agent 把未查全的探索误认成完整结论。
+            let is_step_limit_partial = partial_reason.as_deref() == Some("step_limit");
+            if (handle.status != STATUS_COMPLETED || is_step_limit_partial)
+                && !body.starts_with("[Partial report")
+            {
                 body = crate::chat::agent::synthesize_partial_report_body(
                     &body,
                     completed_tools(&handle),
                     &changed_paths,
-                    partial_reason_label(&reason, handle.max_tokens, usage, budget_exceeded),
+                    partial_reason_label(
+                        &reason,
+                        handle.max_tokens,
+                        usage,
+                        budget_exceeded,
+                        partial_reason.as_deref(),
+                    ),
                 );
             }
             ReportPayload {
@@ -422,39 +433,97 @@ pub(crate) fn handle_subagent_auto_compact(
         .get(key)
         .cloned()
         .or_else(|| super::workspace_for_pane(state, key.pane));
+    let is_subagent = streams.subagents.contains_key(&key.session);
+    let mut persisted_formal = None;
+    let mut updated_revision = None;
     if let (Some(database), Some(ws)) = (persistence.database(), workspace.as_ref()) {
-        let messages = database
-            .load_chat_session(ws, &key.session)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let end_sequence = messages.iter().map(|m| m.sequence).max().unwrap_or(0);
-        let base_checkpoint_id = database
-            .active_checkpoint(ws, &key.session)
-            .ok()
-            .flatten()
-            .map(|cp| cp.id);
-        let expected_revision = database.session_revision(&key.session).unwrap_or(0);
-        let commit = CompactCommit {
-            session_id: key.session.clone(),
-            expected_revision,
-            base_checkpoint_id,
-            start_sequence: 0,
-            end_sequence,
-            summary_text: notice.summary.clone(),
-            model_label: notice.model_label.clone(),
-            operation_id: new_external_id("autocompact"),
-        };
-        if let Err(err) = database.commit_compact(ws, &commit) {
-            if let Some(reply) = reply {
-                let _ = reply.send(Err(HostError::Failed {
-                    code: err.code().to_string(),
-                }));
+        if is_subagent {
+            let messages = database
+                .load_chat_session(ws, &key.session)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let end_sequence = messages.iter().map(|m| m.sequence).max().unwrap_or(0);
+            let base_checkpoint_id = database
+                .active_checkpoint(ws, &key.session)
+                .ok()
+                .flatten()
+                .map(|cp| cp.id);
+            let expected_revision = database.session_revision(&key.session).unwrap_or(0);
+            let commit = CompactCommit {
+                session_id: key.session.clone(),
+                expected_revision,
+                base_checkpoint_id,
+                start_sequence: 0,
+                end_sequence,
+                summary_text: notice.summary.clone(),
+                model_label: notice.model_label.clone(),
+                operation_id: new_external_id("autocompact"),
+            };
+            if let Err(err) = database.commit_compact(ws, &commit) {
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(HostError::Failed {
+                        code: err.code().to_string(),
+                    }));
+                }
+                return false;
             }
-            return false;
+        } else {
+            // 主轮自动压缩：严格按已完成轮推进正式检查点，活跃流式段仅写临时游标，
+            // 绝不把尚未结束的 assistant 整条标为已压缩。
+            match database.persist_auto_compact_boundary(
+                ws,
+                &key.session,
+                &notice.summary,
+                &notice.model_label,
+            ) {
+                Ok(persisted) => {
+                    persisted_formal = persisted.formal_checkpoint;
+                    updated_revision = database.session_revision(&key.session).ok();
+                }
+                Err(err) => {
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(HostError::Failed {
+                            code: err.code().to_string(),
+                        }));
+                    }
+                    return false;
+                }
+            }
         }
     }
-    let changed = update::on_subagent_auto_compact(state, &key.session, notice);
+    let changed = if is_subagent {
+        update::on_subagent_auto_compact(state, &key.session, notice)
+    } else {
+        // 主会话自动压缩：清掉旧窗口占用百分比、同步最新 revision、按 id 去重追加正式检查点并刷新底栏。
+        let mut refreshed_panes = Vec::new();
+        for pane_id in state.all_pane_ids() {
+            if let Some(target) = state.pane_mut_anywhere(pane_id)
+                && target.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+            {
+                target.lx.chat.context_tokens = None;
+                if let Some(rev) = updated_revision
+                    && let Ok(rev_u64) = u64::try_from(rev)
+                {
+                    target.lx.chat.revision = rev_u64;
+                }
+                if let Some(cp) = persisted_formal.as_ref()
+                    && !target.lx.compact.checkpoints.iter().any(|c| c.id == cp.id)
+                {
+                    target
+                        .lx
+                        .compact
+                        .checkpoints
+                        .push(crate::app::state::CompactNoticeView::from_record(cp));
+                }
+                refreshed_panes.push(pane_id);
+            }
+        }
+        for pane_id in &refreshed_panes {
+            update::refresh_lx_status(state, *pane_id);
+        }
+        !refreshed_panes.is_empty()
+    };
     if let Some(reply) = reply {
         let _ = reply.send(Ok(()));
     }
@@ -831,7 +900,11 @@ fn partial_reason_label(
     max_tokens: Option<u64>,
     usage: Usage,
     budget_exceeded: bool,
+    partial_reason: Option<&str>,
 ) -> &'static str {
+    if partial_reason == Some("step_limit") {
+        return "step_limit";
+    }
     if budget_exceeded || max_tokens_hit(reason, max_tokens, usage) {
         return "budget_exceeded";
     }

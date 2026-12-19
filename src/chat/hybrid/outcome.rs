@@ -278,10 +278,10 @@ impl HybridOutcome {
                 let model_part = fmt_opt_kv(", model", model.as_deref());
                 format!(
                     "Spawned external agent `{agent_id}` ({provider}, acp_session_id={acp_session_id}, cwd={cwd}{model_part}) \
-                     titled `{title}`. It is running in the background; you will be woken automatically with an \
-                     `<external_agent_report>` message when it finishes or fails. Keep working on non-overlapping \
-                     tasks, or briefly tell the user what you launched and end your response. Only call \
-                     `hybrid_agent` with `action=\"wait\"` when you strictly need synchronous blocking within this turn.\n"
+                     titled `{title}`. It is running in the background; you will be woken automatically with a \
+                     `<background-result kind=\"external\">` notification when it finishes or fails. Keep working on \
+                     non-overlapping tasks, or briefly tell the user what you launched and end your response. \
+                     Never poll or block waiting for external agents.\n"
                 )
             }
             Self::InputSent {
@@ -290,8 +290,9 @@ impl HybridOutcome {
                 status,
             } => format!(
                 "Sent message to external agent `{agent_id}` ({provider}, status={status}). \
-                 It is running in the background; you will be woken automatically when it finishes or fails. \
-                 Only call `hybrid_agent` with `action=\"wait\"` when you strictly need synchronous blocking within this turn.\n"
+                 It is running in the background; you will be woken automatically with a \
+                 `<background-result kind=\"external\">` notification when it finishes or fails. \
+                 Never poll or block waiting for external agents; end your turn if no independent work remains.\n"
             ),
             Self::Waited {
                 timed_out, agents, ..

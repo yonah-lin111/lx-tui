@@ -345,6 +345,78 @@ impl CwdToolDetailView {
     }
 }
 
+/// `enter_plan` / `request_build` 系统工具的展示视图（实时结算与历史重载共用同一解码口径）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkModeToolDetailView {
+    EnterPlan {
+        bound_docs: Vec<String>,
+        reason: Option<String>,
+    },
+    RequestBuild {
+        title: String,
+        files: Vec<String>,
+        proposal: Option<String>,
+        content_version: Option<String>,
+    },
+}
+
+impl WorkModeToolDetailView {
+    /// 从结果 JSON 还原；仅识别 `enter_plan` / `request_build`。
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let tool = value.get("tool").and_then(Value::as_str)?;
+        let str_list = |key: &str| -> Vec<String> {
+            value
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let opt_str = |key: &str| -> Option<String> {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        match tool {
+            crate::chat::work_mode::ENTER_PLAN_TOOL => {
+                // 仅当结果 JSON 包含结构化字段时解码；旧历史仅有 `summary` 时返回 None，
+                // 让渲染器从 `arguments_json` 抽取 `bound_docs`/`reason` 兜底。
+                if value.get("bound_docs").is_none() && value.get("reason").is_none() {
+                    return None;
+                }
+                Some(Self::EnterPlan {
+                    bound_docs: str_list("bound_docs"),
+                    reason: opt_str("reason"),
+                })
+            }
+            crate::chat::work_mode::REQUEST_BUILD_TOOL => {
+                if value.get("title").is_none()
+                    && value.get("files").is_none()
+                    && value.get("proposal").is_none()
+                {
+                    return None;
+                }
+                Some(Self::RequestBuild {
+                    title: opt_str("title").unwrap_or_default(),
+                    files: str_list("files"),
+                    proposal: opt_str("proposal"),
+                    content_version: opt_str("content_version"),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// 工具详情视图：进程/计划/提问走各自快照，文件工具走**已解码的差异**，
 /// `search` 走可复制的命中行，`web_search` 走查询词与结果窗口。
 ///
@@ -366,6 +438,7 @@ pub enum ToolDetailView {
     Mcp(McpDetailView),
     WebSearch(WebSearchDetailView),
     Cwd(CwdToolDetailView),
+    WorkMode(WorkModeToolDetailView),
 }
 
 /// `search` 的单条命中：文件、1-based 行号与命中行文本。
@@ -614,6 +687,10 @@ impl ToolDetailView {
                 "{}",
             )?)),
             "change_directory" => Some(Self::Cwd(CwdToolDetailView::from_value(&value)?)),
+            crate::chat::work_mode::ENTER_PLAN_TOOL
+            | crate::chat::work_mode::REQUEST_BUILD_TOOL => {
+                Some(Self::WorkMode(WorkModeToolDetailView::from_value(&value)?))
+            }
             _ => None,
         }
     }

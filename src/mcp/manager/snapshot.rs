@@ -19,6 +19,15 @@ pub struct ServerSnapshot {
 }
 
 impl McpToolSnapshot {
+    #[cfg(test)]
+    pub fn for_test(tools: Vec<McpToolEntry>) -> Self {
+        Self {
+            project: None,
+            tools,
+            servers: Vec::new(),
+        }
+    }
+
     pub fn project(&self) -> Option<&Path> {
         self.project.as_deref()
     }

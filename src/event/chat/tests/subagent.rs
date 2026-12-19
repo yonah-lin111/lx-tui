@@ -88,6 +88,7 @@ pub(super) async fn spawn_explorer(
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
     )
     .await
@@ -198,6 +199,7 @@ async fn fourth_spawn_is_rejected_and_earlier_runs_stay_running() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
     )
     .await
@@ -911,6 +913,7 @@ async fn spawn_agent(
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
     )
     .await
@@ -1160,6 +1163,7 @@ async fn nested_spawn_allocates_paths_and_enforces_the_depth_limit() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
     )
     .await
@@ -1263,6 +1267,7 @@ async fn multi_step_token_budget_exceeded_marks_subagent_idle_with_partial_repor
             max_tokens: Some(10_000),
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
     )
     .await
@@ -1298,6 +1303,7 @@ async fn multi_step_token_budget_exceeded_marks_subagent_idle_with_partial_repor
         child_key(&key, &child_session),
         crate::chat::events::StopReason::Cancelled,
         true,
+        None,
         crate::db::chat::Usage::default(),
         crate::db::chat::Usage::default(),
         Default::default(),

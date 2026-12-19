@@ -22,11 +22,31 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-24");
+    assert_eq!(PROMPT_VERSION, "lx-25");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
         LX_SYSTEM_PROMPT
+    );
+    // design §9 字节预算护栏：固定系统提示 <= 12 KiB，含环境快照 <= 16 KiB，
+    // 且拆段首段（顶层 system）<= 2,000 UTF-16 码元。
+    assert!(
+        LX_SYSTEM_PROMPT.len() <= 12 * 1024,
+        "LX_SYSTEM_PROMPT 超出 12 KiB 固定预算：{} bytes",
+        LX_SYSTEM_PROMPT.len()
+    );
+    let env = EnvironmentSnapshot::render(&facts(), None, None, &[]);
+    let with_env = system_prompt_with(Some(env.text.as_str()));
+    assert!(
+        with_env.len() <= 16 * 1024,
+        "含环境快照的系统提示超出 16 KiB 预算：{} bytes",
+        with_env.len()
+    );
+    let parts = crate::chat::transport::SystemPromptParts::split(&with_env);
+    let head_utf16 = parts.head.encode_utf16().count();
+    assert!(
+        head_utf16 <= 2_000,
+        "顶层 system 首段超出 2000 UTF-16 码元上限：{head_utf16}"
     );
 }
 
@@ -84,6 +104,9 @@ fn prompt_is_lx_specific_and_tool_scoped() {
         LX_SYSTEM_PROMPT.contains("Nested git worktrees or repositories")
             && LX_SYSTEM_PROMPT.contains(".worktrees/<name>")
     );
+    assert!(LX_SYSTEM_PROMPT.contains("`enter_plan`"));
+    assert!(LX_SYSTEM_PROMPT.contains("`request_build`"));
+    assert!(LX_SYSTEM_PROMPT.contains("scope answer is not approval"));
     assert!(!LX_SYSTEM_PROMPT.contains("Codex"));
     assert!(!LX_SYSTEM_PROMPT.contains("OpenAI"));
     assert!(!LX_SYSTEM_PROMPT.contains("Anthropic"));

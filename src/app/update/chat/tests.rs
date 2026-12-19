@@ -37,6 +37,7 @@ mod timeline;
 mod usage;
 mod user_shell;
 mod viewport_anchor;
+mod work_mode;
 
 use super::*;
 use crate::app::state::{

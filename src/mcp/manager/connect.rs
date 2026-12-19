@@ -229,6 +229,11 @@ pub(super) fn build_entries(
                 .as_ref()
                 .and_then(|annotations| annotations.read_only_hint)
                 .unwrap_or(false),
+            destructive_hint: tool
+                .annotations
+                .as_ref()
+                .and_then(|annotations| annotations.destructive_hint)
+                .unwrap_or(false),
         });
     }
     for entry in &entries {

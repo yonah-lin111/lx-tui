@@ -540,15 +540,11 @@ fn notice(message: &ChatMessageView) -> Option<notice::Notice> {
     match message.status.as_str() {
         "failed" => Some(notice::Notice::new(
             notice::NoticeTitle::Failed,
-            message
-                .error_code
-                .clone()
-                .filter(|code| !code.is_empty())
-                .unwrap_or_else(|| text::LX_CHAT_NOTICE_FAILED_REASON.to_string()),
+            notice::format_failed_reason(message.error_code.as_deref()),
         )),
         "interrupted" => Some(notice::Notice::new(
             notice::NoticeTitle::Interrupted,
-            text::LX_CHAT_NOTICE_INTERRUPTED_REASON,
+            notice::format_interrupted_reason(message.error_code.as_deref()),
         )),
         _ => None,
     }

@@ -19,8 +19,6 @@ mod host;
 pub(crate) mod hybrid;
 pub mod mcp;
 pub(crate) mod openclaw;
-pub(crate) mod preview;
-pub(crate) mod preview_snapshot;
 mod process_events;
 mod process_page;
 pub mod recap;
@@ -37,6 +35,7 @@ mod tool_calls;
 pub mod usage;
 pub mod user_shell;
 pub mod web;
+pub(crate) mod work_mode;
 
 use crate::chat::ModelItem;
 pub use host::handle_agent_host_event;
@@ -177,16 +176,16 @@ pub struct ChatStreams {
     /// spawn 时冻结的单轮 Token 预算覆写（`agent_id -> max_tokens`），
     /// 供后续排队/恢复轮次沿用，避免多轮累计预算退回默认值。
     pub(crate) subagent_budgets: HashMap<String, Option<u64>>,
+    /// Explorer 子代理三档探索深度（`agent_id -> thoroughness`），供排队/恢复轮次沿用。
+    pub(crate) subagent_thoroughness: HashMap<String, crate::chat::agent::ExplorerThoroughness>,
     /// OpenClaw Gateway 后台桥接句柄（由事件循环在启动时注入）。
     openclaw: Option<openclaw::OpenClawBridge>,
     /// 本地设置页 `#/settings` 基础 URL（由工作区/独立窗口事件循环按需注入）。
     settings_url: Option<String>,
     /// 运行时 Hook 引擎缓存、会话绑定与异步完成投递队列。
     pub(crate) hooks: hooks::EventHooksRuntime,
-    /// 主 Agent 运行中时，用户手动停止 Subagent/External 或取消 Preview 产生的待注入轮中状态更新（按 `session_id` 分组）。
+    /// 主 Agent 运行中时，用户手动停止 Subagent/External 产生的待注入轮中状态更新（按 `session_id` 分组）。
     pub(crate) pending_mid_turn_injections: HashMap<String, Vec<MidTurnStateUpdate>>,
-    /// 当前轮启动时已见过的 `cancelled` Preview 记录 ID（用于 Daemon 模式下从 DB 识别轮中新取消的 Preview）。
-    pub(crate) seen_cancelled_previews: HashMap<String, std::collections::HashSet<i64>>,
 }
 
 /// 将一组用户侧状态更新格式化为 `<turn_context><runtime_context>` XML 块。
@@ -194,20 +193,15 @@ pub(crate) fn format_mid_turn_updates_xml(updates: &[MidTurnStateUpdate]) -> Opt
     if updates.is_empty() {
         return None;
     }
-    let mut previews = Vec::new();
     let mut subagents = Vec::new();
     let mut externals = Vec::new();
     for update in updates {
         match update {
-            MidTurnStateUpdate::PreviewCancelled(line) => previews.push(line.as_str()),
             MidTurnStateUpdate::SubagentStopped(line) => subagents.push(line.as_str()),
             MidTurnStateUpdate::ExternalStopped(line) => externals.push(line.as_str()),
         }
     }
     let mut blocks = Vec::new();
-    if !previews.is_empty() {
-        blocks.push(format!("<previews>\n{}\n</previews>", previews.join("\n")));
-    }
     if !subagents.is_empty() {
         blocks.push(format!(
             "<subagents>\n{}\n</subagents>",
@@ -281,7 +275,7 @@ pub(crate) fn record_or_queue_user_state_update(
     persist_standalone_context_injection(state, persistence, pane, session_id, &xml)
 }
 
-/// 主轮封口瞬间刷出未消费的轮中状态更新（含本轮内新取消的 Preview），落为消息列表末尾独立卡片。
+/// 主轮封口瞬间刷出未消费的轮中状态更新，落为消息列表末尾独立卡片。
 pub(crate) fn flush_post_turn_standalone_injection(
     state: &mut AppState,
     streams: &mut ChatStreams,
@@ -292,26 +286,6 @@ pub(crate) fn flush_post_turn_standalone_injection(
     if streams.subagents.contains_key(session_id) {
         return None;
     }
-    if let Some(db) = persistence.database()
-        && let Ok(records) = db.list_preview_items(session_id)
-    {
-        let seen = streams
-            .seen_cancelled_previews
-            .entry(session_id.to_string())
-            .or_default();
-        for rec in records {
-            if rec.status == crate::db::preview::PreviewStatus::Cancelled && seen.insert(rec.id) {
-                streams
-                    .pending_mid_turn_injections
-                    .entry(session_id.to_string())
-                    .or_default()
-                    .push(MidTurnStateUpdate::PreviewCancelled(format!(
-                        "- round={} format={} status=cancelled note=\"cancelled; do not wait for submission\"",
-                        rec.round_index, rec.format
-                    )));
-            }
-        }
-    }
     let xml = streams.drain_mid_turn_state_update_xml(session_id)?;
     persist_standalone_context_injection(state, persistence, pane, session_id, &xml)
 }
@@ -321,7 +295,6 @@ pub(crate) fn flush_post_turn_standalone_injection(
 pub(crate) enum MidTurnStateUpdate {
     SubagentStopped(String),
     ExternalStopped(String),
-    PreviewCancelled(String),
 }
 
 /// 一次等待裁决的沙箱审批。
@@ -612,6 +585,8 @@ pub enum ChatNetEvent {
         reason: StopReason,
         /// 是否因多步累计 Token 预算耗尽而熔断（仅子 agent 会置真）。
         budget_exceeded: bool,
+        /// 中断细分原因（如 `user_cancelled` / `hook_stopped` / `token_budget` / `step_limit`）。
+        interrupt_reason: Option<String>,
         /// 最后一次模型响应：上下文占用与消息统计口径。
         usage: Usage,
         /// 整轮累计：会话账单与 CLI 统计口径。
@@ -633,10 +608,9 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::CancelChatStream { .. }
                 | Effect::BackgroundRunningShell { .. }
                 | Effect::AnswerAsk { .. }
-                | Effect::SubmitPreview { .. }
-                | Effect::CancelPreview { .. }
-                | Effect::LoadPreview { .. }
                 | Effect::AnswerApproval { .. }
+                | Effect::PersistWorkMode { .. }
+                | Effect::ResolveBuildReview { .. }
                 | Effect::AnswerExternalApproval { .. }
                 | Effect::AnswerExternalUrl { .. }
                 | Effect::CancelExternalAsk { .. }
@@ -654,6 +628,69 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::CommitMoveSessionWorkspace { .. }
                 | Effect::OpenWorkspaceInBackground { .. }
         )
+}
+
+/// 提前消费 `PersistWorkMode` / `ResolveBuildReview`：在 `DaemonBridge` 与 `Persistence::pump` 之前执行，
+/// 保证批准 Build 审批时新产生的 `BeginChatTurn` 在同一事件循环周期立即提交给 Daemon（零延迟且不被持久化泵吞掉）。
+pub fn pump_work_mode_effects(state: &mut AppState, persistence: &Persistence) -> bool {
+    let mut work_mode_effects = Vec::new();
+    let mut remaining = Vec::with_capacity(state.effects.len());
+    for effect in std::mem::take(&mut state.effects) {
+        if matches!(
+            effect,
+            Effect::PersistWorkMode { .. } | Effect::ResolveBuildReview { .. }
+        ) {
+            work_mode_effects.push(effect);
+        } else {
+            remaining.push(effect);
+        }
+    }
+    state.effects = remaining;
+    let mut changed = false;
+    for effect in work_mode_effects {
+        match effect {
+            Effect::PersistWorkMode {
+                pane,
+                session_id,
+                mode,
+                bound_docs,
+                record_switch,
+            } => {
+                changed |= work_mode::persist_work_mode(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    mode,
+                    bound_docs.as_deref(),
+                    record_switch,
+                );
+            }
+            Effect::ResolveBuildReview {
+                pane,
+                session_id,
+                request_id,
+                epoch,
+                content_version,
+                operation_id,
+                decision,
+            } => {
+                changed |= work_mode::resolve_build_review(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    &request_id,
+                    epoch,
+                    &content_version,
+                    &operation_id,
+                    decision,
+                );
+            }
+            _ => {}
+        }
+    }
+    changed
 }
 
 /// 取走网络效应并启动后台 agent turn 任务；返回是否有变化。
@@ -702,7 +739,6 @@ pub fn pump_chat_streams(
                 // loop 在下一个检查点停止未开始的工具与后续采样。
                 changed |= streams.cancel(&key);
                 changed |= ask::cancel(state, streams, &key);
-                changed |= preview::cancel_for_key(state, streams, persistence, &key);
                 changed |= approval::cancel(state, streams, &key);
                 hybrid::wait::cancel_waits_for_key(streams, &key);
                 // D9：同时停止本轮新建的进程与当前正在等待/交互的进程
@@ -722,26 +758,50 @@ pub fn pump_chat_streams(
                     changed |= ask::answer(state, streams, &key, &call_id, answers);
                 }
             }
-            Effect::SubmitPreview {
-                pane,
-                call_id,
-                submission,
-                ..
-            } => {
-                changed |= preview::submit(state, streams, persistence, pane, &call_id, submission);
-            }
-            Effect::CancelPreview { pane, call_id } => {
-                changed |= preview::cancel_by_call(state, streams, persistence, pane, &call_id);
-            }
-            Effect::LoadPreview { pane, session_id } => {
-                changed |= preview::load_session(state, persistence, pane, &session_id);
-            }
             Effect::AnswerApproval {
                 key,
                 call_id,
                 decision,
             } => {
                 changed |= approval::answer(state, streams, persistence, &key, &call_id, decision);
+            }
+            Effect::PersistWorkMode {
+                pane,
+                session_id,
+                mode,
+                bound_docs,
+                record_switch,
+            } => {
+                changed |= work_mode::persist_work_mode(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    mode,
+                    bound_docs.as_deref(),
+                    record_switch,
+                );
+            }
+            Effect::ResolveBuildReview {
+                pane,
+                session_id,
+                request_id,
+                epoch,
+                content_version,
+                operation_id,
+                decision,
+            } => {
+                changed |= work_mode::resolve_build_review(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    &request_id,
+                    epoch,
+                    &content_version,
+                    &operation_id,
+                    decision,
+                );
             }
             Effect::AnswerExternalApproval {
                 key,
@@ -1057,6 +1117,7 @@ fn fail_turn(sender: &mpsc::UnboundedSender<AppEvent>, key: RequestKey, code: &s
             code: code.to_string(),
         },
         budget_exceeded: false,
+        interrupt_reason: None,
         usage: Usage::default(),
         billing: Usage::default(),
         throughput: Default::default(),
@@ -1099,7 +1160,8 @@ fn report_turn(
     let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Finished {
         key,
         reason: summary.stop_reason(),
-        budget_exceeded: false,
+        budget_exceeded: summary.budget_exceeded,
+        interrupt_reason: summary.partial_reason,
         usage: summary.usage,
         billing: summary.billing,
         throughput: summary.throughput,
@@ -1152,6 +1214,7 @@ pub fn handle_net_event(
             key,
             reason,
             budget_exceeded: _,
+            interrupt_reason,
             usage,
             billing,
             throughput,
@@ -1165,8 +1228,15 @@ pub fn handle_net_event(
             // 防御 sweep：流程走完时不应还剩面板；留下就是悬挂 sender。
             let cleared =
                 ask::cancel(state, streams, &key) | approval::cancel(state, streams, &key);
-            let mut settled =
-                update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
+            let mut settled = update::on_stream_finished_with_interrupt_reason(
+                state,
+                &key,
+                &reason,
+                interrupt_reason,
+                usage,
+                billing,
+                throughput,
+            );
             // 本轮若无后续工具边界（例如正在输出最终正文时用户手动停掉 Subagent/External 或取消 Preview），
             // 在本轮封口瞬间把未消费的状态更新落到消息列表末尾，用户立即可见且下一轮自动带给模型。
             if flush_post_turn_standalone_injection(

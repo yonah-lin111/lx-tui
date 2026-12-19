@@ -250,6 +250,54 @@ pub fn fork_session_images_in(
     Ok(copied)
 }
 
+/// 仅复制分叉点前实际引用到的受管图片文件名集合到目标会话目录；
+/// 任一被引用文件缺失或复制失败时清理目标目录并返回错误（绝不静默保留父路径）。
+pub fn fork_selected_session_images_in(
+    sessions_root: &Path,
+    source_session: &str,
+    target_session: &str,
+    filenames: &[String],
+) -> Result<bool, ImagePrepareError> {
+    if filenames.is_empty()
+        || !valid_session_id(source_session)
+        || !valid_session_id(target_session)
+        || source_session == target_session
+    {
+        return Ok(false);
+    }
+    let source_dir = session_image_dir(sessions_root, source_session);
+    let target_dir = session_image_dir(sessions_root, target_session);
+    let mut created_dir = false;
+    for name in filenames {
+        if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
+            if created_dir {
+                let _ = std::fs::remove_dir_all(&target_dir);
+            }
+            return Err(ImagePrepareError::FileNotFound);
+        }
+        let src = source_dir.join(name);
+        if !src.is_file() {
+            if created_dir {
+                let _ = std::fs::remove_dir_all(&target_dir);
+            }
+            return Err(ImagePrepareError::FileNotFound);
+        }
+        if !created_dir {
+            std::fs::create_dir_all(&target_dir).map_err(|_| ImagePrepareError::IoError)?;
+            let _ = super::restrict_dir_permissions(sessions_root);
+            let _ = super::restrict_dir_permissions(&target_dir);
+            created_dir = true;
+        }
+        let dst = target_dir.join(name);
+        if std::fs::copy(&src, &dst).is_err() {
+            let _ = std::fs::remove_dir_all(&target_dir);
+            return Err(ImagePrepareError::IoError);
+        }
+        let _ = super::restrict_file_permissions(&dst);
+    }
+    Ok(created_dir)
+}
+
 /// session id 只能是单段名字；拒绝空串、路径分隔符与 `.`。
 fn valid_session_id(session_id: &str) -> bool {
     !session_id.is_empty() && !session_id.contains(['/', '\\', '.'])

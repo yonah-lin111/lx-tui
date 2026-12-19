@@ -325,6 +325,7 @@ fn stream_finish_sweeps_the_pending_ask() {
             key: key.clone(),
             reason: StopReason::Cancelled,
             budget_exceeded: false,
+            interrupt_reason: None,
             usage: Usage::default(),
             billing: Usage::default(),
             throughput: Default::default(),

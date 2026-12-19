@@ -12,8 +12,7 @@ pub(super) use projection::resolve_turn_attachments;
 pub(crate) use projection::sync_open_history_live_statuses;
 use projection::{
     close_prior_open_reasoning, ensure_streaming_assistant_message, ensure_turn_messages_ordered,
-    live_tool_to_view, panes_bound_to_lx_preview, panes_bound_to_session,
-    project_attention_to_pane, show_active_lx_notice,
+    live_tool_to_view, panes_bound_to_session, project_attention_to_pane, show_active_lx_notice,
 };
 
 use std::time::Instant;
@@ -229,13 +228,6 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 .chat
                 .effective_selection(&models)
                 .map(|sel| models.model_display_name(&sel.provider, &sel.model));
-            // 普通用户消息提交开启新轮次：立即同步作废本窗格内存中挂起的 Preview 轮次，
-            // 与 daemon 侧落库作废保持一致，避免残留 `Preview?` 徽标或误点提交报锁库失败。
-            for round in &mut target.lx.preview.rounds {
-                if round.status == crate::db::preview::PreviewStatus::Pending {
-                    round.mark_cancelled();
-                }
-            }
             if target.lx.chat.turn_started_at_ms.is_none() {
                 target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
             }
@@ -471,18 +463,6 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
             }
-            // 非合成汇报轮（普通用户消息）启动时，同步作废所有观望窗格（含终端托管的 `lx-native` 窗格）内存中挂起的 Preview 轮次。
-            if subagent_report_json.is_none() {
-                for pane in panes_bound_to_lx_preview(state, &session_id) {
-                    if let Some(target) = state.pane_mut_anywhere(pane) {
-                        for round in &mut target.lx.preview.rounds {
-                            if round.status == crate::db::preview::PreviewStatus::Pending {
-                                round.mark_cancelled();
-                            }
-                        }
-                    }
-                }
-            }
             sync_open_history_live_statuses(state);
             true
         }
@@ -600,17 +580,6 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
-            }
-            if is_steered && subagent_report_json.is_none() {
-                for pane in panes_bound_to_lx_preview(state, &session_id) {
-                    if let Some(target) = state.pane_mut_anywhere(pane) {
-                        for round in &mut target.lx.preview.rounds {
-                            if round.status == crate::db::preview::PreviewStatus::Pending {
-                                round.mark_cancelled();
-                            }
-                        }
-                    }
-                }
             }
             changed
         }
@@ -760,9 +729,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
         } => {
             let next_status = match &prompt {
                 AttentionPrompt::SandboxApproval { .. } => SessionRunStatus::NeedsApproval,
-                AttentionPrompt::AskUser { .. } | AttentionPrompt::Preview { .. } => {
-                    SessionRunStatus::NeedsInput
-                }
+                AttentionPrompt::AskUser { .. } => SessionRunStatus::NeedsInput,
             };
             state
                 .daemon
@@ -790,11 +757,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 .get(&session_id)
                 .map(|s| s.generation)
                 .unwrap_or(0);
-            let target_panes = if matches!(prompt, AttentionPrompt::Preview { .. }) {
-                panes_bound_to_lx_preview(state, &session_id)
-            } else {
-                panes_bound_to_session(state, &session_id)
-            };
+            let target_panes = panes_bound_to_session(state, &session_id);
             for pane in target_panes {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     project_attention_to_pane(
@@ -810,15 +773,11 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
 
             // 后台会话阻塞提醒：仅当当前聚焦窗格未展示该会话且本 request_id 未提示过时弹出非侵入式英文 toast。
-            // `preview` 属于非阻塞结构化预览产出（右侧 Preview Tab 已有徽标提示），不弹 toast 打扰用户。
             let focused_shows_session = state.active_pane().is_some_and(|p| {
                 p.view == crate::app::state::PaneView::Lx
                     && p.lx.chat.session_id.as_deref() == Some(session_id.as_str())
             });
-            if !matches!(prompt, AttentionPrompt::Preview { .. })
-                && !focused_shows_session
-                && state.daemon.claim_notification(&request_id)
-            {
+            if !focused_shows_session && state.daemon.claim_notification(&request_id) {
                 let msg = match prompt {
                     AttentionPrompt::SandboxApproval { .. } => {
                         text::chat::daemon_attention_approval_toast(&title)
@@ -826,7 +785,6 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     AttentionPrompt::AskUser { .. } => {
                         text::chat::daemon_attention_input_toast(&title)
                     }
-                    AttentionPrompt::Preview { .. } => unreachable!(),
                 };
                 show_active_lx_notice(state, ToastKind::Warning, msg);
             }
@@ -1125,6 +1083,44 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         changed = true;
                     }
                 }
+            }
+            changed
+        }
+        DaemonEvent::WorkModeUpdated {
+            session_id,
+            work_mode,
+            work_mode_epoch,
+            bound_docs,
+            pending_build_review,
+            open_review_panel,
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                let stale = state
+                    .pane_anywhere(pane)
+                    .is_some_and(|t| work_mode_epoch < t.lx.work_mode_epoch);
+                if stale {
+                    continue;
+                }
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.work_mode = work_mode;
+                    target.lx.work_mode_epoch = work_mode_epoch;
+                    target.lx.plan_bound_docs = bound_docs.clone();
+                    target.lx.pending_build_review = pending_build_review.clone();
+                    if pending_build_review.is_none()
+                        && matches!(
+                            target.lx.slash,
+                            Some(crate::app::state::SlashPanel::BuildReview(_))
+                        )
+                    {
+                        target.lx.slash = None;
+                    }
+                }
+                if open_review_panel && let Some(req) = pending_build_review.as_ref() {
+                    super::work_mode::open_build_review_panel(state, pane, req.clone());
+                }
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                changed = true;
             }
             changed
         }

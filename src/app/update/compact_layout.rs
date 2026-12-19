@@ -38,7 +38,6 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
                 FocusedContainer::Prompt
                     | FocusedContainer::Docs
                     | FocusedContainer::Todo
-                    | FocusedContainer::Preview
                     | FocusedContainer::Web
                     | FocusedContainer::Files
             ) {
@@ -74,7 +73,6 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
             FocusedContainer::Prompt => state.right_tab = RightTab::Prompt,
             FocusedContainer::Docs => state.right_tab = RightTab::Docs,
             FocusedContainer::Todo => state.right_tab = RightTab::Todo,
-            FocusedContainer::Preview => state.right_tab = RightTab::Preview,
             FocusedContainer::Web => state.right_tab = RightTab::Web,
             FocusedContainer::Files => state.right_tab = RightTab::Files,
             _ => {}
@@ -143,7 +141,6 @@ pub fn toggle_compact_right(state: &mut AppState) {
     if state.prompt_focused()
         || state.docs_focused()
         || state.todo_focused()
-        || state.preview_focused()
         || state.web_focused()
         || state.files_focused()
     {

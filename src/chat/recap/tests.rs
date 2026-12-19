@@ -121,4 +121,9 @@ fn request_has_no_tools_and_compact_purpose() {
     assert!(!request.includes_tools());
     assert_eq!(request.purpose, RequestPurpose::CompactSummary);
     assert_eq!(request.system_prompt.as_deref(), Some(RECAP_SYSTEM_PROMPT));
+    assert!(RECAP_SYSTEM_PROMPT.contains("Never infer approval"));
+    assert!(
+        !PROMPT_PREFIX.contains("Return only JSON"),
+        "PROMPT_PREFIX 不应重复维护系统提示词"
+    );
 }

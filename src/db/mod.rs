@@ -17,13 +17,13 @@ pub mod history;
 mod image_migration;
 mod migration;
 pub mod paths;
-pub mod preview;
 pub mod prompt_todo;
 pub mod sandbox;
 pub mod service;
 pub mod session_move;
 pub mod todo;
 pub mod usage;
+pub mod work_mode;
 pub mod workspace;
 pub mod workspace_active;
 pub mod workspace_layout;
@@ -44,8 +44,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// 当前 Schema 版本；v54 新增 `agent_context_injection` 轮中上下文注入表。
-pub const SCHEMA_VERSION: i64 = 54;
+/// 当前 Schema 版本；v55 新增会话工作模式、实施审批与轮内压缩游标表。
+pub const SCHEMA_VERSION: i64 = 55;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]
@@ -129,8 +129,6 @@ pub enum DbError {
     StaleRead,
     /// 附件或图片数据缺失/损坏。
     AttachmentMissing,
-    /// Preview 轮次已锁定（submitted 或 cancelled），拒绝二次编辑或重复提交。
-    PreviewAlreadyLocked,
 }
 
 impl fmt::Display for DbError {
@@ -179,7 +177,6 @@ impl fmt::Display for DbError {
             Self::RewindConflict => write!(formatter, "rewind conflict"),
             Self::StaleRead => write!(formatter, "stale file version"),
             Self::AttachmentMissing => write!(formatter, "attachment missing"),
-            Self::PreviewAlreadyLocked => write!(formatter, "preview round already locked"),
         }
     }
 }
@@ -226,7 +223,6 @@ impl DbError {
             Self::RewindConflict => "rewind conflict",
             Self::StaleRead => "stale read",
             Self::AttachmentMissing => "attachment missing",
-            Self::PreviewAlreadyLocked => "preview round already locked",
         }
     }
 }

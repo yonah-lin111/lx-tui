@@ -483,6 +483,13 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
         ToolExecutionResult::Subagent(outcome) => collab_summary(outcome),
         ToolExecutionResult::Hybrid(outcome) => outcome.summary(),
         ToolExecutionResult::CurrentTime { current_time } => current_time.clone(),
+        ToolExecutionResult::WorkMode { summary, .. } => summary.clone(),
+        ToolExecutionResult::InspectCommand(res) => format!(
+            "{} {} · exit {}",
+            res.program.as_str(),
+            res.args.join(" "),
+            res.exit_code
+        ),
         ToolExecutionResult::ChangeDirectory {
             from, to, changed, ..
         } => {
@@ -500,12 +507,6 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
                 "Searched \"{}\" · {}",
                 search.queries.join(", "),
                 result_count_label(search.num_results)
-            )
-        }
-        ToolExecutionResult::Preview(published) => {
-            format!(
-                "Preview round {} published ({} question(s))",
-                published.round_index, published.question_count
             )
         }
         ToolExecutionResult::Failed { code, message, .. } => {
@@ -590,6 +591,7 @@ fn collab_summary(outcome: &SubagentOutcome) -> String {
         }
         SubagentOutcome::Closed { agent_id, .. } => format!("closed {agent_id}"),
         SubagentOutcome::Listed { agents } => format!("{} agent(s)", agents.len()),
+        SubagentOutcome::ListedUnchanged { .. } => "unchanged".to_string(),
         SubagentOutcome::InputCancelled { agent_id, .. } => {
             format!("cancelled pending input for {agent_id}")
         }
@@ -686,6 +688,7 @@ fn collab_identity(outcome: &SubagentOutcome) -> CollabIdentity {
                 ..CollabIdentity::default()
             }
         }
+        SubagentOutcome::ListedUnchanged { .. } => CollabIdentity::default(),
     }
 }
 

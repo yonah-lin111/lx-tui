@@ -181,6 +181,8 @@ fn summary_request_states_the_lx_requirements() {
         "unfinished work",
         "language the user used",
         "Do not repeat raw file contents",
+        "distinguish scope decisions from implementation approval",
+        "Never infer approval",
     ] {
         assert!(text.contains(needle), "缺少要求 `{needle}`：{text}");
     }

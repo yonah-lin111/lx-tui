@@ -6,6 +6,16 @@ use crate::chat::events::{ChatRequest, ModelItem};
 
 use super::ReadyToolCall;
 
+/// 最近一次供应商实测上下文锚点：记录该步实报 `input + output` 及已覆盖的 `items` 长度。
+///
+/// 实报已包含该步的 `AssistantText` 与工具参数，后续只需估算 `items[covered_item_count..]`
+/// （工具结果、上下文注入、新 steer），绝不重复加两次。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeasuredContextAnchor {
+    pub total_tokens: u64,
+    pub covered_item_count: usize,
+}
+
 /// 本轮上下文：冻结的请求骨架 + 逐步累积的结构化历史项 + 冻结的工作区 cwd。
 ///
 /// 多次采样共用同一上下文（当前轮的 call/result 不回到 DB 重新装配），
@@ -22,14 +32,33 @@ pub struct ModelContext {
     pub(super) context_limit: Option<u64>,
     /// 运行时自动压缩或持久化检查点恢复的摘要；非空时注入系统提示，替代被丢掉的旧 items。
     pub(super) compact_summary: Option<String>,
-    /// 上一次自动压缩失败时的 items 数量（避免同一批 items 压缩失败后死循环重试）。
-    pub(super) last_failed_compact_items: Option<usize>,
+    /// 上次自动压缩失败时的预测 Token 基线：软阈值下未显著增长（+5% 窗口）且未到硬上限前退避，防止每步死循环重试。
+    pub(super) last_failed_compact_tokens: Option<u64>,
+    /// 本轮是否已对软阈值压缩失败记录过一次告警（避免刷屏）。
+    pub(super) soft_compact_warned: bool,
+    /// 通过 `push_user_context` 注入的合成 `UserText` 索引集合（如后台汇报/预算提醒/Hook 上下文），
+    /// 自动压缩保留“最近真实人类用户输入”时必须跳过这些合成项。
+    pub(super) synthetic_user_indices: std::collections::BTreeSet<usize>,
     /// 当前会话所在的子 agent 深度（根会话为 0，子为 1，孙为 2）。
     pub(super) subagent_depth: usize,
     /// 允许派发子 agent 的最大深度（到达后不再声明控制工具）。
     pub(super) max_subagent_depth: usize,
     /// 当前轮的可选 Token 预算；None 表示不设预算。
     pub(super) token_budget: Option<crate::chat::agent::SubagentTokenBudget>,
+    /// 内建 Explorer 的三档采样步数预算；仅 Explorer 启用，不影响主代理或 Executor。
+    pub(super) explorer_budget: Option<crate::chat::agent::ExplorerStepBudget>,
+    /// 当前会话工作模式（Build / Plan）。
+    pub(super) work_mode: crate::chat::work_mode::WorkMode,
+    /// 当前会话工作模式单调版本号。
+    pub(super) work_mode_epoch: u64,
+    /// Plan 模式下允许写入的绑定文档相对路径列表。
+    pub(super) plan_bound_docs: Vec<String>,
+    /// 是否显式禁用所有工具（如 Explorer 触顶无工具总结阶段，禁止空工具表回退默认面）。
+    pub(super) tools_explicitly_disabled: bool,
+    /// 最近一次同模型完整实测上下文锚点（压缩或模型变更后清空）。
+    pub(super) measured_anchor: Option<MeasuredContextAnchor>,
+    /// 为下一请求预留的输出与包络预算（默认 0 兼容旧测试，生产入口按 `min(output_limit, 8192)` 注入）。
+    pub(super) output_reserve_tokens: u64,
 }
 
 impl ModelContext {
@@ -42,13 +71,90 @@ impl ModelContext {
             cwd: cwd.into(),
             context_limit: None,
             compact_summary: None,
-            last_failed_compact_items: None,
+            last_failed_compact_tokens: None,
+            soft_compact_warned: false,
+            synthetic_user_indices: std::collections::BTreeSet::new(),
             // 默认按“第一层子 agent、不可再派发”处理：未显式配置深度的调用方
             // （旧测试与旧路径）不会意外获得递归控制工具。
             subagent_depth: 1,
             max_subagent_depth: 1,
             token_budget: None,
+            explorer_budget: None,
+            work_mode: crate::chat::work_mode::WorkMode::Build,
+            work_mode_epoch: 0,
+            plan_bound_docs: Vec::new(),
+            tools_explicitly_disabled: false,
+            measured_anchor: None,
+            output_reserve_tokens: 0,
         }
+    }
+
+    /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`；未知时为 0）。
+    pub fn with_output_reserve(mut self, output_limit: Option<u64>) -> Self {
+        self.output_reserve_tokens = output_limit.unwrap_or(0).min(8_192);
+        self
+    }
+
+    /// 在 `push_response` 之后记录本步供应商实测用量锚点（`input + output`，不重复累加缓存读）。
+    pub fn record_measured_step(&mut self, usage: crate::db::chat::Usage) {
+        let Some(total) = usage.context_tokens() else {
+            return;
+        };
+        if total == 0 {
+            return;
+        }
+        self.measured_anchor = Some(MeasuredContextAnchor {
+            total_tokens: total,
+            covered_item_count: self.items.len(),
+        });
+    }
+
+    /// 读取当前有效实测锚点（供测试与诊断核验）。
+    pub fn measured_anchor(&self) -> Option<MeasuredContextAnchor> {
+        self.measured_anchor
+    }
+
+    /// 为内建 Explorer 附加三档采样步数预算。
+    pub fn with_explorer_budget(
+        mut self,
+        thoroughness: crate::chat::agent::ExplorerThoroughness,
+    ) -> Self {
+        self.explorer_budget = Some(crate::chat::agent::ExplorerStepBudget::new(thoroughness));
+        self
+    }
+
+    /// 设置当前会话的工作模式、版本号与 Plan 绑定文档列表。
+    pub fn with_work_mode(
+        mut self,
+        mode: crate::chat::work_mode::WorkMode,
+        epoch: u64,
+        bound_docs: Vec<String>,
+    ) -> Self {
+        self.work_mode = mode;
+        self.work_mode_epoch = epoch;
+        self.plan_bound_docs = bound_docs;
+        self
+    }
+
+    /// 显式清空并禁用工具面（用于无工具收尾阶段，绝不回退角色默认面）。
+    pub fn disable_all_tools(&mut self) {
+        self.tools_explicitly_disabled = true;
+        self.request.tools = std::sync::Arc::new(Vec::new());
+    }
+
+    /// 当前工作模式。
+    pub fn work_mode(&self) -> crate::chat::work_mode::WorkMode {
+        self.work_mode
+    }
+
+    /// 当前工作模式版本号。
+    pub fn work_mode_epoch(&self) -> u64 {
+        self.work_mode_epoch
+    }
+
+    /// Plan 绑定文档相对路径列表。
+    pub fn plan_bound_docs(&self) -> &[String] {
+        &self.plan_bound_docs
     }
 
     /// 设置当前会话深度与允许派发的最大深度。
@@ -248,6 +354,7 @@ impl ModelContext {
     /// 同时进入 `turns` 纯文本视图与 `items` 结构化视图：不支持 item 的 transport
     /// 也能读到命令事实。
     pub(super) fn push_user_context(&mut self, text: String) {
+        self.synthetic_user_indices.insert(self.items.len());
         self.items.push(ModelItem::UserText(text.clone()));
         self.request.turns.push(crate::chat::events::ChatTurn {
             role: "user".into(),
@@ -258,9 +365,21 @@ impl ModelContext {
 
     /// 冷启动 MCP 预热在异步启动阶段就绪后，向本轮冻结上下文补齐 MCP 工具声明与说明段。
     pub fn append_mcp_snapshot(&mut self, snapshot: &crate::mcp::McpToolSnapshot) {
-        if snapshot.tools().is_empty() && snapshot.servers().is_empty() {
+        if self.tools_explicitly_disabled
+            || (snapshot.tools().is_empty() && snapshot.servers().is_empty())
+        {
             return;
         }
+        let read_only_only = self.work_mode == crate::chat::work_mode::WorkMode::Plan
+            || matches!(
+                self.request.purpose,
+                crate::chat::events::RequestPurpose::Btw
+            )
+            || matches!(
+                self.request.purpose,
+                crate::chat::events::RequestPurpose::Subagent(role)
+                    if role.base() == crate::chat::agent::BaseRole::Explorer
+            );
         let existing: std::collections::HashSet<String> = self
             .request
             .tools
@@ -269,6 +388,9 @@ impl ModelContext {
             .collect();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
         for tool in snapshot.tools() {
+            if read_only_only && !crate::chat::tools::is_mcp_tool_read_only(tool) {
+                continue;
+            }
             if !existing.contains(&tool.qualified) {
                 tools.push(crate::chat::tools::ToolDecl {
                     name: tool.qualified.clone(),

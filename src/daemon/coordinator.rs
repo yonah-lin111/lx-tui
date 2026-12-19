@@ -607,6 +607,71 @@ impl SessionCoordinator {
         });
     }
 
+    /// 仅更新内存实时投影中的工作模式快照（不广播 SSE，供轮次初始化对齐）。
+    pub fn sync_live_work_mode(
+        &self,
+        session_id: &str,
+        work_mode: crate::chat::work_mode::WorkMode,
+        work_mode_epoch: u64,
+        bound_docs: Vec<String>,
+        pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+    ) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(run) = st.active.get_mut(session_id) {
+            run.live.work_mode = work_mode;
+            run.live.work_mode_epoch = work_mode_epoch;
+            run.live.plan_bound_docs = bound_docs;
+            run.live.pending_build_review = pending_build_review;
+        }
+    }
+
+    /// 广播会话工作模式（Plan / Build）与待审提案变化，并同步写入内存实时投影。
+    pub fn emit_work_mode_updated(
+        &self,
+        session_id: &str,
+        work_mode: crate::chat::work_mode::WorkMode,
+        work_mode_epoch: u64,
+        bound_docs: Vec<String>,
+        pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+        open_review_panel: bool,
+    ) {
+        {
+            let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(run) = st.active.get_mut(session_id) {
+                run.live.work_mode = work_mode;
+                run.live.work_mode_epoch = work_mode_epoch;
+                run.live.plan_bound_docs = bound_docs.clone();
+                run.live.pending_build_review = pending_build_review.clone();
+            }
+        }
+        self.inner.bus.publish(DaemonEvent::WorkModeUpdated {
+            session_id: session_id.to_string(),
+            work_mode,
+            work_mode_epoch,
+            bound_docs,
+            pending_build_review,
+            open_review_panel,
+        });
+    }
+
+    /// 从 SQLite 读取会话权威工作模式并广播给所有已连接客户端（用于 TUI 侧 `/plan`、审批裁决与 `/rewind` 同步）。
+    pub fn sync_work_mode_from_db(&self, session_id: &str) -> Result<(), CoordinatorError> {
+        let db = Database::open(&self.inner.db_path)
+            .map_err(|e| CoordinatorError::Internal(format!("open db failed: {e}")))?;
+        let wm = db
+            .session_work_mode(session_id)
+            .map_err(|e| CoordinatorError::Internal(format!("load work_mode failed: {e}")))?;
+        self.emit_work_mode_updated(
+            session_id,
+            wm.mode,
+            wm.epoch,
+            wm.bound_docs,
+            wm.pending_review,
+            false,
+        );
+        Ok(())
+    }
+
     /// 挂起一条人工介入请求（沙箱审批 / `ask` 提问），返回等待回执的 `oneshot::Receiver`。
     pub fn raise_attention(
         &self,
@@ -627,30 +692,6 @@ impl SessionCoordinator {
             prompt,
         });
         Some(rx)
-    }
-
-    /// 非阻塞广播 Preview 发布事件：只推送到 SSE 总线通知客户端，不挂起 `pending_attentions`，
-    /// 避免运行中会话误报 `NeedsInput` 或在轮次结算后产生 404 回执路径。
-    pub fn publish_preview_event(
-        &self,
-        session_id: &str,
-        request_id: String,
-        prompt: AttentionPrompt,
-    ) {
-        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(run) = st.active.get(session_id) else {
-            return;
-        };
-        let workspace = run.live.workspace.clone();
-        let title = run.live.title.clone();
-        drop(st);
-        self.inner.bus.publish(DaemonEvent::AttentionRaised {
-            session_id: session_id.to_string(),
-            workspace,
-            title,
-            request_id,
-            prompt,
-        });
     }
 
     /// 全对等原子仲裁：仅第一个到达的客户端生效，后续重复提交幂等返回 `AlreadyResolved`。
@@ -798,11 +839,8 @@ impl SessionCoordinator {
                 Some(AttentionPrompt::SandboxApproval { .. }) => AttentionReply::SandboxApproval {
                     decision: "deny".into(),
                 },
-                Some(AttentionPrompt::Preview { .. }) => AttentionReply::Preview {
-                    submission_json: None,
-                    cancelled: true,
-                },
                 _ => AttentionReply::AskUser {
+                    answers: std::collections::BTreeMap::new(),
                     answer: None,
                     cancelled: true,
                 },

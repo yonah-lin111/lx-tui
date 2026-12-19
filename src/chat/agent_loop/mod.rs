@@ -36,6 +36,7 @@ use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 use crate::chat::transport::tools::TOOL_INPUT_TRUNCATED_CODE;
 use crate::db::chat::{ToolCallTicket, Usage};
 
+mod admission;
 mod auto_compact;
 mod context;
 mod cwd_switch;
@@ -46,7 +47,7 @@ mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
 use summary::{
     accumulate_step_throughput, add_usage, assistant_text, complete_turn, failed_turn,
-    interrupted_turn, model_stop, step_usage,
+    interrupted_turn, interrupted_turn_with_reason, model_stop, step_usage,
 };
 mod executor;
 mod ready_calls;
@@ -129,6 +130,31 @@ pub enum ToolOutcome {
     Cancelled,
 }
 
+/// `enter_plan` 宿主裁决结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnterPlanOutcome {
+    Entered {
+        snapshot: crate::chat::work_mode::ModeSnapshot,
+        bound_docs: Vec<String>,
+    },
+    Blocked {
+        reason: String,
+    },
+}
+
+/// `request_build` 宿主裁决结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestBuildOutcome {
+    Submitted {
+        request_id: String,
+        content_version: String,
+        summary: String,
+    },
+    Rejected {
+        reason: String,
+    },
+}
+
 /// loop 发往事件层的持久化请求；每个请求都带一个 ack 通道。
 ///
 /// 事件层实现 [`AgentHost::send`] 只需把请求转投唯一事件循环；[`AgentHost`] 的
@@ -167,15 +193,21 @@ pub enum AgentHostRequest {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
-    /// 把右侧 Preview 交互载荷（如 `grill_me`）发布到 UI 并立即返回非阻塞发布回执。
-    PreviewPrompt {
+    /// 模型在安全边界申请进入 Plan 模式。
+    EnterPlan {
         call_id: String,
-        payload: crate::chat::tools::preview::PreviewPayload,
-        reply: oneshot::Sender<Result<crate::chat::tools::preview::PreviewPublished, HostError>>,
+        args: crate::chat::work_mode::EnterPlanArgs,
+        reply: oneshot::Sender<Result<EnterPlanOutcome, HostError>>,
+    },
+    /// 模型在 Plan 模式下提交待审提案/绑定文档以申请用户批准切入 Build。
+    RequestBuild {
+        call_id: String,
+        args: crate::chat::work_mode::RequestBuildArgs,
+        reply: oneshot::Sender<Result<RequestBuildOutcome, HostError>>,
     },
     /// 下一次采样前取已落库的本地命令结果（按提交序的连续终态前缀）。
     UserShellUpdates { reply: oneshot::Sender<Vec<String>> },
-    /// 下一次采样前取本轮内用户手动停止 Subagent/External 或取消 Preview 的状态更新（仅在有工具边界后顺带注入，不额外触发采样）。
+    /// 下一次采样前取本轮内用户手动停止 Subagent/External 的状态更新（仅在有工具边界后顺带注入，不额外触发采样）。
     RuntimeStateUpdates { reply: oneshot::Sender<Vec<String>> },
     /// 下一次采样前取当前轮的 steer 批次（事件层负责落库与 UI 推进）。
     SteerInputs {
@@ -288,20 +320,40 @@ pub trait AgentHost: Send {
         }
     }
 
-    /// 把右侧 Preview 交互内容发布到 UI 并立即返回非阻塞发布回执。
-    fn preview_prompt(
+    /// 申请进入 Plan 模式；回执丢失等价于取消。
+    fn enter_plan(
         &mut self,
         call_id: String,
-        payload: crate::chat::tools::preview::PreviewPayload,
-    ) -> impl Future<Output = Result<crate::chat::tools::preview::PreviewPublished, HostError>> + Send
+        args: crate::chat::work_mode::EnterPlanArgs,
+    ) -> impl Future<Output = Result<EnterPlanOutcome, HostError>> + Send
     where
         Self: Sized,
     {
         async move {
             let (reply, receiver) = oneshot::channel();
-            self.send(AgentHostRequest::PreviewPrompt {
+            self.send(AgentHostRequest::EnterPlan {
                 call_id,
-                payload,
+                args,
+                reply,
+            });
+            recv_or_cancel(receiver).await
+        }
+    }
+
+    /// 提交待审提案以申请用户批准切入 Build；回执丢失等价于取消。
+    fn request_build(
+        &mut self,
+        call_id: String,
+        args: crate::chat::work_mode::RequestBuildArgs,
+    ) -> impl Future<Output = Result<RequestBuildOutcome, HostError>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::RequestBuild {
+                call_id,
+                args,
                 reply,
             });
             recv_or_cancel(receiver).await
@@ -449,7 +501,7 @@ pub trait AgentHost: Send {
         }
     }
 
-    /// 拉取本轮工具边界内用户侧状态变更（Subagent/External 手动停止、Preview 取消）；回执丢失返回空。
+    /// 拉取本轮工具边界内用户侧状态变更（如 Subagent/External 手动停止）；回执丢失返回空。
     fn runtime_state_updates(&mut self) -> impl Future<Output = Vec<String>> + Send
     where
         Self: Sized,
@@ -522,6 +574,8 @@ where
     let mut consecutive_partial_retries: u32 = 0;
     let mut model_attempt_number: u32 = 0;
     let mut doom_loop = doom_loop::DoomLoopDetector::new();
+    // 同父轮内 `list_agents` 相同快照去重记忆（按查询参数与可见状态摘要隔离，不返回过期状态）。
+    let mut last_list_agents: Option<(String, String)> = None;
     // 不设步数/调用数上限：子 agent 靠自动压缩控制上下文，主会话靠用户停止与
     // `/compact`。这里只保留取消、协议错误与连续畸形参数熔断三类终止条件。
     loop {
@@ -535,7 +589,7 @@ where
         for text in host.user_shell_updates().await {
             context.push_user_context(text);
         }
-        // 工具边界后顺带注入本轮内用户手动停止 Subagent/External 或取消 Preview 的状态更新。
+        // 工具边界后顺带注入本轮内用户手动停止 Subagent/External 的状态更新。
         for text in host.runtime_state_updates().await {
             context.push_user_context(text);
         }
@@ -563,10 +617,23 @@ where
                         consecutive_partial_retries = 0;
                         doom_loop.reset();
                     }
+                    let had_steers = !inputs.is_empty();
                     for input in inputs {
                         context.push_steer_input(input);
                     }
                     awaited_steer = false;
+                    // 吸收新 steer 后再次核对上下文空间，防止大段 steer 将下一次发包推爆窗口。
+                    if had_steers
+                        && let Err(error) =
+                            maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
+                    {
+                        return match error {
+                            HostError::Cancelled => interrupted_turn(usage, billing, throughput),
+                            HostError::Failed { code } => {
+                                failed_turn(code, usage, billing, throughput)
+                            }
+                        };
+                    }
                 }
                 Err(HostError::Cancelled) => return interrupted_turn(usage, billing, throughput),
                 Err(HostError::Failed { code }) => {
@@ -579,18 +646,20 @@ where
         if hooks::pre_model_request(
             &mut host,
             context.request.purpose,
+            context.work_mode,
             &request_id,
             model_attempt_number,
         )
         .await
         {
-            return interrupted_turn(usage, billing, throughput);
+            return interrupted_turn_with_reason("hook_stopped", usage, billing, throughput);
         }
         let outcome = stream_one(context.next_request(), cancel.clone()).await;
         let step_u = step_usage(&outcome.deltas);
         hooks::post_model_request(
             &mut host,
             context.request.purpose,
+            context.work_mode,
             request_id,
             model_attempt_number,
             &outcome.stop,
@@ -623,7 +692,12 @@ where
         match &outcome.stop {
             StopReason::Cancelled => {
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
-                return interrupted_turn(usage, billing, throughput);
+                let reason = if *cancel.borrow() {
+                    "user_cancelled"
+                } else {
+                    "stream_interrupted"
+                };
+                return interrupted_turn_with_reason(reason, usage, billing, throughput);
             }
             StopReason::Failed { code } => {
                 match summary::maybe_retry_partial_stream(
@@ -665,6 +739,27 @@ where
             step_calls.iter().map(|item| item.call.clone()).collect();
         let last_assistant_msg = assistant_text(&outcome.deltas);
         context.push_response(last_assistant_msg.clone(), &ready_for_context);
+        if let Some(measured) = step_usage(&outcome.deltas) {
+            context.record_measured_step(measured);
+        }
+        let mut explorer_nudge: Option<String> = None;
+        let mut explorer_enter_summary_only: Option<String> = None;
+        if let Some(eb) = context.explorer_budget.as_mut() {
+            match eb.record_effective_step(!step_calls.is_empty()) {
+                crate::chat::agent::ExplorerStepAction::Continue
+                | crate::chat::agent::ExplorerStepAction::CompletedNormally => {}
+                crate::chat::agent::ExplorerStepAction::InjectNudge(msg) => {
+                    explorer_nudge = Some(msg);
+                }
+                crate::chat::agent::ExplorerStepAction::EnterFinalSummaryOnly(msg) => {
+                    explorer_enter_summary_only = Some(msg);
+                }
+                crate::chat::agent::ExplorerStepAction::StopPartial => {
+                    return complete_turn(usage, billing, throughput)
+                        .with_partial_reason("step_limit");
+                }
+            }
+        }
         can_drain_steer = true;
         if step_calls.is_empty() {
             consecutive_malformed_steps = 0;
@@ -672,12 +767,23 @@ where
             match stop {
                 // 无工具的 Final（以及没有 `ResponseFinished` 的旧式纯文本流）即整轮完成。
                 Some(ModelStepStop::Final) | None => {
+                    // Explorer 已达步数上限进入最终无工具总结步：总结完成立即收口，
+                    // 绝不允许 steer 或 Stop Hook 把它再推入第 10/22/42 步。
+                    if context
+                        .explorer_budget
+                        .as_ref()
+                        .is_some_and(|b| b.hit_step_limit())
+                    {
+                        return complete_turn(usage, billing, throughput)
+                            .with_partial_reason("step_limit");
+                    }
                     // 只探测、不在这里注入：回到 loop 顶部先压缩再 take，
                     // 避免刚注入的 steer 被紧接着的压缩摘要吞掉。
                     if host.has_pending_steers().await {
                         awaited_steer = true;
                         continue;
                     }
+                    let done = complete_turn(usage, billing, throughput);
                     if let Some(outcome) = hooks::handle_stop_hook(
                         &mut host,
                         &mut context,
@@ -689,12 +795,10 @@ where
                     {
                         match outcome {
                             hooks::StopHookAction::ContinueLoop => continue,
-                            hooks::StopHookAction::Finish => {
-                                return complete_turn(usage, billing, throughput);
-                            }
+                            hooks::StopHookAction::Finish => return done,
                         }
                     }
-                    return complete_turn(usage, billing, throughput);
+                    return done;
                 }
                 Some(
                     ModelStepStop::ToolCalls
@@ -765,7 +869,12 @@ where
                     tool_batch::BatchOutcome::Stopped => {
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                         hooks::flush_hook_contexts(&mut context, step_hook_contexts);
-                        return interrupted_turn(usage, billing, throughput);
+                        return interrupted_turn_with_reason(
+                            "hook_stopped",
+                            usage,
+                            billing,
+                            throughput,
+                        );
                     }
                     tool_batch::BatchOutcome::Interrupted => {
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
@@ -812,6 +921,8 @@ where
                 crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&call.name.as_str());
             let mut pre_hook_blocked = false;
             let mut auto_switch_note: Option<String> = None;
+            let mut work_mode_cancel_rest = false;
+            let mut work_mode_end_turn = false;
             let result = if is_control_tool && context.is_subagent() && !context.can_delegate() {
                 let code = if call.name == "spawn_agent"
                     && matches!(
@@ -825,15 +936,20 @@ where
                 };
                 ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
             } else if !allowed {
-                ToolFailure::new(ToolErrorCode::Io, crate::chat::agent::UNAVAILABLE_CODE)
-                    .into_result(Vec::new())
+                tool_batch::disallowed_tool_result(&context, &call.name)
             } else if let Some(err_msg) = malformed_error {
                 // 畸形参数或截断调用绝不进入 `ToolExecutor` / 沙箱 / 提问 / 子 agent，
                 // 直接结算为 `InvalidArguments` 并回传简洁英文提示，同时让同一步其它合法调用照常执行。
                 ToolFailure::new(ToolErrorCode::InvalidArguments, err_msg).into_result(Vec::new())
+            } else if let Some(denied) =
+                admission::check_tool_admission(&context, &call, executor.mcp_snapshot())
+            {
+                pre_hook_blocked = true;
+                denied
             } else if let Some(blocked) = hooks::run_pre_tool_use(
                 &mut host,
                 context.request.purpose,
+                context.work_mode,
                 &mut call,
                 &mut step_hook_contexts,
             )
@@ -841,6 +957,12 @@ where
             {
                 pre_hook_blocked = true;
                 blocked
+            } else if let Some(denied) =
+                admission::check_tool_admission(&context, &call, executor.mcp_snapshot())
+            {
+                // Hook 改写参数后再次复核准入，绝不允许借 Hook 绕过 Plan / 只读约束。
+                pre_hook_blocked = true;
+                denied
             } else if call.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
                 let args: serde_json::Value =
                     serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
@@ -867,7 +989,26 @@ where
                         .subagent_with_call(Some(call.call_id.clone()), op)
                         .await
                     {
-                        Ok(outcome) => outcome.into_result(),
+                        Ok(outcome) => {
+                            let res = outcome.into_result();
+                            if call.name == "list_agents" {
+                                let query_key = canonical_list_agents_key(&call.arguments_json);
+                                let rendered = crate::chat::tools::format_for_model(&res);
+                                let key_pair = (query_key, rendered);
+                                if last_list_agents.as_ref() == Some(&key_pair) {
+                                    ToolExecutionResult::Subagent(Box::new(
+                                        crate::chat::agent::SubagentOutcome::ListedUnchanged {
+                                            summary: "Agent states are unchanged since your previous list_agents call. Do not poll; results arrive automatically via <background-result>. Continue independent work or end your turn.".into(),
+                                        },
+                                    ))
+                                } else {
+                                    last_list_agents = Some(key_pair);
+                                    res
+                                }
+                            } else {
+                                res
+                            }
+                        }
                         Err(HostError::Cancelled) => {
                             let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                             cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
@@ -909,28 +1050,117 @@ where
                         }
                     }
                 }
-            } else if call.name == crate::chat::tools::preview::PREVIEW_TOOL {
-                match crate::chat::tools::preview::parse_arguments(&call.arguments_json) {
-                    Err(failure) => failure.into_result(Vec::new()),
-                    Ok(payload) => match host.preview_prompt(call.call_id.clone(), payload).await {
-                        Ok(published) => crate::chat::tools::preview::published_result(published),
-                        Err(HostError::Cancelled) => {
-                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
-                            cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
-                            return interrupted_turn(usage, billing, throughput);
+            } else if call.name == crate::chat::work_mode::ENTER_PLAN_TOOL {
+                match crate::chat::work_mode::parse_enter_plan_args(&call.arguments_json) {
+                    Err(msg) => ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
+                        .into_result(Vec::new()),
+                    Ok(args) => {
+                        let reason = args.reason.clone();
+                        match host.enter_plan(call.call_id.clone(), args).await {
+                            Ok(EnterPlanOutcome::Entered {
+                                snapshot,
+                                bound_docs,
+                            }) => {
+                                context.work_mode = snapshot.mode;
+                                context.work_mode_epoch = snapshot.epoch;
+                                context.plan_bound_docs = bound_docs.clone();
+                                let has_bound = !bound_docs.is_empty();
+                                let empty_mcp = crate::mcp::McpToolSnapshot::default();
+                                let live_mcp = executor.mcp_snapshot().unwrap_or(&empty_mcp);
+                                let filtered = crate::chat::tools::filter_tools_for_work_mode(
+                                    (*context.request.tools).clone(),
+                                    snapshot.mode,
+                                    has_bound,
+                                    live_mcp,
+                                );
+                                context.request.tools = std::sync::Arc::new(filtered);
+                                work_mode_cancel_rest = true;
+                                let summary = if bound_docs.is_empty() {
+                                    "Entered read-only Plan mode. Write tools are disabled until the user explicitly approves your proposal via request_build.".to_string()
+                                } else {
+                                    format!(
+                                        "Entered Plan mode (bound documents: {}). Only those bound documents may be written until the user explicitly approves your proposal via request_build.",
+                                        bound_docs.join(", ")
+                                    )
+                                };
+                                // 轮中切入 Plan 后向模型注入运行态边界提醒（覆盖 Build 持续推进倾向）。
+                                context.push_user_context(format!(
+                                    "<turn_context><runtime_context>Work mode switched to Plan (epoch {}). {summary} Do not attempt implementation edits or shell commands until the host switches back to Build mode.</runtime_context></turn_context>",
+                                    snapshot.epoch
+                                ));
+                                ToolExecutionResult::WorkMode {
+                                    action: crate::chat::work_mode::ENTER_PLAN_TOOL,
+                                    summary,
+                                    detail: crate::chat::work_mode::WorkModeToolDetail::EnterPlan {
+                                        reason,
+                                        bound_docs,
+                                    },
+                                }
+                            }
+                            Ok(EnterPlanOutcome::Blocked { reason }) => {
+                                work_mode_cancel_rest = true;
+                                ToolFailure::new(ToolErrorCode::PermissionDenied, reason)
+                                    .into_result(Vec::new())
+                            }
+                            Err(HostError::Cancelled) => {
+                                let _ =
+                                    host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                                return interrupted_turn(usage, billing, throughput);
+                            }
+                            Err(HostError::Failed { code }) => {
+                                work_mode_cancel_rest = true;
+                                ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                            }
                         }
-                        Err(HostError::Failed { code }) => {
-                            let failure = crate::chat::tools::ToolFailure::new(
-                                ToolErrorCode::Io,
-                                code.clone(),
-                            )
-                            .into_result(Vec::new());
-                            let _ = host
-                                .finish_tool(ticket, ToolOutcome::Executed(failure), None)
-                                .await;
-                            return failed_turn(code, usage, billing, throughput);
+                    }
+                }
+            } else if call.name == crate::chat::work_mode::REQUEST_BUILD_TOOL {
+                match crate::chat::work_mode::parse_request_build_args(&call.arguments_json) {
+                    Err(msg) => ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
+                        .into_result(Vec::new()),
+                    Ok(args) => {
+                        let req_title = args.title.clone();
+                        let req_files = if !args.files.is_empty() {
+                            args.files.clone()
+                        } else {
+                            context.plan_bound_docs.clone()
+                        };
+                        let req_proposal = args.proposal.clone();
+                        match host.request_build(call.call_id.clone(), args).await {
+                            Ok(RequestBuildOutcome::Submitted {
+                                content_version,
+                                summary,
+                                ..
+                            }) => {
+                                work_mode_end_turn = true;
+                                ToolExecutionResult::WorkMode {
+                                    action: crate::chat::work_mode::REQUEST_BUILD_TOOL,
+                                    summary,
+                                    detail:
+                                        crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
+                                            title: req_title,
+                                            files: req_files,
+                                            proposal: req_proposal,
+                                            content_version: Some(content_version),
+                                        },
+                                }
+                            }
+                            Ok(RequestBuildOutcome::Rejected { reason }) => {
+                                ToolFailure::new(ToolErrorCode::InvalidArguments, reason)
+                                    .into_result(Vec::new())
+                            }
+                            Err(HostError::Cancelled) => {
+                                let _ =
+                                    host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                                return interrupted_turn(usage, billing, throughput);
+                            }
+                            Err(HostError::Failed { code }) => {
+                                ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                            }
                         }
-                    },
+                    }
                 }
             } else if call.name == "change_directory" {
                 match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {
@@ -1004,6 +1234,7 @@ where
                 hooks::run_post_tool_use(
                     &mut host,
                     context.request.purpose,
+                    context.work_mode,
                     &call,
                     &result,
                     &mut step_hook_contexts,
@@ -1029,10 +1260,21 @@ where
                     HostError::Failed { code } => failed_turn(code, usage, billing, throughput),
                 };
             }
+            if work_mode_end_turn {
+                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                hooks::flush_hook_contexts(&mut context, step_hook_contexts);
+                return TurnSummary::complete(usage)
+                    .with_billing(billing)
+                    .with_throughput(throughput);
+            }
+            if work_mode_cancel_rest {
+                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                break;
+            }
             if post_should_stop {
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 hooks::flush_hook_contexts(&mut context, step_hook_contexts);
-                return interrupted_turn(usage, billing, throughput);
+                return interrupted_turn_with_reason("hook_stopped", usage, billing, throughput);
             }
         }
         // 所有 call/result 对已成对闭合后，再追加本步 Hook 上下文。
@@ -1054,5 +1296,30 @@ where
         if let Some(reminder) = budget_reminder {
             context.push_user_context(reminder);
         }
+        // Explorer 到达 60% 阈值：仅注入一次收敛提醒。
+        if let Some(nudge) = explorer_nudge {
+            context.push_user_context(nudge);
+        }
+        // Explorer 到达工具采样上限：本步合法工具已全部结算，立即显式禁用工具面并仅允许一次无工具总结。
+        if let Some(summary_note) = explorer_enter_summary_only {
+            context.disable_all_tools();
+            context.push_user_context(summary_note);
+        }
     }
+}
+
+/// 规范化 `list_agents` 的筛选参数键（忽略空白与键序），用于同父轮内相同快照去重。
+fn canonical_list_agents_key(raw: &str) -> String {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return raw.trim().to_string();
+    };
+    let prefix = val
+        .get("path_prefix")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let include_private = val
+        .get("include_private")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    format!("prefix={prefix}|private={include_private}")
 }

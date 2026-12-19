@@ -57,6 +57,9 @@ pub(super) fn project_attention_to_pane(
             target.lx.approvals.push_back(approval);
         }
         AttentionPrompt::AskUser {
+            questions,
+            required,
+            source,
             question,
             options,
             allow_custom: _,
@@ -70,43 +73,45 @@ pub(super) fn project_attention_to_pane(
             if already {
                 return;
             }
-            let opts: Vec<crate::chat::tools::ask::AskOption> = options
-                .iter()
-                .map(|label| crate::chat::tools::ask::AskOption {
-                    label: label.clone(),
-                    description: String::new(),
-                    preview: None,
-                })
-                .collect();
-            let q = crate::chat::tools::ask::AskQuestion {
-                id: request_id.to_string(),
-                header: "Question".into(),
-                question: question.clone(),
-                multi_select: false,
-                options: opts,
+            let ask_questions = if !questions.is_empty() {
+                questions.clone()
+            } else {
+                let opts: Vec<crate::chat::tools::ask::AskOption> = options
+                    .iter()
+                    .map(|label| crate::chat::tools::ask::AskOption {
+                        label: label.clone(),
+                        description: String::new(),
+                        preview: None,
+                    })
+                    .collect();
+                vec![crate::chat::tools::ask::AskQuestion {
+                    id: request_id.to_string(),
+                    header: "Question".into(),
+                    question: question.clone(),
+                    multi_select: false,
+                    options: opts,
+                }]
             };
-            target.lx.push_ask(crate::app::state::AskState::new(
-                key,
-                request_id.to_string(),
-                vec![q],
-            ));
-        }
-        AttentionPrompt::Preview {
-            round_index,
-            payload_json,
-        } => {
-            if let Ok(payload) =
-                serde_json::from_str::<crate::chat::tools::preview::PreviewPayload>(payload_json)
-            {
-                if target.lx.preview.session_id.as_deref() != Some(session_id) {
-                    target.lx.preview.clear();
-                    target.lx.preview.session_id = Some(session_id.to_string());
-                }
-                target
-                    .lx
-                    .preview
-                    .push_pending(request_id.to_string(), *round_index, payload);
+            let mut ask =
+                crate::app::state::AskState::new(key, request_id.to_string(), ask_questions);
+            if !required.is_empty() {
+                ask = ask.with_required(required.clone());
             }
+            if let Some(src) = source.as_deref().filter(|s| !s.trim().is_empty()) {
+                ask = ask.with_source(src);
+            }
+            let editor_width = target
+                .lx
+                .input_width()
+                .saturating_add(crate::tiling::LX_INPUT_PREFIX)
+                .saturating_add(crate::tiling::LX_INPUT_SCROLLBAR)
+                .saturating_sub(crate::tiling::LX_ASK_EDITOR_INSET)
+                .max(1);
+            ask.resize_editor(editor_width, crate::tiling::LX_ASK_EDITOR_ROWS);
+            if matches!(target.lx.slash, Some(SlashPanel::Stop(_))) {
+                target.lx.slash = None;
+            }
+            target.lx.push_ask(ask);
         }
     }
 }
@@ -472,6 +477,21 @@ pub fn attach_live_turn_snapshot(
             prompt,
         );
     }
+    // 同步运行中轮次的实时工作模式、绑定文档与待审提案（防止中途挂载终端显示陈旧的 build/plan 标签）。
+    if live.work_mode_epoch >= target.lx.work_mode_epoch {
+        target.lx.work_mode = live.work_mode;
+        target.lx.work_mode_epoch = live.work_mode_epoch;
+        target.lx.plan_bound_docs = live.plan_bound_docs.clone();
+        target.lx.pending_build_review = live.pending_build_review.clone();
+        if let Some(req) = live.pending_build_review.as_ref()
+            && target.lx.slash.is_none()
+            && target.lx.dismissed_build_review_id.as_deref() != Some(req.request_id.as_str())
+        {
+            target.lx.slash = Some(SlashPanel::BuildReview(Box::new(
+                crate::app::state::lx::work_mode::BuildReviewPanel::for_review(req.clone()),
+            )));
+        }
+    }
     crate::app::update::mark_pane_layout_dirty(state, pane);
     super::super::refresh_lx_status(state, pane);
     true
@@ -502,24 +522,6 @@ pub(super) fn panes_bound_to_session(state: &AppState, session_id: &str) -> Vec<
                 .is_some_and(|p| p.lx.chat.session_id.as_deref() == Some(session_id))
         })
         .collect()
-}
-
-/// 返回所有绑定到指定 `lx` `session_id` 的窗格（同时涵盖内置 `PaneView::Lx` 与终端内运行的 `lx-native`）。
-pub(super) fn panes_bound_to_lx_preview(state: &AppState, session_id: &str) -> Vec<PaneId> {
-    let mut out = Vec::new();
-    for ws in &state.workspaces {
-        for tab in &ws.tabs {
-            for id in tab.layout.pane_ids() {
-                if tab
-                    .pane(id)
-                    .is_some_and(|p| p.effective_lx_session_id() == Some(session_id))
-                {
-                    out.push(id);
-                }
-            }
-        }
-    }
-    out
 }
 
 /// 将非侵入式提醒路由到当前活跃 `lx` 窗格的窗格内 toast（遵循 lx toast 归属规范）。

@@ -957,10 +957,13 @@ fn send_delta(
 
 /// 整轮终态回投。
 fn finished(sender: &mpsc::UnboundedSender<AppEvent>, key: RequestKey, reason: StopReason) {
+    let interrupt_reason =
+        matches!(reason, StopReason::Cancelled).then(|| "user_cancelled".to_string());
     let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Finished {
         key,
         reason,
         budget_exceeded: false,
+        interrupt_reason,
         usage: Usage::default(),
         billing: Usage::default(),
         throughput: Default::default(),

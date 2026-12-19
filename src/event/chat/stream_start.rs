@@ -63,8 +63,8 @@ pub(super) fn start_stream(
         session_key_hint.as_deref(),
         Some(key.session.as_str()),
     );
-    // 冻结模型快照并在组装摘要前执行 Preview 绕过作废，确保同轮 `<turn_context>` 即反映 `status=cancelled`。
-    let (frozen, bypass_cancel) = {
+    // 冻结模型快照。
+    let frozen = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
         };
@@ -78,40 +78,8 @@ pub(super) fn start_stream(
             fail_turn(sender, key, "model configuration invalid");
             return true;
         };
-        let synthetic_report = subagent::snapshot::is_synthetic_report_turn(&pane.lx.chat.messages);
-        let bypass_cancel = if !synthetic_report
-            && let Some(sid) = pane.lx.chat.session_id.as_deref()
-            && let Some(msg_id) = pane
-                .lx
-                .chat
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.role == "user" && !m.is_user_shell())
-                .map(|m| m.id.clone())
-        {
-            Some((sid.to_string(), msg_id))
-        } else {
-            None
-        };
-        (frozen, bypass_cancel)
+        frozen
     };
-    if let Some((sid, msg_id)) = bypass_cancel {
-        if let Some(db) = persistence.database() {
-            let _ = db.cancel_pending_previews_by_message(&sid, &msg_id);
-        }
-        for pane_id in state.all_pane_ids() {
-            if let Some(target_pane) = state.pane_mut_anywhere(pane_id)
-                && target_pane.effective_lx_session_id() == Some(sid.as_str())
-            {
-                for round in &mut target_pane.lx.preview.rounds {
-                    if round.status == crate::db::preview::PreviewStatus::Pending {
-                        round.mark_cancelled();
-                    }
-                }
-            }
-        }
-    }
     let (
         frozen,
         assembled,
@@ -294,11 +262,6 @@ pub(super) fn start_stream(
         {
             append_summary(&mut summary, &ext_summary);
         }
-        if let Some(preview_summary) =
-            super::preview_snapshot::known_preview_lines(persistence.database(), &key.session)
-        {
-            append_summary(&mut summary, &preview_summary);
-        }
         let db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
         let hook_db_ws = config_root.as_deref().or(workspace_root.as_deref());
         let hook_contexts = hook_db_ws
@@ -331,7 +294,35 @@ pub(super) fn start_stream(
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
         });
-        let mut tool_decls = if is_hybrid {
+        let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
+        let mut plan_persist_error: Option<String> = None;
+        if work_mode == crate::chat::work_mode::WorkMode::Plan
+            && let Some(db) = persistence.database()
+        {
+            match db.session_work_mode(&key.session) {
+                Ok(s) if s.mode == crate::chat::work_mode::WorkMode::Plan => {}
+                Ok(_) => {
+                    if let Err(err) = db.set_session_work_mode(
+                        &key.session,
+                        crate::chat::work_mode::WorkMode::Plan,
+                        Some(&plan_bound_docs),
+                        false,
+                    ) {
+                        tracing::warn!(%err, session = %key.session, "failed to persist initial Plan mode");
+                        plan_persist_error = Some(format!("failed to persist Plan mode: {err}"));
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(%err, session = %key.session, "failed to read session work_mode before start");
+                    plan_persist_error = Some(format!("failed to verify Plan mode: {err}"));
+                }
+            }
+        }
+        if let Some(err) = plan_persist_error {
+            fail_turn(sender, key, &err);
+            return true;
+        }
+        let tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
             crate::chat::tools::turn_tools_with_hybrid_for_model(
                 crate::chat::agent::ToolSurface::HybridMain,
@@ -348,13 +339,12 @@ pub(super) fn start_stream(
                 Some((&frozen.provider, &frozen.model)),
             )
         };
-        let allow_preview = state
-            .pane_anywhere(key.pane)
-            .and_then(|p| p.lx.preview_enabled_override)
-            .unwrap_or(!state.standalone_lx || state.nested_in_tui);
-        if !allow_preview {
-            tool_decls.retain(|decl| decl.name != crate::chat::tools::preview::PREVIEW_TOOL);
-        }
+        let tool_decls = crate::chat::tools::filter_tools_for_work_mode(
+            tool_decls,
+            work_mode,
+            !plan_bound_docs.is_empty(),
+            &mcp_snapshot,
+        );
         assembled.request.tools = std::sync::Arc::new(tool_decls);
         let policy = state.models.settings.prompt_cache_policy(
             &frozen.provider,
@@ -428,6 +418,17 @@ pub(super) fn start_stream(
         return true;
     };
     let mut prepared = prepare_turn(request, cwd);
+    prepared.context = prepared
+        .context
+        .with_context_limit(frozen.context_limit)
+        .with_output_reserve(frozen.output_limit);
+    if let Some(pane) = state.pane_anywhere(key.pane) {
+        prepared.context = prepared.context.with_work_mode(
+            pane.lx.work_mode,
+            pane.lx.work_mode_epoch,
+            pane.lx.plan_bound_docs.clone(),
+        );
+    }
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。
     let guard = match streams.pending_guards.remove(&(key.pane, key.generation)) {
@@ -448,20 +449,8 @@ pub(super) fn start_stream(
     streams.guards.insert(key.clone(), guard);
     // 本轮已进入初始上下文的命令标记为已见（初始运行中的命令仍可在完成后吸收）。
     user_shell::mark_initial_seen(state, streams, &key);
-    // 新一轮开始时清空上一轮遗留的轮中注入队列，并记录当前已取消的 Preview ID 基线。
+    // 新一轮开始时清空上一轮遗留的轮中注入队列。
     streams.pending_mid_turn_injections.remove(&key.session);
-    if let Some(db) = persistence.database()
-        && let Ok(records) = db.list_preview_items(&key.session)
-    {
-        let seen = records
-            .into_iter()
-            .filter(|rec| rec.status == crate::db::preview::PreviewStatus::Cancelled)
-            .map(|rec| rec.id)
-            .collect();
-        streams
-            .seen_cancelled_previews
-            .insert(key.session.clone(), seen);
-    }
     // 取消通道；sender 由 ChatStreams 持有。
     let (cancel_sender, cancel) = watch::channel(false);
     streams.cancels.insert(key.clone(), cancel_sender);
@@ -684,7 +673,8 @@ pub(super) fn start_stream(
                     report_turn(
                         net_sender,
                         stream_key,
-                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default()),
+                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default())
+                            .with_partial_reason("hook_stopped"),
                         turn_index,
                     );
                     return;
@@ -729,7 +719,8 @@ pub(super) fn start_stream(
                     report_turn(
                         net_sender,
                         stream_key,
-                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default()),
+                        crate::chat::agent_loop::TurnSummary::interrupted(Usage::default())
+                            .with_partial_reason("hook_stopped"),
                         turn_index,
                     );
                     return;
@@ -754,6 +745,7 @@ pub(super) fn start_stream(
             let api_key = api_key.clone();
             let stream_log = stream_log.clone();
             async move {
+                let emit = request.purpose != crate::chat::events::RequestPurpose::CompactSummary;
                 let api_key = connect::chat_api_key(&provider, api_key).await;
                 crate::chat::client::run_stream_with_log(
                     &transport,
@@ -764,6 +756,9 @@ pub(super) fn start_stream(
                     &stream_log,
                     cancel,
                     move |deltas| {
+                        if !emit {
+                            return;
+                        }
                         let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
                             key: key.clone(),
                             deltas: deltas.to_vec(),

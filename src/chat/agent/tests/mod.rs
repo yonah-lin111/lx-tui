@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 
 mod cwd_switch;
+mod explorer_budget;
 mod instructions;
 mod model_switch;
 mod prompts;
@@ -52,13 +53,13 @@ fn tool_surfaces_are_exact() {
             "read",
             "search",
             "web_search",
+            "inspect_command",
             "edit",
             "write",
             "exec_command",
             "write_stdin",
             "update_plan",
             "ask",
-            "preview",
             "curr_time",
             "change_directory",
             "spawn_agent",
@@ -68,10 +69,13 @@ fn tool_surfaces_are_exact() {
             "close_agent",
             "list_agents",
             "cancel_agent_input",
+            "enter_plan",
+            "request_build",
         ]
     );
-    assert_eq!(ToolSurface::HybridMain.names().len(), 20);
-    assert!(ToolSurface::HybridMain.names().contains(&"preview"));
+    assert_eq!(ToolSurface::HybridMain.names().len(), 22);
+    assert!(!ToolSurface::Main.names().contains(&"preview"));
+    assert!(!ToolSurface::HybridMain.names().contains(&"preview"));
     assert!(
         ToolSurface::HybridMain
             .names()
@@ -79,7 +83,7 @@ fn tool_surfaces_are_exact() {
     );
     assert_eq!(
         ToolSurface::Explorer.names(),
-        &["read", "search", "web_search"]
+        &["read", "search", "web_search", "inspect_command"]
     );
     assert_eq!(
         ToolSurface::Executor.names(),
@@ -143,11 +147,11 @@ fn monitor_role_is_a_leaf_at_every_depth() {
     }
 }
 
-/// exec 工具面 = 主工具面去掉交互式 `ask` 与 `preview`，顺序与其保持一致。
+/// exec 工具面 = 主工具面去掉交互式 `ask`、`enter_plan` 与 `request_build`，顺序与其保持一致。
 #[test]
 fn exec_main_surface_drops_only_ask() {
     let names = ToolSurface::ExecMain.names();
-    assert_eq!(names.len(), 17);
+    assert_eq!(names.len(), 18);
     assert!(!names.contains(&"ask"));
     assert!(!names.contains(&"preview"));
     assert!(names.contains(&"change_directory"));
@@ -155,7 +159,12 @@ fn exec_main_surface_drops_only_ask() {
         .names()
         .iter()
         .copied()
-        .filter(|name| *name != "ask" && *name != "preview")
+        .filter(|name| {
+            *name != "ask"
+                && *name != "preview"
+                && *name != "enter_plan"
+                && *name != "request_build"
+        })
         .collect();
     assert_eq!(names, expected.as_slice());
     assert!(!EXEC_ASK_UNSUPPORTED_CODE.is_empty());
@@ -187,6 +196,7 @@ fn parse_control_accepts_valid_arguments() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         }))
     );
     assert_eq!(
@@ -261,6 +271,7 @@ fn parse_control_accepts_custom_role_and_spawn_overrides() {
             max_tokens: None,
             model: Some("openai/gpt-4.1-mini".into()),
             reasoning_effort: Some("high".into()),
+            thoroughness: None,
         }))
     );
 }
@@ -536,6 +547,7 @@ fn parse_control_handles_new_codex_tools_and_items_contract() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         }))
     );
 
@@ -1038,6 +1050,7 @@ fn parse_spawn_accepts_task_name_fork_turns_and_max_tokens() {
             max_tokens: Some(5000),
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         }))
     );
     // fork_turns=0 显式关闭分叉，即使同时传了 fork_context=true。
@@ -1057,6 +1070,7 @@ fn parse_spawn_accepts_task_name_fork_turns_and_max_tokens() {
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         }))
     );
     for bad in [

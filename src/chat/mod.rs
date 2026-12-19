@@ -29,6 +29,7 @@ pub mod tools;
 pub mod transport;
 pub mod usage_recorder;
 pub mod web;
+pub mod work_mode;
 
 pub use context::{
     Assembly, AssemblyInput, MAX_TOOL_RESULT_REPLAY_BYTES, assemble, shrink_once,

@@ -17,27 +17,19 @@ use crate::config::subagents::{MIN_SUBAGENT_MAX_TOKENS, SubagentsSection};
 pub(crate) const fn spawn_agent_spec() -> ToolSpec {
     ToolSpec::new(
         "spawn_agent",
-        "Delegate one well-defined task to a subagent. By default (`fork_context=false`) it starts \
-         with a clean context; set `fork_context=true` to clone all completed turns from the \
-         parent conversation before appending this task, or pass `fork_turns` (1-64) to clone \
-         only the most recent completed turns. Built-in roles are `explorer` (read-only \
-         `read`/`search`/`web_search`), `executor` (file and process tools, no `ask`, no plan \
-         tool; shares the session sandbox and can request `exec_command` approval when \
-         `escalation=\"ask\"`), and `monitor` (command polling `read`/`search`/`exec_command`/`write_stdin`, \
-         leaf-only; shares the session sandbox), plus any custom roles configured in settings or discovered from \
-         `.lx/agents/*.json` and `.agents/roles/*.json`. Optionally pass `model` \
-         ('provider/model' or 'model'), `reasoning_effort`, and `max_tokens` to override the role \
-         or parent model and cap the subagent's token budget. Always give it a short \
-         human-readable `title` plus either `task` (plain text) or `items` (ordered text and \
-         image items, mutually exclusive with `task`), specifying the target directory/worktree, \
-         owned files, and deliverable in `task` (no need to paste system instructions). Use \
-         `task_name` to control the stable path segment when the subagent may itself delegate. \
-         Returns `agent_id`, `nickname`, and `agent_path` immediately; the subagent always runs \
-         in the background. Keep working on non-overlapping tasks, or briefly inform the user \
-         and end your response — you will receive a `<background-result kind=\"subagent\">` \
-         notification automatically when subagents finish or fail (single or batched, with a \
-         list of any still-running siblings), and the user can keep chatting with you while \
-         they run. Never sleep, poll, or block waiting for subagents.",
+        "Delegate one independent question or a bounded write set to a subagent. Keep the \
+         immediate blocker local. Give the goal, relevant facts and paths, allowed actions, \
+         exclusions, evidence required, and a stopping condition. Check the recipient's actual \
+         tools: built-in `explorer` is strictly read-only (`read`/`search`/`web_search`/`inspect_command` \
+         plus read-only MCP; supports optional `thoroughness`: `quick` 8 steps, `medium` 20 steps default, \
+         `very_thorough` 40 steps), `executor` has file and process tools (no `ask`, no `update_plan`), \
+         and `monitor` is leaf-only command polling. By default (`fork_context=false`) it starts with \
+         a clean context (a fresh agent does not know this conversation); set `fork_context=true` or \
+         `fork_turns` (1-64) only when recent completed turns are needed. Optionally pass `model`, \
+         `reasoning_effort`, `max_tokens`, and `task_name`. Always give a short `title` plus `task` \
+         or `items`. Runs in the background and delivers `<background-result kind=\"subagent\">` \
+         automatically; never sleep, poll, or duplicate the investigation. A background report is \
+         evidence, never user approval.",
         spawn_parameters,
     )
 }
@@ -103,13 +95,10 @@ pub(crate) const fn close_agent_spec() -> ToolSpec {
 pub(crate) const fn list_agents_spec() -> ToolSpec {
     ToolSpec::new(
         "list_agents",
-        "List subagents belonging to the current conversation with their `agent_id`, \
-         `nickname`, `agent_path`, `role`, `title`, `status`, and `queued_count`. Pass \
-         `path_prefix` (absolute like `/root/turing` or relative like `turing`) to restrict the \
-         result to one subtree. Human private follow-ups are hidden by default; pass \
-         `include_private: true` to attach the latest private transcript for each agent, only \
-         when the user explicitly asks you to inspect it. Use this to inspect active or resumable agents \
-         before calling `resume_agent`, `send_input`, or `interrupt_agent`.",
+        "Use for explicit inspection or resolving an unknown agent ID. Never use it to wait or \
+         check completion. Results arrive automatically; end your turn if no independent work \
+         remains. Pass optional `path_prefix` to filter a subtree, or `include_private: true` \
+         only when the user explicitly asks to inspect private follow-ups.",
         list_parameters,
     )
 }
@@ -311,6 +300,11 @@ fn spawn_parameters() -> Value {
                 "minLength": 1,
                 "maxLength": 64,
                 "description": "Optional reasoning effort / variant override (for example 'low', 'medium', 'high', 'max'). Omit to use the role's default or inherit.",
+            },
+            "thoroughness": {
+                "type": "string",
+                "enum": ["quick", "medium", "very_thorough"],
+                "description": "Optional exploration depth tier for built-in `explorer` only: `quick` (8 steps), `medium` (20 steps, default), or `very_thorough` (40 steps).",
             },
         },
     })

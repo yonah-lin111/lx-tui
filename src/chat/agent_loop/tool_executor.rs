@@ -78,6 +78,11 @@ pub trait ToolExecutor: Send + Sync {
     fn supports_image_input(&self) -> bool {
         true
     }
+
+    /// 当前轮生效的 MCP 快照（供运行期只读准入闸门实时核验；测试执行器默认 None）。
+    fn mcp_snapshot(&self) -> Option<&crate::mcp::McpToolSnapshot> {
+        None
+    }
 }
 
 /// 生产执行器：文件工具是阻塞 IO，必须放入阻塞线程池。

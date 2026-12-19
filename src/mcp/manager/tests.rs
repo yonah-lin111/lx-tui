@@ -62,6 +62,7 @@ fn snapshot_without_servers_filters_tools_prompts_and_resources() {
                 description: "List issues".into(),
                 parameters: serde_json::json!({"type": "object"}),
                 read_only_hint: true,
+                destructive_hint: false,
             },
             McpToolEntry {
                 qualified: "mcp__codegraph__explore".into(),
@@ -70,6 +71,7 @@ fn snapshot_without_servers_filters_tools_prompts_and_resources() {
                 description: "Explore graph".into(),
                 parameters: serde_json::json!({"type": "object"}),
                 read_only_hint: true,
+                destructive_hint: false,
             },
         ],
         servers: vec![

@@ -724,6 +724,7 @@ fn finish_subagent_when_closed_skips_revival_and_normal_terminal_clears_budget()
         },
         StopReason::Cancelled,
         true,
+        None,
         Usage {
             input: Some(200),
             ..Usage::default()
@@ -761,6 +762,7 @@ fn finish_subagent_when_closed_skips_revival_and_normal_terminal_clears_budget()
         },
         StopReason::Complete,
         false,
+        None,
         Usage::default(),
         Usage::default(),
         Default::default(),

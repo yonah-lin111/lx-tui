@@ -189,5 +189,150 @@ pub(super) fn draw(
     }
 }
 
+/// 将失败错误码分类并生成可读、可操作的英文说明（保留原始错误码/原因便于排查）。
+pub(crate) fn format_failed_reason(raw_code: Option<&str>) -> String {
+    let Some(code) = raw_code.map(str::trim).filter(|s| !s.is_empty()) else {
+        return text::LX_CHAT_NOTICE_FAILED_REASON.to_string();
+    };
+    let lower = code.to_ascii_lowercase();
+
+    if lower == "timeout"
+        || lower.starts_with("timeout · ")
+        || lower.contains("timed out")
+        || lower.contains("first byte timeout")
+    {
+        return format!(
+            "Request timed out ({code}) — provider did not respond in time; retry or check upstream latency"
+        );
+    }
+    if lower.contains("stream ended without completion")
+        || lower.contains("unexpected eof")
+        || lower.contains("stream closed")
+        || lower.starts_with("sse ")
+    {
+        return format!(
+            "Stream interrupted ({code}) — provider closed the response stream before completion"
+        );
+    }
+    if let Some(detail) = code.strip_prefix("connection failed · ") {
+        return format!(
+            "Network error ({detail}) — check network, proxy, or provider availability"
+        );
+    }
+    if lower == "connection failed" {
+        return "Network error (connection failed) — unable to reach provider API; check network, proxy, or provider status"
+            .to_string();
+    }
+    if let Some(detail) = code.strip_prefix("request failed:") {
+        let detail = detail.trim();
+        let shown = if detail.is_empty() { code } else { detail };
+        return format!(
+            "Network error ({shown}) — request transport failed; check connection and retry"
+        );
+    }
+    if lower.contains("tools_unsupported") {
+        return format!(
+            "Tools unsupported ({code}) — selected model does not support tool calls; switch via /model"
+        );
+    }
+    if lower.contains("context_length_exceeded")
+        || lower.contains("maximum context length")
+        || lower.contains("context window")
+        || lower.contains("prompt is too long")
+        || lower.contains("too many tokens")
+        || lower.starts_with("http 413")
+    {
+        return format!(
+            "Context limit exceeded ({code}) — conversation exceeds model limit; run /compact and retry"
+        );
+    }
+    if lower.starts_with("http 402")
+        || lower.contains("insufficient_quota")
+        || lower.contains("billing_hard_limit")
+        || lower.contains("credit balance")
+        || lower.contains("out of credits")
+        || lower.contains("quota_exceeded")
+        || lower.contains("quota exceeded")
+        || lower.contains("usage_limit")
+    {
+        return format!(
+            "Quota or billing error ({code}) — provider quota or credit balance exhausted"
+        );
+    }
+    if lower.contains("model_not_found")
+        || lower.contains("model does not exist")
+        || lower.starts_with("http 404")
+    {
+        return format!(
+            "Model unavailable ({code}) — model not found or inaccessible; switch via /model"
+        );
+    }
+    if lower.starts_with("http 401")
+        || lower.starts_with("http 403")
+        || lower.contains("invalid_api_key")
+        || lower.contains("authentication_error")
+        || lower.contains("unauthorized")
+        || lower.contains("forbidden")
+    {
+        return format!(
+            "Authentication error ({code}) — API key or permission rejected; check /connect"
+        );
+    }
+    if lower.starts_with("http 429")
+        || lower.contains("rate limit")
+        || lower.contains("too many requests")
+    {
+        return format!(
+            "Rate limited ({code}) — provider request limit exceeded; wait briefly and retry"
+        );
+    }
+    if lower.contains("content_policy") || lower.contains("content policy") {
+        return format!("Content policy blocked ({code}) — provider rejected the request");
+    }
+    if lower.starts_with("http 500")
+        || lower.starts_with("http 502")
+        || lower.starts_with("http 503")
+        || lower.starts_with("http 504")
+        || lower.starts_with("http 529")
+        || lower.contains("overloaded")
+        || lower.contains("service unavailable")
+    {
+        return format!(
+            "Provider error ({code}) — upstream service temporarily unavailable; retry shortly"
+        );
+    }
+    if lower.starts_with("http 400")
+        || lower.starts_with("http 422")
+        || lower.contains("invalid_request")
+    {
+        return format!("Invalid request ({code}) — provider rejected request parameters");
+    }
+    format!("Agent error ({code})")
+}
+
+/// 将中断原因按类别格式化为清晰的英文说明（兼容旧库无原因字段的行）。
+pub(crate) fn format_interrupted_reason(raw_reason: Option<&str>) -> String {
+    let Some(reason) = raw_reason.map(str::trim).filter(|s| !s.is_empty()) else {
+        return text::LX_CHAT_NOTICE_INTERRUPTED_REASON.to_string();
+    };
+    match reason {
+        "user_cancelled" | "cancelled" => {
+            "Stopped by user — cancelled before completion".to_string()
+        }
+        "hook_stopped" => "Stopped by hook — a lifecycle hook halted this turn".to_string(),
+        "token_budget" => "Budget reached — stopped after reaching the token limit".to_string(),
+        "step_limit" => {
+            "Step limit reached — stopped after reaching the exploration budget".to_string()
+        }
+        "process_exited" | "daemon_restarted" => {
+            "Session interrupted — lx exited or restarted before this turn finished".to_string()
+        }
+        "stream_interrupted" => {
+            "Stream interrupted — response stream aborted before completion".to_string()
+        }
+        other => format!("Interrupted ({other})"),
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -29,14 +29,17 @@ pub(super) fn draw_permission_label(
     mode: crate::config::sandbox::SandboxMode,
     allow_all: bool,
 ) {
-    draw_top_rule_labels(grid, rect, mode, allow_all, None, false);
+    draw_top_rule_labels(grid, rect, None, mode, allow_all, None, false);
 }
 
-/// 在主 agent 输入框顶边框（`rect.y`）绘制右侧沙箱权限名称与左侧当前工作目录标签
-/// （最左/最右各保留 1 列 `─`，左右标签之间至少间隔 2 列 `─`；窄宽时左侧 cwd 中间截断或隐藏，绝不与右侧权限标签重叠）。
+/// 在主 agent 输入框顶边框（`rect.y`）绘制右侧工作模式 + 沙箱权限标签与左侧当前工作目录标签
+/// （最左/最右各保留 1 列 `─`，左右标签之间至少间隔 2 列 `─`；
+/// 窄宽降级顺序：先缩/藏左侧 cwd → 去 `Auto-approve` → 仅保留完整模式 `plan`/`build` → 仍放不下则不画残词）。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_top_rule_labels(
     grid: &mut Grid,
     rect: ratatui::layout::Rect,
+    work_mode: Option<crate::chat::work_mode::WorkMode>,
     mode: crate::config::sandbox::SandboxMode,
     allow_all: bool,
     cwd: Option<&std::path::Path>,
@@ -45,26 +48,60 @@ pub(super) fn draw_top_rule_labels(
     if rect.width == 0 || rect.height < 3 {
         return;
     }
-    let candidates: Vec<String> = if allow_all {
-        vec![
-            format!(
-                "{} · {}",
-                mode.short_label(),
-                text::LX_APPROVAL_ALLOW_ALL_BADGE
-            ),
-            mode.short_label().to_string(),
-        ]
+    let sandbox_style = style::sandbox_mode_on_border(mode);
+    let sep_style = style::muted();
+    let mut candidates: Vec<Vec<(String, ratatui::style::Style)>> = Vec::new();
+    if let Some(wm) = work_mode {
+        let mode_style = style::work_mode_on_border(wm);
+        let wm_label = wm.badge_label().to_string();
+        if allow_all {
+            candidates.push(vec![
+                (wm_label.clone(), mode_style),
+                (" · ".to_string(), sep_style),
+                (
+                    format!(
+                        "{} · {}",
+                        mode.short_label(),
+                        text::LX_APPROVAL_ALLOW_ALL_BADGE
+                    ),
+                    sandbox_style,
+                ),
+            ]);
+        }
+        candidates.push(vec![
+            (wm_label.clone(), mode_style),
+            (" · ".to_string(), sep_style),
+            (mode.short_label().to_string(), sandbox_style),
+        ]);
+        candidates.push(vec![(wm_label, mode_style)]);
     } else {
-        vec![mode.short_label().to_string()]
-    };
+        if allow_all {
+            candidates.push(vec![(
+                format!(
+                    "{} · {}",
+                    mode.short_label(),
+                    text::LX_APPROVAL_ALLOW_ALL_BADGE
+                ),
+                sandbox_style,
+            )]);
+        }
+        candidates.push(vec![(mode.short_label().to_string(), sandbox_style)]);
+    }
     let mut right_label_x = rect.right();
-    for label in candidates {
-        let label_w = u16::try_from(display_width(&label)).unwrap_or(u16::MAX);
+    for segs in candidates {
+        let total_w: u16 = segs
+            .iter()
+            .map(|(s, _)| u16::try_from(display_width(s)).unwrap_or(u16::MAX))
+            .fold(0u16, u16::saturating_add);
         // 至少保留左侧 `INPUT_PREFIX` 列横线与最右 1 列 `─`。
-        if rect.width > label_w.saturating_add(INPUT_PREFIX) {
-            let x = rect.right().saturating_sub(label_w).saturating_sub(1);
-            grid.put(x, rect.y, &label, style::sandbox_mode_on_border(mode));
+        if rect.width > total_w.saturating_add(INPUT_PREFIX) {
+            let mut x = rect.right().saturating_sub(total_w).saturating_sub(1);
             right_label_x = x;
+            for (s, st) in segs {
+                let w = u16::try_from(display_width(&s)).unwrap_or(u16::MAX);
+                grid.put(x, rect.y, &s, st);
+                x = x.saturating_add(w);
+            }
             break;
         }
     }

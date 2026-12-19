@@ -113,6 +113,7 @@ fn spawn_op_with(
         max_tokens: None,
         model: model.map(str::to_string),
         reasoning_effort: reasoning_effort.map(str::to_string),
+        thoroughness: None,
     }
 }
 
@@ -635,6 +636,7 @@ async fn image_items_archive_preserve_interleaved_order_and_block_when_archive_m
             max_tokens: None,
             model: None,
             reasoning_effort: None,
+            thoroughness: None,
         },
     )
     .await
@@ -940,6 +942,7 @@ async fn auto_compact_persists_checkpoint_and_replays_in_subsequent_turn() {
             depth: 1,
             max_depth: 2,
             max_tokens: None,
+            explorer_thoroughness: None,
         },
     )
     .expect("assemble child context");
