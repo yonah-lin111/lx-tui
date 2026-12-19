@@ -312,6 +312,27 @@ fn try_send_internal(
     if btw::try_submit_btw_command(state, pane) {
         return true;
     }
+    // Plan 模式存在未决 Build Approval 提案时，用户关闭面板后手动发普通文本消息：
+    // 不盲目以 Plan 模式发出（避免浪费一轮再被权限拦截），也不按自然语言隐式放权，
+    // 而是保留草稿并弹出二选一审批面板（批准切 Build 发送 / 按 Plan 修订反馈发送）。
+    if record_history
+        && prebuilt_attachments.is_none()
+        && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
+            let local = matches!(
+                target.lx.entry,
+                crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+            );
+            let idle = !target.lx.chat.request.is_busy();
+            let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
+            let has_text = !target.lx.input.trim().is_empty();
+            (state.is_lx_pane(pane) && local && idle && in_plan && has_text)
+                .then(|| target.lx.pending_build_review.clone())
+                .flatten()
+        })
+    {
+        work_mode::open_build_review_with_draft(state, pane, req);
+        return true;
+    }
     // 仅本地命令在跑：普通聊天冻结入队，等结果落库后再发送。
     if user_shell::queue_chat_while_shell_runs(state, pane) {
         return true;

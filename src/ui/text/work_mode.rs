@@ -31,10 +31,20 @@ pub const LX_BUILD_REVIEW_HEADER: &str = "Build Approval";
 pub const LX_BUILD_REVIEW_EMPTY_HEADER: &str = "Exit Empty Plan";
 pub const LX_BUILD_REVIEW_APPROVE: &str = "Approve and build";
 pub const LX_BUILD_REVIEW_APPROVE_DESC: &str = "Switch to Build mode and start implementation";
+pub const LX_BUILD_REVIEW_APPROVE_WITH_MSG: &str = "Approve and build with message";
+pub const LX_BUILD_REVIEW_APPROVE_WITH_MSG_DESC: &str =
+    "Switch to Build mode and send your message";
 pub const LX_BUILD_REVIEW_CHANGES: &str = "Request changes";
 pub const LX_BUILD_REVIEW_CHANGES_DESC: &str = "Stay in Plan mode and provide revision feedback";
+pub const LX_BUILD_REVIEW_SEND_FEEDBACK: &str = "Send as plan feedback";
+pub const LX_BUILD_REVIEW_SEND_FEEDBACK_DESC: &str =
+    "Keep Plan mode and revise plan with your message";
 pub const LX_BUILD_REVIEW_STAY: &str = "Stay in plan";
 pub const LX_BUILD_REVIEW_STAY_DESC: &str = "Close review panel and remain in Plan mode";
+pub const LX_BUILD_REVIEW_STAY_KEEP_DRAFT_DESC: &str = "Close panel and keep your draft";
 pub const LX_BUILD_REVIEW_EMPTY_RETURN: &str = "Return to build without starting work";
 pub const LX_BUILD_REVIEW_EMPTY_RETURN_DESC: &str =
     "Switch back to Build mode without sending a new turn";
+pub const LX_BUILD_REVIEW_CTX_PLAN: &str = "plan";
+pub const LX_BUILD_REVIEW_CTX_DOCS: &str = "docs";
+pub const LX_BUILD_REVIEW_CTX_SUMMARY: &str = "summary";

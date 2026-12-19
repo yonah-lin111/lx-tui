@@ -765,6 +765,8 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerApproval { .. }
+            | Effect::PersistWorkMode { .. }
+            | Effect::ResolveBuildReview { .. }
             | Effect::AnswerExternalApproval { .. }
             | Effect::AnswerExternalUrl { .. }
             | Effect::CancelExternalAsk { .. }

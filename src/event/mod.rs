@@ -387,6 +387,7 @@ async fn run_loop(
             &mut mcp_statuses,
             &sender,
         );
+        dirty |= chat::pump_work_mode_effects(state, persistence);
         dirty |= daemon_bridge.pump_effects(state, persistence, &sender);
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);

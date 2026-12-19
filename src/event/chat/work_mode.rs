@@ -78,14 +78,26 @@ pub(super) fn resolve_build_review(
         return false;
     };
     match decision {
-        BuildReviewDecision::RequestChanges { .. } => {
+        BuildReviewDecision::RequestChanges { feedback } => {
             let _ = db.reject_build_review(session_id, request_id, epoch);
+            let mut dirty_panes = Vec::new();
             for pane_id in state.all_pane_ids() {
                 if let Some(target) = state.pane_mut_anywhere(pane_id)
                     && target.lx.chat.session_id.as_deref() == Some(session_id)
                 {
                     target.lx.pending_build_review = None;
+                    dirty_panes.push(pane_id);
                 }
+            }
+            for pane_id in dirty_panes {
+                update::mark_pane_layout_dirty(state, pane_id);
+            }
+            if !feedback.trim().is_empty()
+                && state
+                    .pane_anywhere(pane)
+                    .is_some_and(|t| !t.lx.input.trim().is_empty() && !t.lx.chat.request.is_busy())
+            {
+                update::try_send(state, pane);
             }
             true
         }
@@ -151,12 +163,15 @@ pub(super) fn resolve_build_review(
                         ),
                     );
                     // 批准后仅提交一次新的 Build 实施轮次（重装 Build 工具面，不在旧轮放权）。
+                    // 若用户是通过草稿拦截面板批准并发送，保留其输入正文直接发出；否则填默认批准指令。
                     if let Some(target) = state.pane_mut_anywhere(pane)
-                        && target.lx.input.trim().is_empty()
+                        && !target.lx.chat.request.is_busy()
                     {
-                        target.lx.replace_input(
-                            "Approved. Proceed with implementing the reviewed plan in Build mode.",
-                        );
+                        if target.lx.input.trim().is_empty() {
+                            target.lx.replace_input(
+                                "Approved. Proceed with implementing the reviewed plan in Build mode.",
+                            );
+                        }
                         update::try_send(state, pane);
                     }
                     true

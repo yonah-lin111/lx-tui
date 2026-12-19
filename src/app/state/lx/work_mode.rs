@@ -8,7 +8,11 @@ use super::slash::PanelWindow;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildReviewOptionKind {
     ApproveAndBuild,
+    /// 待审态用户关闭面板后手动发消息被拦截：批准切 Build 并带着输入正文发出。
+    ApproveAndBuildWithDraft,
     RequestChanges,
+    /// 待审态用户关闭面板后手动发消息被拦截：保持 Plan、作废旧提案并把输入作为修订意见发出。
+    SendAsPlanFeedback,
     StayInPlan,
     ReturnToBuildEmpty,
 }
@@ -16,10 +20,14 @@ pub enum BuildReviewOptionKind {
 impl BuildReviewOptionKind {
     pub fn into_decision(self) -> BuildReviewDecision {
         match self {
-            Self::ApproveAndBuild => BuildReviewDecision::ApproveAndBuild,
-            Self::RequestChanges => BuildReviewDecision::RequestChanges {
-                feedback: String::new(),
-            },
+            Self::ApproveAndBuild | Self::ApproveAndBuildWithDraft => {
+                BuildReviewDecision::ApproveAndBuild
+            }
+            Self::RequestChanges | Self::SendAsPlanFeedback => {
+                BuildReviewDecision::RequestChanges {
+                    feedback: String::new(),
+                }
+            }
             Self::StayInPlan => BuildReviewDecision::StayInPlan,
             Self::ReturnToBuildEmpty => BuildReviewDecision::ReturnToBuildEmpty,
         }
@@ -39,8 +47,10 @@ pub struct BuildReviewOption {
 pub struct BuildReviewPanel {
     /// 关联的待审提案；空 Plan 退出确认时为 `None`。
     pub request: Option<BuildReviewRequest>,
-    /// 顶部说明行（标题 / 绑定文件路径 / 版本短指纹）。
-    pub summary_line: String,
+    /// 标题右侧简短元信息（如 `2 docs · v:1a76d0b5` 或 `proposal · v:1a76d0b5`）。
+    pub header_meta: String,
+    /// 标题行下方另起的只读上下文行（如 `plan <标题>`、`docs <路径>`）。
+    pub context_lines: Vec<(&'static str, String)>,
     /// 可选动作列表。
     pub options: Vec<BuildReviewOption>,
     /// 高亮与滚动窗口。
@@ -48,47 +58,90 @@ pub struct BuildReviewPanel {
 }
 
 impl BuildReviewPanel {
-    /// 为待审提案构造三项审批面板（Approve and build / Request changes / Stay in plan）。
-    pub fn for_review(req: BuildReviewRequest) -> Self {
+    fn review_header_and_context(
+        req: &BuildReviewRequest,
+    ) -> (String, Vec<(&'static str, String)>) {
+        use crate::ui::text::work_mode as txt;
         let short_ver: String = req.content_version.chars().take(8).collect();
-        let detail = match &req.body {
+        let mut context = Vec::new();
+        let title = req.title.trim();
+        if !title.is_empty() {
+            context.push((txt::LX_BUILD_REVIEW_CTX_PLAN, title.to_string()));
+        }
+        let header_meta = match &req.body {
             ReviewBody::Documents { files } => {
                 let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-                format!("{} · {} [v:{short_ver}]", req.title, paths.join(", "))
+                if !paths.is_empty() {
+                    context.push((txt::LX_BUILD_REVIEW_CTX_DOCS, paths.join(", ")));
+                }
+                let unit = if files.len() == 1 { "doc" } else { "docs" };
+                format!("{} {unit} · v:{short_ver}", files.len())
             }
             ReviewBody::Proposal { text } => {
-                let first_line = text
-                    .lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .unwrap_or("");
-                if first_line.is_empty() {
-                    format!("{} [v:{short_ver}]", req.title)
-                } else {
-                    format!("{} · {} [v:{short_ver}]", req.title, first_line)
+                if let Some(first_line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
+                    context.push((txt::LX_BUILD_REVIEW_CTX_SUMMARY, first_line.to_string()));
                 }
+                format!("proposal · v:{short_ver}")
             }
         };
+        (header_meta, context)
+    }
+
+    /// 为待审提案构造三项审批面板（Approve and build / Request changes / Stay in plan）。
+    pub fn for_review(req: BuildReviewRequest) -> Self {
+        use crate::ui::text::work_mode as txt;
+        let (header_meta, context_lines) = Self::review_header_and_context(&req);
         let options = vec![
             BuildReviewOption {
-                label: crate::ui::text::work_mode::LX_BUILD_REVIEW_APPROVE,
-                preview: crate::ui::text::work_mode::LX_BUILD_REVIEW_APPROVE_DESC.to_string(),
+                label: txt::LX_BUILD_REVIEW_APPROVE,
+                preview: txt::LX_BUILD_REVIEW_APPROVE_DESC.to_string(),
                 kind: BuildReviewOptionKind::ApproveAndBuild,
             },
             BuildReviewOption {
-                label: crate::ui::text::work_mode::LX_BUILD_REVIEW_CHANGES,
-                preview: crate::ui::text::work_mode::LX_BUILD_REVIEW_CHANGES_DESC.to_string(),
+                label: txt::LX_BUILD_REVIEW_CHANGES,
+                preview: txt::LX_BUILD_REVIEW_CHANGES_DESC.to_string(),
                 kind: BuildReviewOptionKind::RequestChanges,
             },
             BuildReviewOption {
-                label: crate::ui::text::work_mode::LX_BUILD_REVIEW_STAY,
-                preview: crate::ui::text::work_mode::LX_BUILD_REVIEW_STAY_DESC.to_string(),
+                label: txt::LX_BUILD_REVIEW_STAY,
+                preview: txt::LX_BUILD_REVIEW_STAY_DESC.to_string(),
                 kind: BuildReviewOptionKind::StayInPlan,
             },
         ];
         Self {
             request: Some(req),
-            summary_line: detail,
+            header_meta,
+            context_lines,
+            options,
+            window: PanelWindow::new(0),
+        }
+    }
+
+    /// 待审态用户关闭面板后手动发消息时的拦截面板（二选一：批准切 Build 发送 / 按 Plan 反馈发送 / 取消留草稿）。
+    pub fn for_review_with_draft(req: BuildReviewRequest) -> Self {
+        use crate::ui::text::work_mode as txt;
+        let (header_meta, context_lines) = Self::review_header_and_context(&req);
+        let options = vec![
+            BuildReviewOption {
+                label: txt::LX_BUILD_REVIEW_APPROVE_WITH_MSG,
+                preview: txt::LX_BUILD_REVIEW_APPROVE_WITH_MSG_DESC.to_string(),
+                kind: BuildReviewOptionKind::ApproveAndBuildWithDraft,
+            },
+            BuildReviewOption {
+                label: txt::LX_BUILD_REVIEW_SEND_FEEDBACK,
+                preview: txt::LX_BUILD_REVIEW_SEND_FEEDBACK_DESC.to_string(),
+                kind: BuildReviewOptionKind::SendAsPlanFeedback,
+            },
+            BuildReviewOption {
+                label: txt::LX_BUILD_REVIEW_STAY,
+                preview: txt::LX_BUILD_REVIEW_STAY_KEEP_DRAFT_DESC.to_string(),
+                kind: BuildReviewOptionKind::StayInPlan,
+            },
+        ];
+        Self {
+            request: Some(req),
+            header_meta,
+            context_lines,
             options,
             window: PanelWindow::new(0),
         }
@@ -110,7 +163,8 @@ impl BuildReviewPanel {
         ];
         Self {
             request: None,
-            summary_line: crate::ui::text::work_mode::LX_BUILD_REVIEW_EMPTY_HEADER.to_string(),
+            header_meta: String::new(),
+            context_lines: Vec::new(),
             options,
             window: PanelWindow::new(0),
         }

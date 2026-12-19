@@ -521,3 +521,203 @@ fn daemon_multi_question_ask_projects_all_questions_and_collects_both_answers() 
         Some(&vec!["Any position".to_string()])
     );
 }
+
+#[test]
+fn persistence_pump_defers_resolve_build_review_and_work_mode_pump_switches_to_build() {
+    use crate::chat::work_mode::{BuildReviewDecision, BuildReviewRequest, ReviewBody};
+    use crate::db::Database;
+    use crate::db::service::Persistence;
+    use crate::event::chat::pump_work_mode_effects;
+
+    let dir = std::env::temp_dir().join(format!(
+        "lx-wm-approve-pump-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let doc = dir.join("design.md");
+    std::fs::write(&doc, "# Design\nReady\n").expect("write doc");
+    let db_path = dir.join("lx.db");
+    let db = Database::open(&db_path).expect("open db");
+    let model = crate::db::chat::ModelSnapshot {
+        provider: "p".into(),
+        model: "m".into(),
+        variant: None,
+    };
+    let turn = db.begin_turn(&dir, None, "plan it", &model).expect("turn");
+    let snap = db
+        .set_session_work_mode(
+            &turn.session_id,
+            WorkMode::Plan,
+            Some(&["design.md".into()]),
+            true,
+        )
+        .expect("enter plan");
+    let verified = crate::chat::work_mode::verify_bound_documents(&dir, &["design.md".into()])
+        .expect("verify doc");
+    let req = BuildReviewRequest::new(
+        turn.session_id.clone(),
+        "req-approve-1".into(),
+        snap.epoch,
+        "Add --version".into(),
+        ReviewBody::Documents { files: verified },
+    );
+    db.create_build_review(&req).expect("create review");
+
+    let mut persistence = Persistence::with_database(db);
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.set_project_root(Some(dir.clone()));
+        target.lx.cwd_switch.active_cwd = Some(dir.clone());
+        target.lx.chat.session_id = Some(turn.session_id.clone());
+        target.lx.work_mode = WorkMode::Plan;
+        target.lx.work_mode_epoch = snap.epoch;
+        target.lx.plan_bound_docs = vec!["design.md".into()];
+        target.lx.pending_build_review = Some(req.clone());
+    }
+    state.effects.clear();
+    state.effects.push(Effect::ResolveBuildReview {
+        pane,
+        session_id: req.session_id.clone(),
+        request_id: req.request_id.clone(),
+        epoch: req.epoch,
+        content_version: req.content_version.clone(),
+        operation_id: "op-1".into(),
+        decision: BuildReviewDecision::ApproveAndBuild,
+    });
+
+    // 回归 sess-18f299da6d3aaf60-0：persistence.pump 绝不能吞掉 ResolveBuildReview！
+    let _ = persistence.pump(&mut state);
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::ResolveBuildReview { .. })),
+        "persistence.pump 必须保留 ResolveBuildReview 交由事件层执行"
+    );
+
+    assert!(pump_work_mode_effects(&mut state, &persistence));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.work_mode,
+        WorkMode::Build,
+        "批准后必须立刻切换到 Build 模式"
+    );
+    assert!(target.lx.pending_build_review.is_none());
+    assert!(target.lx.plan_bound_docs.is_empty());
+
+    let db = Database::open(&db_path).expect("reopen db");
+    let persisted = db.session_work_mode(&turn.session_id).expect("read wm");
+    assert_eq!(persisted.mode, WorkMode::Build);
+    assert!(persisted.pending_review.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn build_review_panel_splits_short_header_meta_and_context_lines_and_intercepts_manual_send() {
+    use crate::app::actions::LxInput;
+    use crate::app::state::SlashPanel;
+    use crate::app::state::lx::work_mode::{BuildReviewOptionKind, BuildReviewPanel};
+    use crate::chat::work_mode::{
+        BuildReviewDecision, BuildReviewRequest, ReviewBody, ReviewedFile,
+    };
+
+    let req = BuildReviewRequest::new(
+        "sess-draft".into(),
+        "req-draft-1".into(),
+        1,
+        "lx-verify 增加 --version 与 README".into(),
+        ReviewBody::Documents {
+            files: vec![
+                ReviewedFile {
+                    path: "lx-verify/docs/design.md".into(),
+                    sha256: "aaa".into(),
+                    bytes: 100,
+                },
+                ReviewedFile {
+                    path: "lx-verify/docs/task.md".into(),
+                    sha256: "bbb".into(),
+                    bytes: 80,
+                },
+            ],
+        },
+    );
+    let panel = BuildReviewPanel::for_review(req.clone());
+    assert!(
+        panel.header_meta.starts_with("2 docs · v:"),
+        "标题右侧必须精简为文档数 + 短指纹：{}",
+        panel.header_meta
+    );
+    assert_eq!(panel.context_lines.len(), 2);
+    assert_eq!(panel.context_lines[0].0, "plan");
+    assert_eq!(
+        panel.context_lines[0].1,
+        "lx-verify 增加 --version 与 README"
+    );
+    assert_eq!(panel.context_lines[1].0, "docs");
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = crate::app::state::PaneView::Lx;
+        target.lx.chat.session_id = Some("sess-draft".into());
+        target.lx.work_mode = WorkMode::Plan;
+        target.lx.work_mode_epoch = 1;
+        target.lx.pending_build_review = Some(req.clone());
+        target.lx.replace_input("执行");
+    }
+    state.effects.clear();
+
+    // Plan 待审态手动输入文本按 Enter：必须拦截弹出二选一面板并保留草稿，不直接发出 Plan 轮次。
+    assert!(crate::app::update::try_send(&mut state, pane));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::BeginChatTurn { .. })),
+        "待审态手动发消息不应直接绕过审批发出轮次"
+    );
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.input, "执行", "拦截弹出面板时必须保留用户输入草稿");
+    let Some(SlashPanel::BuildReview(draft_panel)) = lx.slash.as_ref() else {
+        panic!("应弹出带草稿选项的 BuildReview 面板");
+    };
+    assert_eq!(
+        draft_panel.options[0].kind,
+        BuildReviewOptionKind::ApproveAndBuildWithDraft
+    );
+    assert_eq!(
+        draft_panel.options[1].kind,
+        BuildReviewOptionKind::SendAsPlanFeedback
+    );
+
+    // 按 Esc：仅关闭面板，保留草稿，且绝不隐式切到 Build！
+    crate::app::update::apply_lx_input(&mut state, LxInput::Escape);
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(lx.slash.is_none());
+    assert_eq!(lx.input, "执行", "Esc 关闭 BuildReview 不得清空草稿");
+    assert_eq!(lx.work_mode, WorkMode::Plan, "Esc 绝不能隐式切换到 Build");
+
+    // 再次发送拦截后选择第 2 项（Send as plan feedback）：发射带 feedback 的 RequestChanges。
+    assert!(crate::app::update::try_send(&mut state, pane));
+    if let Some(SlashPanel::BuildReview(p)) = state
+        .pane_mut_anywhere(pane)
+        .and_then(|t| t.lx.slash.as_mut())
+    {
+        p.window.active = 1;
+    }
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ResolveBuildReview {
+            decision: BuildReviewDecision::RequestChanges { feedback },
+            ..
+        } if feedback == "执行"
+    )));
+}

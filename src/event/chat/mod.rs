@@ -626,6 +626,69 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
         )
 }
 
+/// 提前消费 `PersistWorkMode` / `ResolveBuildReview`：在 `DaemonBridge` 与 `Persistence::pump` 之前执行，
+/// 保证批准 Build 审批时新产生的 `BeginChatTurn` 在同一事件循环周期立即提交给 Daemon（零延迟且不被持久化泵吞掉）。
+pub fn pump_work_mode_effects(state: &mut AppState, persistence: &Persistence) -> bool {
+    let mut work_mode_effects = Vec::new();
+    let mut remaining = Vec::with_capacity(state.effects.len());
+    for effect in std::mem::take(&mut state.effects) {
+        if matches!(
+            effect,
+            Effect::PersistWorkMode { .. } | Effect::ResolveBuildReview { .. }
+        ) {
+            work_mode_effects.push(effect);
+        } else {
+            remaining.push(effect);
+        }
+    }
+    state.effects = remaining;
+    let mut changed = false;
+    for effect in work_mode_effects {
+        match effect {
+            Effect::PersistWorkMode {
+                pane,
+                session_id,
+                mode,
+                bound_docs,
+                record_switch,
+            } => {
+                changed |= work_mode::persist_work_mode(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    mode,
+                    bound_docs.as_deref(),
+                    record_switch,
+                );
+            }
+            Effect::ResolveBuildReview {
+                pane,
+                session_id,
+                request_id,
+                epoch,
+                content_version,
+                operation_id,
+                decision,
+            } => {
+                changed |= work_mode::resolve_build_review(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    &request_id,
+                    epoch,
+                    &content_version,
+                    &operation_id,
+                    decision,
+                );
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
 /// 取走网络效应并启动后台 agent turn 任务；返回是否有变化。
 ///
 /// `sender` 把结果投回唯一事件循环；本函数只做装配、取消与 spawn。

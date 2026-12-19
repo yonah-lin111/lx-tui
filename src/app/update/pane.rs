@@ -393,12 +393,13 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                         lx.slash = None;
                         lx.rewind.panel = None;
                     }
-                    // 停止 / 报告 / 排队面板 Esc：只关面板，不清输入框。
+                    // 停止 / 报告 / 排队 / Build 审批面板 Esc：只关面板，不清输入框草稿。
                     super::super::state::SlashPanel::Stop(_)
                     | super::super::state::SlashPanel::Report(_)
                     | super::super::state::SlashPanel::WebReport(_)
                     | super::super::state::SlashPanel::Hooks(_)
-                    | super::super::state::SlashPanel::OpenClawQueue(_) => {
+                    | super::super::state::SlashPanel::OpenClawQueue(_)
+                    | super::super::state::SlashPanel::BuildReview(_) => {
                         lx.slash = None;
                     }
                     // Automation `/resume` 第二级会话列表 Esc：退回第一级 OpenClaw 主机选择面板（同 `/model`）。

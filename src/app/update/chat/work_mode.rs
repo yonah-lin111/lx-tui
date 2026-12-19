@@ -250,6 +250,17 @@ pub fn open_build_review_panel(state: &mut AppState, pane: PaneId, req: BuildRev
     crate::app::update::mark_pane_layout_dirty(state, pane);
 }
 
+/// 待审态用户关闭面板后手动发消息时，弹出保留草稿的二选一审批面板（批准切 Build 发送 / 按 Plan 反馈发送）。
+pub fn open_build_review_with_draft(state: &mut AppState, pane: PaneId, req: BuildReviewRequest) {
+    if let Some(t) = state.pane_mut_anywhere(pane) {
+        t.lx.pending_build_review = Some(req.clone());
+        t.lx.slash = Some(SlashPanel::BuildReview(Box::new(
+            BuildReviewPanel::for_review_with_draft(req),
+        )));
+    }
+    crate::app::update::mark_pane_layout_dirty(state, pane);
+}
+
 /// 确认独立 Build Approval 面板当前高亮选项。
 pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
     let (panel, session_id) = {
@@ -314,7 +325,8 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             );
             true
         }
-        BuildReviewOptionKind::ApproveAndBuild => {
+        BuildReviewOptionKind::ApproveAndBuild
+        | BuildReviewOptionKind::ApproveAndBuildWithDraft => {
             let Some(req) = panel.request else {
                 return true;
             };
@@ -359,6 +371,29 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                     Instant::now(),
                 ),
             );
+            true
+        }
+        BuildReviewOptionKind::SendAsPlanFeedback => {
+            let Some(req) = panel.request else {
+                return true;
+            };
+            let draft = state
+                .pane_anywhere(pane)
+                .map(|t| t.lx.input.trim().to_string())
+                .unwrap_or_default();
+            if let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.pending_build_review = None;
+            }
+            let operation_id = crate::db::new_external_id("reject-build");
+            state.effects.push(Effect::ResolveBuildReview {
+                pane,
+                session_id: req.session_id.clone(),
+                request_id: req.request_id.clone(),
+                epoch: req.epoch,
+                content_version: req.content_version.clone(),
+                operation_id,
+                decision: BuildReviewDecision::RequestChanges { feedback: draft },
+            });
             true
         }
     }
