@@ -1,28 +1,32 @@
-//! `ask` 面板：几何、绘制与命中（激活时**替换**输入框，design §4.3）。
+//! `ask` 面板：方案 B 紧凑单栏卡片流与焦点下挂带框预览（激活时**替换**输入框）。
 //!
 //! 纯渲染：只读 `Lx`，只写 lx 页网格。几何是唯一来源：绘制、鼠标命中与滚轮分区
 //! 全部走 [`AskLayout::compute`]，事件层禁止重算。
 //!
-//! 版式对照后台任务面板：**只有顶部一条分隔线**，不画四周边框；取消左右分栏，
-//! 选项区恒占满全宽。
-//!
 //! ```text
-//! ────────────────────────────────────────────────────────
-//!  1 布局   2 主题   Submit
-//!  侧栏用哪种布局？
-//! ❯ (•) 双栏
-//!       推荐项，描述按全宽自动换行，续行缩进 6 列。
-//!   ( ) 单栏
-//!   ( ) Other...                       ← 激活后原地变成 1~3 行输入框
-//!                                      ← 空行
-//!   ┌──┬──┐                             ← 角色画预览与选项共用同一个滚动列表
-//!   │a │b │
-//!   └──┴──┘
-//! ⇆ tab · ↑↓ select · ↵ confirm               esc cancel
+//! ─ Ask · Q2/3 ──────────────────────────────────────────────────────────
+//!   ✓ 1 Layout   [ ○ 2 Theme ]   Submit
+//!
+//!   Choose the preferred layout?
+//!
+//! ❯ 1. (•) Two columns (Recommended)
+//!          Left list, right preview.
+//!          ┌ Preview ──────────────────────────────────────────────────┐
+//!          │ ┌──┬──┐                                                   │
+//!          │ │a │b │                                                   │
+//!          │ └──┴──┘                                                   │
+//!          └───────────────────────────────────────────────────────────┘
+//!
+//!   2. ( ) Stacked
+//!          Top down flow.
+//! ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+//!   ( ) Other...
+//! ───────────────────────────────────────────────────────────────────────
+//! ⇆ tab · 1-2 / ↑↓ select · ↵ confirm                          esc cancel
 //! ```
 //!
-//! `Submit` 汇总 tab 用问答回顾行替代选项，按 `Enter` 直接提交（无行内提交按钮）。
-//! 内容超过「窗格高度 70%」时整块列表内部滚动（右侧**一个**滚动条），顶部 tab 始终保留。
+//! `Submit` 汇总 tab 用结构化问答回顾替代选项，按 `Enter` 直接提交（无行内提交按钮）。
+//! 内容超过「窗格高度 70%」时整块列表内部滚动（右侧**一个**滚动条），顶线与 tab 始终保留。
 
 use ratatui::layout::Rect;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -37,32 +41,48 @@ mod render;
 use render::cursor_cell;
 pub(super) use render::draw;
 
-/// 面板高度上限占内容区高度的百分比（用户要求：最多 70%，不够就滚动）。
+/// 面板高度上限占内容区高度的百分比（最多 70%，不够就滚动）。
 const HEIGHT_PERCENT: u16 = crate::tiling::LX_ASK_HEIGHT_PERCENT;
 /// 题干最多显示行数。
-const MAX_QUESTION_ROWS: u16 = 3;
-/// 选项行前缀列数（高亮箭头 2 + 标记 3 + 空格 1）。
-const ROW_PREFIX: u16 = 6;
-/// 面板最小可用行数：分隔线 + 一行可选行 + 底栏（题目 tab 另算）。
+const MAX_QUESTION_ROWS: u16 = 4;
+/// 题干左缩进列数（与列表区视觉对齐）。
+const QUESTION_INDENT: u16 = 2;
+/// 预设选项行前缀列数：`❯ 1. (•) ` = 游标 2 + 编号 3 + 标记 3 + 空格 1。
+const ROW_PREFIX_OPTION: u16 = 9;
+/// `Other...` 行前缀列数：`❯ ( ) ` = 游标 2 + 标记 3 + 空格 1（与 `LX_ASK_EDITOR_INSET` 同源）。
+const ROW_PREFIX_OTHER: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
+/// Tab 短标签最大显示列数（超出截断并补 `…`）。
+const MAX_TAB_HEADER_COLS: usize = 18;
+/// 面板最小可用行数：顶线 + 一行可选行 + 底栏（题目 tab 另算）。
 const MIN_PANEL_ROWS: u16 = 3;
 
-/// 选项区一行。
-#[derive(Clone, Copy)]
+/// 列表区视觉行类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowKind {
-    /// 选项第一行：标记 + 标签。
-    OptionLabel(usize),
-    /// 选项描述的第 `line` 个折行（续行缩进到标签列）。
+    /// 选项标题第 `line` 行（0 基）；`line == 0` 绘制游标 + 编号 + 单/多选标记。
+    OptionLabel { index: usize, line: usize },
+    /// 选项描述第 `line` 个折行（缩进对齐标题正文列）。
     OptionDesc { index: usize, line: usize },
-    /// 「其他」行原地输入框的第 `line` 个视觉行。
+    /// 当前高亮选项正下方的带框预览顶边 `┌ Preview ───┐`。
+    PreviewTop { index: usize },
+    /// 带框预览内容第 `line` 行 `│ ... │`。
+    PreviewLine { index: usize, line: usize },
+    /// 带框预览底边 `└────────┘`。
+    PreviewBottom { index: usize },
+    /// 相邻选项块之间的 1 行呼吸留白。
+    OptionGap,
+    /// 预设选项与 `Other...` 之间的轻虚线分隔 `┄┄┄`。
+    OtherDivider,
+    /// 原地 `Other...` 行（或 0 选项纯自由文本编辑框）第 `line` 行。
     Other { line: usize },
-    /// 角色画预览前的空行。
-    PreviewGap,
-    /// 角色画预览的第 `line` 行。
-    PreviewLine(usize),
-    /// 当前高亮项没有预览时的占位（`(no preview)`）。
-    PreviewPlaceholder,
-    /// `Submit` 汇总 tab 里第 `index` 题的第 `line` 个回顾行。
-    Review { index: usize, line: usize },
+    /// `Submit` 汇总页：题目头（状态图标 + 序号 + header）。
+    ReviewHeader { index: usize },
+    /// `Submit` 汇总页：题干单行摘要。
+    ReviewQuestion { index: usize },
+    /// `Submit` 汇总页：答案折行。
+    ReviewAnswer { index: usize, line: usize },
+    /// `Submit` 汇总页：相邻题之间的 1 行呼吸留白。
+    ReviewGap,
 }
 
 /// 一条已落位的可视行（绘制与命中共用）。
@@ -72,14 +92,14 @@ struct VisualRow {
     rect: Rect,
 }
 
-/// 面板顶部来源头与排队计数。
+/// 面板顶线内嵌的来源头与排队计数。
 ///
 /// 外部实例提问带 `source`（`provider · title`），主 Agent 为 `None`；队列里有
-/// 多条挂起提问时右侧显示 `1/N`。几何层只关心「是否多占一行」，文案由渲染层取。
+/// 多条挂起提问时顶线右端显示 `1/N`。不再额外占用独立行。
 #[derive(Clone, Copy, Default)]
 pub(super) struct AskChrome<'a> {
-    source: Option<&'a str>,
-    total: usize,
+    pub(super) source: Option<&'a str>,
+    pub(super) total: usize,
 }
 
 impl<'a> AskChrome<'a> {
@@ -89,21 +109,29 @@ impl<'a> AskChrome<'a> {
             total: lx.ask_total_count(),
         }
     }
+}
 
-    /// 是否占用顶部一行。
-    fn visible(&self) -> bool {
-        self.source.is_some() || self.total > 1
-    }
+/// Tab 栏滑窗落位结果。
+struct TabPlacement {
+    tabs: Vec<(usize, Rect)>,
+    overflow_left: bool,
+    overflow_right: bool,
 }
 
 /// 一次布局的全部矩形（绝对屏幕坐标）。
 pub(super) struct AskLayout {
-    /// 来源头（分隔线下方一行）；无来源且无排队时高度为 0。
-    pub(super) header: Rect,
+    /// 顶线区域（内嵌 `Ask · Q{cur}/{total}`、外部来源与排队计数）。
+    pub(super) top_rule: Rect,
+    /// Tab 行整体矩形（无 Tab 时高度为 0）。
+    pub(super) tabs_row: Rect,
     /// 顶部可选中的题目 tab：`(题目下标, 矩形)`；`questions.len()` 是 `Submit` 汇总。
     pub(super) tabs: Vec<(usize, Rect)>,
-    question: Rect,
-    /// 统一可滚列表（选项 / Other / 预览 / 回顾），恒占满全宽。
+    /// Tab 栏左侧/右侧是否存在滑窗溢出的隐藏项（决定是否画 `‹` / `›`）。
+    pub(super) tabs_overflow_left: bool,
+    pub(super) tabs_overflow_right: bool,
+    /// 题干矩形（含缩进偏移；`Submit` 页或极矮窗格高度为 0）。
+    pub(super) question: Rect,
+    /// 统一可滚列表（选项卡片流 / 焦点下挂预览 / `Other` / `Submit` 回顾），恒占满全宽。
     pub(super) options: Rect,
     /// 列表行实际宽度（溢出出现滚动条时已扣减 1 列）。
     row_width: u16,
@@ -113,15 +141,19 @@ pub(super) struct AskLayout {
     content_rows: usize,
     /// 列表滚动起点（行）。
     scroll: usize,
+    /// 主体与底栏之间的轻细分隔线（高度紧张时高度为 0）。
+    pub(super) bottom_rule: Rect,
     pub(super) footer: Rect,
-    /// 当前选项字符画预览的已渲染行（布局计算期只解析一次，供行模型取长度与绘制 O(1) 读取）。
+    /// 当前高亮选项字符画预览的已渲染行（布局计算期只解析一次，供行模型取长度与绘制 O(1) 读取）。
     preview_lines: Vec<MdLine>,
+    /// 当前预览所属选项下标（仅高亮项有非空 preview 时为 `Some`）。
+    preview_option: Option<usize>,
 }
 
 impl AskLayout {
-    /// 按面板外框、状态与顶部来源头计算内部几何。
-    pub(super) fn compute(rect: Rect, ask: &AskState, chrome: AskChrome<'_>) -> Self {
-        // 顶部一条分隔线占第一行，其余从下一行开始（与后台任务面板同款）。
+    /// 按面板外框、状态与顶线来源信息计算内部几何。
+    pub(super) fn compute(rect: Rect, ask: &AskState, _chrome: AskChrome<'_>) -> Self {
+        let top_rule = Rect::new(rect.x, rect.y, rect.width, u16::from(rect.height > 0));
         let inner = Rect::new(
             rect.x,
             rect.y.saturating_add(1),
@@ -129,16 +161,21 @@ impl AskLayout {
             rect.height.saturating_sub(1),
         );
         let mut lay = Self {
-            header: Rect::new(inner.x, inner.y, inner.width, 0),
+            top_rule,
+            tabs_row: Rect::new(inner.x, inner.y, inner.width, 0),
             tabs: Vec::new(),
+            tabs_overflow_left: false,
+            tabs_overflow_right: false,
             question: Rect::new(inner.x, inner.y, inner.width, 0),
             options: Rect::new(inner.x, inner.y, inner.width, 0),
             row_width: inner.width,
             rows: Vec::new(),
             content_rows: 0,
             scroll: 0,
+            bottom_rule: Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 0),
             footer: Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1),
             preview_lines: Vec::new(),
+            preview_option: None,
         };
         if inner.width == 0 || inner.height < 2 {
             return lay;
@@ -146,44 +183,72 @@ impl AskLayout {
         let footer_y = inner.bottom().saturating_sub(1);
         let tabs_need = u16::from(ask.tab_len() > 1);
         let mut y = inner.y;
-        // 极矮窗格里 header/tab 必须为「选项至少 1 行 + 底栏」让路：先放 header
-        // 要求剩余行够 header +（可能的）tabs + 1 行选项，否则整段省略。
-        if chrome.visible() && footer_y.saturating_sub(y) > 1 + tabs_need {
-            lay.header = Rect::new(inner.x, y, inner.width, 1);
-            y = y.saturating_add(1);
-        }
-        // tab 只在可切 tab 时出现（多题 / 单题多选，含 `Submit` 汇总）；仍保证至少 1 行选项。
-        if tabs_need > 0 && footer_y.saturating_sub(y) >= 2 {
-            lay.tabs = place_tabs(ask, inner.x, y, inner.width);
+
+        // Tab 只在可切 tab 时出现（多题 / 单题多选，含 `Submit` 汇总）；保证至少留 1 行列表。
+        let tabs_shown = tabs_need > 0 && footer_y.saturating_sub(y) >= 2;
+        if tabs_shown {
+            lay.tabs_row = Rect::new(inner.x, y, inner.width, 1);
+            let placed = place_tabs(ask, inner.x, y, inner.width);
+            lay.tabs = placed.tabs;
+            lay.tabs_overflow_left = placed.overflow_left;
+            lay.tabs_overflow_right = placed.overflow_right;
             y = y.saturating_add(1);
         }
 
-        if y > footer_y {
+        if y >= footer_y {
             return lay;
         }
-        // 题干让位规则：先保证列表至少留一行可操作。极矮窗格（扣掉分隔线、tab 与
-        // 底栏后只剩 1–2 行）里如果题干硬占一行，列表就是 0 行——面板可见、按键
-        // 被整块接管、却什么都选不了，等于一个吃键的死面板。
-        let need = question_rows(ask, inner.width);
+
+        let (q_x, q_w) = question_span(inner.x, inner.width);
+        let q_need = question_rows(ask, q_w);
         let available = footer_y.saturating_sub(y);
-        let question_h = if available >= 2 {
-            need.min(available.saturating_sub(1))
+        // 题干让位规则：先保证列表至少 1 行可操作，再满足题干（最多 MAX_QUESTION_ROWS）。
+        let question_h = if q_need > 0 && available >= 2 {
+            q_need.min(available.saturating_sub(1))
         } else {
             0
         };
-        lay.question = Rect::new(inner.x, y, inner.width, question_h);
-        y = y.saturating_add(question_h);
 
-        let body_h = footer_y.saturating_sub(y);
+        // 计算底线与两处呼吸空行预算：空间不足时依次回收，绝不挤死列表区。
+        let mut slack = available.saturating_sub(question_h.saturating_add(1));
+        let show_bottom_rule = slack >= 1;
+        if show_bottom_rule {
+            slack = slack.saturating_sub(1);
+        }
+        let show_q_gap = question_h > 0 && slack >= 1;
+        if show_q_gap {
+            slack = slack.saturating_sub(1);
+        }
+        let show_tab_gap = tabs_shown && slack >= 1;
+
+        if show_tab_gap {
+            y = y.saturating_add(1);
+        }
+        lay.question = Rect::new(q_x, y, q_w, question_h);
+        y = y.saturating_add(question_h);
+        if show_q_gap {
+            y = y.saturating_add(1);
+        }
+
+        let body_bottom = if show_bottom_rule {
+            lay.bottom_rule = Rect::new(inner.x, footer_y.saturating_sub(1), inner.width, 1);
+            footer_y.saturating_sub(1)
+        } else {
+            footer_y
+        };
+        let body_h = body_bottom.saturating_sub(y);
         if body_h == 0 {
             return lay;
         }
-        lay.options = Rect::new(lay.question.x, y, lay.question.width, body_h);
+        lay.options = Rect::new(inner.x, y, inner.width, body_h);
         if !ask.is_confirm()
-            && ask.question_has_preview()
             && let Some(content) = ask.preview()
+            && let Some(highlighted) = highlighted_option_index(ask)
         {
             lay.preview_lines = diagram::render_preview_diagram(content);
+            if !lay.preview_lines.is_empty() {
+                lay.preview_option = Some(highlighted);
+            }
         }
         place_rows(&mut lay, ask);
         lay
@@ -191,34 +256,42 @@ impl AskLayout {
 }
 
 /// 面板高度：内容需要多少给多少，但**不超过窗格内容区的 70%**；超出部分靠列表滚动。
-///
-/// 唯一例外是「最小可用高度」：分隔线 + 至少一行可选行 + 底栏（多题再加 tab 行）。
-/// 70% 上限的本意是不让面板挤掉历史；而在极矮窗格里死守 70% 会得到「可见、吃键、
-/// 什么都选不了」的面板——那种情况下宁可多占一行。两者取 `max`，再夹到窗格高度内。
 pub(super) fn height(area_h: u16, width: u16, lx: &Lx) -> u16 {
     let Some(ask) = lx.ask.as_ref() else {
         return 0;
     };
     let max_h = area_h.saturating_mul(HEIGHT_PERCENT) / 100;
-    let header = u16::from(AskChrome::of(lx).visible());
     let tabs = u16::from(ask.tab_len() > 1);
-    let preview_lines = if !ask.is_confirm()
-        && ask.question_has_preview()
+    let tab_gap = tabs;
+    let (_, q_w) = question_span(0, width);
+    let q_rows = question_rows(ask, q_w);
+    let q_gap = u16::from(q_rows > 0);
+    let (preview_opt, preview_lines) = if !ask.is_confirm()
         && let Some(content) = ask.preview()
+        && let Some(highlighted) = highlighted_option_index(ask)
     {
-        diagram::render_preview_diagram(content).len()
+        let count = diagram::render_preview_diagram(content).len();
+        if count > 0 {
+            (Some(highlighted), count)
+        } else {
+            (None, 0)
+        }
     } else {
-        0
+        (None, 0)
     };
-    let rows = u16::try_from(rows_model(ask, width, preview_lines).len()).unwrap_or(u16::MAX);
+    let rows =
+        u16::try_from(rows_model(ask, width, preview_opt, preview_lines).len()).unwrap_or(u16::MAX);
+    // 1 顶线 + tabs + tab_gap + question + q_gap + rows + 1 底线 + 1 底栏。
     let need = 1u16
-        .saturating_add(header)
         .saturating_add(tabs)
-        .saturating_add(question_rows(ask, width))
+        .saturating_add(tab_gap)
+        .saturating_add(q_rows)
+        .saturating_add(q_gap)
         .saturating_add(rows)
+        .saturating_add(1)
         .saturating_add(1);
-    // 1 分隔线 + 来源头 + tabs + 1 行可选行 + 1 底栏。
-    let viable = MIN_PANEL_ROWS.saturating_add(header).saturating_add(tabs);
+    // 最小可用高度：1 顶线 + tabs + 1 行可选行 + 1 底栏。
+    let viable = MIN_PANEL_ROWS.saturating_add(tabs);
     need.min(max_h).max(viable.min(area_h)).min(area_h).max(1)
 }
 
@@ -227,7 +300,7 @@ pub(crate) fn rect(area: Rect, lx: &Lx) -> Option<Rect> {
     super::layout(area, lx).ask
 }
 
-/// 命中：选项行 / Other / Submit / 题目 tab。
+/// 命中：选项行（含其展开的预览框）/ Other / 题目 tab。
 pub(super) fn hit(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<AskHit> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
@@ -262,7 +335,7 @@ pub(crate) fn ask_editor_cell_at(
         .rows
         .iter()
         .find(|line| matches!(line.kind, RowKind::Other { .. }) && line.rect.contains(point))?;
-    let content_x = target.rect.x.saturating_add(ROW_PREFIX);
+    let content_x = target.rect.x.saturating_add(ROW_PREFIX_OTHER);
     if column < content_x {
         return None;
     }
@@ -270,7 +343,7 @@ pub(crate) fn ask_editor_cell_at(
     Some((visual_row, u16::try_from(col).unwrap_or(u16::MAX)))
 }
 
-/// 拖拽选区时把鼠标坐标钳制到可见 `Other` 行与正文列范围 `[rect.x + ROW_PREFIX, rect.right()]`，
+/// 拖拽选区时把鼠标坐标钳制到可见 `Other` 行与正文列范围 `[rect.x + ROW_PREFIX_OTHER, rect.right()]`，
 /// 返回 `(visual_row, content_col)`。
 pub fn ask_editor_drag_cell_at(
     area: Rect,
@@ -301,7 +374,7 @@ pub fn ask_editor_drag_cell_at(
     let RowKind::Other { line } = target.kind else {
         return None;
     };
-    let content_x = target.rect.x.saturating_add(ROW_PREFIX);
+    let content_x = target.rect.x.saturating_add(ROW_PREFIX_OTHER);
     if target.rect.right() <= content_x {
         return None;
     }
@@ -313,17 +386,15 @@ pub fn ask_editor_drag_cell_at(
     ))
 }
 
-/// 行内 `Other` 输入框的精确正文列宽（已扣减 `ROW_PREFIX` 与右侧滚动条列）。
+/// 行内 `Other` 输入框的精确正文列宽（已扣减 `ROW_PREFIX_OTHER` 与右侧滚动条列）。
 pub fn editor_content_width(area: Rect, lx: &Lx) -> Option<u16> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
     let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
-    Some(lay.row_width.saturating_sub(ROW_PREFIX).max(1))
+    Some(lay.row_width.saturating_sub(ROW_PREFIX_OTHER).max(1))
 }
 
 /// 选项列表的 `(窗口起点, 总行数, 可视行数)`；面板未激活或无列表区返回 None。
-///
-/// 与渲染共用 [`AskLayout::compute`] 的同一份几何，因此滚轮的基准与绘制永远一致。
 pub(super) fn list_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> {
     let _ = editor_content_width(area, lx)?;
     let ask = lx.ask.as_ref()?;
@@ -345,40 +416,173 @@ pub(super) fn wheel_zone(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<A
         .then_some(AskWheelZone::Options)
 }
 
-/// tab 文案：` N header `；最后一格是 `Submit` 汇总。
+/// 当前高亮是否指向某个预设选项（非 `Other`）。
+fn highlighted_option_index(ask: &AskState) -> Option<usize> {
+    let question = ask.question()?;
+    let idx = ask.highlight.get(ask.current).copied().unwrap_or(0);
+    (idx < question.options.len()).then_some(idx)
+}
+
+/// 按显示列宽截断文本，超出时以 `…` 结尾。
+pub(super) fn truncate_to_width(text: &str, max_cols: usize) -> String {
+    if max_cols == 0 {
+        return String::new();
+    }
+    if text.width() <= max_cols {
+        return text.to_string();
+    }
+    if max_cols == 1 {
+        return "…".to_string();
+    }
+    let budget = max_cols - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let w = UnicodeWidthChar::width(ch).unwrap_or(1).max(1);
+        if used + w > budget {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
+/// Tab 完整文案：` ✓ 1 header ` / ` ○ 1 header `；最后一格是 ` Submit `。
 fn tab_label(ask: &AskState, index: usize) -> String {
     match ask.questions.get(index) {
-        Some(question) => format!(" {} {} ", index + 1, question.header),
+        Some(question) => {
+            let icon = if ask.is_question_answered(index) {
+                a::ASK_TAB_DONE
+            } else {
+                a::ASK_TAB_TODO
+            };
+            let short = truncate_to_width(question.header.trim(), MAX_TAB_HEADER_COLS);
+            format!(" {icon} {} {short} ", index + 1)
+        }
         None => a::ASK_TAB_SUBMIT.to_string(),
     }
 }
 
-/// tab 落位；总宽超出时只画放得下的（命中同步）。
-fn place_tabs(ask: &AskState, x: u16, y: u16, width: u16) -> Vec<(usize, Rect)> {
-    let mut out = Vec::with_capacity(ask.tab_len());
-    let mut cx = x;
-    for index in 0..ask.tab_len() {
-        let label = tab_label(ask, index);
-        let w = u16::try_from(label.width()).unwrap_or(u16::MAX);
-        if w > width.saturating_sub(cx.saturating_sub(x)) {
+/// Tab 横向滑窗落位：放得下时从左依次摆放；总宽溢出时以当前激活 Tab 为中心滑窗，
+/// 并在左右端预留 2 列指示符 `‹ ` / ` ›`，确保激活 Tab 100% 完整可见且命中矩形精确同步。
+fn place_tabs(ask: &AskState, x: u16, y: u16, width: u16) -> TabPlacement {
+    let count = ask.tab_len();
+    if count == 0 || width == 0 {
+        return TabPlacement {
+            tabs: Vec::new(),
+            overflow_left: false,
+            overflow_right: false,
+        };
+    }
+    let widths: Vec<u16> = (0..count)
+        .map(|i| u16::try_from(tab_label(ask, i).width()).unwrap_or(u16::MAX))
+        .collect();
+    let gap: u16 = 2;
+    let total_w: u16 = widths
+        .iter()
+        .copied()
+        .enumerate()
+        .fold(0u16, |acc, (i, w)| {
+            let sep = if i > 0 { gap } else { 0 };
+            acc.saturating_add(sep).saturating_add(w)
+        });
+
+    let avail_w = width;
+    if total_w <= avail_w {
+        let mut tabs = Vec::with_capacity(count);
+        let mut cx = x;
+        for (i, w) in widths.into_iter().enumerate() {
+            tabs.push((i, Rect::new(cx, y, w, 1)));
+            cx = cx.saturating_add(w).saturating_add(gap);
+        }
+        return TabPlacement {
+            tabs,
+            overflow_left: false,
+            overflow_right: false,
+        };
+    }
+
+    // 溢出滑窗：以当前激活 Tab 为中心向外扩张。
+    let active = if ask.is_confirm() {
+        count.saturating_sub(1)
+    } else {
+        ask.current.min(count.saturating_sub(1))
+    };
+    let mut start = active;
+    let mut end = active + 1;
+    let window_needed = |s: usize, e: usize| -> u16 {
+        let left_arrow = if s > 0 { 2u16 } else { 0 };
+        let right_arrow = if e < count { 2u16 } else { 0 };
+        let body = (s..e).enumerate().fold(0u16, |acc, (k, idx)| {
+            let sep = if k > 0 { 1u16 } else { 0 };
+            acc.saturating_add(sep).saturating_add(widths[idx])
+        });
+        left_arrow.saturating_add(body).saturating_add(right_arrow)
+    };
+    loop {
+        let mut expanded = false;
+        if end < count && window_needed(start, end + 1) <= avail_w {
+            end += 1;
+            expanded = true;
+        }
+        if start > 0 && window_needed(start - 1, end) <= avail_w {
+            start -= 1;
+            expanded = true;
+        }
+        if !expanded {
             break;
         }
-        out.push((index, Rect::new(cx, y, w, 1)));
-        cx = cx.saturating_add(w).saturating_add(1);
     }
-    out
+
+    let overflow_left = start > 0;
+    let overflow_right = end < count;
+    let left_pad = if overflow_left { 2u16 } else { 0 };
+    let right_pad = if overflow_right { 2u16 } else { 0 };
+    let inner_right = x.saturating_add(avail_w.saturating_sub(right_pad));
+    let mut cx = x.saturating_add(left_pad);
+    let mut tabs = Vec::with_capacity(end - start);
+    for (idx, &w) in widths.iter().enumerate().take(end).skip(start) {
+        let remaining = inner_right.saturating_sub(cx);
+        if remaining == 0 {
+            break;
+        }
+        let draw_w = w.min(remaining);
+        tabs.push((idx, Rect::new(cx, y, draw_w, 1)));
+        cx = cx.saturating_add(draw_w).saturating_add(1);
+    }
+    TabPlacement {
+        tabs,
+        overflow_left,
+        overflow_right,
+    }
 }
 
 /// 列表模型：每个视觉行一条（绘制、滚动与命中共用同一份几何）。
-///
-/// 选项、`Other`、空行、角色画预览与 `Submit` 回顾都在**同一个**可滚
-/// 列表里，因此只可能有一条滚动条，滚轮/翻页也只会同时挪动整块内容。
-fn rows_model(ask: &AskState, width: u16, preview_line_count: usize) -> Vec<RowKind> {
+fn rows_model(
+    ask: &AskState,
+    width: u16,
+    preview_option: Option<usize>,
+    preview_line_count: usize,
+) -> Vec<RowKind> {
     if ask.is_confirm() {
         let mut out = Vec::new();
+        let ans_w = usize::from(width.saturating_sub(5)).max(1);
         for index in 0..ask.questions.len() {
-            for line in 0..review_lines(ask, index, usize::from(width)).len() {
-                out.push(RowKind::Review { index, line });
+            if index > 0 {
+                out.push(RowKind::ReviewGap);
+            }
+            out.push(RowKind::ReviewHeader { index });
+            if ask
+                .questions
+                .get(index)
+                .is_some_and(|q| !q.question.trim().is_empty())
+            {
+                out.push(RowKind::ReviewQuestion { index });
+            }
+            for line in 0..review_answer_lines(ask, index, ans_w).len() {
+                out.push(RowKind::ReviewAnswer { index, line });
             }
         }
         return out;
@@ -386,52 +590,81 @@ fn rows_model(ask: &AskState, width: u16, preview_line_count: usize) -> Vec<RowK
     let Some(question) = ask.question() else {
         return Vec::new();
     };
-    let desc_w = desc_width(width);
+    let opt_w = option_text_width(width);
+    let other_w = other_text_width(width);
     let mut out = Vec::new();
     for (index, option) in question.options.iter().enumerate() {
-        out.push(RowKind::OptionLabel(index));
+        if index > 0 {
+            out.push(RowKind::OptionGap);
+        }
+        let label_lines = wrap(option.label.trim(), opt_w).len().max(1);
+        for line in 0..label_lines {
+            out.push(RowKind::OptionLabel { index, line });
+        }
         if !option.description.trim().is_empty() {
-            for line in 0..wrap(option.description.trim(), desc_w).len() {
+            for line in 0..wrap(option.description.trim(), opt_w).len() {
                 out.push(RowKind::OptionDesc { index, line });
             }
         }
-    }
-    for line in 0..other_rows(ask, desc_w) {
-        out.push(RowKind::Other { line });
-    }
-    if ask.question_has_preview() {
-        out.push(RowKind::PreviewGap);
-        match ask.preview() {
-            Some(_) => {
-                for line in 0..preview_line_count.max(1) {
-                    out.push(RowKind::PreviewLine(line));
-                }
+        // 手风琴带框预览：仅在当前高亮选项带非空 preview 时紧跟其正下方展开；无 `(no preview)` 占位。
+        if preview_option == Some(index) && preview_line_count > 0 {
+            out.push(RowKind::PreviewTop { index });
+            for line in 0..preview_line_count {
+                out.push(RowKind::PreviewLine { index, line });
             }
-            None => out.push(RowKind::PreviewPlaceholder),
+            out.push(RowKind::PreviewBottom { index });
         }
+    }
+    if !question.options.is_empty() {
+        out.push(RowKind::OtherDivider);
+    }
+    for line in 0..other_rows(ask, other_w) {
+        out.push(RowKind::Other { line });
     }
     out
 }
 
-/// `Submit` 汇总里某题的回顾文本（`header: answers`，未作答显示 `(no answer)`）。
-fn review_lines(ask: &AskState, index: usize, width: usize) -> Vec<String> {
-    let header = ask
-        .questions
-        .get(index)
-        .map(|question| question.header.as_str())
-        .unwrap_or_default();
+/// `Submit` 汇总里某题的答案折行文本（`→ answers` 或 `(no answer)`）。
+fn review_answer_lines(ask: &AskState, index: usize, width: usize) -> Vec<String> {
     let answers = ask.answers_at(index);
-    let value = if answers.is_empty() {
+    let text = if answers.is_empty() {
         a::ASK_NO_ANSWER.to_string()
     } else {
-        answers.join(", ")
+        format!("→ {}", answers.join(", "))
     };
-    wrap(&format!("{header}: {value}"), width)
+    wrap(&text, width)
 }
 
-/// 描述 / 行内输入框正文的可用宽度（缩进 6 列后占满剩余宽度）。
-fn desc_width(width: u16) -> usize {
-    usize::from(width.saturating_sub(ROW_PREFIX)).max(1)
+/// 预设选项标题与描述的可用宽度（缩进 9 列后占满剩余宽度）。
+fn option_text_width(width: u16) -> usize {
+    usize::from(width.saturating_sub(ROW_PREFIX_OPTION)).max(1)
+}
+
+/// `Other` 行内输入框正文的可用宽度（缩进 6 列后占满剩余宽度）。
+fn other_text_width(width: u16) -> usize {
+    usize::from(width.saturating_sub(ROW_PREFIX_OTHER)).max(1)
+}
+
+/// 题干的 `(x, width)`：宽度充裕时左缩进 2 列。
+fn question_span(x: u16, width: u16) -> (u16, u16) {
+    if width > QUESTION_INDENT + 4 {
+        (
+            x.saturating_add(QUESTION_INDENT),
+            width.saturating_sub(QUESTION_INDENT),
+        )
+    } else {
+        (x, width)
+    }
+}
+
+/// 焦点下挂预览框的 `(left_indent, box_width)`：优先对齐列 9，极窄窗格退回列 2。
+pub(super) fn preview_box_span(row_width: u16) -> (u16, u16) {
+    let indent = if row_width >= ROW_PREFIX_OPTION.saturating_add(24) {
+        ROW_PREFIX_OPTION
+    } else {
+        2u16.min(row_width)
+    };
+    (indent, row_width.saturating_sub(indent))
 }
 
 /// 「其他」行的视觉行数：编辑态按软折行视口，非编辑态按已写文本折行，空态 1 行。
@@ -466,15 +699,21 @@ fn other_window(ask: &AskState) -> (usize, usize) {
     (start, visible)
 }
 
-/// 行种类 → 它所属的逻辑条目下标（`↑`/`↓` 的高亮单位）。
-///
-/// 预览 / 回顾行不属于任何可高亮项：它们只参与滚动。
+/// 行种类 → 它所属的逻辑条目下标（`↑`/`↓` 的高亮与跟随滚动单位）。
 fn item_index(ask: &AskState, kind: RowKind) -> Option<usize> {
     match kind {
-        RowKind::OptionLabel(index) | RowKind::OptionDesc { index, .. } => Some(index),
+        RowKind::OptionLabel { index, .. }
+        | RowKind::OptionDesc { index, .. }
+        | RowKind::PreviewTop { index }
+        | RowKind::PreviewLine { index, .. }
+        | RowKind::PreviewBottom { index } => Some(index),
         RowKind::Other { .. } => Some(ask.other_row()),
-        RowKind::PreviewGap | RowKind::PreviewLine(_) | RowKind::PreviewPlaceholder => None,
-        RowKind::Review { .. } => None,
+        RowKind::OptionGap
+        | RowKind::OtherDivider
+        | RowKind::ReviewHeader { .. }
+        | RowKind::ReviewQuestion { .. }
+        | RowKind::ReviewAnswer { .. }
+        | RowKind::ReviewGap => None,
     }
 }
 
@@ -482,13 +721,13 @@ fn item_index(ask: &AskState, kind: RowKind) -> Option<usize> {
 fn place_rows(lay: &mut AskLayout, ask: &AskState) {
     let visible = usize::from(lay.options.height);
     let mut width = lay.options.width;
+    let preview_opt = lay.preview_option;
     let preview_count = lay.preview_lines.len();
-    let mut model = rows_model(ask, width, preview_count);
-    // 内容溢出时右侧要让出一列给滚动条：折行宽度必须同步收窄，否则模型与绘制
-    // 会按两个宽度各算一遍（最后一列被裁掉、描述折行数也对不上）。
+    let mut model = rows_model(ask, width, preview_opt, preview_count);
+    // 内容溢出时右侧要让出一列给滚动条：折行宽度必须同步收窄。
     if model.len() > visible && width > 1 {
         width = width.saturating_sub(1);
-        model = rows_model(ask, width, preview_count);
+        model = rows_model(ask, width, preview_opt, preview_count);
     }
     lay.row_width = width;
     let total = model.len();
@@ -497,7 +736,6 @@ fn place_rows(lay: &mut AskLayout, ask: &AskState) {
         return;
     }
     let scroll = match ask.viewport() {
-        // 显式视口（滚轮 / 翻页）优先：浏览不移动高亮。
         Some(start) => start.min(total.saturating_sub(visible)),
         None => follow_scroll(ask, &model, visible),
     };
@@ -519,14 +757,18 @@ fn place_rows(lay: &mut AskLayout, ask: &AskState) {
             1,
         );
         let hit = match kind {
-            RowKind::OptionLabel(i) | RowKind::OptionDesc { index: i, .. } => {
-                Some(AskHit::Option(*i))
-            }
+            RowKind::OptionLabel { index: i, .. }
+            | RowKind::OptionDesc { index: i, .. }
+            | RowKind::PreviewTop { index: i }
+            | RowKind::PreviewLine { index: i, .. }
+            | RowKind::PreviewBottom { index: i } => Some(AskHit::Option(*i)),
             RowKind::Other { .. } => Some(AskHit::Other),
-            RowKind::PreviewGap
-            | RowKind::PreviewLine(_)
-            | RowKind::PreviewPlaceholder
-            | RowKind::Review { .. } => None,
+            RowKind::OptionGap
+            | RowKind::OtherDivider
+            | RowKind::ReviewHeader { .. }
+            | RowKind::ReviewQuestion { .. }
+            | RowKind::ReviewAnswer { .. }
+            | RowKind::ReviewGap => None,
         };
         lay.rows.push(VisualRow {
             kind: *kind,
@@ -536,7 +778,7 @@ fn place_rows(lay: &mut AskLayout, ask: &AskState) {
     }
 }
 
-/// 高亮项完整可见所需的窗口起点：先保证末行进入视口，再保证首行不越出顶部。
+/// 高亮项完整可见所需的窗口起点：先保证末行进入视口，再保证首行不越出顶部（长预览时标题优先置顶）。
 fn follow_scroll(ask: &AskState, model: &[RowKind], visible: usize) -> usize {
     let highlight = ask.highlight.get(ask.current).copied().unwrap_or(0);
     let mut start_row = None;

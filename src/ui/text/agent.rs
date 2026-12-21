@@ -674,8 +674,6 @@ pub const ASK_CURSOR: &str = "❯";
 pub const ASK_OTHER_LABEL: &str = "Other...";
 /// 0 选项纯自由文本题的编辑框占位符（自动进入编辑态，无需命中 `Other...`）。
 pub const ASK_ANSWER_PLACEHOLDER: &str = "Type your answer…";
-/// 预览区占位提示（将在 T3.2 移除）。
-pub const ASK_NO_PREVIEW: &str = "(no preview)";
 /// 底栏键位：带 tab 的单选/多选流程、单题单选、`Submit` 汇总四种形态。
 pub const ASK_FOOTER_KEYS: &str = "⇆ tab · ↑↓ select · ↵ confirm";
 pub const ASK_FOOTER_KEYS_MULTI: &str = "⇆ tab · ↑↓ select · ↵ toggle";

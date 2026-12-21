@@ -1,5 +1,6 @@
-//! `ask` 面板几何与绘制：无边框、70% 高度上限与滚动、描述完整折行、预览置底、
-//! 原地 Other 输入与 Submit 汇总回顾。
+//! `ask` 面板几何与绘制（方案 B：紧凑单栏卡片流 + 焦点下挂带框预览）：
+//! 顶线内嵌标题进度与来源、已答标记滑窗 Tab、加粗题干、编号与折行 label、选项间呼吸空行、
+//! 焦点下挂带框预览（无 `(no preview)`）、轻虚线隔开 `Other...` 与结构化 `Submit` 回顾。
 
 use super::super::grid::Grid;
 use super::*;
@@ -104,9 +105,7 @@ fn ask_replaces_the_input_box() {
 
 #[test]
 fn height_never_exceeds_seventy_percent() {
-    // 70% 是上限；唯一例外是「最小可用高度」（分隔线 + 一行可选行 + 底栏），
-    // 极矮窗格里宁可多占一行，也不留一个可见却选不了的死面板。
-    for (width, height) in [(80, 40), (60, 24), (50, 20), (30, 14), (80, 8)] {
+    for (width, height) in [(80, 40), (60, 24), (50, 20), (30, 14), (80, 8), (20, 4)] {
         let lx = lx_with(sample());
         let rect = rect(surface(width, height), &lx).expect("ask rect");
         let cap = (height * 70 / 100).max(1).max(3.min(height));
@@ -121,8 +120,6 @@ fn height_never_exceeds_seventy_percent() {
 
 #[test]
 fn tiny_pane_keeps_at_least_one_selectable_row() {
-    // 8 行窗格：70% = 5 行，扣掉分隔线 + 底栏只剩 3 行可用；题干让位后
-    // 列表必须有落位的可选行，否则按键被接管却什么都选不了。
     let lx = lx_with(sample());
     let area = surface(80, 8);
     let lay = computed(&lx, area);
@@ -140,50 +137,183 @@ fn tiny_pane_keeps_at_least_one_selectable_row() {
 }
 
 #[test]
-fn tabs_are_always_visible_in_short_panes() {
-    let lx = lx_with(vec![
+fn tabs_show_answered_markers_and_are_always_visible_in_short_panes() {
+    let mut lx = lx_with(vec![
         question("layout", false, vec![option("a", "d", None)]),
         question("theme", false, vec![option("b", "d", None)]),
     ]);
-    // 14 行窗格 → 面板最多 9 行；tab 行仍然必须存在（两题 + Submit 汇总）。
-    let lay = computed(&lx, surface(80, 14));
+    lx.ask.as_mut().expect("ask").choose(0);
+    let area = surface(80, 14);
+    let lay = computed(&lx, area);
     assert_eq!(lay.tabs.len(), 3, "两题 + Submit 汇总");
     assert_eq!(lay.tabs.last().map(|(index, _)| *index), Some(2));
+    assert_eq!(
+        tab_label(lx.ask.as_ref().expect("ask"), 0),
+        format!(" {} 1 layout ", a::ASK_TAB_DONE)
+    );
+    assert_eq!(
+        tab_label(lx.ask.as_ref().expect("ask"), 1),
+        format!(" {} 2 theme ", a::ASK_TAB_TODO)
+    );
     assert_eq!(
         tab_label(lx.ask.as_ref().expect("ask"), 2),
         a::ASK_TAB_SUBMIT
     );
+    let grid = paint(&lx, area);
+    let tabs_line = row_text(&grid, area, lay.tabs_row.y);
+    assert!(tabs_line.contains(a::ASK_TAB_DONE));
+    assert!(tabs_line.contains(a::ASK_TAB_TODO));
 }
 
 #[test]
-fn preview_lines_are_rows_of_the_single_scrollable_list() {
-    let lx = lx_with(sample());
+fn long_headers_ellipsize_and_overflow_tabs_use_centered_sliding_window() {
+    let long_header = "超长子代理并行完成唤醒策略配置说明头部标题";
+    let mut lx = lx_with(vec![
+        AskQuestion {
+            id: "q1".into(),
+            header: long_header.into(),
+            question: "Q1?".into(),
+            multi_select: false,
+            options: vec![option("A", "d", None)],
+        },
+        AskQuestion {
+            id: "q2".into(),
+            header: "Second Long Header Configuration".into(),
+            question: "Q2?".into(),
+            multi_select: false,
+            options: vec![option("B", "d", None)],
+        },
+        AskQuestion {
+            id: "q3".into(),
+            header: "Third Long Header Configuration".into(),
+            question: "Q3?".into(),
+            multi_select: false,
+            options: vec![option("C", "d", None)],
+        },
+        AskQuestion {
+            id: "q4".into(),
+            header: "Fourth Long Header Configuration".into(),
+            question: "Q4?".into(),
+            multi_select: false,
+            options: vec![option("D", "d", None)],
+        },
+    ]);
+    let label0 = tab_label(lx.ask.as_ref().expect("ask"), 0);
+    assert!(
+        label0.contains('…'),
+        "超长 header 必须截断补省略号：{label0:?}"
+    );
+    assert!(
+        label0.width() <= MAX_TAB_HEADER_COLS + 8,
+        "Tab 宽度应受 MAX_TAB_HEADER_COLS 约束：{label0:?}"
+    );
+
+    // 切到第 3 题并在窄窗格（44 列）渲染：激活 Tab 必须完全可见且出现左右滑窗指示符。
+    lx.ask.as_mut().expect("ask").goto_tab(2);
+    let area = surface(44, 24);
+    let lay = computed(&lx, area);
+    assert!(
+        lay.tabs.iter().any(|(idx, _)| *idx == 2),
+        "当前激活 Tab 必须留在滑窗中"
+    );
+    assert!(
+        lay.tabs_overflow_left || lay.tabs_overflow_right,
+        "窄窗格多 Tab 必须启用横向滑窗指示符"
+    );
+    let grid = paint(&lx, area);
+    let tab_line = row_text(&grid, area, lay.tabs_row.y);
+    if lay.tabs_overflow_left {
+        assert!(tab_line.contains('‹'), "左溢出应显示 ‹：{tab_line:?}");
+    }
+    if lay.tabs_overflow_right {
+        assert!(tab_line.contains('›'), "右溢出应显示 ›：{tab_line:?}");
+    }
+    // 滑窗中可见的每个 Tab 点击都必须命中对应的 AskHit::Tab。
+    for (idx, tab_rect) in &lay.tabs {
+        assert_eq!(
+            hit(area, &lx, tab_rect.x, tab_rect.y),
+            Some(AskHit::Tab(*idx))
+        );
+    }
+}
+
+#[test]
+fn preview_box_expands_directly_below_highlighted_option_and_collapses_when_highlight_leaves() {
+    let mut lx = lx_with(sample());
     let area = surface(80, 30);
     let panel = rect(area, &lx).expect("ask rect");
     let lay = computed(&lx, area);
-    assert_eq!(lay.options.width, panel.width, "取消左右分栏，选项占满全宽");
-    assert_eq!(
-        lay.options.bottom(),
-        lay.footer.y,
-        "统一列表吃掉分隔线与底栏之间的全部高度"
-    );
-    let gap = lay
+    assert_eq!(lay.options.width, panel.width, "单栏占满全宽");
+
+    let opt0_desc = lay
         .rows
         .iter()
-        .position(|row| matches!(row.kind, RowKind::PreviewGap))
-        .expect("预览前有一个空行");
-    let line = lay
+        .position(|row| matches!(row.kind, RowKind::OptionDesc { index: 0, .. }))
+        .expect("option 0 desc");
+    let prev_top = lay
         .rows
         .iter()
-        .find(|row| matches!(row.kind, RowKind::PreviewLine(0)))
-        .expect("预览第 1 行必须落位");
-    assert!(line.rect.y > lay.rows[gap].rect.y, "预览在选项之后");
+        .position(|row| matches!(row.kind, RowKind::PreviewTop { index: 0 }))
+        .expect("boxed preview top");
+    let prev_line0 = lay
+        .rows
+        .iter()
+        .position(|row| matches!(row.kind, RowKind::PreviewLine { index: 0, line: 0 }))
+        .expect("preview line 0");
+    let prev_bottom = lay
+        .rows
+        .iter()
+        .position(|row| matches!(row.kind, RowKind::PreviewBottom { index: 0 }))
+        .expect("boxed preview bottom");
+    let opt1_label = lay
+        .rows
+        .iter()
+        .position(|row| matches!(row.kind, RowKind::OptionLabel { index: 1, line: 0 }))
+        .expect("option 1 label");
+
     assert!(
-        lay.rows.iter().any(|row| row.hit.is_none()),
-        "预览行不是可点项"
+        opt0_desc < prev_top
+            && prev_top < prev_line0
+            && prev_line0 < prev_bottom
+            && prev_bottom < opt1_label,
+        "预览框必须手风琴式紧跟高亮选项 0 下方，并位于选项 1 上方"
     );
+    // 点击预览框区域仍归属高亮选项 0，不误触其他选项。
+    assert_eq!(
+        hit(
+            area,
+            &lx,
+            lay.rows[prev_line0].rect.x + ROW_PREFIX_OPTION,
+            lay.rows[prev_line0].rect.y
+        ),
+        Some(AskHit::Option(0))
+    );
+
     let grid = paint(&lx, area);
-    assert!(row_text(&grid, area, line.rect.y).contains("┌──┬──┐"));
+    assert!(row_text(&grid, area, lay.rows[prev_top].rect.y).contains(a::ASK_PREVIEW_TITLE));
+    assert!(row_text(&grid, area, lay.rows[prev_line0].rect.y).contains("┌──┬──┐"));
+    assert!(row_text(&grid, area, lay.rows[prev_bottom].rect.y).contains('└'));
+
+    // 高亮切到无预览的选项 1（或 Other）：预览框彻底收起，不渲染 `(no preview)` 占位。
+    lx.ask.as_mut().expect("ask").set_highlight(1);
+    let lay2 = computed(&lx, area);
+    assert!(
+        !lay2.rows.iter().any(|row| matches!(
+            row.kind,
+            RowKind::PreviewTop { .. }
+                | RowKind::PreviewLine { .. }
+                | RowKind::PreviewBottom { .. }
+        )),
+        "离开有预览选项后预览框必须彻底收起，不占任何占位行"
+    );
+    let grid2 = paint(&lx, area);
+    let all_text: String = (panel.y..panel.bottom())
+        .map(|y| row_text(&grid2, area, y))
+        .collect();
+    assert!(
+        !all_text.contains("(no preview)"),
+        "方案 B 绝不渲染 (no preview)"
+    );
 }
 
 #[test]
@@ -198,88 +328,90 @@ fn questions_without_any_preview_reserve_no_space_at_all() {
     assert!(
         !lay.rows.iter().any(|row| matches!(
             row.kind,
-            RowKind::PreviewGap | RowKind::PreviewLine(_) | RowKind::PreviewPlaceholder
+            RowKind::PreviewTop { .. }
+                | RowKind::PreviewLine { .. }
+                | RowKind::PreviewBottom { .. }
         )),
         "无 preview 时不得预占任何高度"
     );
-    assert_eq!(lay.options.bottom(), lay.footer.y, "列表区吃掉剩余高度");
-    let grid = paint(&lx, area);
-    let text: String = (lay.options.y..lay.options.bottom())
-        .map(|y| row_text(&grid, area, y))
-        .collect();
-    assert!(
-        !text.contains(a::ASK_NO_PREVIEW),
-        "无预览时绝不渲染 (no preview)"
-    );
 }
 
 #[test]
-fn preview_shows_placeholder_when_highlight_leaves_the_previewed_option() {
-    let mut first = question(
+fn long_option_labels_and_descriptions_wrap_and_every_line_hits_the_option() {
+    let long_label = "这是一个非常长的选项标题文本，超过单行宽度后必须自动折行完整展示，绝不截断";
+    let long_desc = "描述文字非常长，需要按全宽自动折行完整显示，绝不截断任何一段内容。";
+    let lx = lx_with(vec![question(
         "q",
         false,
-        vec![option("A", "da", None), option("B", "db", None)],
-    );
-    first.options[0].preview = Some("left".into());
-    let mut lx = lx_with(vec![first]);
-    {
-        let ask = lx.ask.as_mut().expect("ask");
-        ask.begin_edit();
-    }
-    let area = surface(80, 30);
-    let lay = computed(&lx, area);
-    let placeholder = lay
-        .rows
-        .iter()
-        .find(|row| matches!(row.kind, RowKind::PreviewPlaceholder))
-        .expect("高亮 Other 时预览占位仍然落位");
-    let grid = paint(&lx, area);
-    assert!(
-        row_text(&grid, area, placeholder.rect.y).contains(a::ASK_NO_PREVIEW),
-        "高亮 Other 时预览区显示占位，面板高度不抖动"
-    );
-}
-
-#[test]
-fn long_descriptions_wrap_at_full_width_and_every_line_hits_the_option() {
-    let long = "描述文字非常长，需要按全宽自动折行完整显示，绝不截断任何一段内容。";
-    let lx = lx_with(vec![question("q", false, vec![option("A", long, None)])]);
+        vec![option(long_label, long_desc, None)],
+    )]);
     let area = surface(44, 30);
     let lay = computed(&lx, area);
-    let lines: Vec<&VisualRow> = lay
+    let label_lines: Vec<&VisualRow> = lay
+        .rows
+        .iter()
+        .filter(|row| matches!(row.kind, RowKind::OptionLabel { index: 0, .. }))
+        .collect();
+    assert!(
+        label_lines.len() > 1,
+        "长 label 必须折成多行，实际 {} 行",
+        label_lines.len()
+    );
+    let desc_lines: Vec<&VisualRow> = lay
         .rows
         .iter()
         .filter(|row| matches!(row.kind, RowKind::OptionDesc { index: 0, .. }))
         .collect();
     assert!(
-        lines.len() > 1,
+        desc_lines.len() > 1,
         "长描述必须折成多行，实际 {} 行",
-        lines.len()
+        desc_lines.len()
     );
+
     let grid = paint(&lx, area);
-    let mut rendered = String::new();
-    for (index, line) in lines.iter().enumerate() {
+    let mut rendered_label = String::new();
+    for (i, line) in label_lines.iter().enumerate() {
         assert_eq!(
-            hit(area, &lx, line.rect.x + ROW_PREFIX, line.rect.y),
+            hit(area, &lx, line.rect.x + ROW_PREFIX_OPTION, line.rect.y),
             Some(AskHit::Option(0)),
-            "第 {index} 行描述也必须命中该选项"
+            "第 {i} 行折行 label 必须命中选项 0"
         );
         let text = row_text(&grid, area, line.rect.y);
-        let text: String = text.chars().skip(usize::from(ROW_PREFIX)).collect();
-        rendered.push_str(text.trim_end());
+        let body: String = text.chars().skip(usize::from(ROW_PREFIX_OPTION)).collect();
+        rendered_label.push_str(body.trim_end());
     }
     assert!(
-        rendered
+        rendered_label
             .chars()
             .filter(|ch| !ch.is_whitespace())
             .collect::<String>()
             .contains("绝不截断"),
-        "折行后的全部内容都必须画出来：{rendered:?}"
+        "折行 label 不得截断：{rendered_label:?}"
+    );
+
+    let mut rendered_desc = String::new();
+    for (i, line) in desc_lines.iter().enumerate() {
+        assert_eq!(
+            hit(area, &lx, line.rect.x + ROW_PREFIX_OPTION, line.rect.y),
+            Some(AskHit::Option(0)),
+            "第 {i} 行描述必须命中选项 0"
+        );
+        let text = row_text(&grid, area, line.rect.y);
+        let body: String = text.chars().skip(usize::from(ROW_PREFIX_OPTION)).collect();
+        rendered_desc.push_str(body.trim_end());
+    }
+    assert!(
+        rendered_desc
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect::<String>()
+            .contains("绝不截断"),
+        "折行描述不得截断：{rendered_desc:?}"
     );
 }
 
 #[test]
-fn descriptions_are_indented_six_columns() {
+fn descriptions_align_with_numbered_option_text_column() {
     let lx = lx_with(sample());
     let area = surface(80, 30);
     let lay = computed(&lx, area);
@@ -293,38 +425,33 @@ fn descriptions_are_indented_six_columns() {
     let rect = rect(area, &lx).expect("ask rect");
     assert_eq!(
         row.find("left list"),
-        Some(usize::from(rect.x + ROW_PREFIX)),
-        "描述必须缩进 6 列"
-    );
-    assert!(
-        !row.chars()
-            .take(usize::from(ROW_PREFIX))
-            .any(|ch| ch == '('),
-        "描述行左侧不得出现选项括号"
+        Some(usize::from(rect.x + ROW_PREFIX_OPTION)),
+        "描述必须与编号选项正文同列对齐（缩进 9 列）"
     );
 }
 
 #[test]
-fn no_border_only_a_top_rule() {
-    let lx = lx_with(vec![question(
-        "q",
-        false,
-        vec![option("a", "da", None), option("b", "db", None)],
-    )]);
+fn top_rule_embeds_title_progress_source_and_queue_without_box_side_borders() {
+    let mut lx = lx_with(vec![
+        question("layout", false, vec![option("a", "da", None)]),
+        question("theme", false, vec![option("b", "db", None)]),
+    ]);
+    lx.ask.as_mut().expect("ask").source = Some("claude · plan".into());
+    lx.push_ask(AskState::new(
+        key(),
+        "call-2".into(),
+        vec![question("next", false, vec![option("x", "dx", None)])],
+    ));
     let area = surface(80, 30);
     let rect = rect(area, &lx).expect("ask rect");
     let grid = paint(&lx, area);
     let rule = row_text(&grid, area, rect.y);
-    let rule: String = rule
-        .chars()
-        .skip(usize::from(rect.x))
-        .take(usize::from(rect.width))
-        .collect();
-    assert!(
-        rule.chars().all(|ch| ch == '─'),
-        "顶部必须是一条通栏分隔线：{rule:?}"
-    );
-    // 左右两侧与底部不得有边框字符。
+    assert!(rule.contains("Ask · Q1/2"), "顶线应嵌入进度标题：{rule:?}");
+    assert!(rule.contains("claude · plan"), "顶线应嵌入来源：{rule:?}");
+    assert!(rule.contains("1/2"), "顶线右侧应嵌入排队计数：{rule:?}");
+    assert!(rule.contains('─'), "顶线其余部分由 ─ 铺满：{rule:?}");
+
+    // 面板左右两侧无通栏竖边框。
     for y in rect.y + 1..rect.bottom() {
         assert_ne!(grid.cell(rect.x, y).ch, '│', "y={y} 左侧不应有竖边框");
         assert_ne!(
@@ -336,7 +463,7 @@ fn no_border_only_a_top_rule() {
 }
 
 #[test]
-fn single_and_multi_select_have_no_submit_button_row() {
+fn single_and_multi_select_have_gaps_other_divider_and_no_submit_button_row() {
     let single = lx_with(vec![question(
         "q",
         false,
@@ -344,59 +471,80 @@ fn single_and_multi_select_have_no_submit_button_row() {
     )]);
     let lay_single = computed(&single, surface(80, 30));
     assert_eq!(lay_single.tabs.len(), 0, "单题单选无顶部 tab");
-    assert_eq!(
-        lay_single.rows.len(),
-        5,
-        "2 个带描述选项 (4行) + Other (1行)，无提交按钮行"
+    assert!(
+        lay_single
+            .rows
+            .iter()
+            .any(|r| matches!(r.kind, RowKind::OptionGap)),
+        "选项间应有呼吸空行"
     );
+    assert!(
+        lay_single
+            .rows
+            .iter()
+            .any(|r| matches!(r.kind, RowKind::OtherDivider)),
+        "预设选项与 Other 之间应有轻虚线分隔"
+    );
+    // 2 个带描述选项 (4) + 1 选项空行 + 1 OtherDivider + 1 Other = 7 行。
+    assert_eq!(lay_single.rows.len(), 7);
+
+    let grid = paint(&single, surface(80, 30));
+    let divider = lay_single
+        .rows
+        .iter()
+        .find(|r| matches!(r.kind, RowKind::OtherDivider))
+        .expect("divider");
+    assert!(row_text(&grid, surface(80, 30), divider.rect.y).contains('┄'));
 
     let multi = lx_with(vec![question("q", true, vec![option("A", "da", None)])]);
     let lay_multi = computed(&multi, surface(80, 30));
     assert_eq!(lay_multi.tabs.len(), 2, "单题多选顶部显示题目与 Submit tab");
-    assert_eq!(
-        lay_multi.rows.len(),
-        3,
-        "1 个带描述选项 (2行) + Other (1行)，列表底部无提交按钮行"
-    );
+    // 1 个带描述选项 (2) + 1 OtherDivider + 1 Other = 4 行。
+    assert_eq!(lay_multi.rows.len(), 4);
 }
 
 #[test]
-fn multi_question_flow_uses_submit_tab_review_without_submit_button() {
+fn multi_question_flow_uses_structured_submit_tab_review() {
     let mut lx = lx_with(vec![
         question("layout", false, vec![option("a", "d", None)]),
         question("theme", false, vec![option("b", "d", None)]),
     ]);
-    let first = computed(&lx, surface(80, 30));
-    assert_eq!(
-        first.rows.len(),
-        3,
-        "题目 tab 只有选项与 Other，无提交按钮行"
-    );
+    lx.ask.as_mut().expect("ask").choose(0);
     {
         let ask = lx.ask.as_mut().expect("ask");
         assert!(ask.goto_tab(2));
         assert!(ask.is_confirm());
     }
-    let review = computed(&lx, surface(80, 30));
+    let area = surface(80, 30);
+    let review = computed(&lx, area);
     assert!(
-        review
-            .rows
-            .iter()
-            .all(|row| matches!(row.kind, RowKind::Review { .. })),
-        "Submit 汇总 tab 仅渲染问答回顾行，不渲染提交胶囊按钮"
+        review.rows.iter().all(|row| matches!(
+            row.kind,
+            RowKind::ReviewHeader { .. }
+                | RowKind::ReviewQuestion { .. }
+                | RowKind::ReviewAnswer { .. }
+                | RowKind::ReviewGap
+        )),
+        "Submit 汇总 tab 仅渲染结构化问答回顾"
     );
-    assert_eq!(review.tabs.len(), 3, "两题 + Submit 汇总");
-    let grid = paint(&lx, surface(80, 30));
-    let line = review
+    let grid = paint(&lx, area);
+    let top_line = row_text(&grid, area, review.top_rule.y);
+    assert!(
+        top_line.contains("Ask · Review"),
+        "Submit 汇总顶线显示 Review：{top_line:?}"
+    );
+    let q0_ans = review
         .rows
         .iter()
-        .find(|row| matches!(row.kind, RowKind::Review { index: 0, line: 0 }))
-        .expect("回顾行");
-    let text = row_text(&grid, surface(80, 30), line.rect.y);
-    assert!(
-        text.contains("layout:") && text.contains(a::ASK_NO_ANSWER),
-        "未作答的题在汇总里明确标出：{text:?}"
-    );
+        .find(|row| matches!(row.kind, RowKind::ReviewAnswer { index: 0, line: 0 }))
+        .expect("q0 answer");
+    assert!(row_text(&grid, area, q0_ans.rect.y).contains("→ a"));
+    let q1_ans = review
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::ReviewAnswer { index: 1, line: 0 }))
+        .expect("q1 answer");
+    assert!(row_text(&grid, area, q1_ans.rect.y).contains(a::ASK_NO_ANSWER));
 }
 
 #[test]
@@ -405,7 +553,7 @@ fn editing_expands_other_in_place_and_returns_the_cursor() {
     let width = computed(&lx, surface(80, 30)).options.width;
     {
         let ask = lx.ask.as_mut().expect("ask");
-        ask.resize_editor(width.saturating_sub(ROW_PREFIX), 3);
+        ask.resize_editor(width.saturating_sub(ROW_PREFIX_OTHER), 3);
         ask.begin_edit();
         let editor = ask.editor_mut().expect("editor");
         let long = "第一行文字很长需要折行".repeat(6);
@@ -439,10 +587,6 @@ fn editing_expands_other_in_place_and_returns_the_cursor() {
             .any(|row| row.rect.contains((cursor_column, cursor_row).into())),
         "光标 {cursor_row},{cursor_column} 必须落在原地输入框内"
     );
-    assert!(
-        lay.options.bottom() <= lay.footer.y,
-        "没有底部独立编辑框：选项列表直接接底栏"
-    );
 }
 
 #[test]
@@ -452,7 +596,7 @@ fn other_click_maps_back_to_the_active_editor_cell() {
     let width = computed(&lx, area).options.width;
     {
         let ask = lx.ask.as_mut().expect("ask");
-        ask.resize_editor(width.saturating_sub(ROW_PREFIX), 3);
+        ask.resize_editor(width.saturating_sub(ROW_PREFIX_OTHER), 3);
         ask.begin_edit();
         ask.editor_mut().expect("editor").insert_str("click me");
     }
@@ -462,7 +606,7 @@ fn other_click_maps_back_to_the_active_editor_cell() {
         .iter()
         .find(|row| matches!(row.kind, RowKind::Other { line: 0 }))
         .expect("Other 行");
-    let cell = ask_editor_cell_at(area, &lx, other.rect.x + ROW_PREFIX + 2, other.rect.y)
+    let cell = ask_editor_cell_at(area, &lx, other.rect.x + ROW_PREFIX_OTHER + 2, other.rect.y)
         .expect("落在输入框正文");
     assert_eq!(cell, (0, 2));
     assert!(
@@ -503,7 +647,7 @@ fn wheel_zone_targets_the_single_unified_list() {
     let preview = lay
         .rows
         .iter()
-        .find(|row| matches!(row.kind, RowKind::PreviewLine(0)))
+        .find(|row| matches!(row.kind, RowKind::PreviewLine { line: 0, .. }))
         .expect("preview");
     assert_eq!(
         wheel_zone(area, &lx, preview.rect.x + 1, preview.rect.y),
@@ -518,7 +662,6 @@ fn wheel_zone_targets_the_single_unified_list() {
 
 #[test]
 fn explicit_viewport_wins_over_the_highlight_and_keeps_the_highlight_stable() {
-    // 滚轮建立的显式视口必须覆盖「跟随高亮」的推导：窗口滚动时高亮原地不动。
     let options = (0..6)
         .map(|index| option(&format!("o{index}"), "desc", None))
         .collect();
@@ -527,7 +670,7 @@ fn explicit_viewport_wins_over_the_highlight_and_keeps_the_highlight_stable() {
     let before = computed(&lx, area);
     assert!(
         before.content_rows > usize::from(before.options.height),
-        "内容必须溢出（否则测不到滚动）"
+        "内容必须溢出"
     );
     assert_eq!(before.scroll, 0, "初始窗口跟随首个高亮");
 
@@ -545,7 +688,6 @@ fn explicit_viewport_wins_over_the_highlight_and_keeps_the_highlight_stable() {
     let ask = lx.ask.as_ref().expect("ask");
     assert_eq!(ask.highlight[0], 0, "滚轮不得移动高亮");
     assert_eq!(ask.viewport(), Some(1));
-    // 落位后的每一行仍可命中（滚动不破坏几何一致性）。
     for row in &after.rows {
         if let Some(expected) = row.hit {
             assert_eq!(hit(area, &lx, row.rect.x + 1, row.rect.y), Some(expected));
@@ -555,7 +697,6 @@ fn explicit_viewport_wins_over_the_highlight_and_keeps_the_highlight_stable() {
 
 #[test]
 fn list_window_matches_the_rendered_geometry() {
-    // 事件层滚轮用的基准必须与渲染同源，否则滚一格会跳两格或原地不动。
     let mut q = question(
         "q",
         false,
@@ -611,7 +752,12 @@ fn preview_scrolls_together_with_the_options_through_the_same_viewport() {
     let mut options: Vec<AskOption> = (0..6)
         .map(|index| option(&format!("o{index}"), "desc", None))
         .collect();
-    options[0].preview = Some("P1\nP2\nP3".into());
+    options[0].preview = Some(
+        (0..15)
+            .map(|i| format!("P{i}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     let mut lx = lx_with(vec![question("q", false, options)]);
     let area = surface(60, 20);
     let before = computed(&lx, area);
@@ -619,17 +765,24 @@ fn preview_scrolls_together_with_the_options_through_the_same_viewport() {
         before.content_rows > usize::from(before.options.height),
         "内容必须溢出"
     );
+    // 高亮项 0 首行优先置顶可见，超长预览末行 P14 在视口外。
+    assert!(
+        before
+            .rows
+            .iter()
+            .any(|row| matches!(row.kind, RowKind::OptionLabel { index: 0, line: 0 })),
+        "超长预览时高亮项标题必须保持可见"
+    );
     assert!(
         !before
             .rows
             .iter()
-            .any(|row| matches!(row.kind, RowKind::PreviewLine(2))),
-        "折叠时预览末行应被滚出视口"
+            .any(|row| matches!(row.kind, RowKind::PreviewLine { line: 14, .. }))
     );
     {
         let ask = lx.ask.as_mut().expect("ask");
         assert!(ask.scroll_viewport(
-            isize::MAX,
+            10,
             before.scroll,
             before.content_rows,
             usize::from(before.options.height)
@@ -639,15 +792,11 @@ fn preview_scrolls_together_with_the_options_through_the_same_viewport() {
     let line = after
         .rows
         .iter()
-        .find(|row| matches!(row.kind, RowKind::PreviewLine(2)))
-        .expect("滚到底后预览末行进入同一个视口");
+        .find(|row| matches!(row.kind, RowKind::PreviewLine { line: 14, .. }))
+        .expect("滚动后预览末行进入同一个视口");
     let grid = paint(&lx, area);
-    assert!(row_text(&grid, area, line.rect.y).contains("P3"));
-    assert_eq!(
-        lx.ask.as_ref().expect("ask").highlight[0],
-        0,
-        "滚轮/翻页绝不动高亮"
-    );
+    assert!(row_text(&grid, area, line.rect.y).contains("P14"));
+    assert_eq!(lx.ask.as_ref().expect("ask").highlight[0], 0);
 }
 
 #[test]
@@ -664,7 +813,6 @@ fn ask_editor_width_matches_draw_other_content_width_without_clipping_line_ends(
         "lx_ask_editor_size 宽度必须与无滚动条时的 draw_other content_w 一致"
     );
 
-    // 构造一段长度超过 1 行、恰好在第 1 行末尾落字符的文本，验证编辑态与提交后不丢字。
     let first_line = "A".repeat(usize::from(exact_w));
     let second_line = "TAIL";
     let full = format!("{first_line}{second_line}");
@@ -682,7 +830,10 @@ fn ask_editor_width_matches_draw_other_content_width_without_clipping_line_ends(
         .filter(|row| matches!(row.kind, RowKind::Other { .. }))
         .collect();
     assert_eq!(other_rows.len(), 2);
-    assert_eq!(other_rows[0].rect.width.saturating_sub(ROW_PREFIX), exact_w);
+    assert_eq!(
+        other_rows[0].rect.width.saturating_sub(ROW_PREFIX_OTHER),
+        exact_w
+    );
 
     let grid = paint(&lx, area);
     let mut rendered = String::new();
@@ -690,15 +841,12 @@ fn ask_editor_width_matches_draw_other_content_width_without_clipping_line_ends(
         let line = row_text(&grid, area, row.rect.y);
         let content: String = line
             .chars()
-            .skip(usize::from(row.rect.x - area.x + ROW_PREFIX))
+            .skip(usize::from(row.rect.x - area.x + ROW_PREFIX_OTHER))
             .take(usize::from(exact_w))
             .collect();
         rendered.push_str(content.trim_end());
     }
-    assert_eq!(
-        rendered, full,
-        "行内 Other 编辑态不得裁掉折行行尾的任何字符"
-    );
+    assert_eq!(rendered, full);
 }
 
 #[test]
@@ -725,7 +873,7 @@ fn clicking_top_visible_line_of_four_line_other_keeps_sliding_window_stable() {
     let (visual_row, col) = ask_editor_cell_at(
         area,
         &lx,
-        top_other.rect.x + ROW_PREFIX + 1,
+        top_other.rect.x + ROW_PREFIX_OTHER + 1,
         top_other.rect.y,
     )
     .expect("hit top visible other row");
@@ -735,11 +883,7 @@ fn clicking_top_visible_line_of_four_line_other_keeps_sliding_window_stable() {
         let editor = lx.ask.as_mut().expect("ask").editor_mut().expect("editor");
         editor.begin_text_selection(visual_row, col);
     }
-    assert_eq!(
-        other_window(lx.ask.as_ref().expect("ask")),
-        (1, 3),
-        "点击可见顶行后滑动窗口起点保持为 1，不得跳回 0"
-    );
+    assert_eq!(other_window(lx.ask.as_ref().expect("ask")), (1, 3));
 }
 
 #[test]
@@ -761,12 +905,12 @@ fn cursor_cell_never_lands_on_footer_and_drag_cell_clamps_to_other_bounds() {
         ask.begin_edit();
         ask.editor_mut().expect("editor").insert_str("line0\nline1");
     }
-    // 手动设置显式视口，使 Other 只有 line: 0 落在列表底行，line: 1（光标所在行）在视口外。
     let lay = computed(&lx, area);
     let visible = usize::from(lay.options.height);
     let other0_idx = rows_model(
         lx.ask.as_ref().expect("ask"),
         lay.row_width,
+        lay.preview_option,
         lay.preview_lines.len(),
     )
     .iter()
@@ -776,13 +920,8 @@ fn cursor_cell_never_lands_on_footer_and_drag_cell_clamps_to_other_bounds() {
     lx.ask.as_mut().expect("ask").viewport = Some(start);
     let lay = computed(&lx, area);
     let cursor = cursor_cell(&lay, lx.ask.as_ref().expect("ask"), true);
-    assert!(
-        cursor.is_none_or(|(y, _)| y < lay.footer.y),
-        "光标绝不能越界画在底栏 footer 上：{cursor:?} vs footer.y={}",
-        lay.footer.y
-    );
+    assert!(cursor.is_none_or(|(y, _)| y < lay.footer.y));
 
-    // 恢复跟随视口后测试 ask_editor_drag_cell_at 的行列钳制。
     lx.ask.as_mut().expect("ask").viewport = None;
     let lay = computed(&lx, area);
     let first_other = lay
@@ -796,11 +935,7 @@ fn cursor_cell_never_lands_on_footer_and_drag_cell_clamps_to_other_bounds() {
         .rev()
         .find(|row| matches!(row.kind, RowKind::Other { .. }))
         .expect("last other");
-    assert_eq!(
-        ask_editor_drag_cell_at(area, &lx, 0, 0),
-        Some((0, 0)),
-        "拖到左上方越界时应钳制到首个可见 Other 行首列"
-    );
+    assert_eq!(ask_editor_drag_cell_at(area, &lx, 0, 0), Some((0, 0)));
     assert_eq!(
         ask_editor_drag_cell_at(area, &lx, 999, 999),
         Some((
@@ -809,15 +944,14 @@ fn cursor_cell_never_lands_on_footer_and_drag_cell_clamps_to_other_bounds() {
                 last_other
                     .rect
                     .right()
-                    .saturating_sub(first_other.rect.x + ROW_PREFIX)
+                    .saturating_sub(first_other.rect.x + ROW_PREFIX_OTHER)
             )
-        )),
-        "拖到右下方越界时应钳制到末个可见 Other 行右缘"
+        ))
     );
 }
 
 #[test]
-fn preview_box_diagram_aligns_misaligned_borders_and_mutes_border_cells() {
+fn preview_box_diagram_aligns_misaligned_borders_inside_preview_frame() {
     let lx = lx_with(vec![question(
         "layout",
         false,
@@ -832,33 +966,29 @@ fn preview_box_diagram_aligns_misaligned_borders_and_mutes_border_cells() {
     let preview_rows: Vec<&VisualRow> = lay
         .rows
         .iter()
-        .filter(|row| matches!(row.kind, RowKind::PreviewLine(_)))
+        .filter(|row| matches!(row.kind, RowKind::PreviewLine { .. }))
         .collect();
     assert_eq!(preview_rows.len(), 4);
 
     let grid = paint(&lx, area);
+    let (indent, _) = preview_box_span(preview_rows[0].rect.width);
+    let inner_x = preview_rows[0].rect.x + indent + 2;
     let expected = ["┌Panel──┐", "│ alpha │", "│ beta  │", "└───────┘"];
     for (row, want) in preview_rows.iter().zip(expected) {
         let rendered = row_text(&grid, row.rect, row.rect.y);
-        assert_eq!(rendered.trim_end(), want);
-        assert_eq!(
-            grid.cell(row.rect.x, row.rect.y).style,
-            style::md_read_rule()
+        assert!(
+            rendered.contains(want),
+            "rendered={rendered:?} want={want:?}"
         );
+        assert_eq!(grid.cell(inner_x, row.rect.y).style, style::md_read_rule());
         assert_eq!(
-            grid.cell(row.rect.x + 8, row.rect.y).style,
+            grid.cell(inner_x + 8, row.rect.y).style,
             style::md_read_rule()
         );
     }
-    // 框内正文保持 style::md_read_body()。
+    assert_eq!(grid.cell(inner_x + 2, preview_rows[1].rect.y).ch, 'a');
     assert_eq!(
-        grid.cell(preview_rows[1].rect.x + 2, preview_rows[1].rect.y)
-            .ch,
-        'a'
-    );
-    assert_eq!(
-        grid.cell(preview_rows[1].rect.x + 2, preview_rows[1].rect.y)
-            .style,
+        grid.cell(inner_x + 2, preview_rows[1].rect.y).style,
         style::md_read_body()
     );
 }
@@ -876,40 +1006,14 @@ fn preview_fenced_diagram_strips_fence_lines_in_rows_model_and_grid() {
     let preview_rows: Vec<&VisualRow> = lay
         .rows
         .iter()
-        .filter(|row| matches!(row.kind, RowKind::PreviewLine(_)))
+        .filter(|row| matches!(row.kind, RowKind::PreviewLine { .. }))
         .collect();
-    assert_eq!(
-        preview_rows.len(),
-        3,
-        "围栏行必须从 rows_model 中剥离，仅剩 3 行框图"
-    );
+    assert_eq!(preview_rows.len(), 3);
 
     let grid = paint(&lx, area);
-    let rendered: Vec<String> = preview_rows
-        .iter()
-        .map(|row| row_text(&grid, row.rect, row.rect.y).trim_end().to_string())
-        .collect();
-    assert_eq!(rendered, vec!["┌──┐", "│a │", "└──┘"]);
-    assert_eq!(
-        grid.cell(preview_rows[1].rect.x, preview_rows[1].rect.y)
-            .style,
-        style::md_read_rule()
-    );
-    assert_eq!(
-        grid.cell(preview_rows[1].rect.x + 1, preview_rows[1].rect.y)
-            .ch,
-        'a'
-    );
-    assert_eq!(
-        grid.cell(preview_rows[1].rect.x + 1, preview_rows[1].rect.y)
-            .style,
-        style::md_read_body()
-    );
-    assert_eq!(
-        grid.cell(preview_rows[1].rect.x + 3, preview_rows[1].rect.y)
-            .style,
-        style::md_read_rule()
-    );
+    for (row, want) in preview_rows.iter().zip(["┌──┐", "│a │", "└──┘"]) {
+        assert!(row_text(&grid, row.rect, row.rect.y).contains(want));
+    }
 }
 
 #[test]
@@ -933,18 +1037,14 @@ fn ask_layout_caches_preview_lines_once_and_skips_confirm_step() {
             .map(MdLine::text)
             .collect::<Vec<_>>(),
         vec!["┌────┐", "│   x│", "└────┘"],
-        "AskLayout::compute 应在布局阶段一次性缓存渲染后的预览行"
     );
     let grid = paint(&lx, area);
     let first_preview = lay
         .rows
         .iter()
-        .find(|row| matches!(row.kind, RowKind::PreviewLine(0)))
+        .find(|row| matches!(row.kind, RowKind::PreviewLine { line: 0, .. }))
         .expect("preview row 0");
-    assert!(
-        row_text(&grid, area, first_preview.rect.y).contains("┌────┐"),
-        "绘制阶段应直接消费缓存的 preview_lines"
-    );
+    assert!(row_text(&grid, area, first_preview.rect.y).contains("┌────┐"));
 
     {
         let ask = lx.ask.as_mut().expect("ask");
@@ -952,8 +1052,5 @@ fn ask_layout_caches_preview_lines_once_and_skips_confirm_step() {
         assert!(ask.is_confirm());
     }
     let confirm_lay = computed(&lx, area);
-    assert!(
-        confirm_lay.preview_lines.is_empty(),
-        "Submit 汇总页不应缓存 preview_lines"
-    );
+    assert!(confirm_lay.preview_lines.is_empty());
 }

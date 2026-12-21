@@ -81,7 +81,7 @@
   - **验收与测试**：
     - `src/app/state/lx/ask/tests.rs` 补充 `is_question_answered` 单选/多选/手写自定义答案/空白草稿用例。
 
-- [ ] **T3.2 重构 `AskLayout` 行模型、Tab 横向滑窗与焦点下挂预览布局**
+- [x] **T3.2 重构 `AskLayout` 行模型、Tab 横向滑窗与焦点下挂预览布局**
   - **涉及文件**：`src/ui/main_content/lx/ask.rs`、`src/ui/main_content/lx/ask/render.rs`
   - **实现要点**：
     - **顶线**：`draw_rule` 改为内嵌标题与进度（`─ Ask · Q2/3 ──` / `─ Ask · Review ──` / 外部来源与排队计数 `1/N`），不再额外占用独立 `header` 行。
