@@ -380,6 +380,9 @@ pub(crate) fn finish_subagent_with_billing(
                 }
             } else {
                 streams.resumed_subagents.remove(&handle.agent_id);
+                if was_stopped_by_user {
+                    streams.follow_up_subagents.remove(&handle.agent_id);
+                }
             }
         }
     }

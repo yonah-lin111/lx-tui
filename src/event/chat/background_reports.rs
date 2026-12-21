@@ -392,6 +392,7 @@ pub(crate) fn has_ready_batch_for_idle_drain(
     let is_running_non_monitor = |record: &crate::db::chat::SubagentRecord| -> bool {
         record.role.base() != crate::chat::agent::BaseRole::Monitor
             && !streams.user_stopped.contains(&record.agent_id)
+            && !streams.follow_up_subagents.contains(&record.agent_id)
             && (matches!(record.status.as_str(), "running" | "pending")
                 || running_live.contains(record.agent_id.as_str()))
     };

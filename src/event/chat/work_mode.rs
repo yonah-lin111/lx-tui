@@ -599,6 +599,20 @@ pub(super) fn handle_enter_plan(
     } else {
         args.bound_docs
     };
+    if already_in_plan && effective_docs == existing_docs {
+        // 已在 Plan 模式且未新增绑定文档：幂等返回当前快照，不递增 epoch 也不作废现有待审提案。
+        let current_epoch = state
+            .pane_anywhere(key.pane)
+            .map_or(1, |p| p.lx.work_mode_epoch);
+        let _ = reply.send(Ok(EnterPlanOutcome::Entered {
+            snapshot: ModeSnapshot {
+                mode: WorkMode::Plan,
+                epoch: current_epoch,
+            },
+            bound_docs: effective_docs,
+        }));
+        return false;
+    }
     let snapshot = if let Some(db) = persistence.database() {
         let result = if already_in_plan {
             db.set_plan_bound_docs(&key.session, &effective_docs)

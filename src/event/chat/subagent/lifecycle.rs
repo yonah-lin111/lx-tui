@@ -196,6 +196,7 @@ fn cancel_for_session_inner(
     shutdown_child_processes(streams, &child_sessions);
     for id in cleared_agents {
         streams.resumed_subagents.remove(&id);
+        streams.follow_up_subagents.remove(&id);
         streams.interrupted_subagents.remove(&id);
         streams.paused_by_interrupt.remove(&id);
         // 关闭/删除后不再需要“用户停止”闸门：目标已不可唤醒，避免集合随会话增长。
@@ -203,6 +204,7 @@ fn cancel_for_session_inner(
     }
     if let Some(target) = agent_id {
         streams.resumed_subagents.remove(target);
+        streams.follow_up_subagents.remove(target);
         streams.interrupted_subagents.remove(target);
         streams.paused_by_interrupt.remove(target);
         streams.user_stopped.remove(target);

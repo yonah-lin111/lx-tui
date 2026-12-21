@@ -741,6 +741,7 @@ pub(crate) fn stop_all_subagents_for_session(
         }
         handle.closed_without_report = true;
         streams.resumed_subagents.remove(&handle.agent_id);
+        streams.follow_up_subagents.remove(&handle.agent_id);
         streams.interrupted_subagents.remove(&handle.agent_id);
         streams.paused_by_interrupt.remove(&handle.agent_id);
         streams.subagent_budgets.remove(&handle.agent_id);

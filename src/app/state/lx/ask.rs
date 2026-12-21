@@ -73,8 +73,10 @@ pub struct AskState {
     /// **滚轮只动它，不动高亮**。键盘移动/点击选中会把它清空，窗口重新跟随高亮。
     /// 之前把滚动从高亮推导，导致「滚轮 = 移高亮」，滚到哪就选到哪。
     pub viewport: Option<usize>,
-    /// 独立预览区的垂直滚动起点（行）；切换高亮选项或题目时自动归零。
+    /// 独立预览区的垂直滚动起点、总行数与可视行数（由事件循环同步，供键盘翻页消费）。
     pub preview_scroll: usize,
+    pub preview_total: usize,
+    pub preview_visible: usize,
 }
 
 impl AskState {
@@ -107,6 +109,8 @@ impl AskState {
             base_editor_width: None,
             viewport: None,
             preview_scroll: 0,
+            preview_total: 0,
+            preview_visible: 0,
         }
     }
 
@@ -533,10 +537,34 @@ impl AskState {
         self.scroll_viewport(delta, base, self.list_total, self.list_visible)
     }
 
-    /// 按一屏滚动统一列表（`PageUp`/`PageDown`）；返回视口是否变化。
+    /// 按一屏滚动（`PageUp`/`PageDown`）：若选项装得下而预览区溢出，自动滚动预览区；否则滚动选项列表。
     pub fn scroll_page(&mut self, direction: isize) -> bool {
+        let list_overflows = self.list_visible > 0 && self.list_total > self.list_visible;
+        let preview_overflows =
+            self.preview_visible > 0 && self.preview_total > self.preview_visible;
+        if !list_overflows && preview_overflows {
+            let step = isize::try_from(self.preview_visible.max(1)).unwrap_or(isize::MAX);
+            return self.scroll_preview(
+                direction.saturating_mul(step),
+                self.preview_scroll,
+                self.preview_total,
+                self.preview_visible,
+            );
+        }
         let step = isize::try_from(self.list_visible.max(1)).unwrap_or(isize::MAX);
         self.scroll_window(direction.saturating_mul(step))
+    }
+
+    /// 同步独立预览区的 `(滚动起点, 总行数, 可视行数)`（事件循环按几何写入）。
+    pub fn sync_preview_window(&mut self, window: Option<(usize, usize, usize)>) -> bool {
+        let (scroll, total, visible) = window.unwrap_or((0, 0, 0));
+        let changed = self.preview_scroll != scroll
+            || self.preview_total != total
+            || self.preview_visible != visible;
+        self.preview_scroll = scroll;
+        self.preview_total = total;
+        self.preview_visible = visible;
+        changed
     }
 
     /// 滚轮滚动选项列表：只动显式视口，**不动高亮**（与 `@`/`/` 面板同语义）。

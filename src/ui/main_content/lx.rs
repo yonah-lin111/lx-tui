@@ -966,9 +966,12 @@ pub fn ask_preview_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> 
     ask::preview_window(area, lx)
 }
 
-/// `ask` 行内 `Other` 输入框的精确正文列宽（随单栏/分栏动态同源）。
-pub fn ask_editor_content_width(area: Rect, lx: &Lx) -> Option<u16> {
-    ask::editor_content_width(area, lx)
+/// 一次布局同时返回 `ask` 列表窗口、独立预览窗口与 `Other` 编辑器精确正文列宽（避免每帧重复计算）。
+pub fn ask_windows_and_editor_width(
+    area: Rect,
+    lx: &Lx,
+) -> Option<((usize, usize, usize), Option<(usize, usize, usize)>, u16)> {
+    ask::windows_and_editor_width(area, lx)
 }
 
 #[cfg(test)]

@@ -128,7 +128,7 @@ async fn run_engine_loop(
     loop {
         tokio::select! {
             _ = steer_notify.notified() => {
-                if drain_steer_commands(&mut state, &session_panes, &mut steer_rxs) {
+                if drain_steer_commands(&mut state, &session_panes, &mut steer_rxs, None) {
                     persistence.pump(&mut state);
                 }
             }
@@ -221,7 +221,8 @@ async fn run_engine_loop(
             }
             _ = tick.tick() => {
                 // 消费外部终端经 `/api/sessions/:sid/steer` 注入或撤回的引导消息。
-                let pumped_steer = drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
+                let pumped_steer =
+                    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs, None);
                 if pumped_steer {
                     persistence.pump(&mut state);
                 }
@@ -281,20 +282,30 @@ async fn run_engine_loop(
         .await;
 }
 
-/// 排空所有已到达的 `SteerCommand`（Push / Cancel），严格维护
-/// `daemon_steer_ids.len() == pending_steers.len()` 1:1 对齐不变量。
+/// 排空已到达的 `SteerCommand`（Push / Cancel），支持按 `target_session` 仅排空单会话；
+/// 严格校验目标窗格处于 `Streaming` 并维护 `daemon_steer_ids.len() == pending_steers.len()` 1:1 不变量。
 fn drain_steer_commands(
     state: &mut AppState,
     session_panes: &HashMap<String, PaneId>,
     steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>>,
+    target_session: Option<&str>,
 ) -> bool {
     let mut pumped_steer = false;
     for (sid, rx) in steer_rxs.iter_mut() {
+        if let Some(only) = target_session
+            && sid.as_str() != only
+        {
+            continue;
+        }
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
                 super::SteerCommand::Push { steer_id, text } => {
                     if let Some(&pane) = session_panes.get(sid)
                         && let Some(target) = state.pane_mut_anywhere(pane)
+                        && matches!(
+                            target.lx.chat.request,
+                            crate::app::state::RequestState::Streaming { .. }
+                        )
                     {
                         let before = target.lx.chat.pending_steers.len();
                         target.lx.clear();
@@ -314,8 +325,8 @@ fn drain_steer_commands(
                                 target.lx.chat.daemon_steer_ids.len(),
                                 target.lx.chat.pending_steers.len()
                             );
+                            pumped_steer = true;
                         }
-                        pumped_steer = true;
                     }
                 }
                 super::SteerCommand::Cancel { steer_id, reply } => {
@@ -838,12 +849,15 @@ fn handle_engine_event(
                     },
                     _ => None,
                 };
-                // 在 agent_loop 探测或取走 pending steer 前，先同步排空所有已到达的 Push / Cancel，
-                // 彻底消除 step boundary 与用户按 Esc 撤销之间的竞态窗口。
-                if matches!(
-                    other,
-                    AgentHostEvent::HasPendingSteers { .. } | AgentHostEvent::SteerInputs { .. }
-                ) && drain_steer_commands(state, session_panes, steer_rxs)
+                // 在 agent_loop 探测或取走 pending steer 前，仅同步排空该会话已到达的 Push / Cancel，
+                // 彻底消除 step boundary 与用户按 Esc 撤销之间的竞态窗口且不干扰其他会话。
+                let steer_session_id = match &other {
+                    AgentHostEvent::HasPendingSteers { key, .. }
+                    | AgentHostEvent::SteerInputs { key, .. } => Some(key.session.as_str()),
+                    _ => None,
+                };
+                if let Some(sid) = steer_session_id
+                    && drain_steer_commands(state, session_panes, steer_rxs, Some(sid))
                 {
                     persistence.pump(state);
                 }
@@ -1010,6 +1024,20 @@ fn handle_engine_event(
                             .find(|m| m.id == *new_asst_id)
                             .map(|m| m.sequence)
                             .unwrap_or(0);
+                    let sealed_stats =
+                        p.lx.chat
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.id == prev_asst_id)
+                            .map(|m| super::SealedSegmentStats {
+                                input_tokens: m.input_tokens,
+                                output_tokens: m.output_tokens,
+                                cache_read_tokens: m.cache_read_tokens,
+                                turn_output_tokens: m.turn_output_tokens,
+                                decode_ms: m.decode_ms,
+                            })
+                            .unwrap_or_default();
                     let consumed_steers =
                         prev_pending.saturating_sub(p.lx.chat.pending_steers.len());
                     let consumed_steer_ids: Vec<String> = prev_steer_ids
@@ -1031,6 +1059,7 @@ fn handle_engine_event(
                         None,
                         consumed_steers,
                         consumed_steer_ids,
+                        sealed_stats,
                     );
                 }
                 // 无头引擎没有绘制帧，立即放行 pending begin 让工具进入执行态。

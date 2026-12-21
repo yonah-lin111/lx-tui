@@ -457,6 +457,9 @@ impl ModelContext {
 }
 
 /// 原地替换或追加系统提示中的 `## MCP servers` 段落，避免重复注入已就绪 server 说明。
+///
+/// 优先按显式闭合标记 `<!-- /mcp_servers -->` 定位段尾，避免 MCP server 自身说明内含
+/// `\n\n## ` 二级标题时截断不净并残留旧片段；无闭合标记时兼容回退至下一 `## ` 或末尾。
 fn replace_mcp_servers_section(prompt: &mut String, mcp_prompt: &str) {
     let header = "## MCP servers";
     let Some(start) = prompt.find(header) else {
@@ -465,10 +468,15 @@ fn replace_mcp_servers_section(prompt: &mut String, mcp_prompt: &str) {
         return;
     };
     let after_header = start + header.len();
-    let end = prompt[after_header..]
-        .find("\n\n## ")
-        .map(|rel| after_header + rel)
-        .unwrap_or(prompt.len());
+    let end_marker = "<!-- /mcp_servers -->";
+    let end = if let Some(rel) = prompt[after_header..].find(end_marker) {
+        after_header + rel + end_marker.len()
+    } else {
+        prompt[after_header..]
+            .find("\n\n## ")
+            .map(|rel| after_header + rel)
+            .unwrap_or(prompt.len())
+    };
     prompt.replace_range(start..end, mcp_prompt);
 }
 

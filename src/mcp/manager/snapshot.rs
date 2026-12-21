@@ -164,6 +164,7 @@ impl McpToolSnapshot {
                 _ => text.push_str("(no instructions)"),
             }
         }
+        text.push_str("\n<!-- /mcp_servers -->");
         Some(text)
     }
 }

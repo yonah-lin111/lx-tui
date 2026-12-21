@@ -269,8 +269,8 @@ impl AskLayout {
             let options_need = u16::try_from(rows_model(ask, body.width).len()).unwrap_or(u16::MAX);
             let indent = stacked_preview_indent(body.width);
             let probe_w = body.width.saturating_sub(indent).max(1);
-            let preview_line_need =
-                u16::try_from(render_preview_markdown(content, probe_w).len()).unwrap_or(u16::MAX);
+            let initial_lines = render_preview_markdown(content, probe_w);
+            let preview_line_need = u16::try_from(initial_lines.len()).unwrap_or(u16::MAX);
             let preview_need = 1u16.saturating_add(preview_line_need.max(1));
             let (opt_h, prev_h) = allocate_stacked_heights(body.height, options_need, preview_need);
             lay.preview_mode = PreviewMode::Stacked;
@@ -284,7 +284,7 @@ impl AskLayout {
                 body.width.saturating_sub(indent),
                 prev_h.saturating_sub(1),
             );
-            populate_preview(&mut lay, ask, Some(content));
+            populate_preview_from_rendered(&mut lay, ask, content, probe_w, initial_lines);
         } else {
             lay.options = body;
         }
@@ -432,7 +432,6 @@ pub fn editor_content_width(area: Rect, lx: &Lx) -> Option<u16> {
 
 /// 选项列表的 `(窗口起点, 总行数, 可视行数)`；面板未激活或无列表区返回 None。
 pub(super) fn list_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> {
-    let _ = editor_content_width(area, lx)?;
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
     let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
@@ -448,6 +447,28 @@ pub(super) fn preview_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
     let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
+    preview_window_from_layout(&lay)
+}
+
+/// 单次布局同时返回列表窗口、预览窗口与行内 `Other` 编辑器精确列宽（供事件循环每帧同步）。
+pub(super) fn windows_and_editor_width(
+    area: Rect,
+    lx: &Lx,
+) -> Option<((usize, usize, usize), Option<(usize, usize, usize)>, u16)> {
+    let ask = lx.ask.as_ref()?;
+    let rect = rect(area, lx)?;
+    let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
+    let list = (
+        lay.scroll,
+        lay.content_rows,
+        usize::from(lay.options.height),
+    );
+    let preview = preview_window_from_layout(&lay);
+    let editor_w = lay.row_width.saturating_sub(ROW_PREFIX_OTHER).max(1);
+    Some((list, preview, editor_w))
+}
+
+fn preview_window_from_layout(lay: &AskLayout) -> Option<(usize, usize, usize)> {
     if lay.preview_body.height == 0 || lay.preview_lines.is_empty() {
         return None;
     }
@@ -513,18 +534,22 @@ fn render_preview_markdown(content: &str, width: u16) -> Vec<MdLine> {
     markdown_render::render_wrapped(content, width.max(1))
 }
 
-/// 填充布局中的 Markdown 预览行、溢出滚动条扣宽与钳制后的滚动起点。
-fn populate_preview(lay: &mut AskLayout, ask: &AskState, content: Option<&str>) {
-    let Some(content) = content else {
-        lay.preview_text_width = lay.preview_body.width;
-        return;
-    };
+/// 填充布局中的 Markdown 预览行：复用探测阶段已渲染结果，仅在溢出扣减滚动条列时重排。
+fn populate_preview_from_rendered(
+    lay: &mut AskLayout,
+    ask: &AskState,
+    content: &str,
+    rendered_width: u16,
+    mut lines: Vec<MdLine>,
+) {
     let visible = usize::from(lay.preview_body.height);
     let mut text_w = lay.preview_body.width;
     if text_w == 0 {
         return;
     }
-    let mut lines = render_preview_markdown(content, text_w);
+    if text_w != rendered_width {
+        lines = render_preview_markdown(content, text_w);
+    }
     if visible > 0 && lines.len() > visible && text_w > 1 {
         text_w = text_w.saturating_sub(1);
         lines = render_preview_markdown(content, text_w);
@@ -550,8 +575,12 @@ pub(super) fn truncate_to_width(text: &str, max_cols: usize) -> String {
     let mut out = String::new();
     let mut used = 0usize;
     for ch in text.chars() {
-        let w = UnicodeWidthChar::width(ch).unwrap_or(1).max(1);
-        if used + w > budget {
+        let w = if ch == '\t' {
+            1
+        } else {
+            UnicodeWidthChar::width(ch).unwrap_or(0)
+        };
+        if used + w > budget && w > 0 {
             break;
         }
         out.push(ch);
@@ -902,8 +931,12 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
         let mut current = String::new();
         let mut col = 0usize;
         for ch in raw.chars() {
-            let cell = UnicodeWidthChar::width(ch).unwrap_or(1).max(1);
-            if col + cell > width && col > 0 {
+            let cell = if ch == '\t' {
+                1
+            } else {
+                UnicodeWidthChar::width(ch).unwrap_or(0)
+            };
+            if col + cell > width && col > 0 && cell > 0 {
                 out.push(std::mem::take(&mut current));
                 col = 0;
             }

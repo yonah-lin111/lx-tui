@@ -442,7 +442,8 @@ fn push_then_cancel_single_and_multiple_steers_in_headless_engine() {
     assert!(drain_steer_commands(
         &mut state,
         &session_panes,
-        &mut steer_rxs
+        &mut steer_rxs,
+        None,
     ));
     {
         let target = state.pane_anywhere(pane).expect("pane");
@@ -460,7 +461,7 @@ fn push_then_cancel_single_and_multiple_steers_in_headless_engine() {
             reply: reply_tx,
         })
         .expect("send cancel 1");
-    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
+    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs, None);
     assert!(
         reply_rx.try_recv().expect("cancel reply"),
         "单条 steer 撤销必须成功返回 true"
@@ -480,7 +481,7 @@ fn push_then_cancel_single_and_multiple_steers_in_headless_engine() {
             })
             .expect("push");
     }
-    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
+    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs, None);
     {
         let target = state.pane_anywhere(pane).expect("pane");
         assert_eq!(target.lx.chat.pending_steers.len(), 3);
@@ -501,7 +502,7 @@ fn push_then_cancel_single_and_multiple_steers_in_headless_engine() {
             reply: tx2,
         })
         .expect("cancel s2");
-    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
+    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs, None);
     assert!(rx3.try_recv().expect("rx3"));
     assert!(rx2.try_recv().expect("rx2"));
     {
@@ -598,7 +599,7 @@ fn steer_cancel_before_step_boundary_prevents_delivery() {
             text: "cancel me before boundary".into(),
         })
         .expect("push");
-    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
+    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs, Some(&sid));
     assert_eq!(
         state
             .pane_anywhere(root_pane)

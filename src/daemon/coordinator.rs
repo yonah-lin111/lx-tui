@@ -57,6 +57,16 @@ impl CoordinatorError {
     }
 }
 
+/// 被 steer 切段封口的旧 assistant 段用量与吞吐统计（透传给在线 SSE 客户端，避免重载前统计行空白）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SealedSegmentStats {
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub cache_read_tokens: Option<i64>,
+    pub turn_output_tokens: Option<i64>,
+    pub decode_ms: Option<i64>,
+}
+
 /// 对等审批 / 提问提交结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveAttentionResult {
@@ -446,6 +456,7 @@ impl SessionCoordinator {
         model: Option<ModelSelection>,
         consumed_steers: usize,
         consumed_steer_ids: Vec<String>,
+        sealed_stats: SealedSegmentStats,
     ) {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
@@ -477,6 +488,11 @@ impl SessionCoordinator {
             model: effective_model,
             consumed_steers,
             consumed_steer_ids,
+            sealed_input_tokens: sealed_stats.input_tokens,
+            sealed_output_tokens: sealed_stats.output_tokens,
+            sealed_cache_read_tokens: sealed_stats.cache_read_tokens,
+            sealed_turn_output_tokens: sealed_stats.turn_output_tokens,
+            sealed_decode_ms: sealed_stats.decode_ms,
         });
     }
 

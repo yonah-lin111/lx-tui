@@ -413,8 +413,8 @@ fn recap_exchanges(messages: &[ChatMessageView]) -> Vec<RecapExchange> {
         if message.role != "user" && message.role != "assistant" {
             continue;
         }
-        // 子 agent 报告自动轮以 user 消息落库，但正文是报告信封，不属于用户输入。
-        if !message.reports.is_empty() {
+        // 子 agent 报告与 Plan 批准切 Build 注入轮均以 user 消息落库，但不属于普通人类输入。
+        if !message.reports.is_empty() || message.is_build_approved() {
             continue;
         }
         let text = message_text(message);

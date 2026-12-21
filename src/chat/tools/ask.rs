@@ -254,6 +254,11 @@ fn check_character_limits(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
             None,
             MAX_ASK_HEADER_CHARS,
         )?;
+        if question.header.chars().any(char::is_control) {
+            return Err(invalid(format!(
+                "question {number}: \"header\" contains a control character"
+            )));
+        }
         check_field(
             "question",
             question.question,
@@ -332,10 +337,10 @@ fn resolve_and_check_duplicates(raw: &[RawQuestion<'_>]) -> ToolResult<Vec<Strin
         }
         let mut labels: HashSet<&str> = HashSet::with_capacity(question.options.len());
         for option in &question.options {
-            if !labels.insert(option.label) {
+            let trimmed_label = option.label.trim();
+            if !labels.insert(trimmed_label) {
                 return Err(invalid(format!(
-                    "question {number}: duplicate option label \"{}\"",
-                    option.label
+                    "question {number}: duplicate option label \"{trimmed_label}\""
                 )));
             }
         }
@@ -428,7 +433,7 @@ fn required_text<'a>(
     required_field(object, key, number, None)
 }
 
-/// 必填字符串字段（题目层或选项层）。
+/// 必填字符串字段（题目层或选项层；拒绝空串或全空白）。
 fn required_field<'a>(
     object: &'a serde_json::Map<String, Value>,
     key: &str,
@@ -436,7 +441,11 @@ fn required_field<'a>(
     option: Option<usize>,
 ) -> ToolResult<&'a str> {
     match object.get(key) {
-        Some(Value::String(text)) => Ok(text),
+        Some(Value::String(text)) if !text.trim().is_empty() => Ok(text),
+        Some(Value::String(_)) => Err(invalid(format!(
+            "{} \"{key}\" must not be empty",
+            question_prefix(number, option)
+        ))),
         Some(_) => Err(invalid(format!(
             "{} \"{key}\" must be a string",
             question_prefix(number, option)

@@ -439,6 +439,16 @@ pub enum DaemonEvent {
         consumed_steers: usize,
         #[serde(default)]
         consumed_steer_ids: Vec<String>,
+        #[serde(default)]
+        sealed_input_tokens: Option<i64>,
+        #[serde(default)]
+        sealed_output_tokens: Option<i64>,
+        #[serde(default)]
+        sealed_cache_read_tokens: Option<i64>,
+        #[serde(default)]
+        sealed_turn_output_tokens: Option<i64>,
+        #[serde(default)]
+        sealed_decode_ms: Option<i64>,
     },
     PartDelta {
         session_id: String,

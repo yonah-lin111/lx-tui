@@ -780,6 +780,11 @@ fn verify_v11_daemon_turn_segment_started_projects_steer_immediately_without_pos
                     model: None,
                     consumed_steers: 1,
                     consumed_steer_ids: Vec::new(),
+                    sealed_input_tokens: None,
+                    sealed_output_tokens: None,
+                    sealed_cache_read_tokens: None,
+                    sealed_turn_output_tokens: None,
+                    sealed_decode_ms: None,
                 },
             },
             EventEnvelope {
@@ -949,6 +954,31 @@ fn turn_segment_started_drains_exact_steer_id_without_dropping_later_steer() {
             },
             assistant_id: "a1".into(),
         };
+        target
+            .lx
+            .chat
+            .messages
+            .push(crate::app::state::ChatMessageView {
+                id: "a1".into(),
+                sequence: 1,
+                kind: "chat".into(),
+                role: "assistant".into(),
+                status: "streaming".into(),
+                turn_index: 0,
+                shell: None,
+                steps: Vec::new(),
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            });
         // 极端竞态场景：客户端本地已撤回 steer-1 并新排队 steer-2，但 Daemon 稍早已消费了 steer-1。
         target.lx.chat.pending_steers.push(PendingSteer {
             text: "newer steer 2".into(),
@@ -983,11 +1013,28 @@ fn turn_segment_started_drains_exact_steer_id_without_dropping_later_steer() {
                 model: None,
                 consumed_steers: 1,
                 consumed_steer_ids: vec!["steer-1".into()],
+                sealed_input_tokens: Some(1200),
+                sealed_output_tokens: Some(80),
+                sealed_cache_read_tokens: Some(400),
+                sealed_turn_output_tokens: Some(95),
+                sealed_decode_ms: Some(1500),
             },
         }])
     ));
 
     let target = state.pane_anywhere(pane).expect("pane");
+    let sealed = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .find(|m| m.id == "a1")
+        .expect("sealed assistant");
+    assert_eq!(sealed.input_tokens, Some(1200));
+    assert_eq!(sealed.output_tokens, Some(80));
+    assert_eq!(sealed.cache_read_tokens, Some(400));
+    assert_eq!(sealed.turn_output_tokens, Some(95));
+    assert_eq!(sealed.decode_ms, Some(1500));
     assert_eq!(
         target.lx.chat.pending_steers.len(),
         1,

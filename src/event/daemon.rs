@@ -653,8 +653,24 @@ impl DaemonBridge {
     }
 }
 
+impl DaemonBridge {
+    /// 断连或关闭时清空所有尚未发出的 steer 队列，避免旧请求堆积逐条超时。
+    pub fn clear_steer_queues(&self) {
+        if let Ok(mut map) = self.steer_queues.lock() {
+            for queue in map.values() {
+                if let Ok(mut pending) = queue.pending.lock() {
+                    pending.clear();
+                }
+                queue.notify.notify_one();
+            }
+            map.clear();
+        }
+    }
+}
+
 impl Drop for DaemonBridge {
     fn drop(&mut self) {
+        self.clear_steer_queues();
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(true);
         }
