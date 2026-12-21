@@ -372,6 +372,15 @@ pub(crate) fn deliver_with_stats(
     target.lx.chat.pending_steers.drain(..take);
     let id_take = take.min(target.lx.chat.daemon_steer_ids.len());
     target.lx.chat.daemon_steer_ids.drain(..id_take);
+    target
+        .lx
+        .chat
+        .daemon_steer_ids
+        .resize(target.lx.chat.pending_steers.len(), None);
+    debug_assert_eq!(
+        target.lx.chat.daemon_steer_ids.len(),
+        target.lx.chat.pending_steers.len()
+    );
     if let Some(message) = target
         .lx
         .chat

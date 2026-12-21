@@ -367,3 +367,151 @@ fn try_send_with_prebuilt_attachments_allows_empty_prompt_and_preserves_attachme
     assert_eq!(begin.1.len(), 1);
     assert_eq!(begin.1[0].label, "README.md");
 }
+
+#[test]
+fn push_then_cancel_single_and_multiple_steers_in_headless_engine() {
+    // 复现真实 headless daemon engine 环境：`AppState::standalone_lx()` 且 `state.daemon.connected == false`。
+    let mut state = AppState::standalone_lx();
+    assert!(!state.daemon.connected);
+    state.active_workspace_mut().cwd = Some(PathBuf::from("/tmp/lx-ws-steer-cancel"));
+    let pane = state.active_tab().layout.focus();
+    state.models.settings.enabled_providers = vec!["openai".into()];
+    state.models.settings.default_model = Some(crate::config::ai::ModelSelection {
+        provider: "openai".into(),
+        model: "gpt-4o".into(),
+        variant: None,
+    });
+    state.models.settings.providers.insert(
+        "openai".into(),
+        crate::config::ai::ProviderConfig {
+            id: "openai".into(),
+            kind: crate::config::ai::ProviderTransport::OpenaiCompatible,
+            name: "OpenAI".into(),
+            options: crate::config::ai::ProviderOptions {
+                api_key: Some("test-key".into()),
+                base_url: "https://api.example.invalid/v1".into(),
+            },
+            models: [(
+                "gpt-4o".into(),
+                crate::config::ai::ModelConfig {
+                    id: "gpt-4o".into(),
+                    name: "GPT-4o".into(),
+                    transport: None,
+                    limit: None,
+                    modalities: None,
+                    variants: Default::default(),
+                    variant: None,
+                    pricing: None,
+                    extra: serde_json::Map::new(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            extra: serde_json::Map::new(),
+        },
+    );
+    let sid = "sess-steer-cancel".to_string();
+    let default_model = state.models.settings.default_model.clone();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(sid.clone());
+        target.lx.chat.selection = default_model;
+        target.lx.chat.request = crate::app::state::RequestState::Streaming {
+            key: crate::app::state::RequestKey {
+                pane,
+                session: sid.clone(),
+                generation: 1,
+            },
+            assistant_id: "asst-1".into(),
+        };
+    }
+
+    let mut session_panes = HashMap::new();
+    session_panes.insert(sid.clone(), pane);
+    let (steer_tx, steer_rx) = mpsc::unbounded_channel();
+    let mut steer_rxs = HashMap::new();
+    steer_rxs.insert(sid.clone(), steer_rx);
+
+    // 1. 推送 1 条 steer 后立即撤销：daemon_steer_ids 必须 1:1 对齐且撤销成功（旧 bug 会变成 [None, Some(id)] 并返 false）。
+    steer_tx
+        .send(crate::daemon::coordinator::SteerCommand::Push {
+            steer_id: Some("steer-1".into()),
+            text: "first steer".into(),
+        })
+        .expect("send push 1");
+    assert!(drain_steer_commands(
+        &mut state,
+        &session_panes,
+        &mut steer_rxs
+    ));
+    {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(target.lx.chat.pending_steers.len(), 1);
+        assert_eq!(
+            target.lx.chat.daemon_steer_ids,
+            vec![Some("steer-1".to_string())]
+        );
+    }
+
+    let (reply_tx, mut reply_rx) = oneshot::channel();
+    steer_tx
+        .send(crate::daemon::coordinator::SteerCommand::Cancel {
+            steer_id: "steer-1".into(),
+            reply: reply_tx,
+        })
+        .expect("send cancel 1");
+    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
+    assert_eq!(
+        reply_rx.try_recv().expect("cancel reply"),
+        true,
+        "单条 steer 撤销必须成功返回 true"
+    );
+    {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert!(target.lx.chat.pending_steers.is_empty());
+        assert!(target.lx.chat.daemon_steer_ids.is_empty());
+    }
+
+    // 2. 连续推送 3 条 steer，先撤队尾再撤中间，确认精准移除且无残留。
+    for (id, txt) in [("s1", "one"), ("s2", "two"), ("s3", "three")] {
+        steer_tx
+            .send(crate::daemon::coordinator::SteerCommand::Push {
+                steer_id: Some(id.into()),
+                text: txt.into(),
+            })
+            .expect("push");
+    }
+    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
+    {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(target.lx.chat.pending_steers.len(), 3);
+        assert_eq!(target.lx.chat.daemon_steer_ids.len(), 3);
+    }
+
+    let (tx3, mut rx3) = oneshot::channel();
+    steer_tx
+        .send(crate::daemon::coordinator::SteerCommand::Cancel {
+            steer_id: "s3".into(),
+            reply: tx3,
+        })
+        .expect("cancel s3");
+    let (tx2, mut rx2) = oneshot::channel();
+    steer_tx
+        .send(crate::daemon::coordinator::SteerCommand::Cancel {
+            steer_id: "s2".into(),
+            reply: tx2,
+        })
+        .expect("cancel s2");
+    drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
+    assert_eq!(rx3.try_recv().expect("rx3"), true);
+    assert_eq!(rx2.try_recv().expect("rx2"), true);
+    {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(target.lx.chat.pending_steers.len(), 1);
+        assert_eq!(target.lx.chat.pending_steers[0].text, "one");
+        assert_eq!(
+            target.lx.chat.daemon_steer_ids,
+            vec![Some("s1".to_string())]
+        );
+    }
+}

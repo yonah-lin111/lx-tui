@@ -215,57 +215,7 @@ async fn run_engine_loop(
             }
             _ = tick.tick() => {
                 // 消费外部终端经 `/api/sessions/:sid/steer` 注入或撤回的引导消息。
-                let mut pumped_steer = false;
-                for (sid, rx) in steer_rxs.iter_mut() {
-                    while let Ok(cmd) = rx.try_recv() {
-                        match cmd {
-                            super::SteerCommand::Push { steer_id, text } => {
-                                if let Some(&pane) = session_panes.get(sid)
-                                    && let Some(target) = state.pane_mut_anywhere(pane)
-                                {
-                                    let before = target.lx.chat.pending_steers.len();
-                                    target.lx.clear();
-                                    target.lx.insert_str(&text);
-                                    update::try_send(&mut state, pane);
-                                    if let Some(target) = state.pane_mut_anywhere(pane)
-                                        && target.lx.chat.pending_steers.len() > before
-                                    {
-                                        while target.lx.chat.daemon_steer_ids.len() + 1
-                                            < target.lx.chat.pending_steers.len()
-                                        {
-                                            target.lx.chat.daemon_steer_ids.push(None);
-                                        }
-                                        target.lx.chat.daemon_steer_ids.push(steer_id);
-                                    }
-                                    pumped_steer = true;
-                                }
-                            }
-                            super::SteerCommand::Cancel { steer_id, reply } => {
-                                let cancelled = session_panes
-                                    .get(sid)
-                                    .copied()
-                                    .and_then(|pane| state.pane_mut_anywhere(pane))
-                                    .is_some_and(|target| {
-                                        if let Some(idx) = target
-                                            .lx
-                                            .chat
-                                            .daemon_steer_ids
-                                            .iter()
-                                            .rposition(|id| id.as_deref() == Some(steer_id.as_str()))
-                                            && idx < target.lx.chat.pending_steers.len()
-                                        {
-                                            target.lx.chat.pending_steers.remove(idx);
-                                            target.lx.chat.daemon_steer_ids.remove(idx);
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    });
-                                let _ = reply.send(cancelled);
-                            }
-                        }
-                    }
-                }
+                let pumped_steer = drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
                 if pumped_steer {
                     persistence.pump(&mut state);
                 }
@@ -323,6 +273,76 @@ async fn run_engine_loop(
 
     crate::event::cleanup::shutdown_headless_engine(&mut state, &mut streams, &mut persistence)
         .await;
+}
+
+/// 排空所有已到达的 `SteerCommand`（Push / Cancel），严格维护
+/// `daemon_steer_ids.len() == pending_steers.len()` 1:1 对齐不变量。
+fn drain_steer_commands(
+    state: &mut AppState,
+    session_panes: &HashMap<String, PaneId>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>>,
+) -> bool {
+    let mut pumped_steer = false;
+    for (sid, rx) in steer_rxs.iter_mut() {
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                super::SteerCommand::Push { steer_id, text } => {
+                    if let Some(&pane) = session_panes.get(sid)
+                        && let Some(target) = state.pane_mut_anywhere(pane)
+                    {
+                        let before = target.lx.chat.pending_steers.len();
+                        target.lx.clear();
+                        target.lx.insert_str(&text);
+                        update::try_send(state, pane);
+                        if let Some(target) = state.pane_mut_anywhere(pane)
+                            && target.lx.chat.pending_steers.len() > before
+                        {
+                            // `update::try_send` 内部的 `steer::try_submit` 已把 `daemon_steer_ids`
+                            // 推进了一格（headless 下为 `None`），此处必须原地覆写末槽而绝不再 `push`。
+                            let expected_len = target.lx.chat.pending_steers.len();
+                            target.lx.chat.daemon_steer_ids.resize(expected_len, None);
+                            if let Some(last) = target.lx.chat.daemon_steer_ids.last_mut() {
+                                *last = steer_id;
+                            }
+                            debug_assert_eq!(
+                                target.lx.chat.daemon_steer_ids.len(),
+                                target.lx.chat.pending_steers.len()
+                            );
+                        }
+                        pumped_steer = true;
+                    }
+                }
+                super::SteerCommand::Cancel { steer_id, reply } => {
+                    let cancelled = session_panes
+                        .get(sid)
+                        .copied()
+                        .and_then(|pane| state.pane_mut_anywhere(pane))
+                        .is_some_and(|target| {
+                            if let Some(idx) = target
+                                .lx
+                                .chat
+                                .daemon_steer_ids
+                                .iter()
+                                .rposition(|id| id.as_deref() == Some(steer_id.as_str()))
+                                && idx < target.lx.chat.pending_steers.len()
+                            {
+                                target.lx.chat.pending_steers.remove(idx);
+                                target.lx.chat.daemon_steer_ids.remove(idx);
+                                debug_assert_eq!(
+                                    target.lx.chat.daemon_steer_ids.len(),
+                                    target.lx.chat.pending_steers.len()
+                                );
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                    let _ = reply.send(cancelled);
+                }
+            }
+        }
+    }
+    pumped_steer
 }
 
 async fn reload_engine_configs(state: &mut AppState) {

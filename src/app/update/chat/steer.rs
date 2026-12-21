@@ -232,7 +232,7 @@ pub fn recall_last(state: &mut AppState, pane: PaneId) -> bool {
         (pending.text, steer_id, session_id)
     };
     if let (recalled_text, Some(steer_id), Some(session_id)) = recalled
-        && state.daemon.connected
+        && (state.daemon.connected || state.daemon.enabled)
     {
         state
             .effects
@@ -380,6 +380,8 @@ pub fn discard_for_session_change(state: &mut AppState, pane: PaneId) -> usize {
     }
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.chat.pending_steers.clear();
+        target.lx.chat.daemon_steer_ids.clear();
+        target.lx.chat.daemon_accepted_steers = 0;
         target.lx.chat.promoting_steers = 0;
     }
     show_lx_hint(

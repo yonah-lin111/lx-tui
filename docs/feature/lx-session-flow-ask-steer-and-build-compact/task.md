@@ -107,7 +107,7 @@
 
 ## Phase 4：Steer `Esc` 撤销失效、回显被清与幽灵发送根治
 
-- [ ] **T4.1 修复 Daemon Headless Engine `daemon_steer_ids` 双重写入与 1:1 强不变量**
+- [x] **T4.1 修复 Daemon Headless Engine `daemon_steer_ids` 双重写入与 1:1 强不变量**
   - **涉及文件**：`src/daemon/coordinator/engine.rs`、`src/app/update/chat/steer.rs`、`src/event/chat/steer.rs`
   - **实现要点**：
     - `engine.rs:226-240` 处理 `SteerCommand::Push` 时改为 `resize(expected_len, None)` + 覆写 `last_mut()`，杜绝重复 `push`；加入 `debug_assert_eq!(daemon_steer_ids.len(), pending_steers.len())`。
