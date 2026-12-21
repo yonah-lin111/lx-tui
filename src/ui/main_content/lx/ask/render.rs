@@ -1,4 +1,4 @@
-//! `ask` 面板绘制（方案 B：紧凑单栏卡片流 + 焦点下挂带框预览）。
+//! `ask` 面板绘制（结构化单栏卡片流：`item:` / `description:` / 无边框 `preview:`）。
 //!
 //! 只读 [`AskLayout`]、[`AskState`] 与 [`Lx`]，把内容画到 lx 页 [`Grid`]，
 //! 不修改任何状态、不重算几何。
@@ -14,8 +14,8 @@ use crate::ui::text::agent as a;
 use super::super::grid::Grid;
 use super::{
     AskChrome, AskLayout, ROW_PREFIX_OPTION, ROW_PREFIX_OTHER, RowKind, option_text_width,
-    other_text, other_text_width, other_window, preview_box_span, review_answer_lines, tab_label,
-    truncate_to_width, wrap,
+    other_text, other_text_width, other_window, preview_indent, review_answer_lines, tab_label,
+    truncate_to_width, wrap, wrap_with_first_prefix,
 };
 
 /// 绘制面板；返回聚焦且编辑态时的光标绝对坐标（行, 列）。
@@ -57,7 +57,6 @@ fn draw_top_rule(grid: &mut Grid, lay: &AskLayout, ask: &AskState, chrome: AskCh
         return;
     }
 
-    // 右侧排队计数（` 1/N `，留 1 列收尾横线）。
     let mut right_limit = area.right();
     if chrome.total > 1 {
         let counter = format!(" 1/{} ", chrome.total);
@@ -69,7 +68,6 @@ fn draw_top_rule(grid: &mut Grid, lay: &AskLayout, ask: &AskState, chrome: AskCh
         }
     }
 
-    // 左侧标题：`─ Ask ` / `─ Ask · Q2/3 ` / `─ Ask · Review `，后接可选外部来源。
     let title = if ask.is_confirm() {
         format!(" {} · {} ", a::ASK_TITLE, a::ASK_TITLE_REVIEW)
     } else if ask.tab_len() > 1 {
@@ -92,7 +90,6 @@ fn draw_top_rule(grid: &mut Grid, lay: &AskLayout, ask: &AskState, chrome: AskCh
     x = x.saturating_add(title_w);
 
     if let Some(source) = chrome.source.map(str::trim).filter(|s| !s.is_empty()) {
-        // 去掉 title 尾部空格，以 `· <source> ` 衔接。
         let sep_x = x.saturating_sub(1);
         let rem = right_limit.saturating_sub(sep_x);
         if rem > 4 {
@@ -144,7 +141,6 @@ fn draw_tabs(grid: &mut Grid, lay: &AskLayout, ask: &AskState) {
             continue;
         }
         if *index < total && ask.is_question_answered(*index) {
-            // 已答未激活 Tab：`✓` 用 accent 色，其余文字用正常色（清晰区分已答与未答）。
             let prefix = format!(" {}", a::ASK_TAB_DONE);
             let pw = u16::try_from(prefix.width())
                 .unwrap_or(u16::MAX)
@@ -190,20 +186,19 @@ fn draw_question(grid: &mut Grid, lay: &AskLayout, ask: &AskState) {
     }
 }
 
-/// 列表：选项卡片流 / 焦点下挂带框预览 / 轻虚线分隔 / 原地 Other / 结构化 Submit 回顾。
+/// 列表：结构化选项流（`item:` / `description:` / 无边框 `preview:`）/ 轻虚线分隔 / 原地 Other / 结构化 Submit 回顾。
 fn draw_rows(grid: &mut Grid, lay: &AskLayout, ask: &AskState) {
     for row in &lay.rows {
         match row.kind {
             RowKind::OptionLabel { index, line } => {
                 draw_option_label(grid, row.rect, ask, index, line);
             }
+            RowKind::FieldGap { .. } | RowKind::OptionGap | RowKind::ReviewGap => {}
             RowKind::OptionDesc { index, line } => {
                 draw_option_desc(grid, row.rect, ask, index, line);
             }
-            RowKind::PreviewTop { .. } => draw_preview_top(grid, row.rect),
+            RowKind::PreviewHeader { .. } => draw_preview_header(grid, row.rect),
             RowKind::PreviewLine { line, .. } => draw_preview_line(grid, row.rect, lay, line),
-            RowKind::PreviewBottom { .. } => draw_preview_bottom(grid, row.rect),
-            RowKind::OptionGap | RowKind::ReviewGap => {}
             RowKind::OtherDivider => draw_other_divider(grid, row.rect),
             RowKind::Other { line } => draw_other(grid, row.rect, ask, line),
             RowKind::ReviewHeader { index } => draw_review_header(grid, row.rect, ask, index),
@@ -225,7 +220,7 @@ fn option_marker(multi: bool, selected: bool) -> &'static str {
     }
 }
 
-/// 选项标题折行：首行绘制 `❯ 1. (•) `（9 列前缀），续行与首行正文同列对齐。
+/// 选项标题折行：首行绘制 `❯ 1. (•) item: <label>`，续行对齐列 9。
 fn draw_option_label(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, line: usize) {
     let Some(option) = ask
         .question()
@@ -238,6 +233,20 @@ fn draw_option_label(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, 
         .get(ask.current)
         .is_some_and(|picked| picked.contains(&index));
     let pointed = ask.highlight.get(ask.current).copied() == Some(index);
+    let body_x = rect.x.saturating_add(ROW_PREFIX_OPTION);
+    let body_w = rect.width.saturating_sub(ROW_PREFIX_OPTION);
+    let wrapped = wrap_with_first_prefix(
+        a::ASK_FIELD_ITEM,
+        option.label.trim(),
+        option_text_width(rect.width),
+    );
+    let text = wrapped.get(line).map(String::as_str).unwrap_or("");
+    let value_style = if pointed {
+        style::strong()
+    } else {
+        style::text()
+    };
+
     if line == 0 {
         if pointed {
             grid.put_clipped(rect.x, rect.y, a::ASK_CURSOR, style::accent(), 2);
@@ -263,25 +272,34 @@ fn draw_option_label(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, 
             meta_style,
             rect.width.saturating_sub(5),
         );
+        if body_w == 0 {
+            return;
+        }
+        let pw = u16::try_from(a::ASK_FIELD_ITEM.width())
+            .unwrap_or(u16::MAX)
+            .min(body_w);
+        grid.put_clipped(
+            body_x,
+            rect.y,
+            a::ASK_FIELD_ITEM,
+            style::border_label_prefix(),
+            pw,
+        );
+        if body_w > pw {
+            grid.put_clipped(
+                body_x.saturating_add(pw),
+                rect.y,
+                text,
+                value_style,
+                body_w.saturating_sub(pw),
+            );
+        }
+    } else if body_w > 0 {
+        grid.put_clipped(body_x, rect.y, text, value_style, body_w);
     }
-    let wrapped = wrap(option.label.trim(), option_text_width(rect.width));
-    let Some(text) = wrapped.get(line) else {
-        return;
-    };
-    grid.put_clipped(
-        rect.x.saturating_add(ROW_PREFIX_OPTION),
-        rect.y,
-        text,
-        if pointed {
-            style::strong()
-        } else {
-            style::text()
-        },
-        rect.width.saturating_sub(ROW_PREFIX_OPTION),
-    );
 }
 
-/// 选项描述：缩进 9 列后按全宽折行，逐行压暗绘制（长描述绝不截断）。
+/// 选项描述：首行带淡青 `description: ` 前缀，全部折行完整展示（绝不截断）。
 fn draw_option_desc(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, line: usize) {
     let Some(description) = ask
         .question()
@@ -290,94 +308,78 @@ fn draw_option_desc(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, l
     else {
         return;
     };
-    let wrapped = wrap(description, option_text_width(rect.width));
+    let body_x = rect.x.saturating_add(ROW_PREFIX_OPTION);
+    let body_w = rect.width.saturating_sub(ROW_PREFIX_OPTION);
+    if body_w == 0 {
+        return;
+    }
+    let wrapped = wrap_with_first_prefix(
+        a::ASK_FIELD_DESC,
+        description,
+        option_text_width(rect.width),
+    );
     let Some(text) = wrapped.get(line) else {
         return;
     };
+    if line == 0 {
+        let pw = u16::try_from(a::ASK_FIELD_DESC.width())
+            .unwrap_or(u16::MAX)
+            .min(body_w);
+        grid.put_clipped(
+            body_x,
+            rect.y,
+            a::ASK_FIELD_DESC,
+            style::border_label_prefix(),
+            pw,
+        );
+        if body_w > pw {
+            grid.put_clipped(
+                body_x.saturating_add(pw),
+                rect.y,
+                text,
+                style::muted(),
+                body_w.saturating_sub(pw),
+            );
+        }
+    } else {
+        grid.put_clipped(body_x, rect.y, text, style::muted(), body_w);
+    }
+}
+
+/// 无边框预览字段标签行：`preview:`（淡青前缀色，不画任何外层边框）。
+fn draw_preview_header(grid: &mut Grid, rect: Rect) {
+    let indent = preview_indent(rect.width);
+    let x = rect.x.saturating_add(indent);
+    let w = rect.width.saturating_sub(indent);
+    if w == 0 {
+        return;
+    }
     grid.put_clipped(
-        rect.x.saturating_add(ROW_PREFIX_OPTION),
+        x,
         rect.y,
-        text,
-        style::muted(),
-        rect.width.saturating_sub(ROW_PREFIX_OPTION),
+        a::ASK_FIELD_PREVIEW,
+        style::border_label_prefix(),
+        w,
     );
 }
 
-/// 带框预览顶边：`┌ Preview ──────────┐`。
-fn draw_preview_top(grid: &mut Grid, rect: Rect) {
-    let (indent, box_w) = preview_box_span(rect.width);
-    if box_w < 6 {
-        return;
-    }
-    let bx = rect.x.saturating_add(indent);
-    let border = style::muted_on_border();
-    grid.put_clipped(bx, rect.y, "┌", border, 1);
-    let title = format!(" {} ", a::ASK_PREVIEW_TITLE);
-    let tw = u16::try_from(title.width())
-        .unwrap_or(u16::MAX)
-        .min(box_w.saturating_sub(2));
-    grid.put_clipped(bx.saturating_add(1), rect.y, &title, style::muted(), tw);
-    let fill_start = bx.saturating_add(1).saturating_add(tw);
-    let right_corner = bx.saturating_add(box_w.saturating_sub(1));
-    let fill_len = right_corner.saturating_sub(fill_start);
-    if fill_len > 0 {
-        grid.put_clipped(
-            fill_start,
-            rect.y,
-            &"─".repeat(usize::from(fill_len)),
-            border,
-            fill_len,
-        );
-    }
-    grid.put_clipped(right_corner, rect.y, "┐", border, 1);
-}
-
-/// 带框预览内容行：`│ <diagram spans> │`。
+/// 无边框预览内容行：直接按缩进绘制 `diagram::render_preview_diagram` 渲染结果。
 fn draw_preview_line(grid: &mut Grid, rect: Rect, lay: &AskLayout, index: usize) {
     let Some(line) = lay.preview_lines.get(index) else {
         return;
     };
-    let (indent, box_w) = preview_box_span(rect.width);
-    let bx = rect.x.saturating_add(indent);
-    let (inner_x, inner_right) = if box_w >= 6 {
-        let border = style::muted_on_border();
-        grid.put_clipped(bx, rect.y, "│", border, 1);
-        grid.put_clipped(
-            bx.saturating_add(box_w.saturating_sub(1)),
-            rect.y,
-            "│",
-            border,
-            1,
-        );
-        (
-            bx.saturating_add(2),
-            bx.saturating_add(box_w.saturating_sub(2)),
-        )
-    } else {
-        (bx, rect.right())
-    };
-    let mut x = inner_x.saturating_add(line.indent);
+    let indent = preview_indent(rect.width);
+    let mut x = rect.x.saturating_add(indent).saturating_add(line.indent);
+    let right = rect.right();
     for (text, span_style) in &line.spans {
-        let remaining = inner_right.saturating_sub(x);
+        let remaining = right.saturating_sub(x);
         if remaining == 0 {
             break;
         }
         grid.put_clipped(x, rect.y, text, *span_style, remaining);
         let width = u16::try_from(text.width()).unwrap_or(u16::MAX);
-        x = x.saturating_add(width).min(inner_right);
+        x = x.saturating_add(width).min(right);
     }
-}
-
-/// 带框预览底边：`└───────────────────┘`。
-fn draw_preview_bottom(grid: &mut Grid, rect: Rect) {
-    let (indent, box_w) = preview_box_span(rect.width);
-    if box_w < 6 {
-        return;
-    }
-    let bx = rect.x.saturating_add(indent);
-    let border = style::muted_on_border();
-    let mid = "─".repeat(usize::from(box_w.saturating_sub(2)));
-    grid.put_clipped(bx, rect.y, &format!("└{mid}┘"), border, box_w);
 }
 
 /// 预设选项与 `Other...` 之间的轻虚线分隔 `┄┄┄`。

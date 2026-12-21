@@ -657,10 +657,12 @@ pub const REPORT_LABEL: &str = "Report:";
 pub const CHANGED_FILES_LABEL: &str = "Changed files:";
 pub const AGENT_ID_LABEL: &str = "agent_id:";
 pub const PREVIOUS_STATUS_LABEL: &str = "previous:";
-/// 面板顶线标题与预览框标题（全英文）。
+/// 面板顶线标题与结构化选项字段前缀（全英文）。
 pub const ASK_TITLE: &str = "Ask";
 pub const ASK_TITLE_REVIEW: &str = "Review";
-pub const ASK_PREVIEW_TITLE: &str = "Preview";
+pub const ASK_FIELD_ITEM: &str = "item: ";
+pub const ASK_FIELD_DESC: &str = "description: ";
+pub const ASK_FIELD_PREVIEW: &str = "preview:";
 /// Tab 已答/未答状态图标。
 pub const ASK_TAB_DONE: &str = "✓";
 pub const ASK_TAB_TODO: &str = "○";
