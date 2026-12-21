@@ -15,7 +15,7 @@
   - **验收与测试**：
     - 新增复现测试：`report_batch_turn_creates_capturing_scope_and_allows_file_mutations`，验证子代理汇报唤醒的父回合可正常 `prepare_mutations` / `commit_mutations`（不再报 `DbError::RewindUnavailable`），且 `finish` 后 `agent_turn_file_scope.state` 封口为 `'complete'`。
 
-- [ ] **T1.2 Steer 切段封口 assistant 消息持久化 Usage 与 TurnStats（P1a）**
+- [x] **T1.2 Steer 切段封口 assistant 消息持久化 Usage 与 TurnStats（P1a）**
   - **涉及文件**：`src/db/chat/steer.rs`、`src/db/service/chat.rs`、`src/event/chat/steer.rs`、`src/event/chat/mod.rs`、`src/db/chat/tests/steer.rs`
   - **实现要点**：
     - 定义 `SteerSealStats { usage, turn_stats }`，更新 `begin_steer_turn` 与 `begin_steer_report_turn` 在封口旧 streaming assistant 时同步写入 `input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`turn_output_tokens`、`decode_ms`、`turn_duration_ms`，并增量更新 `agent_session` 总用量。

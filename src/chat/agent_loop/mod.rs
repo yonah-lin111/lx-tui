@@ -211,6 +211,10 @@ pub enum AgentHostRequest {
     RuntimeStateUpdates { reply: oneshot::Sender<Vec<String>> },
     /// 下一次采样前取当前轮的 steer 批次（事件层负责落库与 UI 推进）。
     SteerInputs {
+        /// 切段前已采集的最后一步 usage，随封口写回旧 assistant 消息。
+        usage: Usage,
+        /// 切段前累计的输出吞吐，随封口写回旧 assistant 消息。
+        throughput: TurnThroughput,
         reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
     },
     /// 只读探测当前轮是否还有未注入的 steer（不消费、不写库）。
@@ -449,13 +453,19 @@ pub trait AgentHost: Send {
     /// 由终态 handler 决定提升或退回输入框。
     fn take_steer_inputs(
         &mut self,
+        usage: Usage,
+        throughput: TurnThroughput,
     ) -> impl Future<Output = Result<Vec<SteerInput>, HostError>> + Send
     where
         Self: Sized,
     {
         async move {
             let (reply, receiver) = oneshot::channel();
-            self.send(AgentHostRequest::SteerInputs { reply });
+            self.send(AgentHostRequest::SteerInputs {
+                usage,
+                throughput,
+                reply,
+            });
             recv_or_cancel(receiver).await
         }
     }
@@ -603,7 +613,7 @@ where
         }
         // 安全边界注入：只在 loop 顶部（工具批处理全部结算、压缩完成之后）。
         if can_drain_steer {
-            match host.take_steer_inputs().await {
+            match host.take_steer_inputs(usage, throughput).await {
                 Ok(inputs) => {
                     if inputs.is_empty() && awaited_steer {
                         // 等待期间用户撤回了 pending：不要空跑一次模型。

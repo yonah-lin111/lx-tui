@@ -1131,7 +1131,7 @@ async fn pre_tool_use_block_skips_auto_switch_and_updated_input_guides_switch() 
                 | AgentHostRequest::RuntimeStateUpdates { reply } => {
                     let _ = reply.send(Vec::new());
                 }
-                AgentHostRequest::SteerInputs { reply } => {
+                AgentHostRequest::SteerInputs { reply, .. } => {
                     let _ = reply.send(Ok(Vec::new()));
                 }
                 AgentHostRequest::HasPendingSteers { reply } => {

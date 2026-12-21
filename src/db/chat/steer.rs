@@ -6,15 +6,23 @@ use rusqlite::{OptionalExtension, params};
 
 use super::super::{Database, DbError, Result, new_external_id, now_ms};
 use super::{
-    ChatPart, MAX_MESSAGE_BYTES, MessageAttachmentInput, ModelSnapshot, TurnCommitted, attachment,
-    next_session_sequence, replace_parts, rewind,
+    ChatPart, MAX_MESSAGE_BYTES, MessageAttachmentInput, ModelSnapshot, TurnCommitted, TurnStats,
+    Usage, attachment, next_session_sequence, replace_parts, rewind,
 };
+
+/// Steer 切段封口前一段 streaming assistant 时一并落库的用量与吞吐快照。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SteerSealStats {
+    pub usage: Usage,
+    pub turn_stats: TurnStats,
+}
 
 impl Database {
     /// steer 提交：同一事务内关闭上一段 streaming assistant，并开启新的 user/assistant 轮。
     ///
-    /// 旧片段没有最终 usage，不写消息级或会话级 token；`stop_reason = 'steer'` 同时标记
-    /// 被 steer 截断的旧 assistant 与新插入的 steer user 消息。任一步失败整体回滚，不产生半轮。
+    /// 旧片段可携带已采集的 usage 与吞吐统计（不重复计入会话级账单，由整轮 `finish` 统一累计）；
+    /// `stop_reason = 'steer'` 同时标记被 steer 截断的旧 assistant 与新插入的 steer user 消息。
+    /// 任一步失败整体回滚，不产生半轮。
     #[allow(clippy::too_many_arguments)]
     pub fn begin_steer_turn(
         &self,
@@ -25,6 +33,31 @@ impl Database {
         user_text: &str,
         attachments: &[MessageAttachmentInput],
         model: &ModelSnapshot,
+    ) -> Result<TurnCommitted> {
+        self.begin_steer_turn_with_stats(
+            workspace,
+            session_id,
+            previous_assistant_id,
+            previous_parts,
+            user_text,
+            attachments,
+            model,
+            &SteerSealStats::default(),
+        )
+    }
+
+    /// steer 提交（带旧 assistant 片段的 usage 与吞吐快照）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_steer_turn_with_stats(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        previous_assistant_id: &str,
+        previous_parts: &[ChatPart],
+        user_text: &str,
+        attachments: &[MessageAttachmentInput],
+        model: &ModelSnapshot,
+        seal: &SteerSealStats,
     ) -> Result<TurnCommitted> {
         if user_text.trim().is_empty() && attachments.is_empty() {
             return Err(DbError::InvalidDraft);
@@ -64,9 +97,29 @@ impl Database {
         replace_parts(&transaction, previous_assistant_id, previous_parts, now)?;
         let closed = transaction.execute(
             r#"UPDATE agent_message
-               SET status = 'complete', stop_reason = 'steer', completed_at_ms = ?1
-               WHERE external_id = ?2 AND session_id = ?3 AND status = 'streaming'"#,
-            params![now, previous_assistant_id, session_id],
+               SET status = 'complete',
+                   stop_reason = 'steer',
+                   input_tokens = ?1,
+                   output_tokens = ?2,
+                   cache_read_tokens = ?3,
+                   cache_write_tokens = ?4,
+                   turn_output_tokens = COALESCE(?5, turn_output_tokens),
+                   decode_ms = COALESCE(?6, decode_ms),
+                   turn_duration_ms = COALESCE(?7, turn_duration_ms),
+                   completed_at_ms = ?8
+               WHERE external_id = ?9 AND session_id = ?10 AND status = 'streaming'"#,
+            params![
+                seal.usage.input,
+                seal.usage.output,
+                seal.usage.cache_read,
+                seal.usage.cache_write,
+                seal.turn_stats.output_tokens,
+                seal.turn_stats.decode_ms,
+                seal.turn_stats.duration_ms,
+                now,
+                previous_assistant_id,
+                session_id,
+            ],
         )?;
         if closed == 0 {
             return Err(DbError::MessageNotStreaming);
@@ -149,6 +202,33 @@ impl Database {
         report_ids: &[String],
         model: &ModelSnapshot,
     ) -> Result<TurnCommitted> {
+        self.begin_steer_report_turn_with_stats(
+            workspace,
+            session_id,
+            previous_assistant_id,
+            previous_parts,
+            envelope,
+            reports_json,
+            report_ids,
+            model,
+            &SteerSealStats::default(),
+        )
+    }
+
+    /// 流中后台汇报 steer 切分（带旧 assistant 片段的 usage 与吞吐快照）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_steer_report_turn_with_stats(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        previous_assistant_id: &str,
+        previous_parts: &[ChatPart],
+        envelope: &str,
+        reports_json: &str,
+        report_ids: &[String],
+        model: &ModelSnapshot,
+        seal: &SteerSealStats,
+    ) -> Result<TurnCommitted> {
         if envelope.trim().is_empty() {
             return Err(DbError::InvalidDraft);
         }
@@ -181,9 +261,29 @@ impl Database {
         replace_parts(&transaction, previous_assistant_id, previous_parts, now)?;
         let closed = transaction.execute(
             r#"UPDATE agent_message
-               SET status = 'complete', stop_reason = 'steer', completed_at_ms = ?1
-               WHERE external_id = ?2 AND session_id = ?3 AND status = 'streaming'"#,
-            params![now, previous_assistant_id, session_id],
+               SET status = 'complete',
+                   stop_reason = 'steer',
+                   input_tokens = ?1,
+                   output_tokens = ?2,
+                   cache_read_tokens = ?3,
+                   cache_write_tokens = ?4,
+                   turn_output_tokens = COALESCE(?5, turn_output_tokens),
+                   decode_ms = COALESCE(?6, decode_ms),
+                   turn_duration_ms = COALESCE(?7, turn_duration_ms),
+                   completed_at_ms = ?8
+               WHERE external_id = ?9 AND session_id = ?10 AND status = 'streaming'"#,
+            params![
+                seal.usage.input,
+                seal.usage.output,
+                seal.usage.cache_read,
+                seal.usage.cache_write,
+                seal.turn_stats.output_tokens,
+                seal.turn_stats.decode_ms,
+                seal.turn_stats.duration_ms,
+                now,
+                previous_assistant_id,
+                session_id,
+            ],
         )?;
         if closed == 0 {
             return Err(DbError::MessageNotStreaming);

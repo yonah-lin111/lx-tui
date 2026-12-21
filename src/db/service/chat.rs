@@ -376,8 +376,7 @@ impl Persistence {
         attachments: &[crate::db::chat::MessageAttachmentInput],
         model: &crate::db::chat::ModelSnapshot,
     ) -> crate::db::Result<crate::db::chat::TurnCommitted> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.begin_steer_turn(
+        self.begin_steer_turn_with_stats(
             workspace,
             session_id,
             previous_assistant_id,
@@ -385,6 +384,33 @@ impl Persistence {
             user_text,
             attachments,
             model,
+            &crate::db::chat::SteerSealStats::default(),
+        )
+    }
+
+    /// steer 提交（带旧 streaming assistant 的 usage 与吞吐快照）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_steer_turn_with_stats(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        previous_assistant_id: &str,
+        previous_parts: &[crate::db::chat::ChatPart],
+        user_text: &str,
+        attachments: &[crate::db::chat::MessageAttachmentInput],
+        model: &crate::db::chat::ModelSnapshot,
+        seal: &crate::db::chat::SteerSealStats,
+    ) -> crate::db::Result<crate::db::chat::TurnCommitted> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.begin_steer_turn_with_stats(
+            workspace,
+            session_id,
+            previous_assistant_id,
+            previous_parts,
+            user_text,
+            attachments,
+            model,
+            seal,
         )
     }
 
@@ -401,8 +427,7 @@ impl Persistence {
         report_ids: &[String],
         model: &crate::db::chat::ModelSnapshot,
     ) -> crate::db::Result<crate::db::chat::TurnCommitted> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.begin_steer_report_turn(
+        self.begin_steer_report_turn_with_stats(
             workspace,
             session_id,
             previous_assistant_id,
@@ -411,6 +436,35 @@ impl Persistence {
             reports_json,
             report_ids,
             model,
+            &crate::db::chat::SteerSealStats::default(),
+        )
+    }
+
+    /// 流中后台汇报 steer 切分（带旧 streaming assistant 的 usage 与吞吐快照）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_steer_report_turn_with_stats(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        previous_assistant_id: &str,
+        previous_parts: &[crate::db::chat::ChatPart],
+        envelope: &str,
+        reports_json: &str,
+        report_ids: &[String],
+        model: &crate::db::chat::ModelSnapshot,
+        seal: &crate::db::chat::SteerSealStats,
+    ) -> crate::db::Result<crate::db::chat::TurnCommitted> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.begin_steer_report_turn_with_stats(
+            workspace,
+            session_id,
+            previous_assistant_id,
+            previous_parts,
+            envelope,
+            reports_json,
+            report_ids,
+            model,
+            seal,
         )
     }
 
