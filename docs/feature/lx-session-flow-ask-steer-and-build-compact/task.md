@@ -1,7 +1,7 @@
 # `lx` 会话执行链路修复、`ask` 限额与面板重构、Steer `Esc` 撤销根治及 `Build Approval` 压缩执行任务拆解（Task List）
 
-> **关联设计文档**：[`design.md`](./design.md)
-> **状态**：待审核（用户确认 `design.md` 与本 `task.md` 后按 Phase 顺序实施）
+> **关联设计文档**：[`design.md`](./design.md) ｜ **代码审查报告**：[`review.md`](./review.md)
+> **状态**：Phase 1–7 实施中（Phase 1–6 已交付，现依据 `review.md` 执行 Phase 7 缺陷修复与文档同步）
 
 ---
 
@@ -189,7 +189,21 @@
 - [x] **T6.2 精准测试与全量回归**
   - 先跑受影响模块单测（`ask`、`steer`、`daemon`、`work_mode`、`compact`、`subagent`、`mcp`、`rewind`），再跑全量 `rtk cargo test` 确保零回归。
 - [ ] **T6.3 人工 TUI 视觉与交互验收清单（供用户 `cargo run` 确认）**
-  - 触发带 3–4 题、长中文 `header`/`description` 与 `preview` 的 `ask`，确认无字符超限报错且方案 B 布局清晰美观；
+  - 触发带 3–4 题、长中文 `header`/`description`、省略 `description` 选项与 Markdown `preview` 的 `ask`，确认无字符超限报错、全宽横向选项列表清爽清晰、底部 `─ Preview ───` 独立可滚且离开即收起；
   - 流中排队 1 条与多条 steer 后按 `Esc` 撤销，确认立即回显输入框且后续绝不再发送到消息列表；
-  - Plan 结束弹出 `Build Approval`，确认 `<40%` 与 `>=40%` 动态排序、`Compact context (XX% used) and build` 完成压缩后自动切 Build 并按审定文档路径开跑；
-  - 并行委派多个 `explorer` 后确认仅在整批完成时合并唤醒一次，且唤醒后首次 `write` 不再报 `rewind unavailable`。
+  - 空会话手动 `/plan` 后要求写入 `docs/feature/.../design.md` 并调用 `request_build`，确认模型直接识别 `<plan_mode>`、调用 `enter_plan(bound_docs)` 绑定落盘并在 `Build Approval` 批准后以 `◆ Build approved` 系统卡片启动实施轮（不画 `> ` 用户气泡、按 `↑` 不回溯）；
+  - 并行委派多个 `explorer` 后确认 4 个 MCP 均可用、仅在整批完成时合并唤醒一次，且唤醒后首次 `write` 不再报 `rewind unavailable`。
+
+---
+
+## Phase 7：后续迭代增强与 Review 缺陷修复（依据 `review.md`）
+
+- [x] **T7.1 后续实测缺陷修复（`500c4186` / `5fbf79d2` / `f880c0a6` / `d9c483aa` / `faccdfff` / `bf9250ee`）**
+  - 子代理 `follow_up_subagents` 独立跟踪与空闲/忙碌统一批次屏障；
+  - MCP 冷启动绑定有效根、`merge_monotonic` 单调合并与 `3000ms` 预算；
+  - Plan 模式 `<plan_mode>` 上下文注入、Plan 内复用 `enter_plan(bound_docs)` 绑定文档与清除 `wait_agent` 误导文案；
+  - `ask` schema/校验对齐 Claude Code（可选 `id`/`description`、Markdown `preview`、防 DoS 字节上限）与全宽选项 + 底部独立可滚预览布局（高度上限 80%）；
+  - Plan 切 Build 提示词改用 `<build_approved>` 系统标签并以 `◆ Build approved` 可折叠系统卡片渲染。
+- [ ] **T7.2 修复 `review.md` 全部 P1 缺陷（P1-1 ~ P1-5）**
+- [ ] **T7.3 修复 `review.md` 全部 P2 缺陷（P2-1 ~ P2-9）**
+- [ ] **T7.4 清理 `review.md` 全部 P3 瑕疵（P3-1 ~ P3-3）并全量验证**

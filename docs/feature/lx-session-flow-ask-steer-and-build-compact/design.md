@@ -1,8 +1,8 @@
 # `lx` 会话执行链路修复、`ask` 限额与面板重构、Steer `Esc` 撤销根治及 `Build Approval` 压缩执行设计文档
 
-> **状态**：待审核（`design.md` 与 [`task.md`](./task.md) 经用户确认后进入实施阶段）
+> **状态**：已实施并完成多轮代码评审（详见 [`review.md`](./review.md) 与 [`task.md`](./task.md)）
 > **归属目录**：`docs/feature/lx-session-flow-ask-steer-and-build-compact/`
-> **依据会话**：`sess-18f3249e87a2c500-0`（`~/.lx-t-dev/db/lx.db`）
+> **依据会话**：`sess-18f3249e87a2c500-0`、`sess-18f33173d36a8770-1c`、`sess-18f33445b3f6bad8-e4`、`sess-18f334f23c485c28-37f`、`sess-18f33aee68f85320-0`
 
 ---
 
@@ -15,21 +15,24 @@
    - 被 `steer` 切段封口的 assistant 消息未写入 usage 统计（`input_tokens/output_tokens/cache_read_tokens` 全为 `NULL`）；
    - Turn 0 MCP 冷启动等待在任意 1 个快 server 就绪后即提前返回，漏等仍在连接中的慢 server（导致首轮工具面缺失与次轮全量 prompt cache 失效）；
    - 并行子代理逐个完成即刻唤醒父会话，引发多次空转回合与 token/cache 浪费。
-2. **`ask` 工具参数字符上限调整**：对齐主流 Agent 的“软引导 + 高安全防线 + UI 兜底”，消除正常中文 `header`/`description` 被 `invalid_arguments` 拒绝的问题。
-3. **`ask` 底部交互面板视觉与布局重构**：采用**方案 B（紧凑单栏卡片流 + 焦点下挂带框预览）**，建立清晰的视觉层次、留白节奏、已答状态 Tab、标签自动折行与 `Other...` 分区。
+2. **`ask` 工具参数校验对齐 Claude Code**：`id` 与 `option.description` 均为可选，`preview` 支持 Markdown 且移除紧行列数硬拦截，仅保留防 DoS 字节/字符上限与核心结构校验，彻底消除正常中文 `header`/`description` 或省略 `description` 触发 `invalid_arguments` 的问题。
+3. **`ask` 底部交互面板视觉与布局重构**：采用**全宽横向选项列表 + 底部独立可滚 `─ Preview ───` Markdown 预览区**（去 `item:`/`description:`/`preview:` 机械前缀、高度上限扩至 `80%`、离开有预览项即收起、无 `(no preview)`、列表与预览独立滚动）。
 4. **Steer `Esc` 撤销失效、回显被清与事后幽灵发送根治**：修复 headless daemon engine 双重写入 `daemon_steer_ids` 的索引错位主因，并闭合并发 HTTP 乱序、50ms tick 竞态、按计数误删与会话切换残留等全部次生竞态。
-5. **`Build Approval` 压缩上下文并按计划执行**：参考 Claude Code `ExitPlanMode`，新增 `Compact context (XX% used) and build`（含带草稿变体），按上下文占用 `>= 40%` 动态置顶；复用 `/compact` 管线事务化执行，并显式注入审定计划文档路径或提案正文驱动 Build 实施。
+5. **`Build Approval` 压缩上下文执行、`◆ Build approved` 系统卡片与 Plan 模式增强**：
+   - 参考 Claude Code `ExitPlanMode`，新增 `Compact context (XX% used) and build`（含带草稿变体），按上下文占用 `>= 40%` 动态置顶；复用 `/compact` 管线事务化执行；
+   - 批准切 Build 后的英文交接提示词改用 `<build_approved ...>...</build_approved>` 包裹并在历史区渲染为可折叠 `◆ Build approved` 系统事件卡片（绝不渲染为普通 `> ` 用户气泡，不入 `prompt_history`）；
+   - 补齐 Plan 模式运行时 `<plan_mode>` 上下文注入、Plan 内复用 `enter_plan(bound_docs=[...])` 绑定文档并同轮恢复写工具、清除 `spawn_agent` 结果中诱导 `wait_agent` 的残留提示，并修正 `LX_SYSTEM_PROMPT` 框线内嵌标题范例（`PROMPT_VERSION = "lx-26"`）。
 
 ### 1.1 已锁定的 6 项核心决策（Invariants & Decisions）
 
 | 编号 | 决策主题 | 已确认方案 | 不可违背的不变量 |
 | :--- | :--- | :--- | :--- |
-| **D1** | 会话执行链路修复范围 | 全量纳入：P0 `begin_turn_scope` + P1a Steer 切段 usage + P1b Turn 0 MCP 全量短等 + P2 并行子代理按批唤醒 | 任何开启新 Turn 的 DB 事务都必须成对拥有 `agent_turn_file_scope`；MCP 等待绝不超出既有有界超时 |
-| **D2** | 并行子代理完成唤醒策略 | 按 `agent_subagent.spawn_message_id` 分批屏障：同批次非 `monitor` 子代理全齐再醒；任一批次齐 / 任意子代理 `failed`/`interrupted` / `monitor` / 续跑完成均立即唤醒并捎带所有已就绪汇报 | 跨时段批次绝不互相阻塞；DB 待投记录永不丢唤醒 |
-| **D3** | `ask` 字符上限策略 | 软引导 + 高安全防线 + UI 截断/折行：`questions: 4`、`header: 40`、`label: 160`、`description: 800`、`question: 2000`、`preview: 16KiB / 80行 / 500列 / 总 64KiB` | 提示词与 schema 全英文；保留非空、id 格式、非法控制字符与 1 MiB 整包安全校验 |
-| **D4** | `ask` 底部面板布局 | **方案 B**：全宽单栏卡片流（永不左右分栏）+ 顶线进度标题 + 已答标记可滑窗 Tab + 加粗题干 + 选项间呼吸空行与编号 + `label` 折行 + 当前高亮项正下方手风琴带框 `Preview` + 轻虚线隔开 `Other...` + 底线与底栏 | 遵循 `lx-tui` 透明底清底、不铺模态背景、高度上限 70%、极矮窗格保底至少 1 行可操作、全英文控件文案 |
-| **D5** | Steer `Esc` 撤销修复 | 修复 `engine.rs` 与 `steer.rs` 双重 push 导致 `daemon_steer_ids` 错位 + `DaemonBridge` 按会话串行化 steer HTTP 操作 + engine 立即响应 `SteerCommand` + `TurnSegmentStarted` 携带 `consumed_steer_ids` | 任意时刻恒满足 `daemon_steer_ids.len() == pending_steers.len()`；快速 `Enter -> Esc` 绝不乱序 |
-| **D6** | `Build Approval` 压缩执行 | 复用 `/compact` LLM 摘要 + 显式计划交接；当 `used_percent >= Some(40)` 时压缩项动态置顶第 1 项，否则 `Approve and build` 第 1 项、压缩项第 2 项；`for_review_with_draft` 同步支持 | 压缩前先核验文档 SHA-256；压缩成功（或 `Empty` 无损降级）后再原子批准切 Build；压缩失败留在 Plan 且不丢待审批单 |
+| **D1** | 会话执行链路修复范围 | 全量纳入：P0 `begin_turn_scope` + P1a Steer 切段 usage（仅写消息行、由整轮 `finish` 统一累加会话总额防重复计费） + P1b Turn 0 MCP 全量短等（绑定有效根、`merge_monotonic` 单调合并、`COLD_START_WAIT_BUDGET = 3000ms`） + P2 并行子代理按批唤醒（`follow_up_subagents` 独立跟踪、空闲与忙碌态共用屏障） | 任何开启新 Turn 的 DB 事务都必须成对拥有 `agent_turn_file_scope`；MCP 等待绝不超出既有有界超时且不丢已就绪 server |
+| **D2** | 并行子代理完成唤醒策略 | 按 `agent_subagent.spawn_message_id` 分批屏障（空闲唤醒与忙碌态 steer 注入统一生效）：同批次非 `monitor` 初始子代理全齐再醒；任一批次齐 / 任意子代理 `failed`/`interrupted` / `monitor` / 真实续跑（`follow_up_subagents`）完成均立即唤醒并捎带所有已就绪汇报 | 跨时段批次绝不互相阻塞；DB 待投记录永不丢唤醒 |
+| **D3** | `ask` 参数校验与 schema 策略 | 对齐 Claude Code 宽容校验 + 防 DoS 护栏：`id` 与 `option.description` 均可选，`preview` 支持 Markdown 且不设行列数硬拒绝；防 DoS 上限为 `questions: 4`、`options: 0..=4`、`header: 200`、`question: 8000`、`label: 1000`、`description: 4000`、`preview: 16KiB / 总 64KiB` | 提示词与 schema 全英文；保留非空白、去重、非法控制字符与防 DoS 字节校验 |
+| **D4** | `ask` 底部面板布局 | **全宽横向选项列表 + 底部独立可滚 Markdown 预览区**：永不左右分栏、去掉 `item:`/`description:`/`preview:` 机械前缀、高度上限 **80%**（`LX_ASK_HEIGHT_PERCENT = 80`）；仅当前高亮选项带非空 `preview` 时在所有选项下方以 `─ Preview ───` 展示独立可滚 Markdown 预览，离开即收起，无 `(no preview)` | 遵循 `lx-tui` 透明底清底、不铺模态背景、极矮窗格保底至少 1 行可操作、全英文控件文案、选项与预览双区独立滚轮 |
+| **D5** | Steer `Esc` 撤销修复 | 修复 `engine.rs` 与 `steer.rs` 双重 push 导致 `daemon_steer_ids` 错位 + `DaemonBridge` 按会话串行化 steer HTTP 操作（本地 `Submit+Cancel` 消解） + engine 立即响应 `SteerCommand` + `TurnSegmentStarted` 携带 `consumed_steer_ids` 与被封口段 usage | 任意时刻恒满足 `daemon_steer_ids.len() == pending_steers.len()`；快速 `Enter -> Esc` 绝不乱序 |
+| **D6** | `Build Approval` 压缩执行与 Plan 增强 | 复用 `/compact` LLM 摘要 + `<build_approved>` 显式计划交接（历史区渲染为 `◆ Build approved` 系统事件卡，不入 `prompt_history`）；`used_percent >= Some(40)` 时压缩项置顶；Plan 模式注入 `<plan_mode>` 上下文并支持 Plan 内复用 `enter_plan(bound_docs)` 绑定 `.md`/`.txt` 文档 | 压缩前与批准前均核验文档 SHA-256；压缩失败留在 Plan 且还原冻结草稿、不丢待审批单 |
 
 ---
 
@@ -110,7 +113,7 @@ let closed = transaction.execute(
     ],
 )?;
 ```
-同时在 `agent_session` 更新中增量累加 `total_input_tokens` / `total_output_tokens`（仅累加该段未计入的 token，避免与 `finish` 重复计算：核实 `agent_loop` 在 steer 切段后会重置新段的 `turn_metrics`，`finish` 只写最后一段）。
+**会话计费防重复**：`begin_steer_turn` / `begin_steer_report_turn` **只写入**被封口 `agent_message` 行的 usage/stats，**不**在切段时累加 `agent_session.total_input_tokens` / `total_output_tokens`；整轮跨段累计 `billing` 由 `agent_loop` 持续持有并在轮末 `finish` 一次性累加到 `agent_session`，彻底杜绝重复计费（且被封口的中间段 `duration_ms` 置 `None`）。
 - **前端/内存同步**：`deliver` 封口旧 `ChatMessageView` 时同步赋值 `input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_write_tokens` / `turn_stats`，切段后立即重置当前片段累计计时器，确保重新加载会话与在线渲染完全一致。
 
 ### 2.4 修复 1C（P1b）：Turn 0 MCP 冷启动等待覆盖全部未结算启用 Server
@@ -662,11 +665,29 @@ pub fn build_approved_execution_prompt(
 | `ask` 面板 `label` 改为多行折行后，鼠标点击或 `Other` 编辑器行号偏移 | 所有命中（`hit`、`ask_editor_cell_at`、`ask_editor_drag_cell_at`）统一派生自同一个 `AskLayout::compute`，并补齐长折行标签 + 预览展开态的鼠标定位回归测试 |
 | `DaemonBridge` 串行队列在 daemon 断连/重启时堆积 | 会话结束或断开时清理该会话 worker，HTTP 失败按既有 `SteerSubmitFailed` / `SteerCancelRejected` 上报，不阻塞其他会话 |
 
+### 7.4 后续实测演进与架构同步（增补记录）
+
+在 Phase 1–6 交付后，基于真实开发测试会话（`sess-18f33173d36a8770-1c`、`sess-18f33445b3f6bad8-e4`、`sess-18f334f23c485c28-37f`、`sess-18f33aee68f85320-0`）完成了以下增补演进：
+
+1. **子代理 `follow_up_subagents` 与空闲/忙碌统一屏障**：新增 `ChatStreams.follow_up_subagents` 严格区分真实续跑（`!is_new_agent`）与初始 `spawn`（`resumed_subagents`），并让忙碌态步边界（`has_pending_for_session` / `steer::deliver`）与空闲唤醒（`drain_if_idle`）共用同一套按 `spawn_message_id` 的分批屏障。
+2. **Worktree MCP 有效根绑定、`merge_monotonic` 与 `3000ms` 预算**：`pending_wait_spec_for_snapshot` 严格绑定解析后的有效根 `snapshot.project()`（linked worktree 无独立 `.mcp.json` 时继承主仓快照）；新增 `McpToolSnapshot::merge_monotonic` 禁止局部或跨根快照覆盖已有已就绪 server；将 `COLD_START_WAIT_BUDGET` 提升至 `3000ms` 覆盖 `npx` 型 MCP 冷启动。
+3. **Plan 模式 `<plan_mode>` 上下文注入与 Plan 内 `enter_plan` 绑定文档**：
+   - `stream_start.rs` 在 `WorkMode::Plan` 时向 `<runtime_context>` 注入 `render_plan_mode_context(&plan_bound_docs)`（明确只读边界、已绑定文档与 `request_build` 闭环），并抑制 Build 专属的 `executor`/`monitor` 委派引导；
+   - Plan 模式下保留 `enter_plan` 工具并允许通过 `merge_bound_docs` 追加绑定 `.md`/`.txt` 文档，绑定成功后当步通过 `ensure_plan_bound_write_tools` 立即恢复 `write` + `edit`/`apply_patch`；
+   - 清除 `src/chat/tools/output/subagent.rs` 残留的 `wait_agent` 误导文案，更新 `LX_SYSTEM_PROMPT`（`PROMPT_VERSION = "lx-26"`）修正 `Layout sketches` 框线范例与 `ask` Markdown 预览说明。
+4. **`ask` 校验与全宽面板定版**：
+   - `id` 与 `option.description` 改为可选，移除紧字符/行列数硬拒绝，保留结构校验与防 DoS 字节上限（`16KiB / 64KiB`）；
+   - 面板采用无机械字段前缀的全宽选项列表 + 底部独立可滚 `─ Preview ───` Markdown 预览区（`markdown_render::render_wrapped`，高度上限 `80%`，独立 `AskWheelZone::Preview` 滚轮与 `preview_scroll`）。
+5. **Plan → Build `◆ Build approved` 系统事件卡片**：
+   - `build_approved_execution_prompt` 输出以 `<build_approved version="..." [compacted="true"]>...</build_approved>` 系统标签包裹（零 Schema 迁移），批准切 Build 走 `try_send_synthetic`（不入 `prompt_history`、不入 `/fork`）；
+   - 历史区由 `src/ui/main_content/lx/history/build_approved.rs` 渲染为可折叠 `◆ Build approved` `SystemCard`（`MessageRows.is_user = false`，不画 `> ` 用户气泡、不被置顶行钉住）。
+6. **Review 缺陷跟踪**：所有代码审查发现的 P1–P3 问题均已归档至 [`review.md`](./review.md) 并纳入 [`task.md`](./task.md) Phase 7 执行修复。
+
 ### 7.3 验证标准
 
-- 针对各模块先写复现/契约单测，再改代码，覆盖全部 5 大模块（详见 [`task.md`](./task.md)）；
+- 针对各模块先写复现/契约单测，再改代码，覆盖全部模块与 `review.md` 缺陷修复（详见 [`task.md`](./task.md)）；
 - 修改完成后执行：
   1. `cargo fmt --check`
   2. `cargo clippy --all-targets -- -D warnings`
-  3. 精准模块 `cargo test` + 全量回归测试
-  4. 用户运行 `cargo run` 交互验证 `ask` 方案 B 视觉效果、Steer `Esc` 撤销体验与 `Build Approval` 动态压缩执行流。
+  3. 精准模块 `cargo test` 回归测试
+  4. 用户运行 `cargo run` 交互验证 `ask` 全宽布局 + 底部 Markdown 预览、Steer `Esc` 撤销、Plan 内绑定文档及 `◆ Build approved` 卡片。
