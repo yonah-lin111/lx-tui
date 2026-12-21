@@ -345,7 +345,10 @@ pub(super) fn resolve_build_review(
                 }
             }
         }
-        BuildReviewDecision::StayInPlan | BuildReviewDecision::ReturnToBuildEmpty => false,
+        BuildReviewDecision::CompactAndBuild
+        | BuildReviewDecision::CompactAndBuildWithMessage { .. }
+        | BuildReviewDecision::StayInPlan
+        | BuildReviewDecision::ReturnToBuildEmpty => false,
     }
 }
 

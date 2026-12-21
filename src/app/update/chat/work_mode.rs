@@ -373,6 +373,8 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             });
             true
         }
+        BuildReviewOptionKind::CompactAndBuild
+        | BuildReviewOptionKind::CompactAndBuildWithDraft => true,
         BuildReviewOptionKind::RequestChanges => {
             let Some(req) = panel.request else {
                 return true;

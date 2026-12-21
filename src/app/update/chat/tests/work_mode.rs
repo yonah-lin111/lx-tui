@@ -151,7 +151,7 @@ fn build_review_panel_emits_typed_approve_and_never_approves_on_stay_or_reject()
         target.lx.replace_input("/build");
     }
 
-    // 打开审批面板，选中 Stay in plan -> 保持 Plan 且保留待审提案。
+    // 打开审批面板，选中 Stay in plan（index 3）-> 保持 Plan 且保留待审提案。
     assert!(try_send(&mut state, pane));
     if let Some(SlashPanel::BuildReview(panel)) = state
         .pane_mut_anywhere(pane)
@@ -160,7 +160,7 @@ fn build_review_panel_emits_typed_approve_and_never_approves_on_stay_or_reject()
         .slash
         .as_mut()
     {
-        panel.window.set_active(2);
+        panel.window.set_active(3);
     }
     assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
     assert_eq!(
@@ -694,6 +694,10 @@ fn build_review_panel_splits_short_header_meta_and_context_lines_and_intercepts_
     );
     assert_eq!(
         draft_panel.options[1].kind,
+        BuildReviewOptionKind::CompactAndBuildWithDraft
+    );
+    assert_eq!(
+        draft_panel.options[2].kind,
         BuildReviewOptionKind::SendAsPlanFeedback
     );
 
@@ -704,13 +708,13 @@ fn build_review_panel_splits_short_header_meta_and_context_lines_and_intercepts_
     assert_eq!(lx.input, "执行", "Esc 关闭 BuildReview 不得清空草稿");
     assert_eq!(lx.work_mode, WorkMode::Plan, "Esc 绝不能隐式切换到 Build");
 
-    // 再次发送拦截后选择第 2 项（Send as plan feedback）：发射带 feedback 的 RequestChanges。
+    // 再次发送拦截后选择第 3 项（Send as plan feedback）：发射带 feedback 的 RequestChanges。
     assert!(crate::app::update::try_send(&mut state, pane));
     if let Some(SlashPanel::BuildReview(p)) = state
         .pane_mut_anywhere(pane)
         .and_then(|t| t.lx.slash.as_mut())
     {
-        p.window.active = 1;
+        p.window.active = 2;
     }
     assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
     assert!(state.effects.iter().any(|e| matches!(

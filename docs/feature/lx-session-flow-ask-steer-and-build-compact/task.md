@@ -136,7 +136,7 @@
 
 ## Phase 5：`Build Approval` 添加压缩上下文并按计划执行
 
-- [ ] **T5.1 领域模型、上下文百分比计算、动态选项排序与英文文案**
+- [x] **T5.1 领域模型、上下文百分比计算、动态选项排序与英文文案**
   - **涉及文件**：`src/chat/work_mode.rs`、`src/app/state/lx/chat/usage.rs`、`src/app/state/lx/work_mode.rs`、`src/app/state/lx.rs`、`src/ui/text/work_mode.rs`、`src/ui/main_content/lx/slash.rs`
   - **实现要点**：
     - `src/chat/work_mode.rs`：

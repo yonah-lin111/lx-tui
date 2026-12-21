@@ -10,6 +10,9 @@ pub const LX_WORK_MODE_ALREADY_PLAN: &str = "Already in Plan mode";
 pub const LX_WORK_MODE_ALREADY_BUILD: &str = "Already in Build mode";
 pub const LX_WORK_MODE_RETURNED_BUILD_EMPTY: &str = "Returned to Build mode";
 pub const LX_WORK_MODE_APPROVED_BUILD: &str = "Approved — switched to Build mode";
+pub const LX_WORK_MODE_COMPACT_APPROVED_BUILD: &str =
+    "Compacted & approved — switched to Build mode";
+pub const LX_WORK_MODE_COMPACT_FAILED_STAY_PLAN: &str = "Compaction failed — staying in Plan mode";
 pub const LX_WORK_MODE_REVIEW_REJECTED: &str = "Staying in Plan mode — describe requested changes";
 pub const LX_WORK_MODE_REVIEW_STALE: &str =
     "Build review is stale or documents changed; please request review again";
@@ -30,10 +33,18 @@ pub const LX_WORK_MODE_BUSY_COMPACT: &str = "Cannot enter Plan mode while compac
 pub const LX_BUILD_REVIEW_HEADER: &str = "Build Approval";
 pub const LX_BUILD_REVIEW_EMPTY_HEADER: &str = "Exit Empty Plan";
 pub const LX_BUILD_REVIEW_APPROVE: &str = "Approve and build";
-pub const LX_BUILD_REVIEW_APPROVE_DESC: &str = "Switch to Build mode and start implementation";
+pub const LX_BUILD_REVIEW_APPROVE_DESC: &str =
+    "Keep current context and implement the reviewed plan";
 pub const LX_BUILD_REVIEW_APPROVE_WITH_MSG: &str = "Approve and build with message";
 pub const LX_BUILD_REVIEW_APPROVE_WITH_MSG_DESC: &str =
-    "Switch to Build mode and send your message";
+    "Keep current context and implement with your message";
+pub const LX_BUILD_REVIEW_COMPACT_PREFIX: &str = "Compact context";
+pub const LX_BUILD_REVIEW_COMPACT_SUFFIX: &str = "and build";
+pub const LX_BUILD_REVIEW_COMPACT_WITH_MSG_SUFFIX: &str = "and build with message";
+pub const LX_BUILD_REVIEW_COMPACT_DESC: &str =
+    "Summarize plan conversation, then implement the reviewed plan";
+pub const LX_BUILD_REVIEW_COMPACT_WITH_MSG_DESC: &str =
+    "Summarize plan conversation, then implement with your message";
 pub const LX_BUILD_REVIEW_CHANGES: &str = "Request changes";
 pub const LX_BUILD_REVIEW_CHANGES_DESC: &str = "Stay in Plan mode and provide revision feedback";
 pub const LX_BUILD_REVIEW_SEND_FEEDBACK: &str = "Send as plan feedback";

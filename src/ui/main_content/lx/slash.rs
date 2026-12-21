@@ -114,7 +114,7 @@ fn items_with_extra<'a>(
             .options
             .iter()
             .map(|opt| CommandItem::Inline {
-                label: opt.label,
+                label: opt.label.as_str(),
                 preview: opt.preview.as_str(),
                 tag: "",
             })

@@ -208,6 +208,10 @@ pub enum BuildReviewDecision {
     ApproveAndBuild,
     /// 批准当前版本并切换到 Build 模式，携带用户冻结的草稿消息发起实施轮。
     ApproveAndBuildWithMessage { message: String },
+    /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切入 Build 并按审定计划执行。
+    CompactAndBuild,
+    /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切入 Build 并携带冻结草稿发起实施轮。
+    CompactAndBuildWithMessage { message: String },
     /// 留在 Plan 模式并提交修订反馈。
     RequestChanges { feedback: String },
     /// 留在 Plan 模式（仅关闭审批面板）。
@@ -491,6 +495,58 @@ pub fn verify_bound_documents(
         });
     }
     Ok(out)
+}
+
+/// 构造审批通过后的 Build 实施首轮英文指令（显式携带已审定计划文档路径或提案正文）。
+pub fn build_approved_execution_prompt(
+    title: &str,
+    body: &ReviewBody,
+    content_version: &str,
+    custom_message: Option<&str>,
+    compacted: bool,
+) -> String {
+    let short_ver: String = content_version.chars().take(8).collect();
+    let mut lines = Vec::new();
+    if compacted {
+        lines.push(
+            "Approved after compacting context. Switch to Build mode and implement the reviewed plan."
+                .to_string(),
+        );
+    } else {
+        lines.push(
+            "Approved. Proceed with implementing the reviewed plan in Build mode.".to_string(),
+        );
+    }
+    let clean_title = title.trim();
+    if !clean_title.is_empty() {
+        if short_ver.is_empty() {
+            lines.push(format!("Reviewed plan title: {clean_title}"));
+        } else {
+            lines.push(format!(
+                "Reviewed plan title: {clean_title} (v:{short_ver})"
+            ));
+        }
+    }
+    match body {
+        ReviewBody::Documents { files } => {
+            lines.push(
+                "Reviewed plan documents (read and follow these files as the source of truth):"
+                    .to_string(),
+            );
+            for file in files {
+                lines.push(format!("- {}", file.path));
+            }
+        }
+        ReviewBody::Proposal { text } => {
+            lines.push("Reviewed plan proposal:".to_string());
+            lines.push(text.trim().to_string());
+        }
+    }
+    if let Some(msg) = custom_message.map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(String::new());
+        lines.push(format!("Additional user instructions:\n{msg}"));
+    }
+    lines.join("\n")
 }
 
 /// 计算字节切片的 SHA-256 小写十六进制字符串。
