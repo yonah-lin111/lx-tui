@@ -294,7 +294,7 @@ impl AgentHost for RecordingHost {
             | AgentHostRequest::RuntimeStateUpdates { reply } => {
                 let _ = reply.send(Vec::new());
             }
-            AgentHostRequest::SteerInputs { reply } => {
+            AgentHostRequest::SteerInputs { reply, .. } => {
                 self.steer_trace
                     .lock()
                     .expect("lock")

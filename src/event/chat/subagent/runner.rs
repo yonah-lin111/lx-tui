@@ -716,8 +716,9 @@ pub(super) fn resume(
             })
         }
         Err(err) => {
-            // 恢复失败：撤回“已恢复”标记，保留用户停止终态。
+            // 恢复失败：撤回“已恢复”与续跑标记，保留用户停止终态。
             streams.resumed_subagents.remove(agent_id);
+            streams.follow_up_subagents.remove(agent_id);
             super::snapshot::sync_agent_ui_queue(
                 state,
                 streams,

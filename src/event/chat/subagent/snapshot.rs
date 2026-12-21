@@ -164,14 +164,14 @@ pub(crate) fn running_subagent_lines(streams: &ChatStreams, parent_session: &str
     known_subagent_lines(streams, None, None, parent_session)
 }
 
-/// 最新一条非 shell 用户消息是否来自合成 subagent 汇报轮：此时草稿是注入的报告
-/// 文本而非用户输入，不应再解析其中的 `@` 引用块。
+/// 最新一条非 shell 用户消息是否来自合成轮次（subagent 汇报轮或 `<build_approved>` 系统审批交接轮）：
+/// 此时消息正文是系统注入文本而非普通人类用户输入，应跳过 `UserPromptSubmit` Hook 与 `@` 引用块解析。
 pub(crate) fn is_synthetic_report_turn(messages: &[crate::app::state::ChatMessageView]) -> bool {
     messages
         .iter()
         .rev()
         .find(|message| message.role == "user" && !message.is_user_shell())
-        .is_some_and(|message| !message.reports.is_empty())
+        .is_some_and(|message| !message.reports.is_empty() || message.is_build_approved())
 }
 
 /// 从用户当轮草稿中提取 `@[refer-subagent](...)` 引用，生成英文自身规格与调度提示块

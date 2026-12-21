@@ -11,8 +11,7 @@ use serde_json::{Value, json};
 
 use super::ask::{
     MAX_ASK_DESC_CHARS, MAX_ASK_HEADER_CHARS, MAX_ASK_ID_CHARS, MAX_ASK_LABEL_CHARS,
-    MAX_ASK_OPTIONS, MAX_ASK_PREVIEW_BYTES, MAX_ASK_PREVIEW_LINE_CHARS, MAX_ASK_PREVIEW_LINES,
-    MAX_ASK_QUESTION_CHARS, MAX_ASK_QUESTIONS,
+    MAX_ASK_OPTIONS, MAX_ASK_PREVIEW_BYTES, MAX_ASK_QUESTION_CHARS, MAX_ASK_QUESTIONS,
 };
 use super::types::ToolSpec;
 use super::{MAX_READ_LINES, MAX_SEARCH_RESULTS};
@@ -117,7 +116,7 @@ static TOOLS: [ToolSpec; 22] = [
     ),
     ToolSpec::new(
         "ask",
-        "Ask the user 1-3 short questions and block the turn until they answer. Use it only \
+        "Ask the user 1-4 short questions and block the turn until they answer. Use it only \
          when a user preference really decides the outcome and the workspace cannot answer \
          it. Each question has 0-4 options (recommended first) plus automatic free-form \
          input; `multi_select` allows several choices. Optional `preview` is a plain-text \
@@ -165,10 +164,10 @@ static TOOLS: [ToolSpec; 22] = [
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
         "Enter read-only Plan mode before planning or when the user asks to review a plan before \
-         implementation. Fails if another writable task is running. Optionally bind specific \
-         workspace-relative .md/.txt plan documents (for example design.md and task.md) that may \
-         be written during Plan mode. Call enter_plan alone in its own step; any sibling tool \
-         calls in the same batch will be cancelled.",
+         implementation, or call while already in Plan mode to bind additional workspace-relative \
+         .md/.txt plan documents (for example design.md and task.md) that may be written during \
+         Plan mode. Fails if another writable task is running. Call enter_plan alone in its own \
+         step; any sibling tool calls in the same batch will be cancelled.",
         enter_plan_parameters,
     ),
     ToolSpec::new(
@@ -472,8 +471,9 @@ pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types
 /// 按当前工作模式（Build / Plan）与绑定文档集合裁剪工具声明面。
 ///
 /// - Build：隐藏 `request_build`，保留 `enter_plan` 与既有全部 Build 工具；
-/// - Plan：隐藏 `update_plan`、`enter_plan`、`exec_command`、`write_stdin`、`change_directory`、
-///   `hybrid_agent`、`send_input`、`resume_agent`；无绑定文档时也隐藏 `edit`/`write`/`apply_patch`；
+/// - Plan：隐藏 `update_plan`、`exec_command`、`write_stdin`、`change_directory`、
+///   `hybrid_agent`、`send_input`、`resume_agent`；保留 `enter_plan`（允许在 Plan 内补充绑定
+///   `.md`/`.txt` 计划文档）；无绑定文档时隐藏 `edit`/`write`/`apply_patch`；
 ///   MCP 仅保留只读工具与只读资源工具。
 pub fn filter_tools_for_work_mode(
     mut decls: Vec<super::types::ToolDecl>,
@@ -505,7 +505,8 @@ pub fn filter_tools_for_work_mode(
                         | "list_resources"
                         | "list_resource_templates"
                         | "read_resource"
-                ) || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+                ) || name == crate::chat::work_mode::ENTER_PLAN_TOOL
+                    || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
                 {
                     return true;
                 }
@@ -533,6 +534,30 @@ pub fn filter_tools_for_work_mode(
             }
             decls
         }
+    }
+}
+
+/// 当轮中从无绑定文档的 Plan 模式通过 `enter_plan(bound_docs)` 绑定计划文档后，
+/// 补回该模型对应的写工具声明（`write` + `edit`/`apply_patch`），确保同轮下一步即可写入绑定文档。
+pub fn ensure_plan_bound_write_tools(
+    decls: &mut Vec<super::types::ToolDecl>,
+    model: Option<(&str, &str)>,
+) {
+    let use_patch = model.is_some_and(|(provider, model_id)| {
+        uses_patch_edit_surface(Some(provider), Some(model_id))
+    });
+    let edit_spec = if use_patch {
+        apply_patch_spec()
+    } else {
+        edit_replace_spec()
+    };
+    if !decls.iter().any(|d| d.name == edit_spec.name) {
+        decls.push(super::types::ToolDecl::from(&edit_spec));
+    }
+    if !decls.iter().any(|d| d.name == "write")
+        && let Some(spec) = available_tools().iter().find(|s| s.name == "write")
+    {
+        decls.push(super::types::ToolDecl::from(spec));
     }
 }
 
@@ -981,16 +1006,16 @@ fn ask_parameters() -> Value {
                         "id": {
                             "type": "string",
                             "description": format!(
-                                "Stable snake_case id used to map answers (max {MAX_ASK_ID_CHARS} characters, lowercase letters/digits/underscores)."
+                                "Optional stable identifier used to map answers (auto-assigned as q1..qN if omitted; max {MAX_ASK_ID_CHARS} ASCII letters/digits/underscores/hyphens)."
                             )
                         },
                         "header": {
                             "type": "string",
-                            "description": format!("Short label shown in the panel ({MAX_ASK_HEADER_CHARS} chars or fewer).")
+                            "description": format!("Short tab label (recommended <= 16 characters, max {MAX_ASK_HEADER_CHARS}; longer labels are ellipsized in the tab bar).")
                         },
                         "question": {
                             "type": "string",
-                            "description": format!("One self-contained question sentence (max {MAX_ASK_QUESTION_CHARS} characters).")
+                            "description": format!("Self-contained question text (max {MAX_ASK_QUESTION_CHARS} characters).")
                         },
                         "multi_select": {
                             "type": "boolean",
@@ -1007,25 +1032,25 @@ fn ask_parameters() -> Value {
                                 "properties": {
                                     "label": {
                                         "type": "string",
-                                        "description": format!("User-facing label (1-5 words, max {MAX_ASK_LABEL_CHARS} characters).")
+                                        "description": format!("Concise option title (recommended 1-5 words or <= 60 characters, max {MAX_ASK_LABEL_CHARS}).")
                                     },
                                     "description": {
                                         "type": "string",
-                                        "description": format!("One short sentence about the impact/tradeoff (max {MAX_ASK_DESC_CHARS} characters).")
+                                        "description": format!("Optional explanation of trade-offs or implications (recommended <= 240 characters, max {MAX_ASK_DESC_CHARS}).")
                                     },
                                     "preview": {
                                         "type": "string",
                                         "description": format!(
-                                            "Optional plain-text monospace sketch (layout/diagram) without Markdown code fences (NEVER wrap in ```). Keep <= 78 cols; use light box-drawing chars (┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼) closed to exact column width, never mix ASCII | with │, keep interiors plain text, and avoid ambiguous-width symbols (use ASCII tokens like [+], [v], [x], [ ], [R]). Limits: max {MAX_ASK_PREVIEW_BYTES} bytes, {MAX_ASK_PREVIEW_LINES} lines, {MAX_ASK_PREVIEW_LINE_CHARS} chars per line."
+                                            "Optional Markdown preview rendered in the preview pane when this option is focused (code blocks, tables, bullet summaries, diffs, or clean ASCII diagrams — keep horizontal borders pure lines, never embed titles inside ┌─┐/├─┤/└─┘ borders). Use only when visual comparison helps; omit for simple text choices. Max {MAX_ASK_PREVIEW_BYTES} bytes."
                                         )
                                     }
                                 },
-                                "required": ["label", "description"],
+                                "required": ["label"],
                                 "additionalProperties": false
                             }
                         }
                     },
-                    "required": ["id", "header", "question"],
+                    "required": ["header", "question"],
                     "additionalProperties": false
                 }
             }

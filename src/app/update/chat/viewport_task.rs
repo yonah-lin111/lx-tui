@@ -596,10 +596,12 @@ pub fn resolve_ask_list_window(
     let mut changed = false;
     for (pane, rect) in rects {
         let inner = state.pane_inner(*rect);
-        let Some((scroll, total, visible)) = state
+        let Some(windows) = state
             .pane_anywhere(*pane)
             .filter(|target| target.view == crate::app::state::PaneView::Lx)
-            .and_then(|target| crate::ui::main_content::lx::ask_list_window(inner, &target.lx))
+            .and_then(|target| {
+                crate::ui::main_content::lx::ask_windows_and_editor_width(inner, &target.lx)
+            })
         else {
             continue;
         };
@@ -607,7 +609,10 @@ pub fn resolve_ask_list_window(
             .pane_mut_anywhere(*pane)
             .and_then(|target| target.lx.ask.as_mut())
         {
+            let (scroll, total, visible) = windows.list;
             changed |= ask.sync_list_window(scroll, total, visible);
+            changed |= ask.sync_preview_window(windows.preview);
+            changed |= ask.sync_editor_width(windows.editor_width);
         }
     }
     changed

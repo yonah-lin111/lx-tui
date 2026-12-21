@@ -30,23 +30,9 @@ fn parse_err(json: &str) -> String {
         .message
 }
 
-/// 构造恰好 `bytes` 字节、且行数/单行长度都在上限内的 preview。
+/// 构造恰好 `bytes` 字节的 preview（用于测试字节上限）。
 fn preview_of_bytes(bytes: usize) -> String {
-    let line = "x".repeat(MAX_ASK_PREVIEW_LINE_CHARS);
-    let mut preview = String::new();
-    while preview.len() < bytes {
-        if !preview.is_empty() {
-            preview.push('\n');
-        }
-        let room = bytes.saturating_sub(preview.len());
-        let take = room.min(MAX_ASK_PREVIEW_LINE_CHARS);
-        preview.push_str(&line[..take]);
-        // 剩余不足一行时补完即结束。
-        if take < MAX_ASK_PREVIEW_LINE_CHARS {
-            break;
-        }
-    }
-    preview
+    "x".repeat(bytes)
 }
 
 /// 单题 JSON：可指定题号相关字段。
@@ -168,7 +154,8 @@ fn rejects_unknown_top_level_field() {
 
 #[test]
 fn rejects_empty_and_oversized_question_lists() {
-    assert!(parse_err(r#"{"questions":[]}"#).contains("ask requires 1 to 3 questions"));
+    let expected = format!("ask requires 1 to {MAX_ASK_QUESTIONS} questions");
+    assert!(parse_err(r#"{"questions":[]}"#).contains(&expected));
 
     let questions: Vec<serde_json::Value> = (0..=MAX_ASK_QUESTIONS)
         .map(|index| {
@@ -176,7 +163,7 @@ fn rejects_empty_and_oversized_question_lists() {
         })
         .collect();
     let json = serde_json::json!({"questions": questions}).to_string();
-    assert!(parse_err(&json).contains("ask requires 1 to 3 questions"));
+    assert!(parse_err(&json).contains(&expected));
 }
 
 #[test]
@@ -188,7 +175,7 @@ fn rejects_non_array_questions_and_non_object_entries() {
 
 #[test]
 fn rejects_missing_required_question_fields() {
-    for field in ["id", "header", "question"] {
+    for field in ["header", "question"] {
         let mut entry = serde_json::json!({
             "id": "q",
             "header": "问",
@@ -202,6 +189,47 @@ fn rejects_missing_required_question_fields() {
             "{message}"
         );
     }
+}
+
+#[test]
+fn optional_id_and_option_description_are_accepted_and_auto_resolved() {
+    // 复现 sess-18f334f23c485c28-37f：省略 description、省略 id 或显式传 null 均应合法。
+    let json = serde_json::json!({
+        "questions": [
+            {
+                "header": "策略",
+                "question": "选择方案？",
+                "options": [
+                    {"label": "尽快执行并接受中等风险"},
+                    {"label": "稳妥推进并优先保证可回滚", "description": null, "preview": null}
+                ]
+            },
+            {
+                "id": "q2",
+                "header": "保留 id",
+                "question": "显式占用 q2？",
+                "multi_select": null,
+                "options": null
+            },
+            {
+                "id": "   ",
+                "header": "空白 id",
+                "question": "自动跳过已占用的 q2？",
+                "options": []
+            }
+        ]
+    })
+    .to_string();
+    let parsed = parse_ok(&json);
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(parsed[0].id, "q1");
+    assert_eq!(parsed[0].options[0].description, "");
+    assert_eq!(parsed[0].options[1].description, "");
+    assert_eq!(parsed[0].options[1].preview, None);
+    assert_eq!(parsed[1].id, "q2");
+    assert!(!parsed[1].multi_select);
+    assert!(parsed[1].options.is_empty());
+    assert_eq!(parsed[2].id, "q3");
 }
 
 #[test]
@@ -239,10 +267,10 @@ fn rejects_bad_option_shapes() {
 
     let json = serde_json::json!({
         "questions": [{"id": "q", "header": "问", "question": "问？",
-                       "options": [{"label": "A"}]}]
+                       "options": [{"label": "A", "description": 123}]}]
     })
     .to_string();
-    assert!(parse_err(&json).contains("missing required field \"description\""));
+    assert!(parse_err(&json).contains("\"description\" must be a string"));
 
     let json = serde_json::json!({
         "questions": [{"id": "q", "header": "问", "question": "问？",
@@ -279,12 +307,15 @@ fn rejects_duplicate_and_malformed_ids() {
     .to_string();
     assert!(parse_err(&json).contains("duplicate question id \"same\""));
 
-    for bad in ["Q", "with-dash", "空格", ""] {
+    for ok_id in ["Q1", "with-dash", "snake_case_2"] {
+        let json = question_json(ok_id, "问", "问？", serde_json::json!([]));
+        assert_eq!(parse_ok(&json)[0].id, ok_id);
+    }
+    for bad in ["空格", "bad/id", "a b"] {
         let json = question_json(bad, "问", "问？", serde_json::json!([]));
         let message = parse_err(&json);
         assert!(
-            message.contains("\"id\" must not be empty")
-                || message.contains("lowercase letters, digits, and underscores"),
+            message.contains("ASCII letters, digits, underscores, or hyphens"),
             "{bad}: {message}"
         );
     }
@@ -323,7 +354,9 @@ fn character_limits_are_enforced_at_the_boundary() {
     let json = question_json("q", &over_header, "问？", serde_json::json!([]));
     let message = parse_err(&json);
     assert!(
-        message.contains("\"header\" is longer than 12 characters"),
+        message.contains(&format!(
+            "\"header\" is longer than {MAX_ASK_HEADER_CHARS} characters"
+        )),
         "{message}"
     );
 
@@ -332,7 +365,9 @@ fn character_limits_are_enforced_at_the_boundary() {
     let json = question_json("q", "问", &exact_question, serde_json::json!([]));
     parse_ok(&json);
     let json = question_json("q", "问", &over_question, serde_json::json!([]));
-    assert!(parse_err(&json).contains("\"question\" is longer than 500 characters"));
+    assert!(parse_err(&json).contains(&format!(
+        "\"question\" is longer than {MAX_ASK_QUESTION_CHARS} characters"
+    )));
 
     let exact_label: String = "l".repeat(MAX_ASK_LABEL_CHARS);
     let over_label: String = "l".repeat(MAX_ASK_LABEL_CHARS + 1);
@@ -341,7 +376,9 @@ fn character_limits_are_enforced_at_the_boundary() {
     parse_ok(&json);
     let options = serde_json::json!([{"label": over_label, "description": "d"}]);
     let json = question_json("q", "问", "问？", options);
-    assert!(parse_err(&json).contains("\"label\" is longer than 80 characters"));
+    assert!(parse_err(&json).contains(&format!(
+        "\"label\" is longer than {MAX_ASK_LABEL_CHARS} characters"
+    )));
 
     let exact_desc: String = "d".repeat(MAX_ASK_DESC_CHARS);
     let over_desc: String = "d".repeat(MAX_ASK_DESC_CHARS + 1);
@@ -350,19 +387,46 @@ fn character_limits_are_enforced_at_the_boundary() {
     parse_ok(&json);
     let options = serde_json::json!([{"label": "A", "description": over_desc}]);
     let json = question_json("q", "问", "问？", options);
-    assert!(parse_err(&json).contains("\"description\" is longer than 200 characters"));
+    assert!(parse_err(&json).contains(&format!(
+        "\"description\" is longer than {MAX_ASK_DESC_CHARS} characters"
+    )));
 
     let exact_id: String = "i".repeat(MAX_ASK_ID_CHARS);
     let over_id: String = "i".repeat(MAX_ASK_ID_CHARS + 1);
     let json = question_json(&exact_id, "问", "问？", serde_json::json!([]));
     parse_ok(&json);
     let json = question_json(&over_id, "问", "问？", serde_json::json!([]));
-    assert!(parse_err(&json).contains("\"id\" is longer than 64 characters"));
+    assert!(parse_err(&json).contains(&format!(
+        "\"id\" is longer than {MAX_ASK_ID_CHARS} characters"
+    )));
+}
+
+#[test]
+fn accepts_natural_chinese_headers_descriptions_and_four_questions() {
+    let header_14 = "子代理并行完成唤醒策略选择配置"; // 14 个中文字符（旧上限 12 会误拒）
+    let desc_260 = "保留当前会话上下文并按照已审定的设计文档路径逐步实施改造，确保每一步都编写对应的单元测试和回归用例进行验证。".repeat(5);
+    assert!(header_14.chars().count() > 12 && header_14.chars().count() <= MAX_ASK_HEADER_CHARS);
+    assert!(desc_260.chars().count() > 200 && desc_260.chars().count() <= MAX_ASK_DESC_CHARS);
+    let questions: Vec<serde_json::Value> = (0..4)
+        .map(|index| {
+            serde_json::json!({
+                "id": format!("q_{index}"),
+                "header": header_14,
+                "question": "请确认本模块的实现细节与验收口径？",
+                "options": [
+                    { "label": "按推荐方案执行 (Recommended)", "description": desc_260 }
+                ]
+            })
+        })
+        .collect();
+    let parsed = parse_ok(&serde_json::json!({"questions": questions}).to_string());
+    assert_eq!(parsed.len(), 4);
+    assert_eq!(parsed[0].header, header_14);
 }
 
 #[test]
 fn preview_limits_are_enforced() {
-    // 恰好 4096 字节合法，4097 拒绝（行数与单行长度都在限额内）。
+    // 恰好 MAX_ASK_PREVIEW_BYTES 字节合法，+1 拒绝；不对行数或单行长度硬拦截。
     let exact = preview_of_bytes(MAX_ASK_PREVIEW_BYTES);
     assert_eq!(exact.len(), MAX_ASK_PREVIEW_BYTES);
     let options = serde_json::json!([{"label": "A", "description": "d", "preview": exact}]);
@@ -370,34 +434,24 @@ fn preview_limits_are_enforced() {
     let over = preview_of_bytes(MAX_ASK_PREVIEW_BYTES + 1);
     let options = serde_json::json!([{"label": "A", "description": "d", "preview": over}]);
     let message = parse_err(&question_json("q", "问", "问？", options));
-    assert!(message.contains("preview exceeds 4096 bytes"), "{message}");
-
-    // 行数：40 行合法，41 行拒绝。
-    let exact_lines = vec!["x"; MAX_ASK_PREVIEW_LINES].join("\n");
-    let options = serde_json::json!([{"label": "A", "description": "d", "preview": exact_lines}]);
-    parse_ok(&question_json("q", "问", "问？", options));
-    let over_lines = vec!["x"; MAX_ASK_PREVIEW_LINES + 1].join("\n");
-    let options = serde_json::json!([{"label": "A", "description": "d", "preview": over_lines}]);
-    let message = parse_err(&question_json("q", "问", "问？", options));
-    assert!(message.contains("more than 40 lines"), "{message}");
-
-    // 单行字符：400 合法，401 拒绝。
-    let exact_line = "x".repeat(MAX_ASK_PREVIEW_LINE_CHARS);
-    let options = serde_json::json!([{"label": "A", "description": "d", "preview": exact_line}]);
-    parse_ok(&question_json("q", "问", "问？", options));
-    let over_line = "x".repeat(MAX_ASK_PREVIEW_LINE_CHARS + 1);
-    let options = serde_json::json!([{"label": "A", "description": "d", "preview": over_line}]);
-    let message = parse_err(&question_json("q", "问", "问？", options));
     assert!(
-        message.contains("preview line 1 is longer than 400 characters"),
+        message.contains(&format!("preview exceeds {MAX_ASK_PREVIEW_BYTES} bytes")),
         "{message}"
     );
+
+    // 超过旧 80 行或单行超 500 字符的 Markdown 预览只要在字节上限内必须放行。
+    let many_lines = vec!["- item"; 120].join("\n");
+    let options = serde_json::json!([{"label": "A", "preview": many_lines}]);
+    parse_ok(&question_json("q", "问", "问？", options));
+    let long_single_line = "x".repeat(700);
+    let options = serde_json::json!([{"label": "A", "preview": long_single_line}]);
+    parse_ok(&question_json("q", "问", "问？", options));
 }
 
 #[test]
 fn preview_total_bytes_are_capped_across_the_whole_call() {
-    // 每题 4 个选项、每条 preview 约 3 KiB：单条合法，合计超 24 KiB。
-    let preview = vec!["x".repeat(MAX_ASK_PREVIEW_LINE_CHARS); 8].join("\n");
+    // 每题 4 个选项、每条 preview 约 5 KiB：单条合法，16 条合计约 80 KiB 超 64 KiB。
+    let preview = "x".repeat(5 * 1024);
     let options: Vec<serde_json::Value> = (0..MAX_ASK_OPTIONS)
         .map(|index| {
             serde_json::json!({"label": format!("O{index}"), "description": "d", "preview": preview})
@@ -415,7 +469,10 @@ fn preview_total_bytes_are_capped_across_the_whole_call() {
         .collect();
     let json = serde_json::json!({"questions": questions}).to_string();
     let message = parse_err(&json);
-    assert!(message.contains("24576 bytes in total"), "{message}");
+    assert!(
+        message.contains(&format!("{MAX_ASK_PREVIEW_TOTAL_BYTES} bytes in total")),
+        "{message}"
+    );
 }
 
 #[test]
@@ -424,7 +481,9 @@ fn oversized_question_text_is_rejected_before_scanning_characters() {
     let huge = "q".repeat(1024 * 1024);
     let json = question_json("q", "问", &huge, serde_json::json!([]));
     let message = parse_err(&json);
-    assert!(message.contains("\"question\" is longer than 500 characters"));
+    assert!(message.contains(&format!(
+        "\"question\" is longer than {MAX_ASK_QUESTION_CHARS} characters"
+    )));
 }
 
 // ===== answered_result =====

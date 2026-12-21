@@ -17,6 +17,35 @@ pub(crate) const STEER_IMAGE_UNSUPPORTED_CODE: &str = "steer images unsupported"
 
 /// 后台汇报在父会话忙碌期到达时的 synthetic steer 注入：
 /// 封口旧 assistant 片段、落库带 `subagent_report_json` 的汇报消息、开启新 assistant 片段并回执 `<background-result>` XML。
+/// 将当前片段的 `Usage` 与 `TurnThroughput` 转为 steer 封口统计快照（不写耗时，避免中间段渲染轮末耗时）。
+fn seal_stats_of(
+    usage: crate::db::chat::Usage,
+    throughput: crate::chat::agent_loop::TurnThroughput,
+) -> crate::db::chat::SteerSealStats {
+    crate::db::chat::SteerSealStats {
+        usage,
+        turn_stats: crate::db::chat::TurnStats {
+            output_tokens: (throughput.output_tokens > 0).then_some(throughput.output_tokens),
+            decode_ms: (throughput.decode_ms > 0).then_some(throughput.decode_ms),
+            duration_ms: None,
+        },
+    }
+}
+
+/// 将封口统计写回内存中被 steer 截断的旧 assistant 视图。
+fn apply_seal_stats_to_message(
+    message: &mut ChatMessageView,
+    seal: &crate::db::chat::SteerSealStats,
+) {
+    message.input_tokens = seal.usage.input;
+    message.output_tokens = seal.usage.output;
+    message.cache_read_tokens = seal.usage.cache_read;
+    message.turn_output_tokens = seal.turn_stats.output_tokens;
+    message.decode_ms = seal.turn_stats.decode_ms;
+    message.duration_ms = None;
+}
+
+#[allow(clippy::too_many_arguments)]
 fn deliver_background_report_steer(
     state: &mut AppState,
     streams: &mut ChatStreams,
@@ -24,6 +53,7 @@ fn deliver_background_report_steer(
     key: crate::app::state::RequestKey,
     assistant_id: String,
     bg_batch: super::background_reports::CollectedBackgroundBatch,
+    seal: &crate::db::chat::SteerSealStats,
     reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
 ) -> bool {
     let Some(workspace) = streams.db_workspaces.get(&key).cloned() else {
@@ -59,7 +89,7 @@ fn deliver_background_report_steer(
         model: frozen.model.clone(),
         variant: frozen.variant.clone(),
     };
-    let committed = match persistence.begin_steer_report_turn(
+    let committed = match persistence.begin_steer_report_turn_with_stats(
         &workspace,
         &key.session,
         &assistant_id,
@@ -68,6 +98,7 @@ fn deliver_background_report_steer(
         &bg_batch.reports_json,
         &bg_batch.subagent_report_ids,
         &model,
+        seal,
     ) {
         Ok(committed) => committed,
         Err(error) => {
@@ -100,6 +131,7 @@ fn deliver_background_report_steer(
     {
         message.status = "complete".into();
         message.error_code = None;
+        apply_seal_stats_to_message(message, seal);
     }
     target.lx.chat.session_id = Some(committed.session_id.clone());
     target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
@@ -191,6 +223,7 @@ fn deliver_background_report_steer(
 /// 把当前 pending steer 批次注入当前轮。
 ///
 /// 返回是否需要重绘；pending 在 DB 成功前不消费。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn deliver(
     state: &mut AppState,
     streams: &mut ChatStreams,
@@ -198,10 +231,32 @@ pub(crate) fn deliver(
     key: crate::app::state::RequestKey,
     reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
 ) -> bool {
+    deliver_with_stats(
+        state,
+        streams,
+        persistence,
+        key,
+        crate::db::chat::Usage::default(),
+        crate::chat::agent_loop::TurnThroughput::default(),
+        reply,
+    )
+}
+
+/// 把当前 pending steer 批次注入当前轮，同时将旧 assistant 片段的用量与吞吐统计落库。
+pub(crate) fn deliver_with_stats(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: crate::app::state::RequestKey,
+    usage: crate::db::chat::Usage,
+    throughput: crate::chat::agent_loop::TurnThroughput,
+    reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
+) -> bool {
+    let seal = seal_stats_of(usage, throughput);
     // 子 agent 的轮次复用 EventHost：它的 pending 在自己的 run.chat 里，steer 需要
     // 同步切 DB 片段并更新 handle 的 assistant/user 锚点，不能走主对话的窗格路径。
     if streams.subagents.contains_key(&key.session) {
-        return deliver_child(state, streams, persistence, key, reply);
+        return deliver_child(state, streams, persistence, key, &seal, reply);
     }
     let Some(assistant_id) = active_assistant_id(state, &key) else {
         let _ = reply.send(Err(HostError::Cancelled));
@@ -217,9 +272,15 @@ pub(crate) fn deliver(
     let Some(batch) = state.pane_anywhere(key.pane).and_then(|pane| {
         crate::app::state::lx::chat::steer::build_batch(&pane.lx.chat.pending_steers)
     }) else {
-        // 没有用户 pending steer 时，检查是否有待投后台汇报（subagent / external / shell），
-        // 在当前轮 step 边界以 synthetic steer 批量注入（对齐 opencode-v2）。
-        if let Some(bg_batch) = super::background_reports::collect_pending(
+        // 没有用户 pending steer 时，检查是否有满足分批屏障的待投后台汇报（subagent / external / shell），
+        // 在当前轮 step 边界以 synthetic steer 批量注入（与空闲唤醒共用同一分批屏障）。
+        if super::background_reports::has_pending_for_session(
+            state,
+            streams,
+            persistence,
+            key.pane,
+            &key.session,
+        ) && let Some(bg_batch) = super::background_reports::collect_pending(
             state,
             streams,
             persistence,
@@ -233,6 +294,7 @@ pub(crate) fn deliver(
                 key,
                 assistant_id,
                 bg_batch,
+                &seal,
                 reply,
             );
         }
@@ -280,7 +342,7 @@ pub(crate) fn deliver(
         model: frozen.model.clone(),
         variant: frozen.variant.clone(),
     };
-    let committed = match persistence.begin_steer_turn(
+    let committed = match persistence.begin_steer_turn_with_stats(
         &workspace,
         &key.session,
         &assistant_id,
@@ -288,6 +350,7 @@ pub(crate) fn deliver(
         &batch.text,
         &batch.attachments,
         &model,
+        &seal,
     ) {
         Ok(committed) => committed,
         Err(error) => {
@@ -316,6 +379,15 @@ pub(crate) fn deliver(
     target.lx.chat.pending_steers.drain(..take);
     let id_take = take.min(target.lx.chat.daemon_steer_ids.len());
     target.lx.chat.daemon_steer_ids.drain(..id_take);
+    target
+        .lx
+        .chat
+        .daemon_steer_ids
+        .resize(target.lx.chat.pending_steers.len(), None);
+    debug_assert_eq!(
+        target.lx.chat.daemon_steer_ids.len(),
+        target.lx.chat.pending_steers.len()
+    );
     if let Some(message) = target
         .lx
         .chat
@@ -325,6 +397,7 @@ pub(crate) fn deliver(
     {
         message.status = "complete".into();
         message.error_code = None;
+        apply_seal_stats_to_message(message, &seal);
         // 被 steer 截断的前半段不是轮次终点：不写耗时，避免底部出现模型名与统计行。
         message.duration_ms = None;
     }
@@ -469,6 +542,7 @@ fn deliver_child(
     streams: &mut ChatStreams,
     persistence: &Persistence,
     key: crate::app::state::RequestKey,
+    seal: &crate::db::chat::SteerSealStats,
     reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
 ) -> bool {
     if streams
@@ -533,7 +607,7 @@ fn deliver_child(
         model: frozen.model.clone(),
         variant: frozen.variant.clone(),
     };
-    let committed = match persistence.begin_steer_turn(
+    let committed = match persistence.begin_steer_turn_with_stats(
         &workspace,
         &child_session,
         &assistant_id,
@@ -541,6 +615,7 @@ fn deliver_child(
         &batch.text,
         &batch.attachments,
         &model,
+        seal,
     ) {
         Ok(committed) => committed,
         Err(error) => {
@@ -571,6 +646,7 @@ fn deliver_child(
             &batch.text,
             Some(model_label.clone()),
             &key,
+            seal,
         );
     }
     // UI 侧 run：同步片段并消费 pending。
@@ -586,6 +662,7 @@ fn deliver_child(
             &batch.text,
             Some(model_label),
             &key,
+            seal,
         );
         run.chat.pending_steers.drain(..take);
         run.follow = true;
@@ -610,6 +687,7 @@ fn apply_steer_segment(
     text: &str,
     model_label: Option<String>,
     key: &crate::app::state::RequestKey,
+    seal: &crate::db::chat::SteerSealStats,
 ) {
     // 与主对话路径一致：先收尾旧片段里的开放思考/工具步骤，再标记新 user 为 steer。
     chat.close_stream(&StopReason::Complete);
@@ -620,6 +698,7 @@ fn apply_steer_segment(
     {
         message.status = "complete".into();
         message.error_code = None;
+        apply_seal_stats_to_message(message, seal);
         // 被 steer 截断的前半段不是轮次终点：不写耗时。
         message.duration_ms = None;
     }

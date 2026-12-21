@@ -956,9 +956,19 @@ pub fn task_list_scrollbar(
     task::list_scrollbar(rects.list, lx)
 }
 
-/// `ask` 统一列表的 `(窗口起点, 总行数, 可视行数)`；滚轮基准与绘制同源。
+/// `ask` 选项列表的 `(窗口起点, 总行数, 可视行数)`；滚轮基准与绘制同源。
 pub fn ask_list_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> {
     ask::list_window(area, lx)
+}
+
+/// `ask` 独立预览区的 `(窗口起点, 总行数, 可视行数)`；滚轮基准与绘制同源。
+pub fn ask_preview_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> {
+    ask::preview_window(area, lx)
+}
+
+/// 一次布局同时返回 `ask` 列表窗口、独立预览窗口与 `Other` 编辑器精确正文列宽（避免每帧重复计算）。
+pub fn ask_windows_and_editor_width(area: Rect, lx: &Lx) -> Option<ask::AskWindows> {
+    ask::windows_and_editor_width(area, lx)
 }
 
 #[cfg(test)]

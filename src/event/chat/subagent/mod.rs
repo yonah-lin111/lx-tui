@@ -509,6 +509,7 @@ fn close(
     for agent in &targets {
         let _ = database.close_idle_subagent(&workspace, &agent.parent_session_id, &agent.agent_id);
         streams.resumed_subagents.remove(&agent.agent_id);
+        streams.follow_up_subagents.remove(&agent.agent_id);
         streams.interrupted_subagents.remove(&agent.agent_id);
         streams.paused_by_interrupt.remove(&agent.agent_id);
         streams.subagent_budgets.remove(&agent.agent_id);
@@ -527,6 +528,12 @@ fn close(
     if let Some(pane) = state.pane_mut_anywhere(key.pane) {
         pane.lx.sync_mention_subagent_runs();
     }
+    let _ = crate::event::chat::background_reports::drain_if_idle(
+        state,
+        streams,
+        persistence,
+        key.pane,
+    );
     Ok(SubagentOutcome::Closed {
         agent_id: canonical_id,
         previous_status,

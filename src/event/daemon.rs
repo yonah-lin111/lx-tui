@@ -1,8 +1,10 @@
 //! 事件循环与本地共享 Daemon 的桥接层：管理后台 SSE 订阅与 Native/Hybrid 轮次 RPC 路由。
 
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex as StdMutex};
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
 use crate::app::effects::Effect;
 use crate::app::state::{AppState, LxEntry};
@@ -11,28 +13,104 @@ use crate::daemon::{
     capture_sanitized_client_env, spawn_sse_subscriber,
 };
 use crate::db::service::Persistence;
+use crate::tiling::PaneId;
 
 use super::AppEvent;
+
+/// 按会话串行化的 steer HTTP 操作项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SteerOp {
+    Submit {
+        pane: PaneId,
+        session_id: String,
+        steer_id: String,
+        text: String,
+    },
+    Cancel {
+        pane: PaneId,
+        session_id: String,
+        steer_id: String,
+        recalled_text: String,
+    },
+}
+
+/// 将新 steer 操作压入待发队列：若 `Cancel(id)` 遇到尚未发出的同 `id` `Submit(id)`，
+/// 直接本地成对消解并返回 `false`（无需任何 HTTP 往返，杜绝快速 Enter -> Esc 竞态 409）。
+fn enqueue_and_coalesce_steer_op(pending: &mut VecDeque<SteerOp>, op: SteerOp) -> bool {
+    if let SteerOp::Cancel { ref steer_id, .. } = op
+        && let Some(pos) = pending.iter().rposition(
+            |existing| matches!(existing, SteerOp::Submit { steer_id: id, .. } if id == steer_id),
+        )
+    {
+        pending.remove(pos);
+        return false;
+    }
+    pending.push_back(op);
+    true
+}
+
+/// 单个会话的串行 steer 队列句柄（短同步锁保护，严禁跨 `.await` 持有）。
+struct SessionSteerQueue {
+    pending: StdMutex<VecDeque<SteerOp>>,
+    notify: Notify,
+}
+
+impl SessionSteerQueue {
+    fn new() -> Self {
+        Self {
+            pending: StdMutex::new(VecDeque::new()),
+            notify: Notify::new(),
+        }
+    }
+
+    fn push(&self, op: SteerOp) -> bool {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        enqueue_and_coalesce_steer_op(&mut pending, op)
+    }
+
+    fn pop(&self) -> Option<SteerOp> {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.pop_front()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    }
+}
 
 /// TUI 进程持有的 Daemon 连接桥；Drop 时仅停止本客户端 SSE 订阅，绝不停止后台 Daemon。
 pub(crate) struct DaemonBridge {
     client: Option<DaemonClient>,
     stop_tx: Option<watch::Sender<bool>>,
+    /// 按 `session_id` 索引的串行 steer 发送队列，保证 `Submit` 与 `Cancel` 严格 FIFO 顺序执行。
+    steer_queues: Arc<StdMutex<HashMap<String, Arc<SessionSteerQueue>>>>,
 }
 
 impl DaemonBridge {
     /// 按持久化服务实际打开的 `db_path` 启动后台 SSE 订阅（无盘测试模式降级为停用）。
     pub fn start(db_path: Option<PathBuf>, sender: mpsc::UnboundedSender<AppEvent>) -> Self {
+        let steer_queues = Arc::new(StdMutex::new(HashMap::new()));
         let Some(path) = db_path else {
             return Self {
                 client: None,
                 stop_tx: None,
+                steer_queues,
             };
         };
         let Ok(client) = DaemonClient::new(path) else {
             return Self {
                 client: None,
                 stop_tx: None,
+                steer_queues,
             };
         };
         let (sub_tx, mut sub_rx) = mpsc::unbounded_channel::<DaemonClientEvent>();
@@ -48,6 +126,52 @@ impl DaemonBridge {
         Self {
             client: Some(client),
             stop_tx: Some(stop_tx),
+            steer_queues,
+        }
+    }
+
+    /// 将 steer RPC 操作投入对应会话的串行队列；若尚无活跃 worker 则拉起唯一有序 worker。
+    fn enqueue_steer_op(
+        &self,
+        client: DaemonClient,
+        sender: mpsc::UnboundedSender<AppEvent>,
+        session_id: String,
+        op: SteerOp,
+    ) {
+        let (queue, spawned) = {
+            let mut map = self
+                .steer_queues
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(existing) = map.get(&session_id) {
+                let queued = existing.push(op);
+                (queued.then(|| Arc::clone(existing)), false)
+            } else {
+                let queue = Arc::new(SessionSteerQueue::new());
+                let queued = queue.push(op);
+                if queued {
+                    map.insert(session_id.clone(), Arc::clone(&queue));
+                    (Some(queue), true)
+                } else {
+                    (None, false)
+                }
+            }
+        };
+        let Some(queue) = queue else {
+            return;
+        };
+        if spawned {
+            let queues = Arc::clone(&self.steer_queues);
+            tokio::spawn(async move {
+                run_steer_worker(queue, queues, session_id, move |op| {
+                    let client = client.clone();
+                    let tx = sender.clone();
+                    async move { execute_daemon_steer_op(&client, &tx, op).await }
+                })
+                .await;
+            });
+        } else {
+            queue.notify.notify_one();
         }
     }
 
@@ -290,19 +414,17 @@ impl DaemonBridge {
                     let Some(client) = self.client.clone() else {
                         continue;
                     };
-                    let tx = sender.clone();
-                    tokio::spawn(async move {
-                        if let Err(err) =
-                            client.submit_steer(&session_id, Some(steer_id), text).await
-                        {
-                            tracing::warn!(%err, session = %session_id, "daemon submit_steer failed");
-                            let _ =
-                                tx.send(AppEvent::Daemon(DaemonClientEvent::SteerSubmitFailed {
-                                    pane,
-                                    session_id,
-                                }));
-                        }
-                    });
+                    self.enqueue_steer_op(
+                        client,
+                        sender.clone(),
+                        session_id.clone(),
+                        SteerOp::Submit {
+                            pane,
+                            session_id,
+                            steer_id,
+                            text,
+                        },
+                    );
                 }
                 Effect::CancelDaemonSteer {
                     pane,
@@ -313,24 +435,17 @@ impl DaemonBridge {
                     let Some(client) = self.client.clone() else {
                         continue;
                     };
-                    let tx = sender.clone();
-                    tokio::spawn(async move {
-                        match client.cancel_steer(&session_id, &steer_id).await {
-                            Ok(true) => {}
-                            Ok(false) => {
-                                let _ = tx.send(AppEvent::Daemon(
-                                    DaemonClientEvent::SteerCancelRejected {
-                                        pane,
-                                        session_id,
-                                        recalled_text,
-                                    },
-                                ));
-                            }
-                            Err(err) => {
-                                tracing::warn!(%err, session = %session_id, steer_id = %steer_id, "daemon cancel_steer failed");
-                            }
-                        }
-                    });
+                    self.enqueue_steer_op(
+                        client,
+                        sender.clone(),
+                        session_id.clone(),
+                        SteerOp::Cancel {
+                            pane,
+                            session_id,
+                            steer_id,
+                            recalled_text,
+                        },
+                    );
                 }
                 Effect::StopExternalAgents {
                     session_id,
@@ -538,10 +653,120 @@ impl DaemonBridge {
     }
 }
 
+impl DaemonBridge {
+    /// 断连或关闭时清空所有尚未发出的 steer 队列，避免旧请求堆积逐条超时。
+    pub fn clear_steer_queues(&self) {
+        if let Ok(mut map) = self.steer_queues.lock() {
+            for queue in map.values() {
+                if let Ok(mut pending) = queue.pending.lock() {
+                    pending.clear();
+                }
+                queue.notify.notify_one();
+            }
+            map.clear();
+        }
+    }
+}
+
 impl Drop for DaemonBridge {
     fn drop(&mut self) {
+        self.clear_steer_queues();
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(true);
         }
     }
 }
+
+/// 执行单条 Daemon Steer HTTP 请求（`POST /steer` 或 `DELETE /steer/:id`）。
+async fn execute_daemon_steer_op(
+    client: &DaemonClient,
+    tx: &mpsc::UnboundedSender<AppEvent>,
+    op: SteerOp,
+) {
+    match op {
+        SteerOp::Submit {
+            pane,
+            session_id,
+            steer_id,
+            text,
+        } => {
+            if let Err(err) = client
+                .submit_steer(&session_id, Some(steer_id.clone()), text)
+                .await
+            {
+                tracing::warn!(%err, session = %session_id, steer_id = %steer_id, "daemon submit_steer failed");
+                let _ = tx.send(AppEvent::Daemon(DaemonClientEvent::SteerSubmitFailed {
+                    pane,
+                    session_id,
+                    steer_id,
+                }));
+            }
+        }
+        SteerOp::Cancel {
+            pane,
+            session_id,
+            steer_id,
+            recalled_text,
+        } => match client.cancel_steer(&session_id, &steer_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = tx.send(AppEvent::Daemon(DaemonClientEvent::SteerCancelRejected {
+                    pane,
+                    session_id,
+                    recalled_text,
+                }));
+            }
+            Err(err) => {
+                tracing::warn!(%err, session = %session_id, steer_id = %steer_id, "daemon cancel_steer failed");
+                let _ = tx.send(AppEvent::Daemon(DaemonClientEvent::SteerCancelFailed {
+                    pane,
+                    session_id,
+                    steer_id,
+                    error: err,
+                }));
+            }
+        },
+    }
+}
+
+/// 单个会话的串行 steer 执行循环：依次 await 每条操作，队列空闲后从注册表安全回收。
+async fn run_steer_worker<F, Fut>(
+    queue: Arc<SessionSteerQueue>,
+    queues: Arc<StdMutex<HashMap<String, Arc<SessionSteerQueue>>>>,
+    session_id: String,
+    mut execute: F,
+) where
+    F: FnMut(SteerOp) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    loop {
+        if let Some(op) = queue.pop() {
+            execute(op).await;
+            continue;
+        }
+        // 在锁下双检为空后摘除注册，防止摘除瞬间并发入队丢失唤醒。
+        let should_exit = {
+            let mut map = queues
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if queue.is_empty() {
+                if map
+                    .get(&session_id)
+                    .is_some_and(|cur| Arc::ptr_eq(cur, &queue))
+                {
+                    map.remove(&session_id);
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if should_exit {
+            return;
+        }
+        queue.notify.notified().await;
+    }
+}
+
+#[cfg(test)]
+mod tests;

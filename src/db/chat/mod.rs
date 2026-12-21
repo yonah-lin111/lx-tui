@@ -49,6 +49,7 @@ pub use rewind::{
     OperationRecord, PathMutationWrite, PreparedTicket, RestorePath, RestorePlan, RewindCommit,
     RewindCommitted, TurnScopeRecord,
 };
+pub use steer::SteerSealStats;
 pub use subagent::{
     ClaimedSubagentTurn, EnqueuedInput, PersistedInputItem, ReportPayload, SubagentCommitted,
     SubagentInputRecord, SubagentQueueState, SubagentRecord, SubagentReportRecord,

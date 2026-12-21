@@ -586,7 +586,33 @@ pub fn handle_compact_finished(
         target.lx.chat.session_id.as_deref() == Some(session_id)
             && target.lx.compact.running.as_deref() == Some(operation_id)
     });
-    match outcome {
+    // 取出等待本次 compact 完成的 `CompactAndBuild` 延续态（迟到/切会话回执也一并清理防残留；
+    // 若因同会话重载导致 `running == false` 但会话未变，先还原冻结草稿避免丢稿）。
+    let pending_build = state.pane_mut_anywhere(pane).and_then(|target| {
+        let matches = target
+            .lx
+            .pending_build_after_compact
+            .as_ref()
+            .is_some_and(|p| p.compact_operation_id == operation_id);
+        if matches {
+            let pending = target.lx.pending_build_after_compact.take()?;
+            if running && pending.session_id == session_id {
+                Some(pending)
+            } else {
+                if target.lx.chat.session_id.as_deref() == Some(pending.session_id.as_str())
+                    && target.lx.input.trim().is_empty()
+                    && let Some(draft) = pending.custom_message
+                {
+                    target.lx.import_full_text(&draft);
+                }
+                None
+            }
+        } else {
+            None
+        }
+    });
+    let outcome_for_build = outcome.clone();
+    let mut changed = match outcome {
         CompactOutcome::Failed { message } => {
             if !running {
                 return false;
@@ -607,8 +633,25 @@ pub fn handle_compact_finished(
                 Some((checkpoints, revision))
             });
             let Some((checkpoints, revision)) = readback else {
-                return running
+                let done = running
                     && crate::app::update::on_compact_finished(state, pane, session_id, None);
+                if let Some(pending) = pending_build {
+                    let approved = super::work_mode::finalize_approve_and_build(
+                        state,
+                        persistence,
+                        pane,
+                        &pending.session_id,
+                        &pending.request_id,
+                        pending.epoch,
+                        &pending.content_version,
+                        &pending.approval_operation_id,
+                        Some((pending.review_title, pending.review_body)),
+                        pending.custom_message,
+                        true,
+                    );
+                    return done || approved;
+                }
+                return done;
             };
             let changed = if running {
                 crate::app::update::on_compact_finished(
@@ -641,7 +684,63 @@ pub fn handle_compact_finished(
             }
             changed
         }
+    };
+    if let Some(pending) = pending_build {
+        match outcome_for_build {
+            CompactOutcome::Committed => {
+                changed |= super::work_mode::finalize_approve_and_build(
+                    state,
+                    persistence,
+                    pane,
+                    &pending.session_id,
+                    &pending.request_id,
+                    pending.epoch,
+                    &pending.content_version,
+                    &pending.approval_operation_id,
+                    Some((pending.review_title, pending.review_body)),
+                    pending.custom_message,
+                    true,
+                );
+            }
+            CompactOutcome::Empty => {
+                // 极短 Plan 会话无增量可压：无损降级为直接批准切 Build。
+                changed |= super::work_mode::finalize_approve_and_build(
+                    state,
+                    persistence,
+                    pane,
+                    &pending.session_id,
+                    &pending.request_id,
+                    pending.epoch,
+                    &pending.content_version,
+                    &pending.approval_operation_id,
+                    Some((pending.review_title, pending.review_body)),
+                    pending.custom_message,
+                    false,
+                );
+            }
+            CompactOutcome::Failed { .. } => {
+                // 压缩失败：保持 Plan 模式与待审单不丢；若输入框仍空则还原冻结草稿并弹窗格内警告。
+                if let Some(draft) = pending.custom_message
+                    && let Some(target) = state.pane_mut_anywhere(pane)
+                    && target.lx.input.trim().is_empty()
+                {
+                    target.lx.import_full_text(&draft);
+                }
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    crate::app::toast::Toast::new(
+                        crate::app::toast::ToastKind::Warning,
+                        crate::ui::text::work_mode::LX_WORK_MODE_COMPACT_FAILED_STAY_PLAN,
+                        Some(pane),
+                        std::time::Instant::now(),
+                    ),
+                );
+                changed = true;
+            }
+        }
     }
+    changed
 }
 
 /// compact 撤销回执：成功回填检查点与 revision，失败保留原状并提示。

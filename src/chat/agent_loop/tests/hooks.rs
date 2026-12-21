@@ -76,7 +76,7 @@ impl AgentHost for ScriptedHookHost {
             | AgentHostRequest::RuntimeStateUpdates { reply } => {
                 let _ = reply.send(Vec::new());
             }
-            AgentHostRequest::SteerInputs { reply } => {
+            AgentHostRequest::SteerInputs { reply, .. } => {
                 let _ = reply.send(Ok(Vec::new()));
             }
             AgentHostRequest::HasPendingSteers { reply } => {

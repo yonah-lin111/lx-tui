@@ -98,3 +98,179 @@ fn verify_bound_documents_and_plan_path_gate_enforce_exact_files() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn render_plan_mode_context_and_merge_bound_docs_cover_empty_and_bound_states() {
+    let empty_ctx = render_plan_mode_context(&[]);
+    assert!(empty_ctx.contains("<plan_mode>"));
+    assert!(empty_ctx.contains("Bound writable plan documents: none."));
+    assert!(empty_ctx.contains("enter_plan"));
+    assert!(empty_ctx.contains("request_build"));
+
+    let bound = vec![
+        "docs/feature/smoke-plan/design.md".to_string(),
+        "docs/feature/smoke-plan/task.md".to_string(),
+    ];
+    let bound_ctx = render_plan_mode_context(&bound);
+    assert!(bound_ctx.contains("docs/feature/smoke-plan/design.md"));
+    assert!(bound_ctx.contains("docs/feature/smoke-plan/task.md"));
+    assert!(bound_ctx.contains("ONLY files you may write or edit"));
+
+    let merged = merge_bound_docs(
+        &["docs/feature/smoke-plan/design.md".into()],
+        &[
+            "docs/feature/smoke-plan/design.md".into(),
+            "docs/feature/smoke-plan/task.md".into(),
+        ],
+    )
+    .expect("merge dedupes");
+    assert_eq!(merged, bound);
+
+    let too_many: Vec<String> = (0..=MAX_BOUND_PLAN_DOCS)
+        .map(|i| format!("docs/p{i}.md"))
+        .collect();
+    assert!(merge_bound_docs(&[], &too_many).is_err());
+}
+
+#[test]
+fn build_approved_execution_prompt_includes_docs_proposal_and_custom_message() {
+    let docs_body = ReviewBody::Documents {
+        files: vec![
+            ReviewedFile {
+                path: "docs/feature/demo/design.md".into(),
+                sha256: "aaa".into(),
+                bytes: 100,
+            },
+            ReviewedFile {
+                path: "docs/feature/demo/task.md".into(),
+                sha256: "bbb".into(),
+                bytes: 200,
+            },
+        ],
+    };
+    let compacted_prompt = build_approved_execution_prompt(
+        "Demo plan",
+        &docs_body,
+        "1234567890abcdef",
+        Some("Start with Phase 1"),
+        true,
+    );
+    assert!(compacted_prompt.starts_with("<build_approved "));
+    assert!(compacted_prompt.ends_with("</build_approved>"));
+    assert!(compacted_prompt.contains("Approved after compacting context."));
+    assert!(compacted_prompt.contains("Reviewed plan title: Demo plan (v:12345678)"));
+    assert!(compacted_prompt.contains("- docs/feature/demo/design.md"));
+    assert!(compacted_prompt.contains("- docs/feature/demo/task.md"));
+    assert!(compacted_prompt.contains("Additional user instructions:\nStart with Phase 1"));
+
+    let parsed = parse_build_approved_prompt(&compacted_prompt).expect("parse compacted");
+    assert!(parsed.compacted);
+    assert_eq!(parsed.version.as_deref(), Some("12345678"));
+    assert_eq!(parsed.title.as_deref(), Some("Demo plan"));
+    assert_eq!(
+        parsed.docs,
+        vec!["docs/feature/demo/design.md", "docs/feature/demo/task.md"]
+    );
+    assert_eq!(parsed.user_note.as_deref(), Some("Start with Phase 1"));
+    assert!(!parsed.prompt_body.contains("<build_approved"));
+
+    let proposal_body = ReviewBody::Proposal {
+        text: "Step 1: edit src/lib.rs\nStep 2: run tests".into(),
+    };
+    let direct_prompt =
+        build_approved_execution_prompt("Inline plan", &proposal_body, "deadbeefcafe", None, false);
+    assert!(is_build_approved_prompt(&direct_prompt));
+    assert!(
+        direct_prompt
+            .contains("Approved. Proceed with implementing the reviewed plan in Build mode.")
+    );
+    assert!(direct_prompt.contains("Reviewed plan proposal:\nStep 1: edit src/lib.rs"));
+    assert!(!direct_prompt.contains("Additional user instructions"));
+
+    let parsed_direct = parse_build_approved_prompt(&direct_prompt).expect("parse direct");
+    assert!(!parsed_direct.compacted);
+    assert_eq!(parsed_direct.version.as_deref(), Some("deadbeef"));
+    assert_eq!(parsed_direct.title.as_deref(), Some("Inline plan"));
+    assert!(parsed_direct.docs.is_empty());
+    assert_eq!(parsed_direct.user_note, None);
+    assert!(!is_build_approved_prompt("Approved. Regular user text."));
+}
+
+#[test]
+fn build_review_panel_dynamically_orders_compact_option_by_context_usage() {
+    use crate::app::state::lx::work_mode::{
+        BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT, BuildReviewOptionKind, BuildReviewPanel,
+    };
+
+    let req = BuildReviewRequest {
+        request_id: "rev-1".into(),
+        session_id: "sess-1".into(),
+        epoch: 1,
+        title: "Feature plan".into(),
+        body: ReviewBody::Proposal {
+            text: "Implement feature".into(),
+        },
+        content_version: "12345678abcdef".into(),
+    };
+
+    // None 与 < 40%：Approve 排第 1，Compact 排第 2。
+    let panel_none = BuildReviewPanel::for_review_with_usage(req.clone(), None);
+    assert_eq!(
+        panel_none.options[0].kind,
+        BuildReviewOptionKind::ApproveAndBuild
+    );
+    assert_eq!(
+        panel_none.options[1].kind,
+        BuildReviewOptionKind::CompactAndBuild
+    );
+    assert_eq!(panel_none.options[1].label, "Compact context and build");
+
+    let panel_low = BuildReviewPanel::for_review_with_usage(
+        req.clone(),
+        Some(BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT - 1),
+    );
+    assert_eq!(
+        panel_low.options[0].kind,
+        BuildReviewOptionKind::ApproveAndBuild
+    );
+    assert_eq!(
+        panel_low.options[1].kind,
+        BuildReviewOptionKind::CompactAndBuild
+    );
+    assert_eq!(
+        panel_low.options[1].label,
+        "Compact context (39% used) and build"
+    );
+
+    // >= 40%：Compact 动态置顶第 1（默认高亮），Approve 排第 2。
+    let panel_threshold = BuildReviewPanel::for_review_with_usage(
+        req.clone(),
+        Some(BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT),
+    );
+    assert_eq!(
+        panel_threshold.options[0].kind,
+        BuildReviewOptionKind::CompactAndBuild
+    );
+    assert_eq!(
+        panel_threshold.options[1].kind,
+        BuildReviewOptionKind::ApproveAndBuild
+    );
+    assert_eq!(
+        panel_threshold.options[0].label,
+        "Compact context (40% used) and build"
+    );
+
+    let panel_high_draft = BuildReviewPanel::for_review_with_draft_and_usage(req, Some(78));
+    assert_eq!(
+        panel_high_draft.options[0].kind,
+        BuildReviewOptionKind::CompactAndBuildWithDraft
+    );
+    assert_eq!(
+        panel_high_draft.options[0].label,
+        "Compact context (78% used) and build with message"
+    );
+    assert_eq!(
+        panel_high_draft.options[1].kind,
+        BuildReviewOptionKind::ApproveAndBuildWithDraft
+    );
+}

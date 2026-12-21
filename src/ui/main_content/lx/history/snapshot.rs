@@ -425,13 +425,19 @@ impl Builder<'_> {
         } else if let Some(shell) = &message.shell {
             self.shell(source, message_index, message, shell, start, &mut blocks);
             self.usage_card_tail(source, message_index, message, &mut blocks);
+        } else if message.is_build_approved() {
+            // Plan 批准切 Build 的系统注入：画 `◆ Build approved` 系统事件卡，不画普通用户气泡。
+            self.build_approved(source, message_index, message, &mut blocks);
+            self.usage_card_tail(source, message_index, message, &mut blocks);
         } else {
             self.steps(source, message_index, message, &mut blocks);
             self.tail(source, message_index, message, &mut blocks);
         }
-        // 汇报行不是用户气泡：置顶行与用户底色据此跳过它。
-        let is_user =
-            message.role == "user" && message.shell.is_none() && message.reports.is_empty();
+        // 汇报行与 `◆ Build approved` 系统卡片不是用户气泡：置顶行与用户底色据此跳过它。
+        let is_user = message.role == "user"
+            && message.shell.is_none()
+            && message.reports.is_empty()
+            && !message.is_build_approved();
         Arc::make_mut(&mut self.snapshot.messages)[message_index] = MessageRows {
             start,
             end: self.rows,
@@ -641,6 +647,56 @@ impl Builder<'_> {
             blocks.push(block);
             self.rows += block_rows;
         }
+    }
+
+    /// Plan 批准切 Build 的系统注入卡片（`◆ Build approved`）。
+    fn build_approved(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
+        let expanded = source
+            .chat
+            .detail_is_expanded(&message.id, "build_approved");
+        let created_at_ms = source.chat.message_time(&message.id);
+        let start = self.rows;
+        let width = self.width;
+        let key = BlockKey {
+            message_index,
+            step_index: super::cache::BUILD_APPROVED_SLOT_BLOCK,
+            width,
+            sig: super::build_approved::block_signature(message, created_at_ms, expanded),
+        };
+        let block = self.block(
+            key,
+            BlockSource::BuildApproved { message_index },
+            start,
+            || BlockPaint::SystemEvent {
+                card: Arc::new(super::build_approved::build(
+                    message,
+                    created_at_ms,
+                    width,
+                    expanded,
+                )),
+            },
+        );
+        self.rows += block.rows;
+        if let BlockPaint::SystemEvent { card } = &*block.paint
+            && let Some(span) = card.click_span()
+        {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::BuildApproved {
+                    message_id: message.id.clone(),
+                },
+                card_start: start.saturating_add(span.offset),
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
+                clickable: true,
+            });
+        }
+        blocks.push(block);
     }
 
     /// 本地命令卡片（独立条目，不进入步骤时间线）。

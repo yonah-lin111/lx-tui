@@ -211,6 +211,10 @@ pub enum AgentHostRequest {
     RuntimeStateUpdates { reply: oneshot::Sender<Vec<String>> },
     /// 下一次采样前取当前轮的 steer 批次（事件层负责落库与 UI 推进）。
     SteerInputs {
+        /// 切段前已采集的最后一步 usage，随封口写回旧 assistant 消息。
+        usage: Usage,
+        /// 切段前累计的输出吞吐，随封口写回旧 assistant 消息。
+        throughput: TurnThroughput,
         reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
     },
     /// 只读探测当前轮是否还有未注入的 steer（不消费、不写库）。
@@ -449,13 +453,19 @@ pub trait AgentHost: Send {
     /// 由终态 handler 决定提升或退回输入框。
     fn take_steer_inputs(
         &mut self,
+        usage: Usage,
+        throughput: TurnThroughput,
     ) -> impl Future<Output = Result<Vec<SteerInput>, HostError>> + Send
     where
         Self: Sized,
     {
         async move {
             let (reply, receiver) = oneshot::channel();
-            self.send(AgentHostRequest::SteerInputs { reply });
+            self.send(AgentHostRequest::SteerInputs {
+                usage,
+                throughput,
+                reply,
+            });
             recv_or_cancel(receiver).await
         }
     }
@@ -603,7 +613,7 @@ where
         }
         // 安全边界注入：只在 loop 顶部（工具批处理全部结算、压缩完成之后）。
         if can_drain_steer {
-            match host.take_steer_inputs().await {
+            match host.take_steer_inputs(usage, throughput).await {
                 Ok(inputs) => {
                     if inputs.is_empty() && awaited_steer {
                         // 等待期间用户撤回了 pending：不要空跑一次模型。
@@ -1067,8 +1077,18 @@ where
                                 let has_bound = !bound_docs.is_empty();
                                 let empty_mcp = crate::mcp::McpToolSnapshot::default();
                                 let live_mcp = executor.mcp_snapshot().unwrap_or(&empty_mcp);
+                                let mut next_tools = (*context.request.tools).clone();
+                                if has_bound {
+                                    crate::chat::tools::ensure_plan_bound_write_tools(
+                                        &mut next_tools,
+                                        Some((
+                                            context.request.model.provider.as_str(),
+                                            context.request.model.model.as_str(),
+                                        )),
+                                    );
+                                }
                                 let filtered = crate::chat::tools::filter_tools_for_work_mode(
-                                    (*context.request.tools).clone(),
+                                    next_tools,
                                     snapshot.mode,
                                     has_bound,
                                     live_mcp,
@@ -1076,17 +1096,18 @@ where
                                 context.request.tools = std::sync::Arc::new(filtered);
                                 work_mode_cancel_rest = true;
                                 let summary = if bound_docs.is_empty() {
-                                    "Entered read-only Plan mode. Write tools are disabled until the user explicitly approves your proposal via request_build.".to_string()
+                                    "Plan mode active (no bound documents). Write tools are disabled until you bind plan documents via enter_plan(bound_docs=[...]) or the user approves your proposal via request_build.".to_string()
                                 } else {
                                     format!(
-                                        "Entered Plan mode (bound documents: {}). Only those bound documents may be written until the user explicitly approves your proposal via request_build.",
+                                        "Plan mode active (bound documents: {}). Write tools are unlocked ONLY for those bound documents until the user approves your plan via request_build.",
                                         bound_docs.join(", ")
                                     )
                                 };
-                                // 轮中切入 Plan 后向模型注入运行态边界提醒（覆盖 Build 持续推进倾向）。
+                                // 轮中切入 Plan 或追加绑定文档后向模型注入最新 Plan 规则边界提醒。
                                 context.push_user_context(format!(
-                                    "<turn_context><runtime_context>Work mode switched to Plan (epoch {}). {summary} Do not attempt implementation edits or shell commands until the host switches back to Build mode.</runtime_context></turn_context>",
-                                    snapshot.epoch
+                                    "<turn_context><runtime_context>\nWork mode epoch: {}.\n{}\n</runtime_context></turn_context>",
+                                    snapshot.epoch,
+                                    crate::chat::work_mode::render_plan_mode_context(&bound_docs)
                                 ));
                                 ToolExecutionResult::WorkMode {
                                     action: crate::chat::work_mode::ENTER_PLAN_TOOL,

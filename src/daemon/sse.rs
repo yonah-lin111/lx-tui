@@ -54,16 +54,25 @@ pub enum DaemonClientEvent {
         local_generation: u64,
         error: String,
     },
-    /// 客户端向 Daemon 转发流中 steer 失败（如轮次刚好结束导致 409）：若本地已回 Idle 则立即升格为下一轮。
+    /// 客户端向 Daemon 转发流中 steer 失败（如轮次刚好结束导致 409 或网络错误）：
+    /// 若本地已回 Idle 则立即升格为下一轮；若仍在流中则将对应槽位降级为 `None` 避免后续 `Esc` 误发取消。
     SteerSubmitFailed {
         pane: crate::tiling::PaneId,
         session_id: String,
+        steer_id: String,
     },
     /// 客户端向 Daemon 撤回 steer 返回 409（已被 `agent_loop` 消费送达）：弹 toast 并在未改动时自动清空回显文案。
     SteerCancelRejected {
         pane: crate::tiling::PaneId,
         session_id: String,
         recalled_text: String,
+    },
+    /// 客户端向 Daemon 撤回 steer 遇网络/HTTP 失败（非 409）：弹窗格警告提示用户该 steer 可能未在服务端撤回。
+    SteerCancelFailed {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        steer_id: String,
+        error: String,
     },
     /// Daemon 返回某会话的后台进程快照与选中进程输出尾部。
     SessionProcessesLoaded {

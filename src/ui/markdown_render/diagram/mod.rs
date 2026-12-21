@@ -426,52 +426,6 @@ pub(super) fn render_unwrapped_diagram(body: &[&str], lines: &mut Vec<MdLine>) {
     }
 }
 
-/// 面向 `ask` 等纯文本字符草图预览的共享入口：
-/// 先复用 `sanitize_code_line` 将 `\t` 按 4 列制表位展开并净化控制字符，再对被候选语言
-/// 围栏误包的图表自动拆壳，并复用两阶段边框闭合对齐与 `md_read_rule()` / `md_read_body()` 分色；
-/// 非框图普通文本行保留前导缩进与空行结构。
-pub fn render_preview_diagram(source: &str) -> Vec<MdLine> {
-    let expanded: Vec<Cow<'_, str>> = source
-        .split('\n')
-        .map(|line| sanitize_code_line(line.strip_suffix('\r').unwrap_or(line)))
-        .collect();
-    let line_refs: Vec<&str> = expanded.iter().map(AsRef::as_ref).collect();
-    let mut out = Vec::with_capacity(line_refs.len());
-    let mut index = 0usize;
-    while index < line_refs.len() {
-        let line = line_refs[index];
-        if let Some(ticks) = fence_ticks(line) {
-            let lang = line.trim().trim_start_matches('`').trim();
-            if let Some(unwrapped) = try_unwrap_fenced_diagram(&line_refs, index, ticks, lang) {
-                render_unwrapped_diagram(
-                    &line_refs[unwrapped.body_start..unwrapped.body_end],
-                    &mut out,
-                );
-                index = unwrapped.next_index;
-                continue;
-            }
-        }
-        if line.trim().is_empty() {
-            out.push(MdLine::spans(0, Vec::new()));
-            index += 1;
-            continue;
-        }
-        if starts_box_frame_block(&line_refs, index) {
-            let block_end = collect_box_frame_block(&line_refs, index);
-            render_box_frame_block(&line_refs[index..block_end], &mut out);
-            index = block_end;
-            continue;
-        }
-        let clean = line.trim_end_matches(' ');
-        out.push(super::hang_prefix::build_plain_line(
-            clean,
-            style::md_read_body(),
-        ));
-        index += 1;
-    }
-    out
-}
-
 /// 对连续字符框图块执行制表位展开、控制字符净化、两阶段闭合对齐与边框弱化灰描边，并追加到 `lines`。
 pub(super) fn render_box_frame_block(raw_lines: &[&str], lines: &mut Vec<MdLine>) {
     if raw_lines.is_empty() {

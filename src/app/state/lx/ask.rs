@@ -23,10 +23,7 @@ pub enum AskHit {
     Tab(usize),
 }
 
-/// 滚轮所在分区。
-///
-/// 选项与角色画预览共用同一个滚动视口，两个分区语义完全一致：保留枚举只为兼容
-/// 既有事件路由（`Options` / `Preview` 都是「滚动统一列表」）。
+/// 滚轮所在分区：选项列表与独立预览区各自滚动。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskWheelZone {
     Options,
@@ -76,6 +73,10 @@ pub struct AskState {
     /// **滚轮只动它，不动高亮**。键盘移动/点击选中会把它清空，窗口重新跟随高亮。
     /// 之前把滚动从高亮推导，导致「滚轮 = 移高亮」，滚到哪就选到哪。
     pub viewport: Option<usize>,
+    /// 独立预览区的垂直滚动起点、总行数与可视行数（由事件循环同步，供键盘翻页消费）。
+    pub preview_scroll: usize,
+    pub preview_total: usize,
+    pub preview_visible: usize,
 }
 
 impl AskState {
@@ -107,6 +108,9 @@ impl AskState {
             list_visible: 0,
             base_editor_width: None,
             viewport: None,
+            preview_scroll: 0,
+            preview_total: 0,
+            preview_visible: 0,
         }
     }
 
@@ -186,18 +190,6 @@ impl AskState {
     /// 「其他」行的逻辑下标。
     pub fn other_row(&self) -> usize {
         self.question().map_or(0, |question| question.options.len())
-    }
-
-    /// 当前题是否有任何选项配置了非空 preview（决定预览区是否占位）。
-    pub fn question_has_preview(&self) -> bool {
-        self.question().is_some_and(|question| {
-            question.options.iter().any(|option| {
-                option
-                    .preview
-                    .as_deref()
-                    .is_some_and(|p| !p.trim().is_empty())
-            })
-        })
     }
 
     /// 当前题当前答案：勾选项按勾选顺序在前，手写文本（若有）在最后，已去重。
@@ -283,6 +275,9 @@ impl AskState {
             .rem_euclid(len as isize) as usize;
         let moved = next != self.highlight[self.current];
         self.highlight[self.current] = next;
+        if moved {
+            self.preview_scroll = 0;
+        }
         let had_viewport = self.viewport.take().is_some();
         moved || had_viewport
     }
@@ -298,6 +293,7 @@ impl AskState {
             return scrolled;
         }
         self.highlight[self.current] = index;
+        self.preview_scroll = 0;
         true
     }
 
@@ -308,6 +304,7 @@ impl AskState {
         }
         self.highlight[self.current] = self.other_row();
         self.viewport = None;
+        self.preview_scroll = 0;
         if let Some(editor) = self.custom.get_mut(self.current) {
             editor.clear_text_selection();
             editor.set_cursor_end();
@@ -387,6 +384,11 @@ impl AskState {
         !self.answers_at(index).is_empty()
     }
 
+    /// 指定题是否已作答（Tab 已答标记与 `Submit` 汇总共用同一口径）。
+    pub fn is_question_answered(&self, index: usize) -> bool {
+        self.answered(index)
+    }
+
     /// 是否全部必填题目都已作答（提交汇总的放行条件）。
     pub fn all_answered(&self) -> bool {
         (0..self.questions.len()).all(|index| !self.is_required(index) || self.answered(index))
@@ -408,6 +410,7 @@ impl AskState {
             self.confirm = true;
             self.editing = false;
             self.viewport = None;
+            self.preview_scroll = 0;
             return true;
         }
         let index = index.min(self.questions.len().saturating_sub(1));
@@ -421,6 +424,7 @@ impl AskState {
         self.confirm = false;
         self.editing = Self::starts_in_edit(&self.questions, index);
         self.viewport = None;
+        self.preview_scroll = 0;
         self.restore_highlight();
         true
     }
@@ -521,10 +525,34 @@ impl AskState {
         self.scroll_viewport(delta, base, self.list_total, self.list_visible)
     }
 
-    /// 按一屏滚动统一列表（`PageUp`/`PageDown`）；返回视口是否变化。
+    /// 按一屏滚动（`PageUp`/`PageDown`）：若选项装得下而预览区溢出，自动滚动预览区；否则滚动选项列表。
     pub fn scroll_page(&mut self, direction: isize) -> bool {
+        let list_overflows = self.list_visible > 0 && self.list_total > self.list_visible;
+        let preview_overflows =
+            self.preview_visible > 0 && self.preview_total > self.preview_visible;
+        if !list_overflows && preview_overflows {
+            let step = isize::try_from(self.preview_visible.max(1)).unwrap_or(isize::MAX);
+            return self.scroll_preview(
+                direction.saturating_mul(step),
+                self.preview_scroll,
+                self.preview_total,
+                self.preview_visible,
+            );
+        }
         let step = isize::try_from(self.list_visible.max(1)).unwrap_or(isize::MAX);
         self.scroll_window(direction.saturating_mul(step))
+    }
+
+    /// 同步独立预览区的 `(滚动起点, 总行数, 可视行数)`（事件循环按几何写入）。
+    pub fn sync_preview_window(&mut self, window: Option<(usize, usize, usize)>) -> bool {
+        let (scroll, total, visible) = window.unwrap_or((0, 0, 0));
+        let changed = self.preview_scroll != scroll
+            || self.preview_total != total
+            || self.preview_visible != visible;
+        self.preview_scroll = scroll;
+        self.preview_total = total;
+        self.preview_visible = visible;
+        changed
     }
 
     /// 滚轮滚动选项列表：只动显式视口，**不动高亮**（与 `@`/`/` 面板同语义）。
@@ -553,6 +581,31 @@ impl AskState {
     /// 选项列表的显式视口起点；`None` 表示窗口跟随高亮。
     pub fn viewport(&self) -> Option<usize> {
         self.viewport
+    }
+
+    /// 独立预览区当前滚动起点（行）。
+    pub fn preview_scroll(&self) -> usize {
+        self.preview_scroll
+    }
+
+    /// 滚轮滚动独立预览区：不动高亮与选项列表视口，装得下时返回 false。
+    pub fn scroll_preview(
+        &mut self,
+        delta: isize,
+        base: usize,
+        total: usize,
+        visible: usize,
+    ) -> bool {
+        if total == 0 || visible == 0 || total <= visible {
+            return false;
+        }
+        let max = total.saturating_sub(visible);
+        let next = (base.min(max) as isize)
+            .saturating_add(delta)
+            .clamp(0, max as isize) as usize;
+        let changed = next != base;
+        self.preview_scroll = next;
+        changed
     }
 
     /// 该题手写缓冲（供编辑态按键/粘贴使用）。

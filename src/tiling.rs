@@ -760,11 +760,11 @@ pub fn lx_input_size_inner(cols: u16, rows: u16) -> (u16, u16) {
     (width, visible)
 }
 
-/// `ask` 面板高度占窗格内容区高度的百分比上限。
+/// `ask` 面板高度占窗格内容区高度的百分比上限（80%：多留空间给结构化选项与无边框预览，顶部仍保留历史上下文）。
 ///
 /// **只有上限、没有最小高度**（用户明确要求）：装不下时靠列表内部滚动，
 /// 极矮窗格由渲染层保证「至少留一行可选行」，而不是撑大面板挤掉历史。
-pub const LX_ASK_HEIGHT_PERCENT: u16 = 70;
+pub const LX_ASK_HEIGHT_PERCENT: u16 = 80;
 /// 面板内行内手写编辑框相对面板宽度的前缀内缩（6 列前缀）与最多内容行数。
 pub const LX_ASK_EDITOR_INSET: u16 = 6;
 pub const LX_ASK_EDITOR_ROWS: u16 = 3;

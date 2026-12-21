@@ -170,7 +170,8 @@ pub(super) fn draw_legacy(
         | BlockSource::Recap { .. }
         | BlockSource::Usage { .. }
         | BlockSource::ContextInjection { .. }
-        | BlockSource::StandaloneContextInjection { .. } => {}
+        | BlockSource::StandaloneContextInjection { .. }
+        | BlockSource::BuildApproved { .. } => {}
         BlockSource::LiveHooks => {
             if let Some(hooks) = history.hooks {
                 super::super::hook_event::draw_live_runs(

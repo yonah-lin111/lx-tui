@@ -125,11 +125,12 @@ fn ask_on_external_takes_over_bottom_and_keeps_detail_above() {
     );
 
     // 命中仍与绘制同源：选项行点击必须落到同一个选项。
+    let option_row = row_of(&rendered, "two columns").expect("option row");
     let hit = super::super::ask_hit(
         area,
         &lx,
-        area.x + 7,
-        u16::try_from(question_row).unwrap_or(0) + 1,
+        area.x + 10,
+        u16::try_from(option_row).unwrap_or(0),
     );
     assert_eq!(hit, Some(crate::app::state::AskHit::Option(0)));
 }
@@ -445,8 +446,8 @@ fn ask_layout_keeps_one_option_row_and_tabs_above_footer_in_tiny_panes() {
             lay.options
         );
         assert!(
-            lay.options.y >= lay.header.y,
-            "height {height}: 选项不得跑到来源头之上"
+            lay.options.y >= lay.top_rule.y,
+            "height {height}: 选项不得跑到顶线之上"
         );
         for (index, tab) in &lay.tabs {
             assert!(

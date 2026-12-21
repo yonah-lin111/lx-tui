@@ -62,6 +62,7 @@ pub(crate) fn finish_subagent_with_billing(
         return false;
     };
     super::super::approval::cancel(state, streams, &key);
+    let was_follow_up = streams.follow_up_subagents.contains(&handle.agent_id);
     let was_interrupted_by_input = streams.interrupted_subagents.remove(&handle.agent_id);
     let was_paused_by_interrupt = streams.paused_by_interrupt.remove(&handle.agent_id);
     // `close_agent` / 用户主动停止 / 会话或应用关闭：即使本轮被取消也不生成报告。
@@ -379,11 +380,15 @@ pub(crate) fn finish_subagent_with_billing(
                 }
             } else {
                 streams.resumed_subagents.remove(&handle.agent_id);
+                if was_stopped_by_user {
+                    streams.follow_up_subagents.remove(&handle.agent_id);
+                }
             }
         }
     }
     if was_closed {
         streams.resumed_subagents.remove(&handle.agent_id);
+        streams.follow_up_subagents.remove(&handle.agent_id);
         streams.interrupted_subagents.remove(&handle.agent_id);
         streams.paused_by_interrupt.remove(&handle.agent_id);
         streams.subagent_budgets.remove(&handle.agent_id);
@@ -409,11 +414,17 @@ pub(crate) fn finish_subagent_with_billing(
     update::request_subagent_cards_refresh(state, handle.parent.pane);
     if !continued {
         let _ = handle.done.send(true);
-        let _ = crate::event::chat::background_reports::drain_if_idle(
+        let force_wake = !was_closed
+            && !was_stopped_by_user
+            && (was_follow_up
+                || handle.role.base() == crate::chat::agent::BaseRole::Monitor
+                || handle.status != STATUS_COMPLETED);
+        let _ = crate::event::chat::background_reports::drain_if_idle_with_trigger(
             state,
             streams,
             persistence,
             handle.parent.pane,
+            force_wake,
         );
     }
     true

@@ -351,7 +351,7 @@ impl ExecRunner<'_> {
                 None
             }
             // exec / 无头模式没有交互式 steer：始终返回空批次与无 pending。
-            AgentHostRequest::SteerInputs { reply } => {
+            AgentHostRequest::SteerInputs { reply, .. } => {
                 let _ = reply.send(Ok(Vec::new()));
                 None
             }

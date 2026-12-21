@@ -289,3 +289,125 @@ async fn snapshot_for_turn_with_wait_bounds_cold_start_and_collects_ready_server
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[tokio::test]
+async fn pending_wait_spec_waits_when_one_server_ready_and_another_still_connecting() {
+    let base = temp_dir("partial-ready");
+    let manager = Arc::new(McpManager::new());
+
+    // 模拟 fast 已就绪（在 cached_snapshot 中），slow 尚未结算（未就绪也未失败）。
+    let fast = echo_server("fast", "echo", vec![]);
+    let slow = echo_server("slow", "sleep", vec!["10".into()]);
+    manager.store_test_snapshot(
+        base.clone(),
+        vec![ServerSnapshot {
+            name: "fast".into(),
+            instructions: None,
+            has_resources: false,
+        }],
+        vec![McpToolEntry {
+            server: "fast".into(),
+            raw_name: "ping".into(),
+            qualified: "mcp__fast__ping".into(),
+            description: "ping".into(),
+            parameters: serde_json::json!({"type": "object"}),
+            read_only_hint: true,
+            destructive_hint: false,
+        }],
+    );
+
+    // 1. 当 fast 已就绪但 slow 尚未结算时，pending_wait_spec_for_manager 必须返回 Some。
+    let wait = pending_wait_spec_for_manager(
+        &manager,
+        &base,
+        vec![fast.clone(), slow.clone()],
+        &BTreeSet::new(),
+    );
+    assert!(
+        wait.is_some(),
+        "one ready server must not short-circuit waiting for unsettled slow server"
+    );
+
+    // 2. 若 slow 被禁用，则所有启用 server 均已结算，不再需要等待。
+    let disabled_slow = BTreeSet::from(["slow".to_string()]);
+    assert!(
+        pending_wait_spec_for_manager(
+            &manager,
+            &base,
+            vec![fast.clone(), slow.clone()],
+            &disabled_slow,
+        )
+        .is_none(),
+        "disabled slow server should not trigger wait"
+    );
+
+    // 3. 若 slow 进入失败终态（启动命令不存在），则不再阻塞后续轮次等待。
+    let missing = echo_server("missing", "definitely-nonexistent-mcp-binary-xyz", vec![]);
+    let _ = snapshot_for_manager_with_wait(
+        &manager,
+        &base,
+        vec![missing.clone()],
+        &BTreeSet::new(),
+        Duration::from_secs(2),
+    )
+    .await;
+    assert!(
+        !manager.has_unsettled_enabled_servers(&base, &[missing], &BTreeSet::new()),
+        "failed server is settled and must not re-trigger cold start wait"
+    );
+
+    manager.shutdown().await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn cold_start_wait_budget_is_3000ms_and_snapshot_root_prevents_worktree_relaunch() {
+    assert_eq!(COLD_START_WAIT_BUDGET, Duration::from_millis(3000));
+    let base = temp_dir("worktree-root-bind");
+    let workspace = base.join("main-repo");
+    let worktree = base.join("worktree-feat");
+    std::fs::create_dir_all(&workspace).expect("ws");
+    std::fs::create_dir_all(&worktree).expect("wt");
+
+    let manager = Arc::new(McpManager::new());
+    let cbm = echo_server("codebase-memory-mcp", "echo", vec![]);
+    let cg = echo_server("codegraph", "echo", vec![]);
+    manager.store_test_snapshot(
+        workspace.clone(),
+        vec![
+            ServerSnapshot {
+                name: "codebase-memory-mcp".into(),
+                instructions: None,
+                has_resources: false,
+            },
+            ServerSnapshot {
+                name: "codegraph".into(),
+                instructions: None,
+                has_resources: false,
+            },
+        ],
+        vec![],
+    );
+
+    let persistence = Persistence::without_database();
+    let snap = resolve_cwd_or_workspace_snapshot(
+        &manager,
+        &persistence,
+        Some(&worktree),
+        Some(&workspace),
+        &BTreeSet::new(),
+        |_| false,
+    );
+    // 无独立项目级 MCP 的 worktree 必须解析回主仓 workspace，且对主仓而言所有启用 server 已就绪无需再等。
+    let effective = snap.project().expect("effective project root");
+    assert_eq!(
+        effective,
+        crate::git::canonical_or_raw(&workspace).as_path()
+    );
+    assert!(
+        pending_wait_spec_for_manager(&manager, effective, vec![cbm, cg], &BTreeSet::new(),)
+            .is_none(),
+        "继承主仓已就绪快照时不得对 worktree 重复触发冷启动等待"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

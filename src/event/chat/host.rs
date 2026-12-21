@@ -96,6 +96,8 @@ pub enum AgentHostEvent {
     /// 下一次采样前注入当前轮的 steer 批次；事件层负责建轮、落库与可见状态推进。
     SteerInputs {
         key: RequestKey,
+        usage: crate::db::chat::Usage,
+        throughput: crate::chat::agent_loop::TurnThroughput,
         reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
     },
     /// 只读探测是否还有 pending steer（不消费、不写库）。
@@ -291,8 +293,14 @@ impl AgentHost for EventHost {
                     reply,
                 }
             }
-            AgentHostRequest::SteerInputs { reply } => AgentHostEvent::SteerInputs {
+            AgentHostRequest::SteerInputs {
+                usage,
+                throughput,
+                reply,
+            } => AgentHostEvent::SteerInputs {
                 key: self.key.clone(),
+                usage,
+                throughput,
                 reply,
             },
             AgentHostRequest::HasPendingSteers { reply } => AgentHostEvent::HasPendingSteers {
@@ -524,9 +532,20 @@ pub fn handle_agent_host_event(
             let _ = reply.send(vec![xml]);
             ui_changed
         }
-        AgentHostEvent::SteerInputs { key, reply } => {
-            super::steer::deliver(state, streams, persistence, key, reply)
-        }
+        AgentHostEvent::SteerInputs {
+            key,
+            usage,
+            throughput,
+            reply,
+        } => super::steer::deliver_with_stats(
+            state,
+            streams,
+            persistence,
+            key,
+            usage,
+            throughput,
+            reply,
+        ),
         AgentHostEvent::HasPendingSteers { key, reply } => {
             let is_subagent = streams.subagents.contains_key(&key.session);
             let pending = super::steer::has_pending(state, &key)

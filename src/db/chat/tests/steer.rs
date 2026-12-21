@@ -397,3 +397,129 @@ fn invalid_previous_parts_roll_back_the_whole_steer_transaction() {
         SCOPE_CAPTURING
     );
 }
+
+#[test]
+fn begin_steer_turn_persists_sealed_assistant_usage_and_stats() {
+    let (database, workspace, _) = database_with_two_workspaces("steer-usage-stats");
+    let first = database
+        .begin_turn(&workspace, None, "first", &model())
+        .expect("begin");
+    let seal = crate::db::chat::SteerSealStats {
+        usage: crate::db::chat::Usage {
+            input: Some(128_500),
+            output: Some(1_840),
+            cache_read: Some(120_000),
+            cache_write: Some(4_200),
+            reasoning: Some(900),
+            ..Default::default()
+        },
+        turn_stats: crate::db::chat::TurnStats {
+            output_tokens: Some(1_840),
+            decode_ms: Some(3_680),
+            duration_ms: None,
+        },
+    };
+    let steered = database
+        .begin_steer_turn_with_stats(
+            &workspace,
+            &first.session_id,
+            &first.assistant_message_id,
+            &[part(0, "text", "partial before steer")],
+            "follow-up steer",
+            &[],
+            &model(),
+            &seal,
+        )
+        .expect("begin steer turn with stats");
+
+    // 紧接着再做一次后台汇报 steer，验证两条路径都正确落库统计字段。
+    let report_seal = crate::db::chat::SteerSealStats {
+        usage: crate::db::chat::Usage {
+            input: Some(132_000),
+            output: Some(950),
+            cache_read: Some(125_000),
+            cache_write: Some(1_100),
+            reasoning: None,
+            ..Default::default()
+        },
+        turn_stats: crate::db::chat::TurnStats {
+            output_tokens: Some(950),
+            decode_ms: Some(1_900),
+            duration_ms: None,
+        },
+    };
+    let report_turn = database
+        .begin_steer_report_turn_with_stats(
+            &workspace,
+            &first.session_id,
+            &steered.assistant_message_id,
+            &[part(0, "text", "partial before report")],
+            "<background-result>ok</background-result>",
+            "[]",
+            &[],
+            &model(),
+            &report_seal,
+        )
+        .expect("begin steer report turn with stats");
+
+    database
+        .finish_with_billing(
+            &workspace,
+            &report_turn.assistant_message_id,
+            &[part(0, "text", "final")],
+            &crate::db::chat::TurnOutcome::Complete {
+                stop_reason: Some("complete".into()),
+            },
+            crate::db::chat::Usage {
+                input: Some(135_000),
+                output: Some(400),
+                cache_read: Some(130_000),
+                ..Default::default()
+            },
+            crate::db::chat::Usage {
+                input: Some(395_500),
+                output: Some(3_190),
+                ..Default::default()
+            },
+        )
+        .expect("finish");
+
+    let messages = database
+        .load_chat_session(&workspace, &first.session_id)
+        .expect("load")
+        .expect("session");
+    let first_asst = messages
+        .iter()
+        .find(|m| m.external_id == first.assistant_message_id)
+        .expect("first assistant");
+    assert_eq!(first_asst.stop_reason.as_deref(), Some("steer"));
+    assert_eq!(first_asst.input_tokens, Some(128_500));
+    assert_eq!(first_asst.output_tokens, Some(1_840));
+    assert_eq!(first_asst.cache_read_tokens, Some(120_000));
+    assert_eq!(first_asst.turn_stats.output_tokens, Some(1_840));
+    assert_eq!(first_asst.turn_stats.decode_ms, Some(3_680));
+    assert_eq!(first_asst.turn_stats.duration_ms, None);
+
+    let second_asst = messages
+        .iter()
+        .find(|m| m.external_id == steered.assistant_message_id)
+        .expect("second assistant");
+    assert_eq!(second_asst.stop_reason.as_deref(), Some("steer"));
+    assert_eq!(second_asst.input_tokens, Some(132_000));
+    assert_eq!(second_asst.output_tokens, Some(950));
+    assert_eq!(second_asst.cache_read_tokens, Some(125_000));
+    assert_eq!(second_asst.turn_stats.output_tokens, Some(950));
+    assert_eq!(second_asst.turn_stats.decode_ms, Some(1_900));
+
+    // 会话级总计只由 finish 的 billing 累计一次，不重复叠加。
+    let (total_in, total_out): (i64, i64) = database
+        .connection()
+        .query_row(
+            "SELECT total_input_tokens, total_output_tokens FROM agent_session WHERE external_id = ?1",
+            rusqlite::params![first.session_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("session totals");
+    assert_eq!(total_in, 395_500);
+    assert_eq!(total_out, 3_190);
+}

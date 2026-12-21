@@ -102,6 +102,8 @@ pub(crate) const USAGE_SLOT_BLOCK: usize = usize::MAX / 2 + 3;
 pub(crate) const CONTEXT_INJECTION_SLOT_BLOCK: usize = usize::MAX / 2 + 4;
 /// 独立时间线上下文注入卡片在块缓存中使用的固定槽位键。
 pub(crate) const STANDALONE_CONTEXT_INJECTION_SLOT_BLOCK: usize = usize::MAX / 2 + 5;
+/// Plan 批准切 Build 系统注入卡片在块缓存中使用的固定槽位键。
+pub(crate) const BUILD_APPROVED_SLOT_BLOCK: usize = usize::MAX / 2 + 6;
 
 /// 滚离底部时，屏幕外流式增量的快照合并窗口（约 5 帧 @60fps）。
 #[cfg(not(test))]

@@ -16,29 +16,25 @@ use super::types::{ToolExecutionResult, ToolFailure, ToolResult};
 /// 稳定工具名。
 pub const ASK_TOOL: &str = "ask";
 
-/// 单次调用最多题数。
-pub const MAX_ASK_QUESTIONS: usize = 3;
+/// 单次 `ask` 允许的最大题目数（对齐主流 Agent `1..=4`）。
+pub const MAX_ASK_QUESTIONS: usize = 4;
 /// 每题最多选项数（0 合法：纯自由输入题）。
 pub const MAX_ASK_OPTIONS: usize = 4;
-/// `header` 字符上限。
-pub const MAX_ASK_HEADER_CHARS: usize = 12;
-/// 题干字符上限。
-pub const MAX_ASK_QUESTION_CHARS: usize = 500;
-/// 选项标签字符上限。
-pub const MAX_ASK_LABEL_CHARS: usize = 80;
-/// 选项说明字符上限。
-pub const MAX_ASK_DESC_CHARS: usize = 200;
+/// `header` 防 DoS 字符上限；提示词软引导 <= 16 字符，UI 按显示宽度截断加 `…`。
+pub const MAX_ASK_HEADER_CHARS: usize = 200;
+/// 题干防 DoS 字符上限。
+pub const MAX_ASK_QUESTION_CHARS: usize = 8000;
+/// 选项标签防 DoS 字符上限；UI 支持自动折行。
+pub const MAX_ASK_LABEL_CHARS: usize = 1000;
+/// 选项说明防 DoS 字符上限；UI 支持自动折行。
+pub const MAX_ASK_DESC_CHARS: usize = 4000;
 /// `id` 字符上限。
 pub const MAX_ASK_ID_CHARS: usize = 64;
-/// 单个 preview 字节上限。
-pub const MAX_ASK_PREVIEW_BYTES: usize = 4096;
-/// 单个 preview 行数上限。
-pub const MAX_ASK_PREVIEW_LINES: usize = 40;
-/// preview 单行字符上限。
-pub const MAX_ASK_PREVIEW_LINE_CHARS: usize = 400;
-/// 整次调用所有 preview 合计字节上限。
-pub const MAX_ASK_PREVIEW_TOTAL_BYTES: usize = 24576;
-/// 单题手写文本字节上限（选项标签另有 80 字符上限，答案总量因此天然有界）。
+/// 单个 preview 字节上限（16 KiB，仅作防 DoS 护栏，不对行数/单行宽做硬拒绝）。
+pub const MAX_ASK_PREVIEW_BYTES: usize = 16 * 1024;
+/// 整次调用所有 preview 合计字节上限（64 KiB）。
+pub const MAX_ASK_PREVIEW_TOTAL_BYTES: usize = 64 * 1024;
+/// 单题手写文本字节上限（选项标签另有字符上限，答案总量因此天然有界）。
 pub const MAX_ASK_CUSTOM_BYTES: usize = 8192;
 
 /// 一道提问（已校验的模型参数）。
@@ -74,7 +70,7 @@ pub type AskAnswers = BTreeMap<String, Vec<String>>;
 
 /// 结构阶段的中间表示：借用参数 JSON 的字符串，避免逐字段提前复制。
 struct RawQuestion<'a> {
-    id: &'a str,
+    id: Option<&'a str>,
     header: &'a str,
     question: &'a str,
     multi_select: bool,
@@ -126,13 +122,14 @@ pub fn parse_arguments(arguments_json: &str) -> ToolResult<Vec<AskQuestion>> {
 
     let raw = parse_structure(entries)?;
     check_character_limits(&raw)?;
-    check_duplicates(&raw)?;
+    let resolved_ids = resolve_and_check_duplicates(&raw)?;
     check_previews(&raw)?;
 
     Ok(raw
         .into_iter()
-        .map(|question| AskQuestion {
-            id: question.id.to_string(),
+        .zip(resolved_ids)
+        .map(|(question, id)| AskQuestion {
+            id,
             header: question.header.to_string(),
             question: question.question.to_string(),
             multi_select: question.multi_select,
@@ -166,11 +163,14 @@ fn parse_structure(entries: &[Value]) -> ToolResult<Vec<RawQuestion<'_>>> {
                 QUESTION_FIELDS.join(", ")
             )));
         }
-        let id = required_text(object, "id", number)?;
+        let id = optional_field(object, "id", number, None)?.and_then(|text| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        });
         let header = required_text(object, "header", number)?;
         let question = required_text(object, "question", number)?;
         let multi_select = match object.get("multi_select") {
-            None => false,
+            None | Some(Value::Null) => false,
             Some(Value::Bool(flag)) => *flag,
             Some(_) => {
                 return Err(invalid(format!(
@@ -179,7 +179,7 @@ fn parse_structure(entries: &[Value]) -> ToolResult<Vec<RawQuestion<'_>>> {
             }
         };
         let options = match object.get("options") {
-            None => Vec::new(),
+            None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(items)) => {
                 if items.len() > MAX_ASK_OPTIONS {
                     return Err(invalid(format!(
@@ -205,7 +205,7 @@ fn parse_structure(entries: &[Value]) -> ToolResult<Vec<RawQuestion<'_>>> {
     Ok(raw)
 }
 
-/// 选项结构：字段白名单、必填字段与类型。
+/// 选项结构：字段白名单、必填字段与类型（`description` 与 `preview` 均可选）。
 fn parse_options<'a>(items: &'a [Value], number: usize) -> ToolResult<Vec<RawOption<'a>>> {
     let mut options = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
@@ -225,16 +225,9 @@ fn parse_options<'a>(items: &'a [Value], number: usize) -> ToolResult<Vec<RawOpt
             )));
         }
         let label = required_field(object, "label", number, Some(option_number))?;
-        let description = required_field(object, "description", number, Some(option_number))?;
-        let preview = match object.get("preview") {
-            None => None,
-            Some(Value::String(text)) => Some(text.as_str()),
-            Some(_) => {
-                return Err(invalid(format!(
-                    "question {number}: option {option_number}: \"preview\" must be a string"
-                )));
-            }
-        };
+        let description =
+            optional_field(object, "description", number, Some(option_number))?.unwrap_or("");
+        let preview = optional_field(object, "preview", number, Some(option_number))?;
         options.push(RawOption {
             label,
             description,
@@ -250,8 +243,10 @@ fn parse_options<'a>(items: &'a [Value], number: usize) -> ToolResult<Vec<RawOpt
 fn check_character_limits(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
     for (index, question) in raw.iter().enumerate() {
         let number = index + 1;
-        check_field("id", question.id, number, None, MAX_ASK_ID_CHARS)?;
-        check_id_format(question.id, number)?;
+        if let Some(id) = question.id {
+            check_field("id", id, number, None, MAX_ASK_ID_CHARS)?;
+            check_id_format(id, number)?;
+        }
         check_field(
             "header",
             question.header,
@@ -259,6 +254,11 @@ fn check_character_limits(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
             None,
             MAX_ASK_HEADER_CHARS,
         )?;
+        if question.header.chars().any(char::is_control) {
+            return Err(invalid(format!(
+                "question {number}: \"header\" contains a control character"
+            )));
+        }
         check_field(
             "question",
             question.question,
@@ -287,19 +287,14 @@ fn check_character_limits(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
     Ok(())
 }
 
-/// `id` 只允许小写字母、数字与下划线（跨题映射键必须稳定）。
+/// 显式 `id` 允许 ASCII 字母、数字、下划线与连字符（避免轻微命名差异触发无意义重试）。
 fn check_id_format(id: &str, number: usize) -> ToolResult<()> {
-    if id.is_empty() {
-        return Err(invalid(format!(
-            "question {number}: \"id\" must not be empty"
-        )));
-    }
     if !id
         .chars()
-        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
     {
         return Err(invalid(format!(
-            "question {number}: \"id\" must use lowercase letters, digits, and underscores only"
+            "question {number}: \"id\" must use ASCII letters, digits, underscores, or hyphens"
         )));
     }
     Ok(())
@@ -328,31 +323,48 @@ fn check_field(
     Ok(())
 }
 
-/// 重复：题内 `label`（大小写敏感）与跨题 `id`，先题内后跨题、按题号顺序报告。
-fn check_duplicates(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
-    let mut ids: HashSet<&str> = HashSet::with_capacity(raw.len());
+/// 补全省略的 `id`（自动分配不冲突的 `q1`..`qN`）并校验跨题 `id` 与题内 `label` 去重。
+fn resolve_and_check_duplicates(raw: &[RawQuestion<'_>]) -> ToolResult<Vec<String>> {
+    let mut explicit_ids: HashSet<String> = HashSet::with_capacity(raw.len());
     for (index, question) in raw.iter().enumerate() {
         let number = index + 1;
-        if !ids.insert(question.id) {
+        if let Some(id) = question.id
+            && !explicit_ids.insert(id.to_string())
+        {
             return Err(invalid(format!(
-                "question {number}: duplicate question id \"{}\"",
-                question.id
+                "question {number}: duplicate question id \"{id}\""
             )));
         }
         let mut labels: HashSet<&str> = HashSet::with_capacity(question.options.len());
         for option in &question.options {
-            if !labels.insert(option.label) {
+            let trimmed_label = option.label.trim();
+            if !labels.insert(trimmed_label) {
                 return Err(invalid(format!(
-                    "question {number}: duplicate option label \"{}\"",
-                    option.label
+                    "question {number}: duplicate option label \"{trimmed_label}\""
                 )));
             }
         }
     }
-    Ok(())
+    let mut used = explicit_ids;
+    let mut next_auto = 1usize;
+    let mut resolved = Vec::with_capacity(raw.len());
+    for question in raw {
+        if let Some(id) = question.id {
+            resolved.push(id.to_string());
+        } else {
+            let mut candidate = format!("q{next_auto}");
+            while !used.insert(candidate.clone()) {
+                next_auto += 1;
+                candidate = format!("q{next_auto}");
+            }
+            next_auto += 1;
+            resolved.push(candidate);
+        }
+    }
+    Ok(resolved)
 }
 
-/// preview：单条字节/控制字符/行数/单行字符，以及整次合计字节。
+/// preview：单条字节、控制字符以及整次合计字节（不对行数或单行宽硬拒绝）。
 fn check_previews(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
     let mut total = 0usize;
     for (index, question) in raw.iter().enumerate() {
@@ -364,26 +376,13 @@ fn check_previews(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
             };
             if preview.len() > MAX_ASK_PREVIEW_BYTES {
                 return Err(invalid(format!(
-                    "question {number}: preview exceeds {MAX_ASK_PREVIEW_BYTES} bytes"
+                    "question {number}: option {option_number}: preview exceeds {MAX_ASK_PREVIEW_BYTES} bytes"
                 )));
             }
             if has_control(preview) {
                 return Err(invalid(format!(
                     "question {number}: option {option_number} preview contains a control character"
                 )));
-            }
-            if preview_line_count(preview) > MAX_ASK_PREVIEW_LINES {
-                return Err(invalid(format!(
-                    "question {number}: preview has more than {MAX_ASK_PREVIEW_LINES} lines"
-                )));
-            }
-            for (line_index, line) in preview.split('\n').enumerate() {
-                if line.chars().count() > MAX_ASK_PREVIEW_LINE_CHARS {
-                    return Err(invalid(format!(
-                        "question {number}: preview line {} is longer than {MAX_ASK_PREVIEW_LINE_CHARS} characters",
-                        line_index + 1
-                    )));
-                }
             }
             total = total.saturating_add(preview.len());
             if total > MAX_ASK_PREVIEW_TOTAL_BYTES {
@@ -434,7 +433,7 @@ fn required_text<'a>(
     required_field(object, key, number, None)
 }
 
-/// 必填字符串字段（题目层或选项层）。
+/// 必填字符串字段（题目层或选项层；拒绝空串或全空白）。
 fn required_field<'a>(
     object: &'a serde_json::Map<String, Value>,
     key: &str,
@@ -442,13 +441,34 @@ fn required_field<'a>(
     option: Option<usize>,
 ) -> ToolResult<&'a str> {
     match object.get(key) {
-        Some(Value::String(text)) => Ok(text),
+        Some(Value::String(text)) if !text.trim().is_empty() => Ok(text),
+        Some(Value::String(_)) => Err(invalid(format!(
+            "{} \"{key}\" must not be empty",
+            question_prefix(number, option)
+        ))),
         Some(_) => Err(invalid(format!(
             "{} \"{key}\" must be a string",
             question_prefix(number, option)
         ))),
         None => Err(invalid(format!(
             "{} missing required field \"{key}\"",
+            question_prefix(number, option)
+        ))),
+    }
+}
+
+/// 可选字符串字段（题目层或选项层；缺失或 `null` 返回 `Ok(None)`）。
+fn optional_field<'a>(
+    object: &'a serde_json::Map<String, Value>,
+    key: &str,
+    number: usize,
+    option: Option<usize>,
+) -> ToolResult<Option<&'a str>> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(invalid(format!(
+            "{} \"{key}\" must be a string",
             question_prefix(number, option)
         ))),
     }
@@ -466,15 +486,6 @@ fn question_prefix(number: usize, option: Option<usize>) -> String {
 fn has_control(text: &str) -> bool {
     text.chars()
         .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
-}
-
-/// preview 行数（空串为 0，`\n` 分隔）。
-fn preview_line_count(preview: &str) -> usize {
-    if preview.is_empty() {
-        0
-    } else {
-        preview.split('\n').count()
-    }
 }
 
 /// 参数非法（消息只描述字段与期望，不回显参数正文）。

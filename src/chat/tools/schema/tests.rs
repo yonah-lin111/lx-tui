@@ -296,7 +296,7 @@ fn ask_schema_is_strict_and_documents_limits() {
         .find(|spec| spec.name == "ask")
         .expect("ask spec");
     assert!(!spec.description.is_empty(), "ask 必须有描述");
-    assert!(spec.description.contains("1-3"), "{}", spec.description);
+    assert!(spec.description.contains("1-4"), "{}", spec.description);
     let parameters = spec.parameters();
     assert_eq!(parameters["required"], serde_json::json!(["questions"]));
     assert_eq!(parameters["additionalProperties"], false);
@@ -309,7 +309,7 @@ fn ask_schema_is_strict_and_documents_limits() {
     let question = &questions["items"];
     assert_eq!(
         question["required"],
-        serde_json::json!(["id", "header", "question"])
+        serde_json::json!(["header", "question"])
     );
     assert_eq!(question["additionalProperties"], false);
     let options = &question["properties"]["options"];
@@ -318,10 +318,7 @@ fn ask_schema_is_strict_and_documents_limits() {
         crate::chat::tools::ask::MAX_ASK_OPTIONS
     );
     let option = &options["items"];
-    assert_eq!(
-        option["required"],
-        serde_json::json!(["label", "description"])
-    );
+    assert_eq!(option["required"], serde_json::json!(["label"]));
     assert_eq!(option["additionalProperties"], false);
     // 所有上限文案都由常量生成，不手写第二份数字。
     assert!(
@@ -333,8 +330,8 @@ fn ask_schema_is_strict_and_documents_limits() {
     let preview_desc = option["properties"]["preview"]["description"]
         .as_str()
         .expect("preview description");
-    assert!(preview_desc.contains("78"));
-    assert!(preview_desc.contains("without Markdown code fences"));
+    assert!(preview_desc.contains("Markdown"));
+    assert!(preview_desc.contains("never embed titles inside"));
 }
 
 #[test]

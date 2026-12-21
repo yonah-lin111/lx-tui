@@ -765,4 +765,5 @@ mod subagent_report;
 mod subagent_roles;
 mod subagent_stop;
 mod user_shell;
+mod work_mode_compact;
 mod workspace;

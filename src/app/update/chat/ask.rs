@@ -563,7 +563,7 @@ fn click_option(state: &mut AppState, pane: PaneId, index: usize) -> bool {
 pub fn apply_ask_wheel(
     state: &mut AppState,
     pane: PaneId,
-    _zone: AskWheelZone,
+    zone: AskWheelZone,
     direction: isize,
     window: Option<(usize, usize, usize)>,
 ) -> bool {
@@ -576,7 +576,11 @@ pub fn apply_ask_wheel(
     let Some((base, total, visible)) = window else {
         return false;
     };
-    ask.scroll_viewport(direction.saturating_mul(WHEEL_LINES), base, total, visible)
+    let delta = direction.saturating_mul(WHEEL_LINES);
+    match zone {
+        AskWheelZone::Options => ask.scroll_viewport(delta, base, total, visible),
+        AskWheelZone::Preview => ask.scroll_preview(delta, base, total, visible),
+    }
 }
 
 /// 唯一提交入口：全部题目都有答案才组装 `AskAnswers`、清面板并推效应。

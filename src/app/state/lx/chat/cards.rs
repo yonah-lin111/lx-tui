@@ -44,6 +44,8 @@ pub enum CardTarget {
     Usage { message_id: String },
     /// 用户消息上方的提示词注入汇总卡（按用户消息 ID 定位；默认折叠）。
     ContextInjection { message_id: String },
+    /// Plan 批准切 Build 的系统注入卡片（按消息 ID 定位；默认折叠注入提示词）。
+    BuildApproved { message_id: String },
     /// 子 agent 汇报块（按消息 ID + agent ID 定位；槽位 `report:<agent_id>`）。
     Report {
         message_id: String,

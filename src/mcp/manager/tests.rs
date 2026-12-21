@@ -109,4 +109,96 @@ fn snapshot_without_servers_filters_tools_prompts_and_resources() {
     assert!(!prompt.contains("### github"));
     assert!(prompt.contains("### codegraph"));
 }
+
+#[test]
+fn merge_monotonic_preserves_existing_servers_and_rejects_cross_root_overwrite() {
+    let ws = PathBuf::from("/tmp/repo");
+    let wt = PathBuf::from("/tmp/repo/.worktrees/feat");
+    let make_tool = |server: &str, name: &str| McpToolEntry {
+        qualified: format!("mcp__{server}__{name}"),
+        server: server.into(),
+        raw_name: name.into(),
+        description: name.into(),
+        parameters: serde_json::json!({"type": "object"}),
+        read_only_hint: true,
+        destructive_hint: false,
+    };
+
+    let base = Arc::new(McpToolSnapshot {
+        project: Some(ws.clone()),
+        servers: vec![
+            ServerSnapshot {
+                name: "codebase-memory-mcp".into(),
+                instructions: Some("cbm".into()),
+                has_resources: false,
+            },
+            ServerSnapshot {
+                name: "codegraph".into(),
+                instructions: Some("cg".into()),
+                has_resources: false,
+            },
+        ],
+        tools: vec![
+            make_tool("codebase-memory-mcp", "list_projects"),
+            make_tool("codegraph", "codegraph_explore"),
+        ],
+    });
+
+    // 同根返回仅含 codegraph 的局部子集：不得抹掉已有 codebase-memory-mcp。
+    let partial_same_root = Arc::new(McpToolSnapshot {
+        project: Some(ws.clone()),
+        servers: vec![ServerSnapshot {
+            name: "codegraph".into(),
+            instructions: Some("cg-v2".into()),
+            has_resources: false,
+        }],
+        tools: vec![make_tool("codegraph", "codegraph_explore")],
+    });
+    let merged = base.merge_monotonic(&partial_same_root);
+    assert!(merged.server("codebase-memory-mcp").is_some());
+    assert!(
+        merged
+            .tool("mcp__codebase-memory-mcp__list_projects")
+            .is_some()
+    );
+    assert_eq!(
+        merged
+            .server("codegraph")
+            .and_then(|s| s.instructions.as_deref()),
+        Some("cg-v2")
+    );
+
+    // 跨不同根（如 worktree 冷启动局部快照）：绝不覆盖主仓完整快照。
+    let partial_other_root = Arc::new(McpToolSnapshot {
+        project: Some(wt),
+        servers: vec![ServerSnapshot {
+            name: "codegraph".into(),
+            instructions: Some("wt-only".into()),
+            has_resources: false,
+        }],
+        tools: vec![make_tool("codegraph", "codegraph_explore")],
+    });
+    let preserved = base.merge_monotonic(&partial_other_root);
+    assert!(Arc::ptr_eq(&preserved, &base));
+
+    // 同根新就绪第三个 server（context7）：单调合并新增工具与 server。
+    let added = Arc::new(McpToolSnapshot {
+        project: Some(ws),
+        servers: vec![ServerSnapshot {
+            name: "context7".into(),
+            instructions: Some("c7".into()),
+            has_resources: false,
+        }],
+        tools: vec![make_tool("context7", "query-docs")],
+    });
+    let expanded = base.merge_monotonic(&added);
+    assert_eq!(expanded.servers().len(), 3);
+    assert!(
+        expanded
+            .tool("mcp__codebase-memory-mcp__list_projects")
+            .is_some()
+    );
+    assert!(expanded.tool("mcp__codegraph__codegraph_explore").is_some());
+    assert!(expanded.tool("mcp__context7__query-docs").is_some());
+}
 mod integration;

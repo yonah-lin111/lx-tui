@@ -230,14 +230,20 @@ pub(super) fn start_stream(
             .iter()
             .map(crate::app::state::CwdSwitchNoticeView::to_record)
             .collect();
-        // 先构建运行摘要（存活进程 + 当前计划 + 委派模式 + 在册子 agent），
+        let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
+        // 先构建运行摘要（存活进程 + 当前计划 + 工作模式 + 委派模式 + 在册子 agent），
         // 再交由 `context::assemble` 与环境快照合并成增量 `<turn_context>`。
         let mut summary = streams
             .runtimes
             .get(&key.session)
             .and_then(|rt| runtime_context_summary(rt.manager.as_ref(), &pane.lx.chat.plan))
             .or_else(|| plan_summary_fallback(&pane.lx.chat.plan));
-        if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
+        if work_mode == crate::chat::work_mode::WorkMode::Plan {
+            append_summary(
+                &mut summary,
+                &crate::chat::work_mode::render_plan_mode_context(&plan_bound_docs),
+            );
+        } else if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
             effective_subagents.delegation_mode,
             frozen.variant.as_deref(),
         ) {
@@ -294,7 +300,6 @@ pub(super) fn start_stream(
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
         });
-        let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
         let mut plan_persist_error: Option<String> = None;
         if work_mode == crate::chat::work_mode::WorkMode::Plan
             && let Some(db) = persistence.database()
@@ -576,16 +581,20 @@ pub(super) fn start_stream(
         &frozen,
     );
     let hook_default_model = Some(hooks::frozen_to_hook_model_target(&frozen));
-    let mcp_wait_spec = if mcp_snapshot.servers().is_empty() && mcp_snapshot.tools().is_empty() {
+    let mcp_wait_spec = {
         let disabled = state
             .pane_anywhere(key.pane)
             .map(|pane| pane.lx.disabled_mcp_servers())
             .cloned()
             .unwrap_or_default();
-        mcp::pending_wait_spec(persistence, config_root_for_hook.as_deref(), &disabled)
-    } else {
-        None
+        mcp::pending_wait_spec_for_snapshot(
+            persistence,
+            &mcp_snapshot,
+            config_root_for_hook.as_deref(),
+            &disabled,
+        )
     };
+    let initial_mcp_snapshot = std::sync::Arc::clone(&mcp_snapshot);
     let hook_mcp = Some(hooks::make_mcp_executor(mcp_snapshot, &key.session));
     let session_start_source = streams.hooks.take_session_start_source(&key.session);
     streams.hooks.register_turn(
@@ -628,9 +637,10 @@ pub(super) fn start_stream(
                 mcp::COLD_START_WAIT_BUDGET,
             )
             .await;
-            if !refreshed.tools().is_empty() || !refreshed.servers().is_empty() {
-                prepared.context.append_mcp_snapshot(&refreshed);
-                executor.set_mcp_snapshot(refreshed);
+            let merged = initial_mcp_snapshot.merge_monotonic(&refreshed);
+            if !merged.tools().is_empty() || !merged.servers().is_empty() {
+                prepared.context.replace_mcp_snapshot(&merged);
+                executor.set_mcp_snapshot(merged);
             }
         }
         if !hook_engine.is_empty() {

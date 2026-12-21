@@ -112,6 +112,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.work_mode_epoch = 0;
     target.lx.plan_bound_docs.clear();
     target.lx.pending_build_review = None;
+    target.lx.pending_build_after_compact = None;
     target.lx.btw.clear();
     target.lx.clear_agents();
     target.lx.clear_external_agents();
@@ -413,6 +414,7 @@ fn detach_pane_view_for_switch(state: &mut AppState, pane: PaneId, next_session_
         if session_changed {
             target.lx.approvals.clear();
             target.lx.clear_all_asks();
+            target.lx.pending_build_after_compact = None;
             target.lx.chat.request = crate::app::state::RequestState::Idle;
             target.lx.chat.status.streaming = false;
         }
@@ -487,6 +489,7 @@ pub fn on_session_loaded_full(
         target.lx.work_mode_epoch = 0;
         target.lx.plan_bound_docs.clear();
         target.lx.pending_build_review = None;
+        target.lx.pending_build_after_compact = None;
         target.lx.cwd_switch.reset();
         target.lx.sandbox_allow_all = inherited_allow_all;
         target.lx.btw.clear();
@@ -504,8 +507,15 @@ pub fn on_session_loaded_full(
         }
     }
     target.lx.chat.session_id = Some(session_id.to_string());
-    // 切会话：先清空 compact / model_switch / recap 状态（列表随后由加载回执回填）。
+    // 切会话或同会话重载：先清空 compact / pending_build_after_compact（同会话重载若输入框空则还原冻结草稿）。
     target.lx.compact.reset();
+    if let Some(pending) = target.lx.pending_build_after_compact.take()
+        && !session_changed
+        && target.lx.input.trim().is_empty()
+        && let Some(draft) = pending.custom_message
+    {
+        target.lx.import_full_text(&draft);
+    }
     target.lx.pending_actions.clear();
     target.lx.model_switch.reset();
     target.lx.permission_switch.reset();
@@ -713,6 +723,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.work_mode_epoch = 0;
         target.lx.plan_bound_docs.clear();
         target.lx.pending_build_review = None;
+        target.lx.pending_build_after_compact = None;
         target.lx.btw.clear();
         target.lx.clear_agents();
         target.lx.clear_external_agents();

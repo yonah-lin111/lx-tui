@@ -57,6 +57,16 @@ impl CoordinatorError {
     }
 }
 
+/// 被 steer 切段封口的旧 assistant 段用量与吞吐统计（透传给在线 SSE 客户端，避免重载前统计行空白）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SealedSegmentStats {
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub cache_read_tokens: Option<i64>,
+    pub turn_output_tokens: Option<i64>,
+    pub decode_ms: Option<i64>,
+}
+
 /// 对等审批 / 提问提交结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveAttentionResult {
@@ -105,6 +115,7 @@ struct CoordinatorInner {
     next_generation: AtomicU64,
     state: Mutex<CoordinatorState>,
     engine_tx: Mutex<Option<mpsc::UnboundedSender<engine::EngineCommand>>>,
+    steer_notify: Arc<tokio::sync::Notify>,
 }
 
 /// 线程安全的 Daemon 会话协调器。
@@ -125,8 +136,14 @@ impl SessionCoordinator {
                 next_generation: AtomicU64::new(1),
                 state: Mutex::new(CoordinatorState::default()),
                 engine_tx: Mutex::new(None),
+                steer_notify: Arc::new(tokio::sync::Notify::new()),
             }),
         }
+    }
+
+    /// 供引擎事件循环立即响应 `SteerCommand` 的唤醒信号（消除 50ms tick 竞态窗口）。
+    pub fn steer_notify(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.inner.steer_notify)
     }
 
     /// 绑定无头 Native/Hybrid 执行引擎通道。
@@ -376,7 +393,8 @@ impl SessionCoordinator {
                 _session_guard: guard,
             },
         );
-        let record_history = subagent_report_json.is_none();
+        let record_history = subagent_report_json.is_none()
+            && !crate::app::state::is_synthetic_report_history_text(&user_text);
         let seq = self
             .inner
             .bus
@@ -437,6 +455,8 @@ impl SessionCoordinator {
         assistant_sequence: i64,
         model: Option<ModelSelection>,
         consumed_steers: usize,
+        consumed_steer_ids: Vec<String>,
+        sealed_stats: SealedSegmentStats,
     ) {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
@@ -467,6 +487,12 @@ impl SessionCoordinator {
             assistant_sequence,
             model: effective_model,
             consumed_steers,
+            consumed_steer_ids,
+            sealed_input_tokens: sealed_stats.input_tokens,
+            sealed_output_tokens: sealed_stats.output_tokens,
+            sealed_cache_read_tokens: sealed_stats.cache_read_tokens,
+            sealed_turn_output_tokens: sealed_stats.turn_output_tokens,
+            sealed_decode_ms: sealed_stats.decode_ms,
         });
     }
 
@@ -735,6 +761,7 @@ impl SessionCoordinator {
             steer_id,
             text: text.clone(),
         });
+        self.inner.steer_notify.notify_one();
         let seq = self.inner.bus.publish(DaemonEvent::SteerAccepted {
             session_id: session_id.to_string(),
             generation: run.live.generation,
@@ -766,6 +793,7 @@ impl SessionCoordinator {
         {
             return Ok(false);
         }
+        self.inner.steer_notify.notify_one();
         Ok(reply_rx.await.unwrap_or(false))
     }
 

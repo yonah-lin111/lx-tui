@@ -657,6 +657,13 @@ pub const REPORT_LABEL: &str = "Report:";
 pub const CHANGED_FILES_LABEL: &str = "Changed files:";
 pub const AGENT_ID_LABEL: &str = "agent_id:";
 pub const PREVIOUS_STATUS_LABEL: &str = "previous:";
+/// 面板顶线标题与预览区标题（全英文）。
+pub const ASK_TITLE: &str = "Ask";
+pub const ASK_TITLE_REVIEW: &str = "Review";
+pub const ASK_PREVIEW_TITLE: &str = "Preview";
+/// Tab 已答/未答状态图标。
+pub const ASK_TAB_DONE: &str = "✓";
+pub const ASK_TAB_TODO: &str = "○";
 /// 选项标记：单选圆点、多选方框、高亮前缀。
 pub const ASK_SINGLE_ON: &str = "(•)";
 pub const ASK_SINGLE_OFF: &str = "( )";
@@ -667,8 +674,6 @@ pub const ASK_CURSOR: &str = "❯";
 pub const ASK_OTHER_LABEL: &str = "Other...";
 /// 0 选项纯自由文本题的编辑框占位符（自动进入编辑态，无需命中 `Other...`）。
 pub const ASK_ANSWER_PLACEHOLDER: &str = "Type your answer…";
-/// 预览区占位提示（题目有预览时高亮移到 Other 才会出现）。
-pub const ASK_NO_PREVIEW: &str = "(no preview)";
 /// 底栏键位：带 tab 的单选/多选流程、单题单选、`Submit` 汇总四种形态。
 pub const ASK_FOOTER_KEYS: &str = "⇆ tab · ↑↓ select · ↵ confirm";
 pub const ASK_FOOTER_KEYS_MULTI: &str = "⇆ tab · ↑↓ select · ↵ toggle";
@@ -676,6 +681,34 @@ pub const ASK_FOOTER_KEYS_SINGLE: &str = "↑↓ select · ↵ submit";
 /// 0 选项纯自由文本题：直接键入，回车提交。
 pub const ASK_FOOTER_KEYS_FREE_TEXT: &str = "type answer · ↵ submit";
 pub const ASK_FOOTER_KEYS_CONFIRM: &str = "⇆ tab · ↑↓ scroll · ↵ submit";
+/// 按当前题预设选项数量动态生成带数字快捷键提示的底栏文案（无预设选项时回退默认文案）。
+pub fn ask_footer_keys_for_options(
+    option_count: usize,
+    multi: bool,
+    single_select_only: bool,
+) -> String {
+    if option_count == 0 {
+        return if single_select_only {
+            ASK_FOOTER_KEYS_SINGLE.to_string()
+        } else if multi {
+            ASK_FOOTER_KEYS_MULTI.to_string()
+        } else {
+            ASK_FOOTER_KEYS.to_string()
+        };
+    }
+    let range = if option_count == 1 {
+        "1".to_string()
+    } else {
+        format!("1-{option_count}")
+    };
+    if single_select_only {
+        format!("{range} / ↑↓ select · ↵ submit")
+    } else if multi {
+        format!("⇆ tab · {range} / ↑↓ select · ↵ toggle")
+    } else {
+        format!("⇆ tab · {range} / ↑↓ select · ↵ confirm")
+    }
+}
 /// tab 栏最后一格：问答回顾 + 提交。
 pub const ASK_TAB_SUBMIT: &str = " Submit ";
 pub const ASK_FOOTER_CANCEL: &str = "esc cancel";

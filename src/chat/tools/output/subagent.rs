@@ -50,9 +50,9 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
             };
             format!(
                 "Spawned subagent `{agent_id}`{nick_part}{path_part} titled `{title}`{extra_str}. It runs in the background: \
-                 continue non-overlapping work, or briefly inform the user and end your response to pause and wait \
-                 (you will be woken automatically when subagents finish or fail, with any still-running siblings listed). \
-                 Only call `wait_agent` if you strictly need synchronous blocking within this turn.\n"
+                 you can run non-overlapping local reads/searches or other independent work in parallel, or briefly inform the user \
+                 and end your response to pause (batch results arrive automatically via `<background-result kind=\"subagent\">` \
+                 at the next step boundary or once you end your turn).\n"
             )
         }
         SubagentOutcome::InputAccepted {

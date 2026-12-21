@@ -129,6 +129,8 @@ pub struct McpManager {
     roots: Arc<StdMutex<RootCoordinator>>,
     /// 串行化 `retain_roots` 的 slot 摘除与关停，避免并发收敛交错。
     retain_lock: Arc<Mutex<()>>,
+    /// 已结算进入终态（`Failed` / `NeedsLogin`）的 server 集合（按规范化项目根索引，同步短锁）。
+    settled_terminal: Arc<StdMutex<HashMap<PathBuf, HashSet<String>>>>,
 }
 
 impl McpManager {
@@ -141,7 +143,46 @@ impl McpManager {
             startup_totals: Arc::new(StdMutex::new(HashMap::new())),
             roots: Arc::new(StdMutex::new(RootCoordinator::default())),
             retain_lock: Arc::new(Mutex::new(())),
+            settled_terminal: Arc::new(StdMutex::new(HashMap::new())),
         }
+    }
+
+    fn set_settled_terminal(&self, norm_root: &Path, server: &str, terminal: bool) {
+        if let Ok(mut map) = self.settled_terminal.lock() {
+            if terminal {
+                map.entry(norm_root.to_path_buf())
+                    .or_default()
+                    .insert(server.to_string());
+            } else if let Some(set) = map.get_mut(norm_root) {
+                set.remove(server);
+                if set.is_empty() {
+                    map.remove(norm_root);
+                }
+            }
+        }
+    }
+
+    /// 检查指定项目是否存在尚未结算（既未进入 `cached_snapshot` 就绪，也未进入 `Failed`/`NeedsLogin` 终态）的启用 MCP server。
+    pub fn has_unsettled_enabled_servers(
+        &self,
+        project_root: &Path,
+        servers: &[EffectiveServer],
+        disabled: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        let norm = normalize_root(project_root);
+        let cached = self.cached_snapshot(&norm);
+        let terminal = self
+            .settled_terminal
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&norm).cloned())
+            .unwrap_or_default();
+        servers.iter().any(|server| {
+            server.config.enabled
+                && !disabled.contains(&server.name)
+                && cached.server(&server.name).is_none()
+                && !terminal.contains(&server.name)
+        })
     }
 
     fn lock_roots(&self) -> std::sync::MutexGuard<'_, RootCoordinator> {
@@ -331,6 +372,7 @@ impl McpManager {
                     entry.fingerprint = fingerprint;
                     entry.status = ServerStatus::Starting;
                     entry.starting = false;
+                    self.set_settled_terminal(&norm, &server.name, false);
                     starting.push(server.name.clone());
                 }
                 if matches!(entry.status, ServerStatus::Starting)
@@ -353,6 +395,7 @@ impl McpManager {
                 .cloned()
                 .collect();
             for key in removed {
+                self.set_settled_terminal(&key.0, &key.1, false);
                 if let Some(slot) = slots.remove(&key)
                     && let Some(connection) = slot.connection
                 {
@@ -542,6 +585,14 @@ impl McpManager {
             }
         }
         let status = slot.status.clone();
+        self.set_settled_terminal(
+            &norm,
+            name,
+            matches!(
+                status,
+                ServerStatus::Failed { .. } | ServerStatus::NeedsLogin
+            ),
+        );
         drop(slots);
         let _ = self.refresh_cached_snapshot(&norm).await;
         self.emit(McpEvent::Status {
@@ -823,6 +874,14 @@ impl McpManager {
         slot.connection = reconnected.map(Arc::new);
         slot.starting = false;
         slot.status = status.clone();
+        self.set_settled_terminal(
+            &norm,
+            server,
+            matches!(
+                status,
+                ServerStatus::Failed { .. } | ServerStatus::NeedsLogin
+            ),
+        );
         drop(slots);
         let _ = self.refresh_cached_snapshot(&norm).await;
         self.emit(McpEvent::Status {
@@ -858,6 +917,9 @@ impl McpManager {
     pub async fn shutdown(&self) -> usize {
         let connections: Vec<Arc<Connection>> = {
             let mut slots = self.slots.lock().await;
+            if let Ok(mut terminal) = self.settled_terminal.lock() {
+                terminal.clear();
+            }
             slots
                 .drain()
                 .filter_map(|(_, slot)| slot.connection)
@@ -921,6 +983,9 @@ impl McpManager {
             if let Ok(mut cache) = self.snapshot_cache.lock() {
                 cache.retain(|root, _| is_live(root));
             }
+            if let Ok(mut terminal) = self.settled_terminal.lock() {
+                terminal.retain(|root, _| is_live(root));
+            }
             removed
         };
         if !stopped.is_empty() {
@@ -940,6 +1005,7 @@ impl McpManager {
                 .cloned()
                 .collect();
             for key in keys {
+                self.set_settled_terminal(&key.0, &key.1, false);
                 if let Some(slot) = slots.remove(&key)
                     && let Some(connection) = slot.connection
                 {

@@ -133,19 +133,6 @@ fn tab_style_and_row_count_never_include_a_submit_button() {
 }
 
 #[test]
-fn question_has_preview_ignores_blank_previews() {
-    let mut plain = question("q", false, &["A"]);
-    plain.options[0].preview = Some("   ".into());
-    let ask = state(vec![plain]);
-    assert!(!ask.question_has_preview(), "空白 preview 不占预览区");
-
-    let mut previewed = question("q", false, &["A", "B"]);
-    previewed.options[1].preview = Some("┌──┐".into());
-    let ask = state(vec![previewed]);
-    assert!(ask.question_has_preview());
-}
-
-#[test]
 fn goto_tab_switches_between_questions_and_the_submit_tab() {
     let mut ask = state(vec![
         question("a", false, &["A1"]),
@@ -551,4 +538,39 @@ fn zero_option_commit_edit_keeps_required_editing_and_accepts_optional_empty() {
     assert!(!optional_ask.custom_on[0]);
     assert!(optional_ask.answers_at(0).is_empty());
     assert!(optional_ask.all_answered());
+}
+
+#[test]
+fn is_question_answered_tracks_selected_multi_and_custom_answers() {
+    let mut ask = state(vec![
+        question("single", false, &["A", "B"]),
+        question("multi", true, &["X", "Y"]),
+        question("custom", false, &["P"]),
+    ]);
+    assert!(!ask.is_question_answered(0));
+    assert!(!ask.is_question_answered(1));
+    assert!(!ask.is_question_answered(2));
+
+    // 单选勾选后为已答。
+    ask.choose(1);
+    assert!(ask.is_question_answered(0));
+
+    // 多选勾选与取消勾选同步反映。
+    ask.goto_tab(1);
+    ask.choose(0);
+    assert!(ask.is_question_answered(1));
+    ask.choose(0);
+    assert!(!ask.is_question_answered(1));
+
+    // 纯空白草稿不计为已答，非空提交后才计为已答。
+    ask.goto_tab(2);
+    ask.begin_edit();
+    ask.editor_mut().expect("editor").insert_str("   ");
+    let _ = ask.commit_edit();
+    assert!(!ask.is_question_answered(2));
+
+    ask.begin_edit();
+    ask.editor_mut().expect("editor").insert_str("custom value");
+    assert!(ask.commit_edit());
+    assert!(ask.is_question_answered(2));
 }

@@ -124,6 +124,7 @@ impl Database {
             }
             sync_agent_report_delivered(&transaction, agent_id, session_id, now)?;
         }
+        super::super::rewind::begin_turn_scope(&transaction, session_id, &user_message_id, now)?;
         super::super::update_session_selection(
             &transaction,
             session_id,

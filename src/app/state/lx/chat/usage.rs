@@ -155,6 +155,14 @@ impl LxChat {
         }
     }
 
+    /// 当前上下文已占用百分比（`0..=100`）；缺少上下文上限或分子时返回 `None`。
+    pub fn context_used_percent(&self) -> Option<u8> {
+        let limit = self.status.context_limit.filter(|&limit| limit > 0)?;
+        let used = self.status.input_tokens.or(self.context_tokens)?;
+        let pct = used.saturating_mul(100) / limit;
+        Some(u8::try_from(pct.min(100)).unwrap_or(100))
+    }
+
     /// 流中已产生的**输出 token 估算值**（rough）：ASCII 约 4 字符 1 token，
     /// 非 ASCII（CJK 等）约 1 字符 1 token；只统计正文与思考正文。
     /// 仅用于 loading 行的 `↓1.2k tok` 提示；真实 usage 由消息底部统计行给出。

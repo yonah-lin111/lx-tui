@@ -196,6 +196,7 @@ fn cancel_for_session_inner(
     shutdown_child_processes(streams, &child_sessions);
     for id in cleared_agents {
         streams.resumed_subagents.remove(&id);
+        streams.follow_up_subagents.remove(&id);
         streams.interrupted_subagents.remove(&id);
         streams.paused_by_interrupt.remove(&id);
         // 关闭/删除后不再需要“用户停止”闸门：目标已不可唤醒，避免集合随会话增长。
@@ -203,6 +204,7 @@ fn cancel_for_session_inner(
     }
     if let Some(target) = agent_id {
         streams.resumed_subagents.remove(target);
+        streams.follow_up_subagents.remove(target);
         streams.interrupted_subagents.remove(target);
         streams.paused_by_interrupt.remove(target);
         streams.user_stopped.remove(target);
@@ -407,6 +409,7 @@ pub(crate) fn stop_subagents_by_user(
     }
     for id in selected_agent_ids {
         streams.resumed_subagents.remove(id);
+        streams.follow_up_subagents.remove(id);
         streams.interrupted_subagents.remove(id);
         streams.paused_by_interrupt.remove(id);
     }
@@ -440,6 +443,8 @@ pub(crate) fn stop_subagents_by_user(
         target.lx.sync_mention_subagent_runs();
     }
     update::request_subagent_cards_refresh(state, pane);
+    let _ =
+        crate::event::chat::background_reports::drain_if_idle(state, streams, persistence, pane);
     stopped
 }
 

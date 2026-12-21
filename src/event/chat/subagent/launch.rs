@@ -345,6 +345,11 @@ pub(super) fn launch_child_turn(
     streams
         .subagents
         .insert(record.child_session_id.clone(), handle);
+    if is_new_agent {
+        streams.follow_up_subagents.remove(&record.agent_id);
+    } else {
+        streams.follow_up_subagents.insert(record.agent_id.clone());
+    }
 
     let net_sender = sender.clone();
     let stream_key = child_key;
@@ -407,19 +412,21 @@ pub(super) fn launch_child_turn(
     let child_mcp_wait = if effective_subagents
         .resolve_role(record.role.as_str())
         .is_some_and(|spec| spec.capabilities.allow_mcp)
-        && mcp_snapshot.servers().is_empty()
-        && mcp_snapshot.tools().is_empty()
     {
         let disabled = state
             .pane_anywhere(parent_key.pane)
             .map(|pane| pane.lx.disabled_mcp_servers().clone())
             .unwrap_or_default();
-        super::super::mcp::pending_wait_spec(persistence, Some(cwd), &disabled).or_else(|| {
-            super::super::mcp::pending_wait_spec(persistence, Some(workspace), &disabled)
-        })
+        super::super::mcp::pending_wait_spec_for_snapshot(
+            persistence,
+            &mcp_snapshot,
+            Some(workspace),
+            &disabled,
+        )
     } else {
         None
     };
+    let initial_mcp_snapshot = std::sync::Arc::clone(&mcp_snapshot);
     let child_hook_mcp = Some(super::super::hooks::make_mcp_executor(
         mcp_snapshot,
         &record.child_session_id,
@@ -460,9 +467,10 @@ pub(super) fn launch_child_turn(
                 super::super::mcp::COLD_START_WAIT_BUDGET,
             )
             .await;
-            if !refreshed.tools().is_empty() || !refreshed.servers().is_empty() {
-                context.append_mcp_snapshot(&refreshed);
-                executor.set_mcp_snapshot(refreshed);
+            let merged = initial_mcp_snapshot.merge_monotonic(&refreshed);
+            if !merged.tools().is_empty() || !merged.servers().is_empty() {
+                context.replace_mcp_snapshot(&merged);
+                executor.set_mcp_snapshot(merged);
             }
         }
         if !child_hook_engine.is_empty() {
@@ -733,6 +741,7 @@ pub(crate) fn stop_all_subagents_for_session(
         }
         handle.closed_without_report = true;
         streams.resumed_subagents.remove(&handle.agent_id);
+        streams.follow_up_subagents.remove(&handle.agent_id);
         streams.interrupted_subagents.remove(&handle.agent_id);
         streams.paused_by_interrupt.remove(&handle.agent_id);
         streams.subagent_budgets.remove(&handle.agent_id);
@@ -805,6 +814,7 @@ pub(crate) fn sweep_session_subagent_state(
     for (child_session, agent_id) in non_running_children {
         streams.subagents.remove(&child_session);
         streams.resumed_subagents.remove(&agent_id);
+        streams.follow_up_subagents.remove(&agent_id);
         streams.interrupted_subagents.remove(&agent_id);
         streams.paused_by_interrupt.remove(&agent_id);
         streams.user_stopped.remove(&agent_id);
@@ -823,6 +833,7 @@ pub(crate) fn sweep_session_subagent_state(
             streams.frozen.remove(&record.child_session_id);
             if !streams.subagents.contains_key(&record.child_session_id) {
                 streams.resumed_subagents.remove(&record.agent_id);
+                streams.follow_up_subagents.remove(&record.agent_id);
                 streams.interrupted_subagents.remove(&record.agent_id);
                 streams.paused_by_interrupt.remove(&record.agent_id);
                 streams.user_stopped.remove(&record.agent_id);

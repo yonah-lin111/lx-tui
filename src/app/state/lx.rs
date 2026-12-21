@@ -311,6 +311,9 @@ pub struct Lx {
     pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
     /// 用户通过 `Esc` / `Stay in plan` 主动关闭过的提案 ID，防止 SSE 重连重复弹出同一面板。
     pub dismissed_build_review_id: Option<String>,
+    /// `CompactAndBuild` 压缩在途期间暂存的待续审批上下文（`/compact` 完成后推进切 Build）。
+    pub pending_build_after_compact:
+        Option<crate::app::state::lx::work_mode::PendingBuildAfterCompact>,
     /// 旁路问答（`/btw`）视图缓存：按主 QA 隔离的线程与独立草稿。
     pub btw: LxBtw,
     /// `Automation`（OpenClaw）窗格级状态、发送策略与待发队列。
@@ -487,6 +490,7 @@ impl Lx {
             plan_bound_docs: Vec::new(),
             pending_build_review: None,
             dismissed_build_review_id: None,
+            pending_build_after_compact: None,
             btw: LxBtw::default(),
             openclaw: LxOpenClawState::default(),
             web_report: None,

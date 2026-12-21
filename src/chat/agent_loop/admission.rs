@@ -113,7 +113,7 @@ fn check_plan_mode_admission(
 ) -> Option<ToolExecutionResult> {
     match call.name.as_str() {
         "exec_command" | "write_stdin" | "update_plan" | "change_directory" | "hybrid_agent"
-        | "send_input" | "resume_agent" | "enter_plan" => Some(deny(format!(
+        | "send_input" | "resume_agent" => Some(deny(format!(
             "Tool '{}' is disabled in Plan mode; submit a proposal via request_build and wait for user approval to enter Build mode.",
             call.name
         ))),
@@ -135,8 +135,13 @@ fn check_plan_mode_admission(
             };
             if !is_path_allowed_in_plan(context.cwd(), Path::new(&path), context.plan_bound_docs())
             {
+                let hint = if context.plan_bound_docs().is_empty() {
+                    " Call enter_plan(bound_docs=[...]) to bind .md/.txt plan documents first."
+                } else {
+                    ""
+                };
                 return Some(deny(format!(
-                    "Plan mode blocks writing '{}': only explicitly bound plan documents may be modified before Build approval.",
+                    "Plan mode blocks writing '{}': only explicitly bound plan documents may be modified before Build approval.{hint}",
                     path
                 )));
             }

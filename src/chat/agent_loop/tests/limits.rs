@@ -202,7 +202,7 @@ async fn cancel_after_begin_ack_settles_cancelled_without_execution() {
                 AgentHostRequest::Subagent { reply, .. } => {
                     let _ = reply.send(Err(HostError::Cancelled));
                 }
-                AgentHostRequest::SteerInputs { reply } => {
+                AgentHostRequest::SteerInputs { reply, .. } => {
                     let _ = reply.send(Ok(Vec::new()));
                 }
                 AgentHostRequest::HasPendingSteers { reply } => {

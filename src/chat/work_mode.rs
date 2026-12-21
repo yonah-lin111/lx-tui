@@ -208,6 +208,10 @@ pub enum BuildReviewDecision {
     ApproveAndBuild,
     /// 批准当前版本并切换到 Build 模式，携带用户冻结的草稿消息发起实施轮。
     ApproveAndBuildWithMessage { message: String },
+    /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切入 Build 并按审定计划执行。
+    CompactAndBuild,
+    /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切入 Build 并携带冻结草稿发起实施轮。
+    CompactAndBuildWithMessage { message: String },
     /// 留在 Plan 模式并提交修订反馈。
     RequestChanges { feedback: String },
     /// 留在 Plan 模式（仅关闭审批面板）。
@@ -491,6 +495,234 @@ pub fn verify_bound_documents(
         });
     }
     Ok(out)
+}
+
+/// 合并已有与新增的 Plan 绑定文档列表（去重保序并校验数量上限）。
+pub fn merge_bound_docs(existing: &[String], incoming: &[String]) -> Result<Vec<String>, String> {
+    let mut merged = Vec::with_capacity(existing.len().saturating_add(incoming.len()));
+    for raw in existing.iter().chain(incoming.iter()) {
+        let norm = normalize_plan_doc_relative(raw)?;
+        if !merged.contains(&norm) {
+            merged.push(norm);
+        }
+    }
+    if merged.len() > MAX_BOUND_PLAN_DOCS {
+        return Err(format!(
+            "bound_docs exceeds max {MAX_BOUND_PLAN_DOCS} entries"
+        ));
+    }
+    Ok(merged)
+}
+
+/// 生成注入 `<runtime_context>` 的 Plan 模式英文规则与绑定文档说明。
+///
+/// 对齐 Claude Code Plan 模式引导：明确只读边界、绑定文档写入通道（`enter_plan`）、
+/// `ask` 仅用于澄清而非审定、以及必须以 `request_build` 提交审批并结束本轮。
+pub fn render_plan_mode_context(bound_docs: &[String]) -> String {
+    let docs_block = if bound_docs.is_empty() {
+        "Bound writable plan documents: none.\n\
+         - File write tools (`write`/`edit`/`apply_patch`) are currently hidden because no plan documents are bound.\n\
+         - If you need to write a plan to workspace `.md`/`.txt` file(s) (for example `docs/feature/<topic>/design.md`), call `enter_plan` with `bound_docs` alone in its own step to bind them and unlock write access to those exact files.\n\
+         - If no plan file is needed, submit your complete plan directly via `request_build(title, proposal)`."
+            .to_string()
+    } else {
+        let list = bound_docs
+            .iter()
+            .map(|doc| format!("  - `{doc}`"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Bound writable plan documents (the ONLY files you may write or edit in Plan mode):\n\
+             {list}\n\
+             - To bind additional workspace-relative `.md`/`.txt` plan files, call `enter_plan` with `bound_docs` alone in its own step."
+        )
+    };
+    format!(
+        "<plan_mode>\n\
+         Plan mode is active. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents.\n\
+         Allowed actions: read-only inspection (`read`, `search`, `inspect_command`, `web_search`, read-only MCP, read-only `explorer` subagents), clarifying user questions (`ask`), binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
+         {docs_block}\n\
+         Workflow:\n\
+         1. Explore the codebase before designing; use `ask` only when genuine requirements or approach choices need user input.\n\
+         2. Write/update bound plan documents (if used) or prepare a concise, executable proposal.\n\
+         3. Once ready for user sign-off, call `request_build` and end your turn. Never ask for plan approval in plain text or via `ask` — only `request_build` opens the host approval panel and transitions to Build mode.\n\
+         </plan_mode>"
+    )
+}
+
+/// Build 批准后注入给模型的系统提示词外层标签（用于免迁移识别 `◆ Build approved` 系统事件卡）。
+pub const BUILD_APPROVED_OPEN_TAG: &str = "<build_approved";
+pub const BUILD_APPROVED_CLOSE_TAG: &str = "</build_approved>";
+
+/// 解析后的 Build 批准执行提示词结构（供 `◆ Build approved` 系统卡片展示元信息与折叠正文）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildApprovedPromptInfo {
+    pub compacted: bool,
+    pub version: Option<String>,
+    pub title: Option<String>,
+    pub docs: Vec<String>,
+    pub user_note: Option<String>,
+    /// 去掉外层 `<build_approved ...>` 标签后实际注入给模型的完整英文指令正文。
+    pub prompt_body: String,
+}
+
+/// 判断一段消息正文是否为系统生成的 Build 批准执行注入块。
+pub fn is_build_approved_prompt(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.starts_with(BUILD_APPROVED_OPEN_TAG) && trimmed.ends_with(BUILD_APPROVED_CLOSE_TAG)
+}
+
+/// 解析 `<build_approved ...>...</build_approved>` 块的结构化元信息与纯指令正文。
+pub fn parse_build_approved_prompt(raw: &str) -> Option<BuildApprovedPromptInfo> {
+    let trimmed = raw.trim();
+    if !is_build_approved_prompt(trimmed) {
+        return None;
+    }
+    let open_end = trimmed.find('>')?;
+    let open_header = &trimmed[..=open_end];
+    let inner_end = trimmed.len().checked_sub(BUILD_APPROVED_CLOSE_TAG.len())?;
+    if open_end + 1 > inner_end {
+        return None;
+    }
+    let inner = trimmed[open_end + 1..inner_end].trim();
+
+    let compacted = open_header.contains("compacted=\"true\"")
+        || inner.starts_with("Approved after compacting context.");
+    let version = extract_xml_attr(open_header, "version");
+
+    let mut title = None;
+    let mut docs = Vec::new();
+    let mut in_docs = false;
+    let mut user_note = None;
+
+    if let Some(idx) = inner.find("\n\nAdditional user instructions:\n") {
+        let note = inner[idx + "\n\nAdditional user instructions:\n".len()..].trim();
+        if !note.is_empty() {
+            user_note = Some(note.to_string());
+        }
+    }
+
+    for line in inner.lines() {
+        let l = line.trim();
+        if l.starts_with("Reviewed plan proposal:")
+            || l.starts_with("Additional user instructions:")
+        {
+            break;
+        }
+        if let Some(rest) = l.strip_prefix("Reviewed plan title:") {
+            in_docs = false;
+            let raw_title = rest.trim();
+            // 去掉末尾的 ` (v:xxxxxxxx)` 版本标签，版本号已在卡片标题展示。
+            let clean = match raw_title.rfind(" (v:") {
+                Some(pos) if raw_title.ends_with(')') => raw_title[..pos].trim(),
+                _ => raw_title,
+            };
+            if !clean.is_empty() {
+                title = Some(clean.to_string());
+            }
+            continue;
+        }
+        if l.starts_with("Reviewed plan documents") {
+            in_docs = true;
+            continue;
+        }
+        if in_docs {
+            if let Some(doc) = l.strip_prefix("- ") {
+                let doc = doc.trim();
+                if !doc.is_empty() {
+                    docs.push(doc.to_string());
+                }
+                continue;
+            }
+            in_docs = false;
+        }
+    }
+
+    Some(BuildApprovedPromptInfo {
+        compacted,
+        version,
+        title,
+        docs,
+        user_note,
+        prompt_body: inner.to_string(),
+    })
+}
+
+fn extract_xml_attr(header: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let start = header.find(&needle)? + needle.len();
+    let rest = &header[start..];
+    let end = rest.find('"')?;
+    let val = rest[..end].trim();
+    (!val.is_empty()).then(|| val.to_string())
+}
+
+/// 构造审批通过后的 Build 实施首轮英文指令（以 `<build_approved>` 系统标签包裹，
+/// 模型侧照常读取完整计划与附言，UI 层渲染为 `◆ Build approved` 系统事件卡片而非普通用户消息）。
+pub fn build_approved_execution_prompt(
+    title: &str,
+    body: &ReviewBody,
+    content_version: &str,
+    custom_message: Option<&str>,
+    compacted: bool,
+) -> String {
+    let short_ver: String = content_version.chars().take(8).collect();
+    let mut lines = Vec::new();
+    if compacted {
+        lines.push(
+            "Approved after compacting context. Switch to Build mode and implement the reviewed plan."
+                .to_string(),
+        );
+    } else {
+        lines.push(
+            "Approved. Proceed with implementing the reviewed plan in Build mode.".to_string(),
+        );
+    }
+    let clean_title = title.trim();
+    if !clean_title.is_empty() {
+        if short_ver.is_empty() {
+            lines.push(format!("Reviewed plan title: {clean_title}"));
+        } else {
+            lines.push(format!(
+                "Reviewed plan title: {clean_title} (v:{short_ver})"
+            ));
+        }
+    }
+    match body {
+        ReviewBody::Documents { files } => {
+            lines.push(
+                "Reviewed plan documents (read and follow these files as the source of truth):"
+                    .to_string(),
+            );
+            for file in files {
+                lines.push(format!("- {}", file.path));
+            }
+        }
+        ReviewBody::Proposal { text } => {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                lines.push("Reviewed plan proposal:".to_string());
+                lines.push(trimmed.to_string());
+            }
+        }
+    }
+    if let Some(msg) = custom_message.map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(String::new());
+        lines.push(format!("Additional user instructions:\n{msg}"));
+    }
+    let mut attrs = Vec::new();
+    if !short_ver.is_empty() {
+        attrs.push(format!("version=\"{short_ver}\""));
+    }
+    if compacted {
+        attrs.push("compacted=\"true\"".to_string());
+    }
+    let open = if attrs.is_empty() {
+        format!("{BUILD_APPROVED_OPEN_TAG}>")
+    } else {
+        format!("{BUILD_APPROVED_OPEN_TAG} {}>", attrs.join(" "))
+    };
+    format!("{open}\n{}\n{BUILD_APPROVED_CLOSE_TAG}", lines.join("\n"))
 }
 
 /// 计算字节切片的 SHA-256 小写十六进制字符串。

@@ -363,8 +363,8 @@ impl ModelContext {
         });
     }
 
-    /// 冷启动 MCP 预热在异步启动阶段就绪后，向本轮冻结上下文补齐 MCP 工具声明与说明段。
-    pub fn append_mcp_snapshot(&mut self, snapshot: &crate::mcp::McpToolSnapshot) {
+    /// 冷启动 MCP 预热在异步启动阶段就绪后，幂等合并/替换本轮冻结上下文的 MCP 工具声明与说明段。
+    pub fn replace_mcp_snapshot(&mut self, snapshot: &crate::mcp::McpToolSnapshot) {
         if self.tools_explicitly_disabled
             || (snapshot.tools().is_empty() && snapshot.servers().is_empty())
         {
@@ -410,17 +410,13 @@ impl ModelContext {
             && !mcp_prompt.trim().is_empty()
         {
             match self.request.system_prompt.as_mut() {
-                Some(prompt) if !prompt.contains("## MCP servers") => {
-                    prompt.push_str("\n\n");
-                    prompt.push_str(&mcp_prompt);
-                }
+                Some(prompt) => replace_mcp_servers_section(prompt, &mcp_prompt),
                 None => {
                     let mut prompt = crate::chat::prompt::system_prompt();
                     prompt.push_str("\n\n");
                     prompt.push_str(&mcp_prompt);
                     self.request.system_prompt = Some(prompt);
                 }
-                _ => {}
             }
         }
     }
@@ -458,6 +454,30 @@ impl ModelContext {
             images,
         });
     }
+}
+
+/// 原地替换或追加系统提示中的 `## MCP servers` 段落，避免重复注入已就绪 server 说明。
+///
+/// 优先按显式闭合标记 `<!-- /mcp_servers -->` 定位段尾，避免 MCP server 自身说明内含
+/// `\n\n## ` 二级标题时截断不净并残留旧片段；无闭合标记时兼容回退至下一 `## ` 或末尾。
+fn replace_mcp_servers_section(prompt: &mut String, mcp_prompt: &str) {
+    let header = "## MCP servers";
+    let Some(start) = prompt.find(header) else {
+        prompt.push_str("\n\n");
+        prompt.push_str(mcp_prompt);
+        return;
+    };
+    let after_header = start + header.len();
+    let end_marker = "<!-- /mcp_servers -->";
+    let end = if let Some(rel) = prompt[after_header..].find(end_marker) {
+        after_header + rel + end_marker.len()
+    } else {
+        prompt[after_header..]
+            .find("\n\n## ")
+            .map(|rel| after_header + rel)
+            .unwrap_or(prompt.len())
+    };
+    prompt.replace_range(start..end, mcp_prompt);
 }
 
 /// 自动压缩摘要的系统段包裹（与手动 compact 的 `<compact_summary>` 同形）。

@@ -1,8 +1,11 @@
 //! Plan / Build 独立实施审批面板状态（纯数据，无 IO）。
 
-use crate::chat::work_mode::{BuildReviewDecision, BuildReviewRequest, ReviewBody};
+use crate::chat::work_mode::{BuildReviewRequest, ReviewBody};
 
 use super::slash::PanelWindow;
+
+/// 上下文占用达到或超过该百分比时，审批面板将「压缩上下文并按计划执行」动态置顶为第 1 项。
+pub const BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT: u8 = 40;
 
 /// 审批面板中的单条可执行动作。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +13,10 @@ pub enum BuildReviewOptionKind {
     ApproveAndBuild,
     /// 待审态用户关闭面板后手动发消息被拦截：批准切 Build 并带着输入正文发出。
     ApproveAndBuildWithDraft,
+    /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切 Build 并按计划执行。
+    CompactAndBuild,
+    /// 待审态带草稿拦截变体：先 `/compact`，成功后自动批准切 Build 并携带冻结草稿发起实施轮。
+    CompactAndBuildWithDraft,
     RequestChanges,
     /// 待审态用户关闭面板后手动发消息被拦截：保持 Plan、作废旧提案并把输入作为修订意见发出。
     SendAsPlanFeedback,
@@ -17,29 +24,29 @@ pub enum BuildReviewOptionKind {
     ReturnToBuildEmpty,
 }
 
-impl BuildReviewOptionKind {
-    pub fn into_decision(self) -> BuildReviewDecision {
-        match self {
-            Self::ApproveAndBuild | Self::ApproveAndBuildWithDraft => {
-                BuildReviewDecision::ApproveAndBuild
-            }
-            Self::RequestChanges | Self::SendAsPlanFeedback => {
-                BuildReviewDecision::RequestChanges {
-                    feedback: String::new(),
-                }
-            }
-            Self::StayInPlan => BuildReviewDecision::StayInPlan,
-            Self::ReturnToBuildEmpty => BuildReviewDecision::ReturnToBuildEmpty,
-        }
-    }
-}
-
 /// 审批面板中的单条选项。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildReviewOption {
-    pub label: &'static str,
+    pub label: String,
     pub preview: String,
     pub kind: BuildReviewOptionKind,
+}
+
+/// `CompactAndBuild` 事务化延续状态：记录等待某次 `/compact` 完成的待审 Build 审批上下文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingBuildAfterCompact {
+    /// 关联的 `/compact` 操作 ID（用于在 `CompactFinished` 时精确匹配）。
+    pub compact_operation_id: String,
+    pub session_id: String,
+    pub request_id: String,
+    pub epoch: u64,
+    pub content_version: String,
+    /// 最终 `approve_build_review` 的幂等操作 ID。
+    pub approval_operation_id: String,
+    pub review_title: String,
+    pub review_body: ReviewBody,
+    /// 带草稿变体时冻结的用户补充指令（失败时若输入框为空自动还原）。
+    pub custom_message: Option<String>,
 }
 
 /// 独立实施审批面板状态（`/build` 与 `request_build` 共享同一入口）。
@@ -55,6 +62,22 @@ pub struct BuildReviewPanel {
     pub options: Vec<BuildReviewOption>,
     /// 高亮与滚动窗口。
     pub window: PanelWindow,
+}
+
+fn compact_option_label(used_percent: Option<u8>, with_draft: bool) -> String {
+    use crate::ui::text::work_mode as txt;
+    let suffix = if with_draft {
+        txt::LX_BUILD_REVIEW_COMPACT_WITH_MSG_SUFFIX
+    } else {
+        txt::LX_BUILD_REVIEW_COMPACT_SUFFIX
+    };
+    match used_percent {
+        Some(pct) => format!(
+            "{} ({pct}% used) {suffix}",
+            txt::LX_BUILD_REVIEW_COMPACT_PREFIX
+        ),
+        None => format!("{} {suffix}", txt::LX_BUILD_REVIEW_COMPACT_PREFIX),
+    }
 }
 
 impl BuildReviewPanel {
@@ -87,27 +110,45 @@ impl BuildReviewPanel {
         (header_meta, context)
     }
 
-    /// 为待审提案构造三项审批面板（Approve and build / Request changes / Stay in plan）。
+    /// 为待审提案构造审批面板（无上下文读数时默认 `Approve and build` 排第 1）。
     pub fn for_review(req: BuildReviewRequest) -> Self {
+        Self::for_review_with_usage(req, None)
+    }
+
+    /// 为待审提案构造审批面板，按上下文占用 `>= 40%` 动态将压缩执行项置顶。
+    pub fn for_review_with_usage(req: BuildReviewRequest, used_percent: Option<u8>) -> Self {
         use crate::ui::text::work_mode as txt;
         let (header_meta, context_lines) = Self::review_header_and_context(&req);
-        let options = vec![
-            BuildReviewOption {
-                label: txt::LX_BUILD_REVIEW_APPROVE,
-                preview: txt::LX_BUILD_REVIEW_APPROVE_DESC.to_string(),
-                kind: BuildReviewOptionKind::ApproveAndBuild,
-            },
-            BuildReviewOption {
-                label: txt::LX_BUILD_REVIEW_CHANGES,
-                preview: txt::LX_BUILD_REVIEW_CHANGES_DESC.to_string(),
-                kind: BuildReviewOptionKind::RequestChanges,
-            },
-            BuildReviewOption {
-                label: txt::LX_BUILD_REVIEW_STAY,
-                preview: txt::LX_BUILD_REVIEW_STAY_DESC.to_string(),
-                kind: BuildReviewOptionKind::StayInPlan,
-            },
-        ];
+        let approve = BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_APPROVE.to_string(),
+            preview: txt::LX_BUILD_REVIEW_APPROVE_DESC.to_string(),
+            kind: BuildReviewOptionKind::ApproveAndBuild,
+        };
+        let compact = BuildReviewOption {
+            label: compact_option_label(used_percent, false),
+            preview: txt::LX_BUILD_REVIEW_COMPACT_DESC.to_string(),
+            kind: BuildReviewOptionKind::CompactAndBuild,
+        };
+        let prefer_compact =
+            used_percent.is_some_and(|p| p >= BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT);
+        let mut options = Vec::with_capacity(4);
+        if prefer_compact {
+            options.push(compact);
+            options.push(approve);
+        } else {
+            options.push(approve);
+            options.push(compact);
+        }
+        options.push(BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_CHANGES.to_string(),
+            preview: txt::LX_BUILD_REVIEW_CHANGES_DESC.to_string(),
+            kind: BuildReviewOptionKind::RequestChanges,
+        });
+        options.push(BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_STAY.to_string(),
+            preview: txt::LX_BUILD_REVIEW_STAY_DESC.to_string(),
+            kind: BuildReviewOptionKind::StayInPlan,
+        });
         Self {
             request: Some(req),
             header_meta,
@@ -117,27 +158,48 @@ impl BuildReviewPanel {
         }
     }
 
-    /// 待审态用户关闭面板后手动发消息时的拦截面板（二选一：批准切 Build 发送 / 按 Plan 反馈发送 / 取消留草稿）。
+    /// 待审态用户关闭面板后手动发消息时的拦截面板（无上下文读数时默认直接批准排第 1）。
     pub fn for_review_with_draft(req: BuildReviewRequest) -> Self {
+        Self::for_review_with_draft_and_usage(req, None)
+    }
+
+    /// 待审态带草稿拦截面板，按上下文占用 `>= 40%` 动态将压缩执行项置顶。
+    pub fn for_review_with_draft_and_usage(
+        req: BuildReviewRequest,
+        used_percent: Option<u8>,
+    ) -> Self {
         use crate::ui::text::work_mode as txt;
         let (header_meta, context_lines) = Self::review_header_and_context(&req);
-        let options = vec![
-            BuildReviewOption {
-                label: txt::LX_BUILD_REVIEW_APPROVE_WITH_MSG,
-                preview: txt::LX_BUILD_REVIEW_APPROVE_WITH_MSG_DESC.to_string(),
-                kind: BuildReviewOptionKind::ApproveAndBuildWithDraft,
-            },
-            BuildReviewOption {
-                label: txt::LX_BUILD_REVIEW_SEND_FEEDBACK,
-                preview: txt::LX_BUILD_REVIEW_SEND_FEEDBACK_DESC.to_string(),
-                kind: BuildReviewOptionKind::SendAsPlanFeedback,
-            },
-            BuildReviewOption {
-                label: txt::LX_BUILD_REVIEW_STAY,
-                preview: txt::LX_BUILD_REVIEW_STAY_KEEP_DRAFT_DESC.to_string(),
-                kind: BuildReviewOptionKind::StayInPlan,
-            },
-        ];
+        let approve = BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_APPROVE_WITH_MSG.to_string(),
+            preview: txt::LX_BUILD_REVIEW_APPROVE_WITH_MSG_DESC.to_string(),
+            kind: BuildReviewOptionKind::ApproveAndBuildWithDraft,
+        };
+        let compact = BuildReviewOption {
+            label: compact_option_label(used_percent, true),
+            preview: txt::LX_BUILD_REVIEW_COMPACT_WITH_MSG_DESC.to_string(),
+            kind: BuildReviewOptionKind::CompactAndBuildWithDraft,
+        };
+        let prefer_compact =
+            used_percent.is_some_and(|p| p >= BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT);
+        let mut options = Vec::with_capacity(4);
+        if prefer_compact {
+            options.push(compact);
+            options.push(approve);
+        } else {
+            options.push(approve);
+            options.push(compact);
+        }
+        options.push(BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_SEND_FEEDBACK.to_string(),
+            preview: txt::LX_BUILD_REVIEW_SEND_FEEDBACK_DESC.to_string(),
+            kind: BuildReviewOptionKind::SendAsPlanFeedback,
+        });
+        options.push(BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_STAY.to_string(),
+            preview: txt::LX_BUILD_REVIEW_STAY_KEEP_DRAFT_DESC.to_string(),
+            kind: BuildReviewOptionKind::StayInPlan,
+        });
         Self {
             request: Some(req),
             header_meta,
@@ -151,12 +213,12 @@ impl BuildReviewPanel {
     pub fn for_empty_plan() -> Self {
         let options = vec![
             BuildReviewOption {
-                label: crate::ui::text::work_mode::LX_BUILD_REVIEW_EMPTY_RETURN,
+                label: crate::ui::text::work_mode::LX_BUILD_REVIEW_EMPTY_RETURN.to_string(),
                 preview: crate::ui::text::work_mode::LX_BUILD_REVIEW_EMPTY_RETURN_DESC.to_string(),
                 kind: BuildReviewOptionKind::ReturnToBuildEmpty,
             },
             BuildReviewOption {
-                label: crate::ui::text::work_mode::LX_BUILD_REVIEW_STAY,
+                label: crate::ui::text::work_mode::LX_BUILD_REVIEW_STAY.to_string(),
                 preview: crate::ui::text::work_mode::LX_BUILD_REVIEW_STAY_DESC.to_string(),
                 kind: BuildReviewOptionKind::StayInPlan,
             },
