@@ -437,6 +437,8 @@ pub enum DaemonEvent {
         model: Option<ModelSelection>,
         #[serde(default)]
         consumed_steers: usize,
+        #[serde(default)]
+        consumed_steer_ids: Vec<String>,
     },
     PartDelta {
         session_id: String,

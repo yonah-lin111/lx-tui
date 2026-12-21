@@ -779,6 +779,7 @@ fn verify_v11_daemon_turn_segment_started_projects_steer_immediately_without_pos
                     assistant_sequence: 3,
                     model: None,
                     consumed_steers: 1,
+                    consumed_steer_ids: Vec::new(),
                 },
             },
             EventEnvelope {
@@ -925,5 +926,76 @@ fn verify_v12_daemon_background_report_renders_as_card_immediately_and_subagent_
                 if *p == pane && parent_session == "sess-v12"
         )),
         "Chat 页首次派发 subagent 必须触发 ListSubagents 以更新底部 `1 subagent`"
+    );
+}
+
+#[test]
+fn turn_segment_started_drains_exact_steer_id_without_dropping_later_steer() {
+    use crate::app::state::lx::chat::PendingSteer;
+    use crate::daemon::DaemonClientEvent;
+    use crate::daemon::protocol::{DaemonEvent, EventEnvelope};
+    use crate::db::chat::ModelSnapshot;
+
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-exact-steer".into());
+        target.lx.chat.request = RequestState::Streaming {
+            key: RequestKey {
+                pane,
+                session: "sess-exact-steer".into(),
+                generation: 1,
+            },
+            assistant_id: "a1".into(),
+        };
+        // 极端竞态场景：客户端本地已撤回 steer-1 并新排队 steer-2，但 Daemon 稍早已消费了 steer-1。
+        target.lx.chat.pending_steers.push(PendingSteer {
+            text: "newer steer 2".into(),
+            attachments: Vec::new(),
+            model_images: Vec::new(),
+            model: ModelSnapshot {
+                provider: "openai".into(),
+                model: "gpt-5".into(),
+                variant: None,
+            },
+        });
+        target.lx.chat.daemon_steer_ids.push(Some("steer-2".into()));
+        target.lx.chat.daemon_accepted_steers = 1;
+    }
+
+    assert!(crate::app::update::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 10,
+            timestamp_ms: 500,
+            event: DaemonEvent::TurnSegmentStarted {
+                session_id: "sess-exact-steer".into(),
+                generation: 1,
+                sealed_assistant_id: "a1".into(),
+                user_message_id: "u2".into(),
+                user_text: "earlier steer 1".into(),
+                user_attachments: Vec::new(),
+                subagent_report_json: None,
+                is_steered: true,
+                assistant_message_id: "a2".into(),
+                assistant_sequence: 3,
+                model: None,
+                consumed_steers: 1,
+                consumed_steer_ids: vec!["steer-1".into()],
+            },
+        }])
+    ));
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.chat.pending_steers.len(),
+        1,
+        "按 consumed_steer_ids 精确扣减时不得误删后续未投递的 steer-2"
+    );
+    assert_eq!(target.lx.chat.pending_steers[0].text, "newer steer 2");
+    assert_eq!(
+        target.lx.chat.daemon_steer_ids,
+        vec![Some("steer-2".to_string())]
     );
 }

@@ -122,10 +122,16 @@ async fn run_engine_loop(
     let mut steer_rxs: HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>> =
         HashMap::new();
     let mut last_proc_counts: HashMap<String, usize> = HashMap::new();
+    let steer_notify = coordinator.steer_notify();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
 
     loop {
         tokio::select! {
+            _ = steer_notify.notified() => {
+                if drain_steer_commands(&mut state, &session_panes, &mut steer_rxs) {
+                    persistence.pump(&mut state);
+                }
+            }
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(EngineCommand::Shutdown) | None => break,
@@ -832,14 +838,28 @@ fn handle_engine_event(
                     },
                     _ => None,
                 };
+                // 在 agent_loop 探测或取走 pending steer 前，先同步排空所有已到达的 Push / Cancel，
+                // 彻底消除 step boundary 与用户按 Esc 撤销之间的竞态窗口。
+                if matches!(
+                    other,
+                    AgentHostEvent::HasPendingSteers { .. } | AgentHostEvent::SteerInputs { .. }
+                ) && drain_steer_commands(state, session_panes, steer_rxs)
+                {
+                    persistence.pump(state);
+                }
                 let steer_probe = match &other {
                     AgentHostEvent::SteerInputs { key, .. } => {
                         let prev_asst = coordinator.active_assistant_id(&key.session);
-                        let prev_pending = state
+                        let (prev_pending, prev_steer_ids) = state
                             .pane_anywhere(key.pane)
-                            .map(|p| p.lx.chat.pending_steers.len())
-                            .unwrap_or(0);
-                        Some((key.clone(), prev_asst, prev_pending))
+                            .map(|p| {
+                                (
+                                    p.lx.chat.pending_steers.len(),
+                                    p.lx.chat.daemon_steer_ids.clone(),
+                                )
+                            })
+                            .unwrap_or_default();
+                        Some((key.clone(), prev_asst, prev_pending, prev_steer_ids))
                     }
                     _ => None,
                 };
@@ -960,7 +980,7 @@ fn handle_engine_event(
                         coordinator.apply_context_injection(&key.session, id, position, content);
                     }
                 }
-                if let Some((key, Some(prev_asst_id), prev_pending)) = steer_probe
+                if let Some((key, Some(prev_asst_id), prev_pending, prev_steer_ids)) = steer_probe
                     && let Some(p) = state.pane_anywhere(key.pane)
                     && let crate::app::state::RequestState::Streaming {
                         assistant_id: new_asst_id,
@@ -992,6 +1012,11 @@ fn handle_engine_event(
                             .unwrap_or(0);
                     let consumed_steers =
                         prev_pending.saturating_sub(p.lx.chat.pending_steers.len());
+                    let consumed_steer_ids: Vec<String> = prev_steer_ids
+                        .into_iter()
+                        .take(consumed_steers)
+                        .flatten()
+                        .collect();
                     let is_steered = consumed_steers > 0 && subagent_report_json.is_none();
                     coordinator.begin_turn_segment(
                         &key.session,
@@ -1005,6 +1030,7 @@ fn handle_engine_event(
                         asst_seq,
                         None,
                         consumed_steers,
+                        consumed_steer_ids,
                     );
                 }
                 // 无头引擎没有绘制帧，立即放行 pending begin 让工具进入执行态。

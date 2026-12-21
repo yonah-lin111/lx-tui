@@ -523,6 +523,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             assistant_sequence,
             model,
             consumed_steers,
+            consumed_steer_ids,
         } => {
             let model_label = model
                 .as_ref()
@@ -564,7 +565,35 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         assistant_id: assistant_message_id.clone(),
                     };
                     target.lx.chat.status.streaming = true;
-                    if consumed_steers > 0 {
+                    if !consumed_steer_ids.is_empty() {
+                        // 优先按精确 `consumed_steer_ids` 移除对应槽位，防止旧 steer 已本地撤回后误删新排队的 steer。
+                        let mut removed = 0usize;
+                        for consumed_id in &consumed_steer_ids {
+                            if let Some(idx) = target
+                                .lx
+                                .chat
+                                .daemon_steer_ids
+                                .iter()
+                                .position(|id| id.as_deref() == Some(consumed_id.as_str()))
+                                && idx < target.lx.chat.pending_steers.len()
+                            {
+                                target.lx.chat.pending_steers.remove(idx);
+                                target.lx.chat.daemon_steer_ids.remove(idx);
+                                removed += 1;
+                            }
+                        }
+                        target
+                            .lx
+                            .chat
+                            .daemon_steer_ids
+                            .resize(target.lx.chat.pending_steers.len(), None);
+                        target.lx.chat.daemon_accepted_steers = target
+                            .lx
+                            .chat
+                            .daemon_accepted_steers
+                            .saturating_sub(removed)
+                            .min(target.lx.chat.pending_steers.len());
+                    } else if consumed_steers > 0 {
                         let take = consumed_steers.min(target.lx.chat.pending_steers.len());
                         target.lx.chat.pending_steers.drain(..take);
                         let id_take = take.min(target.lx.chat.daemon_steer_ids.len());

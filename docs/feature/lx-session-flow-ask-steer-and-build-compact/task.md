@@ -124,7 +124,7 @@
   - **验收与测试**：
     - 新增单元测试验证快速 `Submit(id1) -> Cancel(id1)` 本地消解与 `Submit(id1)` 在途时 `Cancel(id1)` 严格排在其后执行。
 
-- [ ] **T4.3 消除 Engine 50ms 轮询窗口 & `TurnSegmentStarted` 按 `consumed_steer_ids` 精确扣减**
+- [x] **T4.3 消除 Engine 50ms 轮询窗口 & `TurnSegmentStarted` 按 `consumed_steer_ids` 精确扣减**
   - **涉及文件**：`src/daemon/coordinator.rs`、`src/daemon/coordinator/engine.rs`、`src/daemon/protocol.rs`、`src/app/update/chat/daemon.rs`
   - **实现要点**：
     - `SessionCoordinator` 投递 `SteerCommand` 时通过 `Arc<tokio::sync::Notify>` 立即唤醒 `run_engine_loop`；并在 `handle_engine_event` 响应 `AgentHostEvent::HasPendingSteers` / `SteerInputs` 之前先同步执行一次 `drain_steer_commands`。
