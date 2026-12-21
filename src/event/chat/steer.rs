@@ -271,9 +271,15 @@ pub(crate) fn deliver_with_stats(
     let Some(batch) = state.pane_anywhere(key.pane).and_then(|pane| {
         crate::app::state::lx::chat::steer::build_batch(&pane.lx.chat.pending_steers)
     }) else {
-        // 没有用户 pending steer 时，检查是否有待投后台汇报（subagent / external / shell），
-        // 在当前轮 step 边界以 synthetic steer 批量注入（对齐 opencode-v2）。
-        if let Some(bg_batch) = super::background_reports::collect_pending(
+        // 没有用户 pending steer 时，检查是否有满足分批屏障的待投后台汇报（subagent / external / shell），
+        // 在当前轮 step 边界以 synthetic steer 批量注入（与空闲唤醒共用同一分批屏障）。
+        if super::background_reports::has_pending_for_session(
+            state,
+            streams,
+            persistence,
+            key.pane,
+            &key.session,
+        ) && let Some(bg_batch) = super::background_reports::collect_pending(
             state,
             streams,
             persistence,

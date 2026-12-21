@@ -407,6 +407,7 @@ pub(crate) fn stop_subagents_by_user(
     }
     for id in selected_agent_ids {
         streams.resumed_subagents.remove(id);
+        streams.follow_up_subagents.remove(id);
         streams.interrupted_subagents.remove(id);
         streams.paused_by_interrupt.remove(id);
     }

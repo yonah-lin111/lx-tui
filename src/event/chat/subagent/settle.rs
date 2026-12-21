@@ -62,7 +62,7 @@ pub(crate) fn finish_subagent_with_billing(
         return false;
     };
     super::super::approval::cancel(state, streams, &key);
-    let was_follow_up = streams.resumed_subagents.contains(&handle.agent_id);
+    let was_follow_up = streams.follow_up_subagents.contains(&handle.agent_id);
     let was_interrupted_by_input = streams.interrupted_subagents.remove(&handle.agent_id);
     let was_paused_by_interrupt = streams.paused_by_interrupt.remove(&handle.agent_id);
     // `close_agent` / 用户主动停止 / 会话或应用关闭：即使本轮被取消也不生成报告。
@@ -385,6 +385,7 @@ pub(crate) fn finish_subagent_with_billing(
     }
     if was_closed {
         streams.resumed_subagents.remove(&handle.agent_id);
+        streams.follow_up_subagents.remove(&handle.agent_id);
         streams.interrupted_subagents.remove(&handle.agent_id);
         streams.paused_by_interrupt.remove(&handle.agent_id);
         streams.subagent_budgets.remove(&handle.agent_id);

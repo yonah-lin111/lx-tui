@@ -44,9 +44,10 @@ pub(crate) fn parent_idle(state: &AppState, pane: PaneId) -> bool {
     })
 }
 
-/// 指定父会话是否存在任意待投的后台完成汇报（subagent / external / shell）。
+/// 指定父会话是否存在满足分批屏障、可立即投递的后台完成汇报（subagent / external / shell）。
 ///
-/// 供 `AgentHostEvent::HasPendingSteers` 在父会话忙碌期探测 step 边界是否需要注入汇报。
+/// 忙碌态步边界（`AgentHostEvent::HasPendingSteers` / synthetic steer）与空闲态唤醒共用同一分批屏障，
+/// 避免同批次并行子代理尚未全齐时提前切段注入引发多余“等待其余子代理”空转。
 pub(crate) fn has_pending_for_session(
     state: &AppState,
     streams: &ChatStreams,
@@ -54,39 +55,7 @@ pub(crate) fn has_pending_for_session(
     pane: PaneId,
     session_id: &str,
 ) -> bool {
-    if state
-        .pane_anywhere(pane)
-        .is_some_and(|target| target.lx.chat.main_stopped)
-    {
-        return false;
-    }
-    if streams
-        .pending_shell_reports
-        .get(session_id)
-        .is_some_and(|items| !items.is_empty())
-    {
-        return true;
-    }
-    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
-        return false;
-    };
-    if !super::hybrid::settle::collect_undelivered_reports_for_session(
-        streams,
-        persistence.database(),
-        &workspace,
-        session_id,
-    )
-    .is_empty()
-    {
-        return true;
-    }
-    if let Some(database) = persistence.database()
-        && let Ok(pending) = database.pending_reports(&workspace, session_id)
-        && !pending.is_empty()
-    {
-        return true;
-    }
-    false
+    has_ready_batch_for_idle_drain(state, streams, persistence, pane, session_id)
 }
 
 /// 收集指定父会话当前所有已就绪的后台汇报，合并为单批 `<background-result>` XML + 汇报卡视图。
@@ -348,6 +317,9 @@ pub(crate) fn mark_non_db_delivered(
             streams.pending_shell_reports.remove(session_id);
         }
     }
+    for agent_id in &batch.subagent_agent_ids {
+        streams.follow_up_subagents.remove(agent_id);
+    }
 }
 
 /// 空闲态分批屏障判据：判断当前父会话是否存在至少一个“已满足唤醒条件”的后台汇报批次。
@@ -433,7 +405,7 @@ pub(crate) fn has_ready_batch_for_idle_drain(
             return true;
         };
         if agent.role.base() == crate::chat::agent::BaseRole::Monitor
-            || streams.resumed_subagents.contains(&agent.agent_id)
+            || streams.follow_up_subagents.contains(&agent.agent_id)
         {
             return true;
         }

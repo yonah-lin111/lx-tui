@@ -345,6 +345,11 @@ pub(super) fn launch_child_turn(
     streams
         .subagents
         .insert(record.child_session_id.clone(), handle);
+    if is_new_agent {
+        streams.follow_up_subagents.remove(&record.agent_id);
+    } else {
+        streams.follow_up_subagents.insert(record.agent_id.clone());
+    }
 
     let net_sender = sender.clone();
     let stream_key = child_key;
@@ -803,6 +808,7 @@ pub(crate) fn sweep_session_subagent_state(
     for (child_session, agent_id) in non_running_children {
         streams.subagents.remove(&child_session);
         streams.resumed_subagents.remove(&agent_id);
+        streams.follow_up_subagents.remove(&agent_id);
         streams.interrupted_subagents.remove(&agent_id);
         streams.paused_by_interrupt.remove(&agent_id);
         streams.user_stopped.remove(&agent_id);
@@ -821,6 +827,7 @@ pub(crate) fn sweep_session_subagent_state(
             streams.frozen.remove(&record.child_session_id);
             if !streams.subagents.contains_key(&record.child_session_id) {
                 streams.resumed_subagents.remove(&record.agent_id);
+                streams.follow_up_subagents.remove(&record.agent_id);
                 streams.interrupted_subagents.remove(&record.agent_id);
                 streams.paused_by_interrupt.remove(&record.agent_id);
                 streams.user_stopped.remove(&record.agent_id);

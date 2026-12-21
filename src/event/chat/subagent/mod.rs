@@ -509,6 +509,7 @@ fn close(
     for agent in &targets {
         let _ = database.close_idle_subagent(&workspace, &agent.parent_session_id, &agent.agent_id);
         streams.resumed_subagents.remove(&agent.agent_id);
+        streams.follow_up_subagents.remove(&agent.agent_id);
         streams.interrupted_subagents.remove(&agent.agent_id);
         streams.paused_by_interrupt.remove(&agent.agent_id);
         streams.subagent_budgets.remove(&agent.agent_id);

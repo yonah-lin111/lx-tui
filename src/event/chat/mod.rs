@@ -160,6 +160,8 @@ pub struct ChatStreams {
     pub(crate) pending_shell_reports: HashMap<String, Vec<PendingShellReport>>,
     /// 已显式恢复（或刚 spawn 处于活动生命周期）的子 agent ID 集合（`agent_id`）。
     pub(crate) resumed_subagents: std::collections::HashSet<String>,
+    /// 处于续跑轮次（`send_input` / `resume_agent`，非初始 `spawn`）且完成时应绕过分批屏障立即唤醒父会话的 `agent_id` 集合。
+    pub(crate) follow_up_subagents: std::collections::HashSet<String>,
     /// 因 `send_input(interrupt=true)` 正在中断当前轮、封口后需立即消费新输入的 `agent_id` 集合。
     pub(crate) interrupted_subagents: std::collections::HashSet<String>,
     /// 因 `interrupt_agent` 正在中断当前轮、封口后保持 `idle` 且暂停自动消费队列的 `agent_id` 集合。

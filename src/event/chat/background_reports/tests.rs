@@ -690,3 +690,100 @@ fn stopping_last_running_sibling_unblocks_completed_sibling_wakeup() {
     assert_eq!(report_msg.reports.len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn initial_spawn_in_resumed_subagents_respects_batch_barrier_in_idle_and_busy_modes() {
+    let (mut state, mut streams, persistence, pane, session_id, dir) = setup_session();
+    let batch = add_parent_turn(&persistence, &dir, &session_id);
+    let e1 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "Euler",
+        Some(&batch),
+    );
+    let e2 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "Curie",
+        Some(&batch),
+    );
+    let e3 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "Turing",
+        Some(&batch),
+    );
+    // 复现真实 `runner::spawn` 行为：初始派发的子代理都会进入 `resumed_subagents`（但不在 `follow_up_subagents`）。
+    streams.resumed_subagents.insert(e1.agent_id.clone());
+    streams.resumed_subagents.insert(e2.agent_id.clone());
+    streams.resumed_subagents.insert(e3.agent_id.clone());
+
+    complete_child(
+        &persistence,
+        &dir,
+        &e1,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "Euler",
+        "euler done",
+    );
+    assert!(
+        !has_pending_for_session(&state, &streams, &persistence, pane, &session_id),
+        "resumed_subagents 中的初始 spawn 子代理不得在忙碌步边界提前触发 steer"
+    );
+    assert!(
+        !drain_if_idle(&mut state, &mut streams, &persistence, pane),
+        "resumed_subagents 中的初始 spawn 子代理不得绕过空闲分批屏障"
+    );
+
+    // 若明确标记为 follow_up_subagents（send_input / resume_agent 续跑），则必须立即唤醒。
+    streams.follow_up_subagents.insert(e1.agent_id.clone());
+    assert!(
+        has_pending_for_session(&state, &streams, &persistence, pane, &session_id),
+        "显式 follow_up_subagents 必须立即满足唤醒条件"
+    );
+    streams.follow_up_subagents.remove(&e1.agent_id);
+
+    complete_child(
+        &persistence,
+        &dir,
+        &e2,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "Curie",
+        "curie done",
+    );
+    assert!(!drain_if_idle(&mut state, &mut streams, &persistence, pane));
+
+    complete_child(
+        &persistence,
+        &dir,
+        &e3,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "Turing",
+        "turing done",
+    );
+    assert!(has_pending_for_session(
+        &state,
+        &streams,
+        &persistence,
+        pane,
+        &session_id
+    ));
+    assert!(drain_if_idle(&mut state, &mut streams, &persistence, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    let report_msg = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find(|m| !m.reports.is_empty())
+        .expect("coalesced report");
+    assert_eq!(report_msg.reports.len(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
