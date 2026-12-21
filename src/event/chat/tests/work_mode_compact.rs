@@ -490,3 +490,142 @@ fn enter_plan_while_already_in_plan_merges_and_persists_bound_docs() {
         ]
     );
 }
+
+#[test]
+fn compact_and_build_with_message_preserves_new_typing_and_restores_frozen_draft_on_stale() {
+    // 1) 压缩成功路径：压缩期间用户新敲入的内容不得被覆写。
+    let (fixture, mut state, persistence, pane, session_id, req, _design_path) =
+        setup_plan_session_with_doc("compact-build-preserve-new-input");
+    assert!(crate::event::chat::work_mode::resolve_build_review(
+        &mut state,
+        &persistence,
+        pane,
+        &session_id,
+        &req.request_id,
+        req.epoch,
+        &req.content_version,
+        "op-approve-preserve",
+        BuildReviewDecision::CompactAndBuildWithMessage {
+            message: "frozen draft".into(),
+        },
+    ));
+    let compact_op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .compact
+        .running
+        .clone()
+        .expect("compact running");
+    // 模拟用户在压缩等待期间往输入框里写了新草稿。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("new draft typed during compact");
+    assert!(crate::event::chat::compact::handle_compact_finished(
+        &mut state,
+        &persistence,
+        pane,
+        &session_id,
+        fixture.workspace(),
+        &compact_op_id,
+        CompactOutcome::Committed,
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.work_mode, WorkMode::Build);
+    assert_eq!(
+        target.lx.input, "new draft typed during compact",
+        "压缩成功后必须保留用户在压缩期间新输入的内容"
+    );
+
+    // 2) 压缩后文档变更导致 Fail-Closed：冻结草稿必须还原到空输入框，不静默丢稿。
+    let (fixture2, mut state2, persistence2, pane2, session_id2, req2, design_path2) =
+        setup_plan_session_with_doc("compact-build-restore-on-stale");
+    assert!(crate::event::chat::work_mode::resolve_build_review(
+        &mut state2,
+        &persistence2,
+        pane2,
+        &session_id2,
+        &req2.request_id,
+        req2.epoch,
+        &req2.content_version,
+        "op-approve-stale-restore",
+        BuildReviewDecision::CompactAndBuildWithMessage {
+            message: "do not lose me".into(),
+        },
+    ));
+    let compact_op_id2 = state2
+        .pane_anywhere(pane2)
+        .expect("pane2")
+        .lx
+        .compact
+        .running
+        .clone()
+        .expect("compact running 2");
+    std::fs::write(&design_path2, "# Modified during compact\n").expect("modify");
+    assert!(crate::event::chat::compact::handle_compact_finished(
+        &mut state2,
+        &persistence2,
+        pane2,
+        &session_id2,
+        fixture2.workspace(),
+        &compact_op_id2,
+        CompactOutcome::Committed,
+    ));
+    let target2 = state2.pane_anywhere(pane2).expect("pane2");
+    assert_eq!(target2.lx.work_mode, WorkMode::Plan);
+    assert_eq!(
+        target2.lx.input, "do not lose me",
+        "压缩后校验过期必须还原冻结草稿"
+    );
+}
+
+#[test]
+fn build_approved_message_is_treated_as_synthetic_report_turn() {
+    let prompt = crate::chat::work_mode::build_approved_execution_prompt(
+        "Demo",
+        &crate::chat::work_mode::ReviewBody::Proposal {
+            text: "Use @skill-demo".into(),
+        },
+        "12345678",
+        None,
+        false,
+    );
+    let msg = crate::app::state::ChatMessageView {
+        id: "m-build".into(),
+        sequence: 1,
+        kind: "chat".into(),
+        role: "user".into(),
+        status: "complete".into(),
+        turn_index: 1,
+        shell: None,
+        steps: vec![crate::app::state::AssistantStepView::Part {
+            position: 0,
+            part: crate::app::state::ChatPartView {
+                kind: crate::chat::events::PartKind::Text,
+                content: prompt,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+                provider_metadata_json: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_context: None,
+    };
+    assert!(
+        crate::event::chat::subagent::snapshot::is_synthetic_report_turn(std::slice::from_ref(
+            &msg
+        ))
+    );
+}

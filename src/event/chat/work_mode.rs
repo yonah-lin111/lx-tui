@@ -105,6 +105,12 @@ pub(super) fn resolve_build_review(
                             && target.lx.chat.session_id.as_deref() == Some(session_id)
                         {
                             target.lx.pending_build_review = None;
+                            if let Some(pending) = target.lx.pending_build_after_compact.take()
+                                && let Some(draft) = pending.custom_message
+                                && target.lx.input.trim().is_empty()
+                            {
+                                target.lx.import_full_text(&draft);
+                            }
                             dirty_panes.push(pane_id);
                         }
                     }
@@ -212,27 +218,18 @@ pub(super) fn resolve_build_review(
             ) else {
                 return true;
             };
-            let Some(pending) = pending.filter(|p| p.request_id == request_id) else {
-                update::show_lx_toast(
-                    state,
-                    pane,
-                    Toast::new(
-                        ToastKind::Warning,
-                        txt::LX_WORK_MODE_REVIEW_STALE,
-                        Some(pane),
-                        Instant::now(),
-                    ),
-                );
-                return true;
-            };
 
             // Step 2：仍在 Plan 模式下触发既有 `/compact` 管线；压缩成功（或 Empty 无损降级）后再批准切 Build。
+            let prev_compact_op = state
+                .pane_anywhere(pane)
+                .and_then(|t| t.lx.compact.running.clone());
             update::compact_command(state, pane);
             let compact_op_id = state
                 .pane_anywhere(pane)
-                .and_then(|t| t.lx.compact.running.clone());
+                .and_then(|t| t.lx.compact.running.clone())
+                .filter(|op| prev_compact_op.as_deref() != Some(op.as_str()));
             let Some(compact_operation_id) = compact_op_id else {
-                // `compact_command` 已因缺模型/忙/无工作区弹出窗格内提示：留在 Plan 且保留待审单。
+                // `compact_command` 已因缺模型/忙/已有压缩在跑/无工作区弹出窗格内提示：留在 Plan 且保留待审单。
                 return true;
             };
             if let Some(target) = state.pane_mut_anywhere(pane) {
@@ -259,6 +256,24 @@ pub(super) fn resolve_build_review(
     }
 }
 
+/// 若窗格仍绑定目标会话且输入框为空，将冻结的 `custom_message` 草稿还原到输入框，避免非批准退出路径静默丢稿。
+pub(super) fn restore_frozen_custom_message_if_empty(
+    state: &mut AppState,
+    pane: PaneId,
+    session_id: &str,
+    custom_message: Option<&str>,
+) {
+    let Some(draft) = custom_message.filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+    if let Some(target) = state.pane_mut_anywhere(pane)
+        && target.lx.chat.session_id.as_deref() == Some(session_id)
+        && target.lx.input.trim().is_empty()
+    {
+        target.lx.import_full_text(draft);
+    }
+}
+
 /// 批准前/压缩前 Fail-Closed 核验待审单及绑定文档 SHA-256；返回 `None` 表示核验失败并已弹 toast。
 fn verify_pending_review_for_approval(
     state: &mut AppState,
@@ -268,7 +283,7 @@ fn verify_pending_review_for_approval(
     request_id: &str,
     epoch: u64,
     content_version: &str,
-) -> Option<Option<BuildReviewRequest>> {
+) -> Option<BuildReviewRequest> {
     let pending = match db.load_pending_build_review(session_id, epoch) {
         Ok(pending) => pending,
         Err(err) => {
@@ -286,10 +301,20 @@ fn verify_pending_review_for_approval(
             return None;
         }
     };
-    if let Some(ref pending_req) = pending
-        && pending_req.request_id == request_id
-        && let ReviewBody::Documents { files } = &pending_req.body
-    {
+    let Some(pending_req) = pending.filter(|p| p.request_id == request_id) else {
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Warning,
+                txt::LX_WORK_MODE_REVIEW_STALE,
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+        return None;
+    };
+    if let ReviewBody::Documents { files } = &pending_req.body {
         let Some(root) = state
             .session_cwd_for_pane(pane)
             .or_else(|| state.chat_session_key_for_pane(pane))
@@ -338,7 +363,7 @@ fn verify_pending_review_for_approval(
             return None;
         }
     }
-    Some(pending)
+    Some(pending_req)
 }
 
 /// 事务化批准切入 Build 模式并发起带显式计划交接提示词的实施轮（即时批准与压缩后回调共用）。
@@ -356,7 +381,16 @@ pub(super) fn finalize_approve_and_build(
     custom_message: Option<String>,
     compacted: bool,
 ) -> bool {
+    let from_compact = review_snapshot.is_some() || compacted;
     let Some(db) = persistence.database() else {
+        if from_compact {
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+            );
+        }
         return false;
     };
     let Some(verified_pending) = verify_pending_review_for_approval(
@@ -368,12 +402,17 @@ pub(super) fn finalize_approve_and_build(
         epoch,
         content_version,
     ) else {
+        if from_compact {
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+            );
+        }
         return true;
     };
-    let plan_meta = verified_pending
-        .filter(|p| p.request_id == request_id)
-        .map(|p| (p.title, p.body))
-        .or(review_snapshot);
+    let plan_meta = Some((verified_pending.title, verified_pending.body)).or(review_snapshot);
 
     match db.approve_build_review(session_id, request_id, epoch, content_version, operation_id) {
         Ok(ApproveReviewOutcome::Approved { snapshot }) => {
@@ -403,6 +442,7 @@ pub(super) fn finalize_approve_and_build(
                     Instant::now(),
                 ),
             );
+            let mut dispatched = false;
             if let Some(target) = state.pane_mut_anywhere(pane)
                 && target.lx.chat.session_id.as_deref() == Some(session_id)
                 && !target.lx.chat.request.is_busy()
@@ -426,24 +466,39 @@ pub(super) fn finalize_approve_and_build(
                         compacted,
                     ),
                 };
-                if has_custom {
-                    target.lx.replace_input(&handoff_prompt);
-                    update::try_send_synthetic(state, pane);
-                } else {
-                    let saved_draft =
-                        (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
-                    target.lx.replace_input(&handoff_prompt);
-                    update::try_send_synthetic(state, pane);
-                    if let Some(draft) = saved_draft
-                        && let Some(target) = state.pane_mut_anywhere(pane)
-                    {
-                        target.lx.import_full_text(&draft);
-                    }
+                // 仅当即时批准并显式带当前输入框草稿（`!from_compact && has_custom`）时消费输入框；
+                // 其余路径（无草稿，或压缩后批准——旧草稿在压缩开始时已清空，输入框中若有内容是用户压缩期间新输入的）
+                // 均先暂存并还原当前输入框，绝不覆写用户在压缩期间的新输入。
+                let preserve_current_input = from_compact || !has_custom;
+                let saved_draft = (preserve_current_input && !target.lx.input.is_empty())
+                    .then(|| target.lx.serialized_input());
+                target.lx.replace_input(&handoff_prompt);
+                dispatched = update::try_send_synthetic(state, pane);
+                if let Some(draft) = saved_draft
+                    && let Some(target) = state.pane_mut_anywhere(pane)
+                {
+                    target.lx.import_full_text(&draft);
                 }
+            }
+            if !dispatched && from_compact {
+                restore_frozen_custom_message_if_empty(
+                    state,
+                    pane,
+                    session_id,
+                    custom_message.as_deref(),
+                );
             }
             true
         }
         Ok(ApproveReviewOutcome::AlreadyConsumed) => {
+            if from_compact {
+                restore_frozen_custom_message_if_empty(
+                    state,
+                    pane,
+                    session_id,
+                    custom_message.as_deref(),
+                );
+            }
             update::show_lx_toast(
                 state,
                 pane,
@@ -457,6 +512,14 @@ pub(super) fn finalize_approve_and_build(
             true
         }
         Ok(ApproveReviewOutcome::Stale) => {
+            if from_compact {
+                restore_frozen_custom_message_if_empty(
+                    state,
+                    pane,
+                    session_id,
+                    custom_message.as_deref(),
+                );
+            }
             update::show_lx_toast(
                 state,
                 pane,
@@ -470,6 +533,14 @@ pub(super) fn finalize_approve_and_build(
             true
         }
         Err(err) => {
+            if from_compact {
+                restore_frozen_custom_message_if_empty(
+                    state,
+                    pane,
+                    session_id,
+                    custom_message.as_deref(),
+                );
+            }
             tracing::warn!(%err, session_id, request_id, "approve_build_review failed");
             update::show_lx_toast(
                 state,

@@ -674,11 +674,15 @@ async fn execute_daemon_steer_op(
             steer_id,
             text,
         } => {
-            if let Err(err) = client.submit_steer(&session_id, Some(steer_id), text).await {
-                tracing::warn!(%err, session = %session_id, "daemon submit_steer failed");
+            if let Err(err) = client
+                .submit_steer(&session_id, Some(steer_id.clone()), text)
+                .await
+            {
+                tracing::warn!(%err, session = %session_id, steer_id = %steer_id, "daemon submit_steer failed");
                 let _ = tx.send(AppEvent::Daemon(DaemonClientEvent::SteerSubmitFailed {
                     pane,
                     session_id,
+                    steer_id,
                 }));
             }
         }
@@ -698,6 +702,12 @@ async fn execute_daemon_steer_op(
             }
             Err(err) => {
                 tracing::warn!(%err, session = %session_id, steer_id = %steer_id, "daemon cancel_steer failed");
+                let _ = tx.send(AppEvent::Daemon(DaemonClientEvent::SteerCancelFailed {
+                    pane,
+                    session_id,
+                    steer_id,
+                    error: err,
+                }));
             }
         },
     }

@@ -937,3 +937,73 @@ fn late_turn_submitted_after_idle_does_not_wedge_pane_into_streaming() {
     assert!(matches!(target.lx.chat.request, RequestState::Idle));
     assert!(!target.lx.chat.status.streaming);
 }
+
+#[test]
+fn steer_submit_failed_while_streaming_downgrades_slot_and_cancel_failed_warns() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = crate::app::state::PaneView::Lx;
+        target.lx.chat.session_id = Some("sess-steer-fail".into());
+        target.lx.chat.request = RequestState::Streaming {
+            key: crate::app::state::RequestKey {
+                pane,
+                session: "sess-steer-fail".into(),
+                generation: 1,
+            },
+            assistant_id: "asst-1".into(),
+        };
+        target
+            .lx
+            .chat
+            .pending_steers
+            .push(crate::app::state::lx::chat::PendingSteer {
+                text: "queued text".into(),
+                attachments: Vec::new(),
+                model_images: Vec::new(),
+                model: crate::db::chat::ModelSnapshot {
+                    provider: "p".into(),
+                    model: "m".into(),
+                    variant: None,
+                },
+            });
+        target
+            .lx
+            .chat
+            .daemon_steer_ids
+            .push(Some("steer-lost".into()));
+    }
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::SteerSubmitFailed {
+            pane,
+            session_id: "sess-steer-fail".into(),
+            steer_id: "steer-lost".into(),
+        },
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.chat.daemon_steer_ids,
+        vec![None],
+        "流式期提交失败必须将对应槽位降级为 None，避免后续 Esc 误发取消"
+    );
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::SteerCancelFailed {
+            pane,
+            session_id: "sess-steer-fail".into(),
+            steer_id: "steer-other".into(),
+            error: "connection reset".into(),
+        },
+    ));
+    let toast = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .toast
+        .as_ref()
+        .expect("warning toast");
+    assert!(toast.message.contains("connection reset"));
+}

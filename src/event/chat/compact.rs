@@ -586,7 +586,8 @@ pub fn handle_compact_finished(
         target.lx.chat.session_id.as_deref() == Some(session_id)
             && target.lx.compact.running.as_deref() == Some(operation_id)
     });
-    // 取出等待本次 compact 完成的 `CompactAndBuild` 延续态（迟到/切会话回执也一并清理防残留）。
+    // 取出等待本次 compact 完成的 `CompactAndBuild` 延续态（迟到/切会话回执也一并清理防残留；
+    // 若因同会话重载导致 `running == false` 但会话未变，先还原冻结草稿避免丢稿）。
     let pending_build = state.pane_mut_anywhere(pane).and_then(|target| {
         let matches = target
             .lx
@@ -594,8 +595,18 @@ pub fn handle_compact_finished(
             .as_ref()
             .is_some_and(|p| p.compact_operation_id == operation_id);
         if matches {
-            let pending = target.lx.pending_build_after_compact.take();
-            pending.filter(|p| running && p.session_id == session_id)
+            let pending = target.lx.pending_build_after_compact.take()?;
+            if running && pending.session_id == session_id {
+                Some(pending)
+            } else {
+                if target.lx.chat.session_id.as_deref() == Some(pending.session_id.as_str())
+                    && target.lx.input.trim().is_empty()
+                    && let Some(draft) = pending.custom_message
+                {
+                    target.lx.import_full_text(&draft);
+                }
+                None
+            }
         } else {
             None
         }

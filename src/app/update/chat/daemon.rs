@@ -291,7 +291,11 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             );
             true
         }
-        DaemonClientEvent::SteerSubmitFailed { pane, session_id } => {
+        DaemonClientEvent::SteerSubmitFailed {
+            pane,
+            session_id,
+            steer_id,
+        } => {
             let can_promote = state.pane_anywhere(pane).is_some_and(|target| {
                 target.lx.chat.session_id.as_deref() == Some(session_id.as_str())
                     && matches!(target.lx.chat.request, RequestState::Idle)
@@ -300,6 +304,18 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             });
             if can_promote {
                 super::steer::promote_after_finish(state, pane)
+            } else if let Some(target) = state.pane_mut_anywhere(pane)
+                && target.lx.chat.session_id.as_deref() == Some(session_id.as_str())
+                && let Some(slot) = target
+                    .lx
+                    .chat
+                    .daemon_steer_ids
+                    .iter_mut()
+                    .find(|slot| slot.as_deref() == Some(steer_id.as_str()))
+            {
+                // 流式期转发 daemon 失败：将对应槽位降级为 None，避免后续按 Esc 误发 DELETE 触发 409 清空回显。
+                *slot = None;
+                true
             } else {
                 false
             }
@@ -321,6 +337,30 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 Toast::new(
                     ToastKind::Warning,
                     "Steer was already delivered",
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
+        DaemonClientEvent::SteerCancelFailed {
+            pane,
+            session_id,
+            error,
+            ..
+        } => {
+            let matches_session = state
+                .pane_anywhere(pane)
+                .is_some_and(|p| p.lx.chat.session_id.as_deref() == Some(session_id.as_str()));
+            if !matches_session {
+                return false;
+            }
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    format!("Failed to cancel queued steer on daemon: {error}"),
                     Some(pane),
                     Instant::now(),
                 ),

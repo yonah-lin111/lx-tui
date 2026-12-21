@@ -535,6 +535,11 @@ pub fn handle_rewind_finished(
                         target.lx.pending_actions.clear();
                         target.lx.clear_agents();
                         target.lx.compact.reset();
+                        target.lx.work_mode = crate::chat::work_mode::WorkMode::Build;
+                        target.lx.work_mode_epoch = 0;
+                        target.lx.plan_bound_docs.clear();
+                        target.lx.pending_build_review = None;
+                        target.lx.pending_build_after_compact = None;
                         target.lx.model_switch.reset();
                         target.lx.permission_switch.reset();
                         target.lx.cwd_switch.reset();

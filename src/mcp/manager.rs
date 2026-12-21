@@ -585,7 +585,6 @@ impl McpManager {
             }
         }
         let status = slot.status.clone();
-        drop(slots);
         self.set_settled_terminal(
             &norm,
             name,
@@ -594,6 +593,7 @@ impl McpManager {
                 ServerStatus::Failed { .. } | ServerStatus::NeedsLogin
             ),
         );
+        drop(slots);
         let _ = self.refresh_cached_snapshot(&norm).await;
         self.emit(McpEvent::Status {
             project: project_root.to_path_buf(),
@@ -874,7 +874,6 @@ impl McpManager {
         slot.connection = reconnected.map(Arc::new);
         slot.starting = false;
         slot.status = status.clone();
-        drop(slots);
         self.set_settled_terminal(
             &norm,
             server,
@@ -883,6 +882,7 @@ impl McpManager {
                 ServerStatus::Failed { .. } | ServerStatus::NeedsLogin
             ),
         );
+        drop(slots);
         let _ = self.refresh_cached_snapshot(&norm).await;
         self.emit(McpEvent::Status {
             project: norm,
