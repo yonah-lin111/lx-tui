@@ -11,8 +11,7 @@ use serde_json::{Value, json};
 
 use super::ask::{
     MAX_ASK_DESC_CHARS, MAX_ASK_HEADER_CHARS, MAX_ASK_ID_CHARS, MAX_ASK_LABEL_CHARS,
-    MAX_ASK_OPTIONS, MAX_ASK_PREVIEW_BYTES, MAX_ASK_PREVIEW_LINE_CHARS, MAX_ASK_PREVIEW_LINES,
-    MAX_ASK_QUESTION_CHARS, MAX_ASK_QUESTIONS,
+    MAX_ASK_OPTIONS, MAX_ASK_PREVIEW_BYTES, MAX_ASK_QUESTION_CHARS, MAX_ASK_QUESTIONS,
 };
 use super::types::ToolSpec;
 use super::{MAX_READ_LINES, MAX_SEARCH_RESULTS};
@@ -1007,7 +1006,7 @@ fn ask_parameters() -> Value {
                         "id": {
                             "type": "string",
                             "description": format!(
-                                "Stable snake_case id used to map answers (max {MAX_ASK_ID_CHARS} characters, lowercase letters/digits/underscores)."
+                                "Optional stable identifier used to map answers (auto-assigned as q1..qN if omitted; max {MAX_ASK_ID_CHARS} ASCII letters/digits/underscores/hyphens)."
                             )
                         },
                         "header": {
@@ -1033,25 +1032,25 @@ fn ask_parameters() -> Value {
                                 "properties": {
                                     "label": {
                                         "type": "string",
-                                        "description": format!("Concise option title (recommended <= 60 characters, max {MAX_ASK_LABEL_CHARS}).")
+                                        "description": format!("Concise option title (recommended 1-5 words or <= 60 characters, max {MAX_ASK_LABEL_CHARS}).")
                                     },
                                     "description": {
                                         "type": "string",
-                                        "description": format!("Explanation of trade-offs or implications (recommended <= 240 characters, max {MAX_ASK_DESC_CHARS}).")
+                                        "description": format!("Optional explanation of trade-offs or implications (recommended <= 240 characters, max {MAX_ASK_DESC_CHARS}).")
                                     },
                                     "preview": {
                                         "type": "string",
                                         "description": format!(
-                                            "Optional plain-text monospace sketch (layout/diagram) without Markdown code fences (NEVER wrap in ```). Keep <= 78 cols; use light box-drawing chars (┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼) closed to exact column width, never mix ASCII | with │, keep interiors plain text, and avoid ambiguous-width symbols (use ASCII tokens like [+], [v], [x], [ ], [R]). Limits: max {MAX_ASK_PREVIEW_BYTES} bytes, {MAX_ASK_PREVIEW_LINES} lines, {MAX_ASK_PREVIEW_LINE_CHARS} chars per line."
+                                            "Optional Markdown preview rendered in the preview pane when this option is focused (code blocks, tables, bullet summaries, diffs, or clean ASCII diagrams — keep horizontal borders pure lines, never embed titles inside ┌─┐/├─┤/└─┘ borders). Use only when visual comparison helps; omit for simple text choices. Max {MAX_ASK_PREVIEW_BYTES} bytes."
                                         )
                                     }
                                 },
-                                "required": ["label", "description"],
+                                "required": ["label"],
                                 "additionalProperties": false
                             }
                         }
                     },
-                    "required": ["id", "header", "question"],
+                    "required": ["header", "question"],
                     "additionalProperties": false
                 }
             }
