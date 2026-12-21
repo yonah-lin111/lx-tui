@@ -28,6 +28,15 @@ impl McpToolSnapshot {
         }
     }
 
+    #[cfg(test)]
+    pub fn for_test_with_servers(servers: Vec<ServerSnapshot>, tools: Vec<McpToolEntry>) -> Self {
+        Self {
+            project: None,
+            tools,
+            servers,
+        }
+    }
+
     pub fn project(&self) -> Option<&Path> {
         self.project.as_deref()
     }

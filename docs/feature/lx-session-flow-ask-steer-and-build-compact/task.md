@@ -23,7 +23,7 @@
   - **验收与测试**：
     - 新增测试：`begin_steer_turn_persists_sealed_assistant_usage_and_stats`，验证被 steer 切段的旧 assistant 消息落库后各 token/统计列非 `NULL` 且重载一致，后续 `finish` 不重复累加。
 
-- [ ] **T1.3 Turn 0 MCP 冷启动等待覆盖全部未结算启用 Server（P1b）**
+- [x] **T1.3 Turn 0 MCP 冷启动等待覆盖全部未结算启用 Server（P1b）**
   - **涉及文件**：`src/mcp/manager.rs`、`src/event/chat/mcp.rs`、`src/event/chat/stream_start.rs`、`src/event/chat/subagent/launch.rs`、`src/chat/agent_loop/context.rs`、`src/event/chat/mcp/tests.rs`
   - **实现要点**：
     - 在 `McpManager` 维护同步可读的已结算终态集合（`Failed`/`NeedsLogin`），新增 `has_unsettled_enabled_servers(project_root, servers, disabled) -> bool`。

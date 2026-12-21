@@ -260,3 +260,76 @@ fn set_cwd_updates_context_cwd() {
     context.set_cwd(next.clone());
     assert_eq!(context.cwd(), next.as_path());
 }
+
+/// 冷启动二次刷新 MCP 快照时，不得重复追加已就绪 server 的工具声明与 `## MCP servers` 段，
+/// 且必须把新就绪 server 的工具与指令段合并到位。
+#[test]
+fn replace_mcp_snapshot_does_not_duplicate_ready_server_tools() {
+    let mut ctx = context_helper();
+    let tool_entry = |server: &str, tool: &str| crate::mcp::McpToolEntry {
+        server: server.into(),
+        raw_name: tool.into(),
+        qualified: format!("mcp__{server}__{tool}"),
+        description: format!("{server} {tool}"),
+        parameters: serde_json::json!({"type": "object"}),
+        read_only_hint: true,
+        destructive_hint: false,
+    };
+    let initial = crate::mcp::McpToolSnapshot::for_test_with_servers(
+        vec![crate::mcp::ServerSnapshot {
+            name: "codegraph".into(),
+            instructions: Some("codegraph guidance".into()),
+            has_resources: false,
+        }],
+        vec![tool_entry("codegraph", "explore")],
+    );
+    ctx.replace_mcp_snapshot(&initial);
+
+    let refreshed = crate::mcp::McpToolSnapshot::for_test_with_servers(
+        vec![
+            crate::mcp::ServerSnapshot {
+                name: "codebase_memory".into(),
+                instructions: Some("cbm guidance".into()),
+                has_resources: false,
+            },
+            crate::mcp::ServerSnapshot {
+                name: "codegraph".into(),
+                instructions: Some("codegraph guidance".into()),
+                has_resources: false,
+            },
+        ],
+        vec![
+            tool_entry("codebase_memory", "search_graph"),
+            tool_entry("codegraph", "explore"),
+        ],
+    );
+    ctx.replace_mcp_snapshot(&refreshed);
+
+    let req = ctx.next_request();
+    let names: Vec<&str> = req.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|&&n| n == "mcp__codegraph__explore")
+            .count(),
+        1,
+        "codegraph tool must not be duplicated: {names:?}"
+    );
+    assert_eq!(
+        names
+            .iter()
+            .filter(|&&n| n == "mcp__codebase_memory__search_graph")
+            .count(),
+        1,
+        "newly ready codebase_memory tool must be merged: {names:?}"
+    );
+    let prompt = req.system_prompt.as_deref().unwrap_or_default();
+    assert_eq!(
+        prompt.matches("## MCP servers").count(),
+        1,
+        "system prompt must contain exactly one MCP servers section"
+    );
+    assert!(prompt.contains("### codegraph"));
+    assert!(prompt.contains("### codebase_memory"));
+    assert!(prompt.contains("cbm guidance"));
+}

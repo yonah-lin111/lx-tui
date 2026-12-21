@@ -407,8 +407,6 @@ pub(super) fn launch_child_turn(
     let child_mcp_wait = if effective_subagents
         .resolve_role(record.role.as_str())
         .is_some_and(|spec| spec.capabilities.allow_mcp)
-        && mcp_snapshot.servers().is_empty()
-        && mcp_snapshot.tools().is_empty()
     {
         let disabled = state
             .pane_anywhere(parent_key.pane)
@@ -461,7 +459,7 @@ pub(super) fn launch_child_turn(
             )
             .await;
             if !refreshed.tools().is_empty() || !refreshed.servers().is_empty() {
-                context.append_mcp_snapshot(&refreshed);
+                context.replace_mcp_snapshot(&refreshed);
                 executor.set_mcp_snapshot(refreshed);
             }
         }

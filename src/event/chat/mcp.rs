@@ -87,28 +87,30 @@ pub(crate) struct PendingMcpWait {
     pub disabled: BTreeSet<String>,
 }
 
-/// 若目标根配置了启用 MCP server 且当前缓存快照为空，则返回异步短等上下文。
+/// 若目标根存在尚未结算（未进入就绪缓存也未进入失败/登录终态）的启用 MCP server，则返回异步短等上下文。
 pub(crate) fn pending_wait_spec(
     persistence: &Persistence,
     root: Option<&Path>,
     disabled_servers: &BTreeSet<String>,
 ) -> Option<PendingMcpWait> {
     let root = root?;
-    let cached = global_manager()
-        .cached_snapshot(root)
-        .without_servers(disabled_servers);
-    if !cached.servers().is_empty() || !cached.tools().is_empty() {
-        return None;
-    }
     let servers = effective_for_root(persistence, root);
-    let has_enabled = servers
-        .iter()
-        .any(|server| server.config.enabled && !disabled_servers.contains(&server.name));
-    has_enabled.then(|| PendingMcpWait {
-        root: root.to_path_buf(),
-        servers,
-        disabled: disabled_servers.clone(),
-    })
+    pending_wait_spec_for_manager(global_manager(), root, servers, disabled_servers)
+}
+
+pub(crate) fn pending_wait_spec_for_manager(
+    manager: &McpManager,
+    root: &Path,
+    servers: Vec<EffectiveServer>,
+    disabled_servers: &BTreeSet<String>,
+) -> Option<PendingMcpWait> {
+    manager
+        .has_unsettled_enabled_servers(root, &servers, disabled_servers)
+        .then(|| PendingMcpWait {
+            root: root.to_path_buf(),
+            servers,
+            disabled: disabled_servers.clone(),
+        })
 }
 
 /// 在 `wait_budget` 上限内有界等待冷启动或进行中预热完成，超时则回退当前缓存。
@@ -143,14 +145,8 @@ pub(crate) async fn snapshot_for_manager_with_wait(
     let cached = manager
         .cached_snapshot(root)
         .without_servers(disabled_servers);
-    if !cached.servers().is_empty() || !cached.tools().is_empty() {
+    if !manager.has_unsettled_enabled_servers(root, &servers, disabled_servers) {
         manager.prewarm(root.to_path_buf(), servers);
-        return cached;
-    }
-    let has_enabled = servers
-        .iter()
-        .any(|server| server.config.enabled && !disabled_servers.contains(&server.name));
-    if !has_enabled {
         return cached;
     }
     if wait_budget.is_zero() {
@@ -179,14 +175,22 @@ pub(crate) async fn snapshot_for_manager_with_wait(
     timer.abort();
 
     let mut filtered = snapshot.without_servers(disabled_servers);
-    if filtered.servers().is_empty() {
-        // 若此前已有 `prewarm` 在途，第一次 `snapshot_for` 会立即返回空快照；
-        // 在剩余预算内短轮询至预热落地或不再处于 Starting。
+    if manager.has_unsettled_enabled_servers(root, &servers, disabled_servers) {
+        // 若此前已有 `prewarm` 在途，第一次 `snapshot_for` 可能只带回已先就绪的子集；
+        // 在剩余预算内短轮询至所有启用 server 结算或不再处于 Starting。
         while tokio::time::Instant::now() < deadline {
             let still_starting = manager.statuses(root).await.iter().any(|(name, status)| {
                 !disabled_servers.contains(name) && matches!(status, ServerStatus::Starting)
             });
-            if !still_starting {
+            let current = manager
+                .cached_snapshot(root)
+                .without_servers(disabled_servers);
+            if current.servers().len() >= filtered.servers().len() {
+                filtered = current;
+            }
+            if !still_starting
+                || !manager.has_unsettled_enabled_servers(root, &servers, disabled_servers)
+            {
                 break;
             }
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -194,13 +198,6 @@ pub(crate) async fn snapshot_for_manager_with_wait(
                 break;
             }
             tokio::time::sleep(remaining.min(Duration::from_millis(25))).await;
-            let current = manager
-                .cached_snapshot(root)
-                .without_servers(disabled_servers);
-            if !current.servers().is_empty() {
-                filtered = current;
-                break;
-            }
         }
     }
     filtered

@@ -289,3 +289,73 @@ async fn snapshot_for_turn_with_wait_bounds_cold_start_and_collects_ready_server
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[tokio::test]
+async fn pending_wait_spec_waits_when_one_server_ready_and_another_still_connecting() {
+    let base = temp_dir("partial-ready");
+    let manager = Arc::new(McpManager::new());
+
+    // 模拟 fast 已就绪（在 cached_snapshot 中），slow 尚未结算（未就绪也未失败）。
+    let fast = echo_server("fast", "echo", vec![]);
+    let slow = echo_server("slow", "sleep", vec!["10".into()]);
+    manager.store_test_snapshot(
+        base.clone(),
+        vec![ServerSnapshot {
+            name: "fast".into(),
+            instructions: None,
+            has_resources: false,
+        }],
+        vec![McpToolEntry {
+            server: "fast".into(),
+            raw_name: "ping".into(),
+            qualified: "mcp__fast__ping".into(),
+            description: "ping".into(),
+            parameters: serde_json::json!({"type": "object"}),
+            read_only_hint: true,
+            destructive_hint: false,
+        }],
+    );
+
+    // 1. 当 fast 已就绪但 slow 尚未结算时，pending_wait_spec_for_manager 必须返回 Some。
+    let wait = pending_wait_spec_for_manager(
+        &manager,
+        &base,
+        vec![fast.clone(), slow.clone()],
+        &BTreeSet::new(),
+    );
+    assert!(
+        wait.is_some(),
+        "one ready server must not short-circuit waiting for unsettled slow server"
+    );
+
+    // 2. 若 slow 被禁用，则所有启用 server 均已结算，不再需要等待。
+    let disabled_slow = BTreeSet::from(["slow".to_string()]);
+    assert!(
+        pending_wait_spec_for_manager(
+            &manager,
+            &base,
+            vec![fast.clone(), slow.clone()],
+            &disabled_slow,
+        )
+        .is_none(),
+        "disabled slow server should not trigger wait"
+    );
+
+    // 3. 若 slow 进入失败终态（启动命令不存在），则不再阻塞后续轮次等待。
+    let missing = echo_server("missing", "definitely-nonexistent-mcp-binary-xyz", vec![]);
+    let _ = snapshot_for_manager_with_wait(
+        &manager,
+        &base,
+        vec![missing.clone()],
+        &BTreeSet::new(),
+        Duration::from_secs(2),
+    )
+    .await;
+    assert!(
+        !manager.has_unsettled_enabled_servers(&base, &[missing], &BTreeSet::new()),
+        "failed server is settled and must not re-trigger cold start wait"
+    );
+
+    manager.shutdown().await;
+    let _ = std::fs::remove_dir_all(&base);
+}

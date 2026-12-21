@@ -576,15 +576,13 @@ pub(super) fn start_stream(
         &frozen,
     );
     let hook_default_model = Some(hooks::frozen_to_hook_model_target(&frozen));
-    let mcp_wait_spec = if mcp_snapshot.servers().is_empty() && mcp_snapshot.tools().is_empty() {
+    let mcp_wait_spec = {
         let disabled = state
             .pane_anywhere(key.pane)
             .map(|pane| pane.lx.disabled_mcp_servers())
             .cloned()
             .unwrap_or_default();
         mcp::pending_wait_spec(persistence, config_root_for_hook.as_deref(), &disabled)
-    } else {
-        None
     };
     let hook_mcp = Some(hooks::make_mcp_executor(mcp_snapshot, &key.session));
     let session_start_source = streams.hooks.take_session_start_source(&key.session);
@@ -629,7 +627,7 @@ pub(super) fn start_stream(
             )
             .await;
             if !refreshed.tools().is_empty() || !refreshed.servers().is_empty() {
-                prepared.context.append_mcp_snapshot(&refreshed);
+                prepared.context.replace_mcp_snapshot(&refreshed);
                 executor.set_mcp_snapshot(refreshed);
             }
         }
