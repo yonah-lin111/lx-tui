@@ -387,6 +387,11 @@ impl AskState {
         !self.answers_at(index).is_empty()
     }
 
+    /// 指定题是否已作答（Tab 已答标记与 `Submit` 汇总共用同一口径）。
+    pub fn is_question_answered(&self, index: usize) -> bool {
+        self.answered(index)
+    }
+
     /// 是否全部必填题目都已作答（提交汇总的放行条件）。
     pub fn all_answered(&self) -> bool {
         (0..self.questions.len()).all(|index| !self.is_required(index) || self.answered(index))

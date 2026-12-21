@@ -72,7 +72,7 @@
 
 ## Phase 3：`ask` 底部交互面板布局重构（方案 B：紧凑单栏卡片流）
 
-- [ ] **T3.1 扩展 `AskState` 只读辅助与 `ui/text/agent.rs` 文案常量**
+- [x] **T3.1 扩展 `AskState` 只读辅助与 `ui/text/agent.rs` 文案常量**
   - **涉及文件**：`src/app/state/lx/ask.rs`、`src/ui/text/agent.rs`、`src/tiling.rs`
   - **实现要点**：
     - `AskState` 新增只读方法 `is_question_answered(&self, index: usize) -> bool`（检查 `selected[index]` 非空或 `custom_on[index]` 且非空）。
