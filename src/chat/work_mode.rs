@@ -497,6 +497,59 @@ pub fn verify_bound_documents(
     Ok(out)
 }
 
+/// 合并已有与新增的 Plan 绑定文档列表（去重保序并校验数量上限）。
+pub fn merge_bound_docs(existing: &[String], incoming: &[String]) -> Result<Vec<String>, String> {
+    let mut merged = Vec::with_capacity(existing.len().saturating_add(incoming.len()));
+    for raw in existing.iter().chain(incoming.iter()) {
+        let norm = normalize_plan_doc_relative(raw)?;
+        if !merged.contains(&norm) {
+            merged.push(norm);
+        }
+    }
+    if merged.len() > MAX_BOUND_PLAN_DOCS {
+        return Err(format!(
+            "bound_docs exceeds max {MAX_BOUND_PLAN_DOCS} entries"
+        ));
+    }
+    Ok(merged)
+}
+
+/// 生成注入 `<runtime_context>` 的 Plan 模式英文规则与绑定文档说明。
+///
+/// 对齐 Claude Code Plan 模式引导：明确只读边界、绑定文档写入通道（`enter_plan`）、
+/// `ask` 仅用于澄清而非审定、以及必须以 `request_build` 提交审批并结束本轮。
+pub fn render_plan_mode_context(bound_docs: &[String]) -> String {
+    let docs_block = if bound_docs.is_empty() {
+        "Bound writable plan documents: none.\n\
+         - File write tools (`write`/`edit`/`apply_patch`) are currently hidden because no plan documents are bound.\n\
+         - If you need to write a plan to workspace `.md`/`.txt` file(s) (for example `docs/feature/<topic>/design.md`), call `enter_plan` with `bound_docs` alone in its own step to bind them and unlock write access to those exact files.\n\
+         - If no plan file is needed, submit your complete plan directly via `request_build(title, proposal)`."
+            .to_string()
+    } else {
+        let list = bound_docs
+            .iter()
+            .map(|doc| format!("  - `{doc}`"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Bound writable plan documents (the ONLY files you may write or edit in Plan mode):\n\
+             {list}\n\
+             - To bind additional workspace-relative `.md`/`.txt` plan files, call `enter_plan` with `bound_docs` alone in its own step."
+        )
+    };
+    format!(
+        "<plan_mode>\n\
+         Plan mode is active. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents.\n\
+         Allowed actions: read-only inspection (`read`, `search`, `inspect_command`, `web_search`, read-only MCP, read-only `explorer` subagents), clarifying user questions (`ask`), binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
+         {docs_block}\n\
+         Workflow:\n\
+         1. Explore the codebase before designing; use `ask` only when genuine requirements or approach choices need user input.\n\
+         2. Write/update bound plan documents (if used) or prepare a concise, executable proposal.\n\
+         3. Once ready for user sign-off, call `request_build` and end your turn. Never ask for plan approval in plain text or via `ask` — only `request_build` opens the host approval panel and transitions to Build mode.\n\
+         </plan_mode>"
+    )
+}
+
 /// 构造审批通过后的 Build 实施首轮英文指令（显式携带已审定计划文档路径或提案正文）。
 pub fn build_approved_execution_prompt(
     title: &str,

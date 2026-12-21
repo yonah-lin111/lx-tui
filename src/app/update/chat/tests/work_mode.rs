@@ -235,7 +235,24 @@ fn work_mode_tool_surface_filters_plan_and_build_tools_strictly() {
     assert!(!plan_ro_names.contains(&"write_stdin"));
     assert!(!plan_ro_names.contains(&"update_plan"));
     assert!(!plan_ro_names.contains(&"change_directory"));
-    assert!(!plan_ro_names.contains(&"enter_plan"));
+    assert!(
+        plan_ro_names.contains(&"enter_plan"),
+        "Plan 模式下必须保留 enter_plan 以便补充绑定 .md/.txt 计划文档: {plan_ro_names:?}"
+    );
+
+    // 从无绑定文档的 Plan 轮中调用 enter_plan(bound_docs) 后，补回写工具必须立即恢复 write + edit。
+    let mut after_bind = plan_ro.clone();
+    crate::chat::tools::ensure_plan_bound_write_tools(
+        &mut after_bind,
+        Some(("anthropic", "claude-sonnet-4")),
+    );
+    let after_bind =
+        crate::chat::tools::filter_tools_for_work_mode(after_bind, WorkMode::Plan, true, &mcp);
+    let after_bind_names: Vec<&str> = after_bind.iter().map(|d| d.name.as_str()).collect();
+    assert!(after_bind_names.contains(&"write"));
+    assert!(after_bind_names.contains(&"edit"));
+    assert!(after_bind_names.contains(&"request_build"));
+    assert!(after_bind_names.contains(&"enter_plan"));
 
     let plan_docs = crate::chat::tools::filter_tools_for_work_mode(all, WorkMode::Plan, true, &mcp);
     let plan_docs_names: Vec<&str> = plan_docs.iter().map(|d| d.name.as_str()).collect();

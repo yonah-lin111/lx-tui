@@ -404,3 +404,89 @@ fn compact_and_build_stale_doc_before_compact_skips_compact() {
             .any(|e| matches!(e, Effect::ExecuteCompact(_)))
     );
 }
+
+#[test]
+fn enter_plan_while_already_in_plan_merges_and_persists_bound_docs() {
+    let (_fixture, mut state, persistence, pane, session_id, _req, _design_path) =
+        setup_plan_session_with_doc("enter-plan-in-plan-bind");
+    let streams = crate::event::chat::ChatStreams::default();
+    let key = crate::app::state::RequestKey {
+        pane,
+        session: session_id.clone(),
+        generation: 1,
+    };
+
+    // 先把绑定文档清空，模拟手动 `/plan` 无绑定文档进入的场景。
+    persistence
+        .database()
+        .expect("db")
+        .set_plan_bound_docs(&session_id, &[])
+        .expect("clear bound docs");
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .plan_bound_docs
+        .clear();
+
+    // 第 1 次在 Plan 内调用 enter_plan 绑定 design.md。
+    let (tx1, rx1) = tokio::sync::oneshot::channel();
+    assert!(crate::event::chat::work_mode::handle_enter_plan(
+        &mut state,
+        &streams,
+        &persistence,
+        key.clone(),
+        crate::chat::work_mode::EnterPlanArgs {
+            reason: Some("bind design doc".into()),
+            bound_docs: vec!["docs/feature/smoke-plan/design.md".into()],
+        },
+        tx1,
+    ));
+    let out1 = rx1.blocking_recv().expect("recv1").expect("ok1");
+    match out1 {
+        crate::chat::agent_loop::EnterPlanOutcome::Entered { bound_docs, .. } => {
+            assert_eq!(bound_docs, vec!["docs/feature/smoke-plan/design.md"]);
+        }
+        other => panic!("expected Entered, got {other:?}"),
+    }
+
+    // 第 2 次继续追加 task.md，必须保留已绑定的 design.md 且落库。
+    let (tx2, rx2) = tokio::sync::oneshot::channel();
+    assert!(crate::event::chat::work_mode::handle_enter_plan(
+        &mut state,
+        &streams,
+        &persistence,
+        key,
+        crate::chat::work_mode::EnterPlanArgs {
+            reason: None,
+            bound_docs: vec!["docs/feature/smoke-plan/task.md".into()],
+        },
+        tx2,
+    ));
+    let out2 = rx2.blocking_recv().expect("recv2").expect("ok2");
+    match out2 {
+        crate::chat::agent_loop::EnterPlanOutcome::Entered { bound_docs, .. } => {
+            assert_eq!(
+                bound_docs,
+                vec![
+                    "docs/feature/smoke-plan/design.md",
+                    "docs/feature/smoke-plan/task.md",
+                ]
+            );
+        }
+        other => panic!("expected Entered, got {other:?}"),
+    }
+    let persisted = persistence
+        .database()
+        .expect("db")
+        .session_work_mode(&session_id)
+        .expect("db state");
+    assert_eq!(persisted.mode, WorkMode::Plan);
+    assert_eq!(
+        persisted.bound_docs,
+        vec![
+            "docs/feature/smoke-plan/design.md",
+            "docs/feature/smoke-plan/task.md",
+        ]
+    );
+}

@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-25");
+    assert_eq!(PROMPT_VERSION, "lx-26");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -107,6 +107,9 @@ fn prompt_is_lx_specific_and_tool_scoped() {
     assert!(LX_SYSTEM_PROMPT.contains("`enter_plan`"));
     assert!(LX_SYSTEM_PROMPT.contains("`request_build`"));
     assert!(LX_SYSTEM_PROMPT.contains("scope answer is not approval"));
+    assert!(LX_SYSTEM_PROMPT.contains("NEVER embed titles or text inside border lines"));
+    assert!(LX_SYSTEM_PROMPT.contains("optional Markdown in `preview`"));
+    assert!(!LX_SYSTEM_PROMPT.contains("┌Workspaces"));
     assert!(!LX_SYSTEM_PROMPT.contains("Codex"));
     assert!(!LX_SYSTEM_PROMPT.contains("OpenAI"));
     assert!(!LX_SYSTEM_PROMPT.contains("Anthropic"));
@@ -194,11 +197,12 @@ fn prompt_documents_arrow_chains_and_layout_sketches() {
         "light box-drawing sketch",
         "no backticks/`*`/`_`",
         "compact tokens (`[+]`, `[=]`, `[WEB]`, `[<]`)",
-        "┌Workspaces─────[+]─[=]┐",
-        "└[WEB]──────────────[<]┘",
+        "NEVER embed titles or text inside border lines",
+        "│ Workspaces   [+] [=] │",
+        "│ [WEB]            [<] │",
         "`Before` -> `After`",
         "Skip diagrams for simple one-line answers",
-        "use spaces only with no Markdown at all",
+        "optional Markdown in `preview`",
     ] {
         assert!(
             LX_SYSTEM_PROMPT.contains(needle),

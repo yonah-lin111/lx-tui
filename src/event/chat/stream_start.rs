@@ -230,14 +230,20 @@ pub(super) fn start_stream(
             .iter()
             .map(crate::app::state::CwdSwitchNoticeView::to_record)
             .collect();
-        // 先构建运行摘要（存活进程 + 当前计划 + 委派模式 + 在册子 agent），
+        let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
+        // 先构建运行摘要（存活进程 + 当前计划 + 工作模式 + 委派模式 + 在册子 agent），
         // 再交由 `context::assemble` 与环境快照合并成增量 `<turn_context>`。
         let mut summary = streams
             .runtimes
             .get(&key.session)
             .and_then(|rt| runtime_context_summary(rt.manager.as_ref(), &pane.lx.chat.plan))
             .or_else(|| plan_summary_fallback(&pane.lx.chat.plan));
-        if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
+        if work_mode == crate::chat::work_mode::WorkMode::Plan {
+            append_summary(
+                &mut summary,
+                &crate::chat::work_mode::render_plan_mode_context(&plan_bound_docs),
+            );
+        } else if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
             effective_subagents.delegation_mode,
             frozen.variant.as_deref(),
         ) {
@@ -294,7 +300,6 @@ pub(super) fn start_stream(
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
         });
-        let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
         let mut plan_persist_error: Option<String> = None;
         if work_mode == crate::chat::work_mode::WorkMode::Plan
             && let Some(db) = persistence.database()

@@ -165,10 +165,10 @@ static TOOLS: [ToolSpec; 22] = [
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
         "Enter read-only Plan mode before planning or when the user asks to review a plan before \
-         implementation. Fails if another writable task is running. Optionally bind specific \
-         workspace-relative .md/.txt plan documents (for example design.md and task.md) that may \
-         be written during Plan mode. Call enter_plan alone in its own step; any sibling tool \
-         calls in the same batch will be cancelled.",
+         implementation, or call while already in Plan mode to bind additional workspace-relative \
+         .md/.txt plan documents (for example design.md and task.md) that may be written during \
+         Plan mode. Fails if another writable task is running. Call enter_plan alone in its own \
+         step; any sibling tool calls in the same batch will be cancelled.",
         enter_plan_parameters,
     ),
     ToolSpec::new(
@@ -472,8 +472,9 @@ pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types
 /// 按当前工作模式（Build / Plan）与绑定文档集合裁剪工具声明面。
 ///
 /// - Build：隐藏 `request_build`，保留 `enter_plan` 与既有全部 Build 工具；
-/// - Plan：隐藏 `update_plan`、`enter_plan`、`exec_command`、`write_stdin`、`change_directory`、
-///   `hybrid_agent`、`send_input`、`resume_agent`；无绑定文档时也隐藏 `edit`/`write`/`apply_patch`；
+/// - Plan：隐藏 `update_plan`、`exec_command`、`write_stdin`、`change_directory`、
+///   `hybrid_agent`、`send_input`、`resume_agent`；保留 `enter_plan`（允许在 Plan 内补充绑定
+///   `.md`/`.txt` 计划文档）；无绑定文档时隐藏 `edit`/`write`/`apply_patch`；
 ///   MCP 仅保留只读工具与只读资源工具。
 pub fn filter_tools_for_work_mode(
     mut decls: Vec<super::types::ToolDecl>,
@@ -505,7 +506,8 @@ pub fn filter_tools_for_work_mode(
                         | "list_resources"
                         | "list_resource_templates"
                         | "read_resource"
-                ) || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+                ) || name == crate::chat::work_mode::ENTER_PLAN_TOOL
+                    || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
                 {
                     return true;
                 }
@@ -533,6 +535,30 @@ pub fn filter_tools_for_work_mode(
             }
             decls
         }
+    }
+}
+
+/// 当轮中从无绑定文档的 Plan 模式通过 `enter_plan(bound_docs)` 绑定计划文档后，
+/// 补回该模型对应的写工具声明（`write` + `edit`/`apply_patch`），确保同轮下一步即可写入绑定文档。
+pub fn ensure_plan_bound_write_tools(
+    decls: &mut Vec<super::types::ToolDecl>,
+    model: Option<(&str, &str)>,
+) {
+    let use_patch = model.is_some_and(|(provider, model_id)| {
+        uses_patch_edit_surface(Some(provider), Some(model_id))
+    });
+    let edit_spec = if use_patch {
+        apply_patch_spec()
+    } else {
+        edit_replace_spec()
+    };
+    if !decls.iter().any(|d| d.name == edit_spec.name) {
+        decls.push(super::types::ToolDecl::from(&edit_spec));
+    }
+    if !decls.iter().any(|d| d.name == "write")
+        && let Some(spec) = available_tools().iter().find(|s| s.name == "write")
+    {
+        decls.push(super::types::ToolDecl::from(spec));
     }
 }
 

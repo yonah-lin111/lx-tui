@@ -486,7 +486,8 @@ pub(super) fn finalize_approve_and_build(
     }
 }
 
-/// 处理模型 `enter_plan` 工具请求：排除当前主轮本身，但拒绝存在其他活跃写者时的进入。
+/// 处理模型 `enter_plan` 工具请求：排除当前主轮本身，但拒绝存在其他活跃写者时的进入；
+/// 若会话已处于 Plan 模式，则合并补充 `bound_docs` 并通过 `set_plan_bound_docs` 持久化。
 pub(super) fn handle_enter_plan(
     state: &mut AppState,
     streams: &ChatStreams,
@@ -501,14 +502,39 @@ pub(super) fn handle_enter_plan(
         }));
         return false;
     }
-    if let Some(blocker) = other_writers_blocker(state, &key) {
+    let (already_in_plan, existing_docs) = state
+        .pane_anywhere(key.pane)
+        .map(|p| {
+            (
+                p.lx.work_mode == WorkMode::Plan,
+                p.lx.plan_bound_docs.clone(),
+            )
+        })
+        .unwrap_or((false, Vec::new()));
+    if !already_in_plan && let Some(blocker) = other_writers_blocker(state, &key) {
         let _ = reply.send(Ok(EnterPlanOutcome::Blocked {
             reason: blocker.to_string(),
         }));
         return false;
     }
+    let effective_docs = if already_in_plan {
+        match crate::chat::work_mode::merge_bound_docs(&existing_docs, &args.bound_docs) {
+            Ok(merged) => merged,
+            Err(reason) => {
+                let _ = reply.send(Ok(EnterPlanOutcome::Blocked { reason }));
+                return false;
+            }
+        }
+    } else {
+        args.bound_docs
+    };
     let snapshot = if let Some(db) = persistence.database() {
-        match db.set_session_work_mode(&key.session, WorkMode::Plan, Some(&args.bound_docs), true) {
+        let result = if already_in_plan {
+            db.set_plan_bound_docs(&key.session, &effective_docs)
+        } else {
+            db.set_session_work_mode(&key.session, WorkMode::Plan, Some(&effective_docs), true)
+        };
+        match result {
             Ok(snap) => snap,
             Err(err) => {
                 let _ = reply.send(Err(HostError::Failed {
@@ -530,22 +556,24 @@ pub(super) fn handle_enter_plan(
         state,
         &key.session,
         snapshot,
-        Some(args.bound_docs.clone()),
+        Some(effective_docs.clone()),
         None,
     );
-    update::show_lx_toast(
-        state,
-        key.pane,
-        Toast::new(
-            ToastKind::Default,
-            txt::LX_WORK_MODE_ENTERED_PLAN,
-            Some(key.pane),
-            Instant::now(),
-        ),
-    );
+    if !already_in_plan {
+        update::show_lx_toast(
+            state,
+            key.pane,
+            Toast::new(
+                ToastKind::Default,
+                txt::LX_WORK_MODE_ENTERED_PLAN,
+                Some(key.pane),
+                Instant::now(),
+            ),
+        );
+    }
     let _ = reply.send(Ok(EnterPlanOutcome::Entered {
         snapshot,
-        bound_docs: args.bound_docs,
+        bound_docs: effective_docs,
     }));
     true
 }

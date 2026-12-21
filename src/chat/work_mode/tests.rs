@@ -100,6 +100,39 @@ fn verify_bound_documents_and_plan_path_gate_enforce_exact_files() {
 }
 
 #[test]
+fn render_plan_mode_context_and_merge_bound_docs_cover_empty_and_bound_states() {
+    let empty_ctx = render_plan_mode_context(&[]);
+    assert!(empty_ctx.contains("<plan_mode>"));
+    assert!(empty_ctx.contains("Bound writable plan documents: none."));
+    assert!(empty_ctx.contains("enter_plan"));
+    assert!(empty_ctx.contains("request_build"));
+
+    let bound = vec![
+        "docs/feature/smoke-plan/design.md".to_string(),
+        "docs/feature/smoke-plan/task.md".to_string(),
+    ];
+    let bound_ctx = render_plan_mode_context(&bound);
+    assert!(bound_ctx.contains("docs/feature/smoke-plan/design.md"));
+    assert!(bound_ctx.contains("docs/feature/smoke-plan/task.md"));
+    assert!(bound_ctx.contains("ONLY files you may write or edit"));
+
+    let merged = merge_bound_docs(
+        &["docs/feature/smoke-plan/design.md".into()],
+        &[
+            "docs/feature/smoke-plan/design.md".into(),
+            "docs/feature/smoke-plan/task.md".into(),
+        ],
+    )
+    .expect("merge dedupes");
+    assert_eq!(merged, bound);
+
+    let too_many: Vec<String> = (0..=MAX_BOUND_PLAN_DOCS)
+        .map(|i| format!("docs/p{i}.md"))
+        .collect();
+    assert!(merge_bound_docs(&[], &too_many).is_err());
+}
+
+#[test]
 fn build_approved_execution_prompt_includes_docs_proposal_and_custom_message() {
     let docs_body = ReviewBody::Documents {
         files: vec![
