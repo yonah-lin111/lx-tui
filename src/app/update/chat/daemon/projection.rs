@@ -487,8 +487,12 @@ pub fn attach_live_turn_snapshot(
             && target.lx.slash.is_none()
             && target.lx.dismissed_build_review_id.as_deref() != Some(req.request_id.as_str())
         {
+            let used_percent = target.lx.chat.context_used_percent();
             target.lx.slash = Some(SlashPanel::BuildReview(Box::new(
-                crate::app::state::lx::work_mode::BuildReviewPanel::for_review(req.clone()),
+                crate::app::state::lx::work_mode::BuildReviewPanel::for_review_with_usage(
+                    req.clone(),
+                    used_percent,
+                ),
             )));
         }
     }

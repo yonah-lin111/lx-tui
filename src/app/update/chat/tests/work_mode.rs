@@ -725,3 +725,93 @@ fn build_review_panel_splits_short_header_meta_and_context_lines_and_intercepts_
         } if feedback == "执行"
     )));
 }
+
+#[test]
+fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_decisions() {
+    let mut state = ready_state("work-mode-compact-dispatch");
+    let pane = focus_pane(&state);
+    let req = BuildReviewRequest {
+        request_id: "rev-compact-1".into(),
+        session_id: "sess-compact-1".into(),
+        epoch: 1,
+        title: "Compact plan".into(),
+        body: ReviewBody::Proposal {
+            text: "Implement compact build".into(),
+        },
+        content_version: "abcdef1234567890".into(),
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.work_mode = WorkMode::Plan;
+        target.lx.work_mode_epoch = 1;
+        target.lx.chat.session_id = Some("sess-compact-1".into());
+        target.lx.chat.status.context_limit = Some(200_000);
+        target.lx.chat.status.input_tokens = Some(156_000); // 78% >= 40%
+    }
+
+    // 78% 上下文占用：打开审批面板时压缩执行项自动置顶为第 1 项（默认高亮）。
+    crate::app::update::chat::work_mode::open_build_review_panel(&mut state, pane, req.clone());
+    {
+        let Some(SlashPanel::BuildReview(panel)) =
+            state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
+        else {
+            panic!("BuildReview panel must open");
+        };
+        assert_eq!(
+            panel.options[0].kind,
+            BuildReviewOptionKind::CompactAndBuild
+        );
+        assert!(panel.options[0].label.contains("78% used"));
+    }
+
+    // 直接回车：发出 BuildReviewDecision::CompactAndBuild。
+    state.effects.clear();
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ResolveBuildReview {
+            decision: BuildReviewDecision::CompactAndBuild,
+            ..
+        }
+    )));
+
+    // 带草稿拦截同样在 78% 时将 CompactAndBuildWithDraft 置顶，并携带冻结草稿。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("start with phase 1");
+    crate::app::update::chat::work_mode::open_build_review_with_draft(
+        &mut state,
+        pane,
+        req.clone(),
+    );
+    state.effects.clear();
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ResolveBuildReview {
+            decision: BuildReviewDecision::CompactAndBuildWithMessage { message },
+            ..
+        } if message == "start with phase 1"
+    )));
+
+    // 正在压缩时拒绝重复触发 CompactAndBuild 并弹窗格内 toast。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .compact
+        .start("op-busy".into(), 100);
+    crate::app::update::chat::work_mode::open_build_review_panel(&mut state, pane, req);
+    state.effects.clear();
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::ResolveBuildReview { .. })),
+        "压缩在途不得重复发射 CompactAndBuild"
+    );
+    assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_some());
+}

@@ -152,7 +152,7 @@
   - **验收与测试**：
     - 新增单测覆盖：`used_percent = None / Some(39) / Some(40) / Some(78)` 下的动态排序与标签文本、`for_review_with_draft_and_usage` 同步排序、`build_approved_execution_prompt`（文档型 / 提案型 / 含用户补充消息 / 压缩与非压缩）。
 
-- [ ] **T5.2 面板打开入口透传上下文百分比 & 动作分发**
+- [x] **T5.2 面板打开入口透传上下文百分比 & 动作分发**
   - **涉及文件**：`src/app/update/chat/work_mode.rs`、`src/app/update/chat/mod.rs`、`src/app/update/chat/daemon.rs`、`src/app/update/chat/daemon/projection.rs`
   - **实现要点**：
     - 所有打开 `BuildReviewPanel` 的入口（`/build`、待审态草稿拦截、`request_build` 回调、daemon 重连投影）统一传入 `target.lx.chat.context_used_percent()`。

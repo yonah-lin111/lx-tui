@@ -112,6 +112,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.work_mode_epoch = 0;
     target.lx.plan_bound_docs.clear();
     target.lx.pending_build_review = None;
+    target.lx.pending_build_after_compact = None;
     target.lx.btw.clear();
     target.lx.clear_agents();
     target.lx.clear_external_agents();
@@ -487,6 +488,7 @@ pub fn on_session_loaded_full(
         target.lx.work_mode_epoch = 0;
         target.lx.plan_bound_docs.clear();
         target.lx.pending_build_review = None;
+        target.lx.pending_build_after_compact = None;
         target.lx.cwd_switch.reset();
         target.lx.sandbox_allow_all = inherited_allow_all;
         target.lx.btw.clear();
@@ -713,6 +715,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.work_mode_epoch = 0;
         target.lx.plan_bound_docs.clear();
         target.lx.pending_build_review = None;
+        target.lx.pending_build_after_compact = None;
         target.lx.btw.clear();
         target.lx.clear_agents();
         target.lx.clear_external_agents();
