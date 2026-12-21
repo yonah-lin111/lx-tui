@@ -192,18 +192,6 @@ impl AskState {
         self.question().map_or(0, |question| question.options.len())
     }
 
-    /// 当前题是否有任何选项配置了非空 preview（决定预览区是否占位）。
-    pub fn question_has_preview(&self) -> bool {
-        self.question().is_some_and(|question| {
-            question.options.iter().any(|option| {
-                option
-                    .preview
-                    .as_deref()
-                    .is_some_and(|p| !p.trim().is_empty())
-            })
-        })
-    }
-
     /// 当前题当前答案：勾选项按勾选顺序在前，手写文本（若有）在最后，已去重。
     pub fn current_answers(&self) -> Vec<String> {
         self.answers_at(self.current)

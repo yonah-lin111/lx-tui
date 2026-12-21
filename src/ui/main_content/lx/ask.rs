@@ -194,7 +194,12 @@ impl AskLayout {
             preview_lines: Vec::new(),
             preview_scroll: 0,
             bottom_rule: Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 0),
-            footer: Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1),
+            footer: Rect::new(
+                inner.x,
+                inner.bottom().saturating_sub(1),
+                inner.width,
+                u16::from(inner.height > 0),
+            ),
         };
         if inner.width == 0 || inner.height < 2 {
             return lay;
@@ -423,6 +428,7 @@ pub fn ask_editor_drag_cell_at(
 }
 
 /// 行内 `Other` 输入框的精确正文列宽（已扣减 `ROW_PREFIX_OTHER` 与右侧滚动条列）。
+#[cfg(test)]
 pub fn editor_content_width(area: Rect, lx: &Lx) -> Option<u16> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
@@ -450,22 +456,28 @@ pub(super) fn preview_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize
     preview_window_from_layout(&lay)
 }
 
+/// 单次布局产出的 `ask` 滚动窗口与编辑器列宽汇总。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskWindows {
+    pub list: (usize, usize, usize),
+    pub preview: Option<(usize, usize, usize)>,
+    pub editor_width: u16,
+}
+
 /// 单次布局同时返回列表窗口、预览窗口与行内 `Other` 编辑器精确列宽（供事件循环每帧同步）。
-pub(super) fn windows_and_editor_width(
-    area: Rect,
-    lx: &Lx,
-) -> Option<((usize, usize, usize), Option<(usize, usize, usize)>, u16)> {
+pub(super) fn windows_and_editor_width(area: Rect, lx: &Lx) -> Option<AskWindows> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
     let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
-    let list = (
-        lay.scroll,
-        lay.content_rows,
-        usize::from(lay.options.height),
-    );
-    let preview = preview_window_from_layout(&lay);
-    let editor_w = lay.row_width.saturating_sub(ROW_PREFIX_OTHER).max(1);
-    Some((list, preview, editor_w))
+    Some(AskWindows {
+        list: (
+            lay.scroll,
+            lay.content_rows,
+            usize::from(lay.options.height),
+        ),
+        preview: preview_window_from_layout(&lay),
+        editor_width: lay.row_width.saturating_sub(ROW_PREFIX_OTHER).max(1),
+    })
 }
 
 fn preview_window_from_layout(lay: &AskLayout) -> Option<(usize, usize, usize)> {

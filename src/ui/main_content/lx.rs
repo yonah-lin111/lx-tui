@@ -967,10 +967,7 @@ pub fn ask_preview_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> 
 }
 
 /// 一次布局同时返回 `ask` 列表窗口、独立预览窗口与 `Other` 编辑器精确正文列宽（避免每帧重复计算）。
-pub fn ask_windows_and_editor_width(
-    area: Rect,
-    lx: &Lx,
-) -> Option<((usize, usize, usize), Option<(usize, usize, usize)>, u16)> {
+pub fn ask_windows_and_editor_width(area: Rect, lx: &Lx) -> Option<ask::AskWindows> {
     ask::windows_and_editor_width(area, lx)
 }
 

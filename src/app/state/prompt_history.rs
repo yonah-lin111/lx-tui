@@ -71,7 +71,8 @@ pub fn is_synthetic_report_history_text(text: &str) -> bool {
     let trimmed = text.trim_start();
     trimmed.starts_with("<preview-result")
         || trimmed.starts_with("<background-result")
-        || trimmed.starts_with(crate::chat::work_mode::BUILD_APPROVED_OPEN_TAG)
+        || trimmed.starts_with("<build_approved ")
+        || trimmed.starts_with("<build_approved>")
 }
 
 impl PromptHistory {

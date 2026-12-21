@@ -197,9 +197,7 @@ pub(crate) async fn snapshot_for_manager_with_wait(
             let current = manager
                 .cached_snapshot(root)
                 .without_servers(disabled_servers);
-            if current.servers().len() >= filtered.servers().len() {
-                filtered = current;
-            }
+            filtered = filtered.merge_monotonic(&current);
             if !still_starting
                 || !manager.has_unsettled_enabled_servers(root, &servers, disabled_servers)
             {

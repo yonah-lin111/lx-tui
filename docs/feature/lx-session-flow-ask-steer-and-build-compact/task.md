@@ -1,7 +1,7 @@
 # `lx` 会话执行链路修复、`ask` 限额与面板重构、Steer `Esc` 撤销根治及 `Build Approval` 压缩执行任务拆解（Task List）
 
 > **关联设计文档**：[`design.md`](./design.md) ｜ **代码审查报告**：[`review.md`](./review.md)
-> **状态**：Phase 1–7 实施中（Phase 1–6 已交付，现依据 `review.md` 执行 Phase 7 缺陷修复与文档同步）
+> **状态**：Phase 1–7 全部代码与 Review 缺陷修复已交付并校验通过（仅余 T6.3 人工 TUI 验收）
 
 ---
 
@@ -204,6 +204,6 @@
   - Plan 模式 `<plan_mode>` 上下文注入、Plan 内复用 `enter_plan(bound_docs)` 绑定文档与清除 `wait_agent` 误导文案；
   - `ask` schema/校验对齐 Claude Code（可选 `id`/`description`、Markdown `preview`、防 DoS 字节上限）与全宽选项 + 底部独立可滚预览布局（高度上限 80%）；
   - Plan 切 Build 提示词改用 `<build_approved>` 系统标签并以 `◆ Build approved` 可折叠系统卡片渲染。
-- [ ] **T7.2 修复 `review.md` 全部 P1 缺陷（P1-1 ~ P1-5）**
-- [ ] **T7.3 修复 `review.md` 全部 P2 缺陷（P2-1 ~ P2-9）**
-- [ ] **T7.4 清理 `review.md` 全部 P3 瑕疵（P3-1 ~ P3-3）并全量验证**
+- [x] **T7.2 修复 `review.md` 全部 P1 缺陷（P1-1 ~ P1-5）**
+- [x] **T7.3 修复 `review.md` 全部 P2 缺陷（P2-1 ~ P2-9）**
+- [x] **T7.4 清理 `review.md` 全部 P3 瑕疵（P3-1 ~ P3-3）并全量验证**

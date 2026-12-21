@@ -604,6 +604,11 @@ pub fn parse_build_approved_prompt(raw: &str) -> Option<BuildApprovedPromptInfo>
 
     for line in inner.lines() {
         let l = line.trim();
+        if l.starts_with("Reviewed plan proposal:")
+            || l.starts_with("Additional user instructions:")
+        {
+            break;
+        }
         if let Some(rest) = l.strip_prefix("Reviewed plan title:") {
             in_docs = false;
             let raw_title = rest.trim();

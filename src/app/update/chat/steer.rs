@@ -369,20 +369,20 @@ pub fn promote_after_finish(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
-/// 会话切换/删除：丢弃 pending 并给出可见提示。
+/// 会话切换/删除：丢弃 pending 并给出可见提示；空列表时也兜底清空残留元数据。
 pub fn discard_for_session_change(state: &mut AppState, pane: PaneId) -> usize {
     let count = state
         .pane_anywhere(pane)
         .map(|target| target.lx.chat.pending_steers.len())
         .unwrap_or(0);
-    if count == 0 {
-        return 0;
-    }
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.chat.pending_steers.clear();
         target.lx.chat.daemon_steer_ids.clear();
         target.lx.chat.daemon_accepted_steers = 0;
         target.lx.chat.promoting_steers = 0;
+    }
+    if count == 0 {
+        return 0;
     }
     show_lx_hint(
         state,

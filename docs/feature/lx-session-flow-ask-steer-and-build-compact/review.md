@@ -138,14 +138,14 @@
 
 > 以下将在各修复提交后逐项勾选并补充验证结果。
 
-- [ ] **P1-1**：`<build_approved>` 跳过 `UserPromptSubmit` Hook 与 `@` 引用展开
-- [ ] **P1-2**：`CompactAndBuildWithMessage` 全失败路径恢复冻结草稿 & 不覆写压缩期新输入
-- [ ] **P1-3**：`pending_build_after_compact` 全生命周期清理 + `verify_pending_review_for_approval` 拒绝 `Ok(None)`
-- [ ] **P1-4**：`McpManager::settled_terminal` 移入 `slots` 锁内原子更新
-- [ ] **P1-5**：`SteerSubmitFailed` 流式期槽位处理 + `SteerCancelFailed` 失败告警
-- [ ] **P2-1 ~ P2-2**：`follow_up_subagents` 清理补全 + 同批屏障排除续跑兄弟
-- [ ] **P2-3 ~ P2-4**：Plan 内幂等 `enter_plan` 短路 + `CompactAndBuild` 防止挂接旧 `compact.running`
-- [ ] **P2-5 ~ P2-6**：`replace_mcp_servers_section` 显式闭合边界 + `recap`/`timeline` 排除 `<build_approved>`
-- [ ] **P2-7 ~ P2-8**：`ask` 空白/trim/header 换行校验 + 预览键盘滚动/单次布局复用/零宽字符修复
-- [ ] **P2-9**：`drain_steer_commands` 隔离 + `TurnSegmentStarted` 透传 sealed usage 与空 ID 防误删 + `DaemonBridge` 断连清理
-- [ ] **P3-1 ~ P3-3**：MCP 轮询单调合并 + `<build_approved>` 严格扫描 + 死代码与一致性清理
+- [x] **P1-1**：`<build_approved>` 跳过 `UserPromptSubmit` Hook 与 `@` 引用展开（`074dbf4`）
+- [x] **P1-2**：`CompactAndBuildWithMessage` 全失败路径恢复冻结草稿 & 不覆写压缩期新输入（`074dbf4`）
+- [x] **P1-3**：`pending_build_after_compact` 全生命周期清理 + `verify_pending_review_for_approval` 拒绝 `Ok(None)`（`074dbf4`）
+- [x] **P1-4**：`McpManager::settled_terminal` 移入 `slots` 锁内原子更新（`074dbf4`）
+- [x] **P1-5**：`SteerSubmitFailed` 流式期槽位处理 + `SteerCancelFailed` 失败告警（`074dbf4`）
+- [x] **P2-1 ~ P2-2**：`follow_up_subagents` 清理补全 + 同批屏障排除续跑兄弟（`38c22b8`）
+- [x] **P2-3 ~ P2-4**：Plan 内幂等 `enter_plan` 短路（`38c22b8`） + `CompactAndBuild` 防止挂接旧 `compact.running`（`074dbf4`）
+- [x] **P2-5 ~ P2-6**：`replace_mcp_servers_section` 显式闭合边界 + `recap`/`timeline` 排除 `<build_approved>`（`38c22b8`）
+- [x] **P2-7 ~ P2-8**：`ask` 空白/trim/header 换行校验 + 预览键盘滚动/单次布局复用/零宽字符修复（`38c22b8`）
+- [x] **P2-9**：`drain_steer_commands` 隔离 + `TurnSegmentStarted` 透传 sealed usage 与空 ID 防误删 + `DaemonBridge` 断连清理（`38c22b8`）
+- [x] **P3-1 ~ P3-3**：MCP 轮询单调合并 + `<build_approved>` 严格扫描 + 死代码与一致性清理（本提交）

@@ -1,6 +1,6 @@
 //! Plan / Build 独立实施审批面板状态（纯数据，无 IO）。
 
-use crate::chat::work_mode::{BuildReviewDecision, BuildReviewRequest, ReviewBody};
+use crate::chat::work_mode::{BuildReviewRequest, ReviewBody};
 
 use super::slash::PanelWindow;
 
@@ -22,26 +22,6 @@ pub enum BuildReviewOptionKind {
     SendAsPlanFeedback,
     StayInPlan,
     ReturnToBuildEmpty,
-}
-
-impl BuildReviewOptionKind {
-    pub fn into_decision(self) -> BuildReviewDecision {
-        match self {
-            Self::ApproveAndBuild | Self::ApproveAndBuildWithDraft => {
-                BuildReviewDecision::ApproveAndBuild
-            }
-            Self::CompactAndBuild | Self::CompactAndBuildWithDraft => {
-                BuildReviewDecision::CompactAndBuild
-            }
-            Self::RequestChanges | Self::SendAsPlanFeedback => {
-                BuildReviewDecision::RequestChanges {
-                    feedback: String::new(),
-                }
-            }
-            Self::StayInPlan => BuildReviewDecision::StayInPlan,
-            Self::ReturnToBuildEmpty => BuildReviewDecision::ReturnToBuildEmpty,
-        }
-    }
 }
 
 /// 审批面板中的单条选项。

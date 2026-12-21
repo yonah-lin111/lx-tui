@@ -376,7 +376,7 @@ fn check_previews(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
             };
             if preview.len() > MAX_ASK_PREVIEW_BYTES {
                 return Err(invalid(format!(
-                    "question {number}: preview exceeds {MAX_ASK_PREVIEW_BYTES} bytes"
+                    "question {number}: option {option_number}: preview exceeds {MAX_ASK_PREVIEW_BYTES} bytes"
                 )));
             }
             if has_control(preview) {

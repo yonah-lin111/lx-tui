@@ -133,19 +133,6 @@ fn tab_style_and_row_count_never_include_a_submit_button() {
 }
 
 #[test]
-fn question_has_preview_ignores_blank_previews() {
-    let mut plain = question("q", false, &["A"]);
-    plain.options[0].preview = Some("   ".into());
-    let ask = state(vec![plain]);
-    assert!(!ask.question_has_preview(), "空白 preview 不占预览区");
-
-    let mut previewed = question("q", false, &["A", "B"]);
-    previewed.options[1].preview = Some("┌──┐".into());
-    let ask = state(vec![previewed]);
-    assert!(ask.question_has_preview());
-}
-
-#[test]
 fn goto_tab_switches_between_questions_and_the_submit_tab() {
     let mut ask = state(vec![
         question("a", false, &["A1"]),

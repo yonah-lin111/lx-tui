@@ -42,6 +42,7 @@ fn apply_seal_stats_to_message(
     message.cache_read_tokens = seal.usage.cache_read;
     message.turn_output_tokens = seal.turn_stats.output_tokens;
     message.decode_ms = seal.turn_stats.decode_ms;
+    message.duration_ms = None;
 }
 
 #[allow(clippy::too_many_arguments)]
