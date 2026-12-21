@@ -11,7 +11,7 @@ use crate::chat::agent::AgentRole;
 use crate::chat::agent_loop::{EnterPlanOutcome, HostError, RequestBuildOutcome};
 use crate::chat::work_mode::{
     BuildReviewDecision, BuildReviewRequest, EnterPlanArgs, ModeSnapshot, RequestBuildArgs,
-    ReviewBody, WorkMode, verify_bound_documents,
+    ReviewBody, WorkMode, build_approved_execution_prompt, verify_bound_documents,
 };
 use crate::db::service::Persistence;
 use crate::db::work_mode::ApproveReviewOutcome;
@@ -177,178 +177,312 @@ pub(super) fn resolve_build_review(
                 }
                 _ => None,
             };
-            // 批准前重新核验绑定文档内容指纹：查询失败或文档型提案缺少 cwd 时必须 Fail-Closed。
-            let pending = match db.load_pending_build_review(session_id, epoch) {
-                Ok(pending) => pending,
-                Err(err) => {
-                    tracing::warn!(%err, session_id, request_id, "load_pending_build_review failed");
-                    update::show_lx_toast(
-                        state,
-                        pane,
-                        Toast::new(
-                            ToastKind::Danger,
-                            format!("Build approval verification failed: {err}"),
-                            Some(pane),
-                            Instant::now(),
-                        ),
-                    );
-                    return true;
-                }
-            };
-            if let Some(pending) = pending
-                && pending.request_id == request_id
-                && let ReviewBody::Documents { files } = &pending.body
-            {
-                let Some(root) = state
-                    .session_cwd_for_pane(pane)
-                    .or_else(|| state.chat_session_key_for_pane(pane))
-                else {
-                    update::show_lx_toast(
-                        state,
-                        pane,
-                        Toast::new(
-                            ToastKind::Warning,
-                            "Cannot verify bound plan documents without an active workspace directory",
-                            Some(pane),
-                            Instant::now(),
-                        ),
-                    );
-                    return true;
-                };
-                let rels: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
-                let current_version = verify_bound_documents(&root, &rels)
-                    .ok()
-                    .map(|verified| ReviewBody::Documents { files: verified }.content_version());
-                if current_version.as_deref() != Some(content_version) {
-                    let _ = db.invalidate_pending_build_reviews(session_id);
-                    for pane_id in state.all_pane_ids() {
-                        if let Some(target) = state.pane_mut_anywhere(pane_id)
-                            && target.lx.chat.session_id.as_deref() == Some(session_id)
-                        {
-                            target.lx.pending_build_review = None;
-                        }
-                    }
-                    state
-                        .effects
-                        .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
-                            session_id: session_id.to_string(),
-                        });
-                    update::show_lx_toast(
-                        state,
-                        pane,
-                        Toast::new(
-                            ToastKind::Warning,
-                            txt::LX_WORK_MODE_REVIEW_STALE,
-                            Some(pane),
-                            Instant::now(),
-                        ),
-                    );
-                    return true;
-                }
-            }
-
-            match db.approve_build_review(
+            finalize_approve_and_build(
+                state,
+                persistence,
+                pane,
                 session_id,
                 request_id,
                 epoch,
                 content_version,
                 operation_id,
-            ) {
-                Ok(ApproveReviewOutcome::Approved { snapshot }) => {
-                    update::work_mode::sync_work_mode_across_panes(
-                        state,
-                        session_id,
-                        snapshot,
-                        Some(Vec::new()),
-                        None,
-                    );
-                    state
-                        .effects
-                        .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
-                            session_id: session_id.to_string(),
-                        });
-                    update::show_lx_toast(
-                        state,
-                        pane,
-                        Toast::new(
-                            ToastKind::Default,
-                            txt::LX_WORK_MODE_APPROVED_BUILD,
-                            Some(pane),
-                            Instant::now(),
-                        ),
-                    );
-                    // 批准后仅在目标窗格仍绑定同一会话且空闲时提交一次新的 Build 实施轮次：
-                    // - 草稿拦截批准（ApproveAndBuildWithMessage）：发送冻结草稿并清空输入框；
-                    // - 常规批准（ApproveAndBuild）：发送默认批准指令，同时保留用户可能尚未发出的无关草稿。
-                    if let Some(target) = state.pane_mut_anywhere(pane)
-                        && target.lx.chat.session_id.as_deref() == Some(session_id)
-                        && !target.lx.chat.request.is_busy()
-                    {
-                        if let Some(msg) = custom_message {
-                            target.lx.replace_input(&msg);
-                            update::try_send(state, pane);
-                        } else {
-                            let saved_draft =
-                                (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
-                            target.lx.replace_input(
-                                "Approved. Proceed with implementing the reviewed plan in Build mode.",
-                            );
-                            update::try_send(state, pane);
-                            if let Some(draft) = saved_draft
-                                && let Some(target) = state.pane_mut_anywhere(pane)
-                            {
-                                target.lx.import_full_text(&draft);
-                            }
-                        }
-                    }
-                    true
-                }
-                Ok(ApproveReviewOutcome::AlreadyConsumed) => {
-                    update::show_lx_toast(
-                        state,
-                        pane,
-                        Toast::new(
-                            ToastKind::Default,
-                            txt::LX_WORK_MODE_REVIEW_ALREADY_CONSUMED,
-                            Some(pane),
-                            Instant::now(),
-                        ),
-                    );
-                    true
-                }
-                Ok(ApproveReviewOutcome::Stale) => {
-                    update::show_lx_toast(
-                        state,
-                        pane,
-                        Toast::new(
-                            ToastKind::Warning,
-                            txt::LX_WORK_MODE_REVIEW_STALE,
-                            Some(pane),
-                            Instant::now(),
-                        ),
-                    );
-                    true
-                }
-                Err(err) => {
-                    tracing::warn!(%err, session_id, request_id, "approve_build_review failed");
-                    update::show_lx_toast(
-                        state,
-                        pane,
-                        Toast::new(
-                            ToastKind::Danger,
-                            format!("Build approval failed: {err}"),
-                            Some(pane),
-                            Instant::now(),
-                        ),
-                    );
-                    true
-                }
-            }
+                None,
+                custom_message,
+                false,
+            )
         }
         BuildReviewDecision::CompactAndBuild
-        | BuildReviewDecision::CompactAndBuildWithMessage { .. }
-        | BuildReviewDecision::StayInPlan
-        | BuildReviewDecision::ReturnToBuildEmpty => false,
+        | BuildReviewDecision::CompactAndBuildWithMessage { .. } => {
+            let custom_message = match &decision {
+                BuildReviewDecision::CompactAndBuildWithMessage { message } => {
+                    let trimmed = message.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_string())
+                }
+                _ => None,
+            };
+            // Step 1（Fail-Closed 前置核验）：压缩前先校验待审单与文档 SHA-256，过期直接拦截，不浪费压缩 token。
+            let Some(pending) = verify_pending_review_for_approval(
+                state,
+                db,
+                pane,
+                session_id,
+                request_id,
+                epoch,
+                content_version,
+            ) else {
+                return true;
+            };
+            let Some(pending) = pending.filter(|p| p.request_id == request_id) else {
+                update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        txt::LX_WORK_MODE_REVIEW_STALE,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            };
+
+            // Step 2：仍在 Plan 模式下触发既有 `/compact` 管线；压缩成功（或 Empty 无损降级）后再批准切 Build。
+            update::compact_command(state, pane);
+            let compact_op_id = state
+                .pane_anywhere(pane)
+                .and_then(|t| t.lx.compact.running.clone());
+            let Some(compact_operation_id) = compact_op_id else {
+                // `compact_command` 已因缺模型/忙/无工作区弹出窗格内提示：留在 Plan 且保留待审单。
+                return true;
+            };
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                if custom_message.is_some() {
+                    // 带草稿变体：冻结草稿进延续态并清空输入框，压缩失败时若输入框仍空会自动还原。
+                    target.lx.clear();
+                }
+                target.lx.pending_build_after_compact =
+                    Some(crate::app::state::lx::work_mode::PendingBuildAfterCompact {
+                        compact_operation_id,
+                        session_id: session_id.to_string(),
+                        request_id: request_id.to_string(),
+                        epoch,
+                        content_version: content_version.to_string(),
+                        approval_operation_id: operation_id.to_string(),
+                        review_title: pending.title,
+                        review_body: pending.body,
+                        custom_message,
+                    });
+            }
+            true
+        }
+        BuildReviewDecision::StayInPlan | BuildReviewDecision::ReturnToBuildEmpty => false,
+    }
+}
+
+/// 批准前/压缩前 Fail-Closed 核验待审单及绑定文档 SHA-256；返回 `None` 表示核验失败并已弹 toast。
+fn verify_pending_review_for_approval(
+    state: &mut AppState,
+    db: &crate::db::Database,
+    pane: PaneId,
+    session_id: &str,
+    request_id: &str,
+    epoch: u64,
+    content_version: &str,
+) -> Option<Option<BuildReviewRequest>> {
+    let pending = match db.load_pending_build_review(session_id, epoch) {
+        Ok(pending) => pending,
+        Err(err) => {
+            tracing::warn!(%err, session_id, request_id, "load_pending_build_review failed");
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Danger,
+                    format!("Build approval verification failed: {err}"),
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return None;
+        }
+    };
+    if let Some(ref pending_req) = pending
+        && pending_req.request_id == request_id
+        && let ReviewBody::Documents { files } = &pending_req.body
+    {
+        let Some(root) = state
+            .session_cwd_for_pane(pane)
+            .or_else(|| state.chat_session_key_for_pane(pane))
+        else {
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    "Cannot verify bound plan documents without an active workspace directory",
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return None;
+        };
+        let rels: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+        let current_version = verify_bound_documents(&root, &rels)
+            .ok()
+            .map(|verified| ReviewBody::Documents { files: verified }.content_version());
+        if current_version.as_deref() != Some(content_version) {
+            let _ = db.invalidate_pending_build_reviews(session_id);
+            for pane_id in state.all_pane_ids() {
+                if let Some(target) = state.pane_mut_anywhere(pane_id)
+                    && target.lx.chat.session_id.as_deref() == Some(session_id)
+                {
+                    target.lx.pending_build_review = None;
+                    target.lx.pending_build_after_compact = None;
+                }
+            }
+            state
+                .effects
+                .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                    session_id: session_id.to_string(),
+                });
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    txt::LX_WORK_MODE_REVIEW_STALE,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return None;
+        }
+    }
+    Some(pending)
+}
+
+/// 事务化批准切入 Build 模式并发起带显式计划交接提示词的实施轮（即时批准与压缩后回调共用）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finalize_approve_and_build(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    request_id: &str,
+    epoch: u64,
+    content_version: &str,
+    operation_id: &str,
+    review_snapshot: Option<(String, ReviewBody)>,
+    custom_message: Option<String>,
+    compacted: bool,
+) -> bool {
+    let Some(db) = persistence.database() else {
+        return false;
+    };
+    let Some(verified_pending) = verify_pending_review_for_approval(
+        state,
+        db,
+        pane,
+        session_id,
+        request_id,
+        epoch,
+        content_version,
+    ) else {
+        return true;
+    };
+    let plan_meta = verified_pending
+        .filter(|p| p.request_id == request_id)
+        .map(|p| (p.title, p.body))
+        .or(review_snapshot);
+
+    match db.approve_build_review(session_id, request_id, epoch, content_version, operation_id) {
+        Ok(ApproveReviewOutcome::Approved { snapshot }) => {
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                session_id,
+                snapshot,
+                Some(Vec::new()),
+                None,
+            );
+            state
+                .effects
+                .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                    session_id: session_id.to_string(),
+                });
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Default,
+                    if compacted {
+                        txt::LX_WORK_MODE_COMPACT_APPROVED_BUILD
+                    } else {
+                        txt::LX_WORK_MODE_APPROVED_BUILD
+                    },
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            if let Some(target) = state.pane_mut_anywhere(pane)
+                && target.lx.chat.session_id.as_deref() == Some(session_id)
+                && !target.lx.chat.request.is_busy()
+            {
+                let has_custom = custom_message.is_some();
+                let handoff_prompt = match &plan_meta {
+                    Some((title, body)) => build_approved_execution_prompt(
+                        title,
+                        body,
+                        content_version,
+                        custom_message.as_deref(),
+                        compacted,
+                    ),
+                    None => custom_message.unwrap_or_else(|| {
+                        if compacted {
+                            "Approved after compacting context. Switch to Build mode and implement the reviewed plan."
+                                .to_string()
+                        } else {
+                            "Approved. Proceed with implementing the reviewed plan in Build mode."
+                                .to_string()
+                        }
+                    }),
+                };
+                if has_custom {
+                    target.lx.replace_input(&handoff_prompt);
+                    update::try_send(state, pane);
+                } else {
+                    let saved_draft =
+                        (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
+                    target.lx.replace_input(&handoff_prompt);
+                    update::try_send(state, pane);
+                    if let Some(draft) = saved_draft
+                        && let Some(target) = state.pane_mut_anywhere(pane)
+                    {
+                        target.lx.import_full_text(&draft);
+                    }
+                }
+            }
+            true
+        }
+        Ok(ApproveReviewOutcome::AlreadyConsumed) => {
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Default,
+                    txt::LX_WORK_MODE_REVIEW_ALREADY_CONSUMED,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
+        Ok(ApproveReviewOutcome::Stale) => {
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    txt::LX_WORK_MODE_REVIEW_STALE,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
+        Err(err) => {
+            tracing::warn!(%err, session_id, request_id, "approve_build_review failed");
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Danger,
+                    format!("Build approval failed: {err}"),
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
     }
 }
 

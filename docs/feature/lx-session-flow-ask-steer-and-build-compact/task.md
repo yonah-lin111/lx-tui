@@ -160,7 +160,7 @@
   - **验收与测试**：
     - 更新/新增 `src/app/update/chat/tests/` 审批面板单测，验证按键选择第 1/2 项发出正确的 `BuildReviewDecision`。
 
-- [ ] **T5.3 事务化压缩后批准切 Build 与 Fail-Closed 回滚接线**
+- [x] **T5.3 事务化压缩后批准切 Build 与 Fail-Closed 回滚接线**
   - **涉及文件**：`src/event/chat/work_mode.rs`、`src/event/chat/compact.rs`、`src/app/update/chat/compact.rs`
   - **实现要点**：
     - 抽取共享函数 `finalize_approve_and_build(...)`：核验文档 SHA-256 → 事务化 `db.approve_build_review` → 跨窗格同步 Build 模式 + `NotifyDaemonWorkModeSync` → 构造 `build_approved_execution_prompt(...)` 发起实施轮（保留无草稿变体的草稿保护）。
