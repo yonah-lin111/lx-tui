@@ -117,7 +117,7 @@ static TOOLS: [ToolSpec; 22] = [
     ),
     ToolSpec::new(
         "ask",
-        "Ask the user 1-3 short questions and block the turn until they answer. Use it only \
+        "Ask the user 1-4 short questions and block the turn until they answer. Use it only \
          when a user preference really decides the outcome and the workspace cannot answer \
          it. Each question has 0-4 options (recommended first) plus automatic free-form \
          input; `multi_select` allows several choices. Optional `preview` is a plain-text \
@@ -986,11 +986,11 @@ fn ask_parameters() -> Value {
                         },
                         "header": {
                             "type": "string",
-                            "description": format!("Short label shown in the panel ({MAX_ASK_HEADER_CHARS} chars or fewer).")
+                            "description": format!("Short tab label (recommended <= 16 characters, max {MAX_ASK_HEADER_CHARS}; longer labels are ellipsized in the tab bar).")
                         },
                         "question": {
                             "type": "string",
-                            "description": format!("One self-contained question sentence (max {MAX_ASK_QUESTION_CHARS} characters).")
+                            "description": format!("Self-contained question text (max {MAX_ASK_QUESTION_CHARS} characters).")
                         },
                         "multi_select": {
                             "type": "boolean",
@@ -1007,11 +1007,11 @@ fn ask_parameters() -> Value {
                                 "properties": {
                                     "label": {
                                         "type": "string",
-                                        "description": format!("User-facing label (1-5 words, max {MAX_ASK_LABEL_CHARS} characters).")
+                                        "description": format!("Concise option title (recommended <= 60 characters, max {MAX_ASK_LABEL_CHARS}).")
                                     },
                                     "description": {
                                         "type": "string",
-                                        "description": format!("One short sentence about the impact/tradeoff (max {MAX_ASK_DESC_CHARS} characters).")
+                                        "description": format!("Explanation of trade-offs or implications (recommended <= 240 characters, max {MAX_ASK_DESC_CHARS}).")
                                     },
                                     "preview": {
                                         "type": "string",

@@ -296,7 +296,7 @@ fn ask_schema_is_strict_and_documents_limits() {
         .find(|spec| spec.name == "ask")
         .expect("ask spec");
     assert!(!spec.description.is_empty(), "ask 必须有描述");
-    assert!(spec.description.contains("1-3"), "{}", spec.description);
+    assert!(spec.description.contains("1-4"), "{}", spec.description);
     let parameters = spec.parameters();
     assert_eq!(parameters["required"], serde_json::json!(["questions"]));
     assert_eq!(parameters["additionalProperties"], false);

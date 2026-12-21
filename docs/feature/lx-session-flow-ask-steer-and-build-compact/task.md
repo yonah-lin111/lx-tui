@@ -51,7 +51,7 @@
 
 ## Phase 2：`ask` 工具字符上限调整
 
-- [ ] **T2.1 放宽 `ask` 校验常量并同步 Schema 与提示词**
+- [x] **T2.1 放宽 `ask` 校验常量并同步 Schema 与提示词**
   - **涉及文件**：`src/chat/tools/ask.rs`、`src/chat/tools/schema.rs`、`src/chat/prompt.rs`、`src/chat/tools/ask/tests.rs`、`src/chat/tools/schema/tests.rs`、`src/chat/prompt/tests.rs`
   - **实现要点**：
     - 更新 `src/chat/tools/ask.rs` 常量：

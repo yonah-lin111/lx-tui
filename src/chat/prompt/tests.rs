@@ -139,7 +139,7 @@ fn prompt_documents_the_ask_tool() {
     for needle in [
         "blocks the turn",
         "permission",
-        "1-3 questions",
+        "1-4 concise questions",
         "`preview`",
     ] {
         assert!(

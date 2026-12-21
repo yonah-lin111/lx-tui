@@ -16,29 +16,29 @@ use super::types::{ToolExecutionResult, ToolFailure, ToolResult};
 /// 稳定工具名。
 pub const ASK_TOOL: &str = "ask";
 
-/// 单次调用最多题数。
-pub const MAX_ASK_QUESTIONS: usize = 3;
+/// 单次 `ask` 允许的最大题目数（对齐主流 Agent `1..=4`）。
+pub const MAX_ASK_QUESTIONS: usize = 4;
 /// 每题最多选项数（0 合法：纯自由输入题）。
 pub const MAX_ASK_OPTIONS: usize = 4;
-/// `header` 字符上限。
-pub const MAX_ASK_HEADER_CHARS: usize = 12;
-/// 题干字符上限。
-pub const MAX_ASK_QUESTION_CHARS: usize = 500;
-/// 选项标签字符上限。
-pub const MAX_ASK_LABEL_CHARS: usize = 80;
-/// 选项说明字符上限。
-pub const MAX_ASK_DESC_CHARS: usize = 200;
+/// `header` 安全字符上限；提示词软引导 <= 16 字符，UI 按显示宽度截断加 `…`。
+pub const MAX_ASK_HEADER_CHARS: usize = 40;
+/// 题干安全字符上限。
+pub const MAX_ASK_QUESTION_CHARS: usize = 2000;
+/// 选项标签安全字符上限；UI 支持自动折行。
+pub const MAX_ASK_LABEL_CHARS: usize = 160;
+/// 选项说明安全字符上限；UI 支持自动折行。
+pub const MAX_ASK_DESC_CHARS: usize = 800;
 /// `id` 字符上限。
 pub const MAX_ASK_ID_CHARS: usize = 64;
-/// 单个 preview 字节上限。
-pub const MAX_ASK_PREVIEW_BYTES: usize = 4096;
+/// 单个 preview 字节上限（16 KiB）。
+pub const MAX_ASK_PREVIEW_BYTES: usize = 16 * 1024;
 /// 单个 preview 行数上限。
-pub const MAX_ASK_PREVIEW_LINES: usize = 40;
+pub const MAX_ASK_PREVIEW_LINES: usize = 80;
 /// preview 单行字符上限。
-pub const MAX_ASK_PREVIEW_LINE_CHARS: usize = 400;
-/// 整次调用所有 preview 合计字节上限。
-pub const MAX_ASK_PREVIEW_TOTAL_BYTES: usize = 24576;
-/// 单题手写文本字节上限（选项标签另有 80 字符上限，答案总量因此天然有界）。
+pub const MAX_ASK_PREVIEW_LINE_CHARS: usize = 500;
+/// 整次调用所有 preview 合计字节上限（64 KiB）。
+pub const MAX_ASK_PREVIEW_TOTAL_BYTES: usize = 64 * 1024;
+/// 单题手写文本字节上限（选项标签另有字符上限，答案总量因此天然有界）。
 pub const MAX_ASK_CUSTOM_BYTES: usize = 8192;
 
 /// 一道提问（已校验的模型参数）。

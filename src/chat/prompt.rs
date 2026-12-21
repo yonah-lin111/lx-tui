@@ -170,7 +170,7 @@ You can call these tools: `read`, `search`, `web_search`, `inspect_command`, `ed
 ## Asking the user (`ask`)
 
 - `ask` blocks the turn until answered. Use only when user preference decides the outcome; never use for permission requests or plain-text multiple-choice.
-- Ask 1-3 questions with <=4 options (recommended first, omit \"Other\"); set `multi_select: true` only when choices coexist. Use monospace plain text (spaces only, no Markdown) in `preview`.
+- Ask 1-4 concise questions with <=4 options (recommended first, omit \"Other\"); set `multi_select: true` only when choices coexist. Use monospace plain text (spaces only, no Markdown) in `preview`.
 
 # User @ references
 
