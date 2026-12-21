@@ -184,9 +184,9 @@
 
 ## Phase 6：全量静态检查、测试验证与交付
 
-- [ ] **T6.1 代码格式与 Clippy 全绿**
+- [x] **T6.1 代码格式与 Clippy 全绿**
   - 执行：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`
-- [ ] **T6.2 精准测试与全量回归**
+- [x] **T6.2 精准测试与全量回归**
   - 先跑受影响模块单测（`ask`、`steer`、`daemon`、`work_mode`、`compact`、`subagent`、`mcp`、`rewind`），再跑全量 `rtk cargo test` 确保零回归。
 - [ ] **T6.3 人工 TUI 视觉与交互验收清单（供用户 `cargo run` 确认）**
   - 触发带 3–4 题、长中文 `header`/`description` 与 `preview` 的 `ask`，确认无字符超限报错且方案 B 布局清晰美观；

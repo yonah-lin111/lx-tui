@@ -461,9 +461,8 @@ fn push_then_cancel_single_and_multiple_steers_in_headless_engine() {
         })
         .expect("send cancel 1");
     drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
-    assert_eq!(
+    assert!(
         reply_rx.try_recv().expect("cancel reply"),
-        true,
         "单条 steer 撤销必须成功返回 true"
     );
     {
@@ -503,8 +502,8 @@ fn push_then_cancel_single_and_multiple_steers_in_headless_engine() {
         })
         .expect("cancel s2");
     drain_steer_commands(&mut state, &session_panes, &mut steer_rxs);
-    assert_eq!(rx3.try_recv().expect("rx3"), true);
-    assert_eq!(rx2.try_recv().expect("rx2"), true);
+    assert!(rx3.try_recv().expect("rx3"));
+    assert!(rx2.try_recv().expect("rx2"));
     {
         let target = state.pane_anywhere(pane).expect("pane");
         assert_eq!(target.lx.chat.pending_steers.len(), 1);
@@ -636,14 +635,12 @@ fn steer_cancel_before_step_boundary_prevents_delivery() {
         }),
     );
 
-    assert_eq!(
+    assert!(
         cancel_rx.try_recv().expect("cancel reply"),
-        true,
         "handle_engine_event 处理 HasPendingSteers 前必须先排空 Cancel"
     );
-    assert_eq!(
-        probe_rx.try_recv().expect("probe reply"),
-        false,
+    assert!(
+        !probe_rx.try_recv().expect("probe reply"),
         "已撤销的 steer 绝不能在 step boundary 被探知或投递"
     );
 
