@@ -596,10 +596,16 @@ pub fn resolve_ask_list_window(
     let mut changed = false;
     for (pane, rect) in rects {
         let inner = state.pane_inner(*rect);
-        let Some((scroll, total, visible)) = state
+        let Some((scroll, total, visible, editor_width)) = state
             .pane_anywhere(*pane)
             .filter(|target| target.view == crate::app::state::PaneView::Lx)
-            .and_then(|target| crate::ui::main_content::lx::ask_list_window(inner, &target.lx))
+            .and_then(|target| {
+                let (scroll, total, visible) =
+                    crate::ui::main_content::lx::ask_list_window(inner, &target.lx)?;
+                let editor_width =
+                    crate::ui::main_content::lx::ask_editor_content_width(inner, &target.lx);
+                Some((scroll, total, visible, editor_width))
+            })
         else {
             continue;
         };
@@ -608,6 +614,9 @@ pub fn resolve_ask_list_window(
             .and_then(|target| target.lx.ask.as_mut())
         {
             changed |= ask.sync_list_window(scroll, total, visible);
+            if let Some(width) = editor_width {
+                changed |= ask.sync_editor_width(width);
+            }
         }
     }
     changed

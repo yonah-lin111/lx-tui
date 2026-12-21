@@ -799,11 +799,11 @@ fn submit_tab_requires_every_answer() {
 }
 
 #[test]
-fn wheel_scrolls_the_unified_list_without_moving_the_highlight() {
+fn wheel_scrolls_options_and_preview_panes_independently_without_moving_highlight() {
     let mut q = question("q", false, &["A", "B"]);
     q.options[0].preview = Some("1\n2\n3\n4\n5\n6\n7\n8".into());
     let (mut state, pane, _key) = asking(vec![q]);
-    // 选项与角色画预览共用一个视口：两个分区走同一条滚动。
+    // 独立预览区与选项列表各自维护滚动视口，互不干扰。
     assert!(crate::app::update::apply_ask_wheel(
         &mut state,
         pane,
@@ -811,15 +811,17 @@ fn wheel_scrolls_the_unified_list_without_moving_the_highlight() {
         1,
         Some((0, 20, 5))
     ));
-    assert_eq!(panel(&state, pane).viewport(), Some(3));
+    assert_eq!(panel(&state, pane).preview_scroll(), 3);
+    assert_eq!(panel(&state, pane).viewport(), None);
     assert!(crate::app::update::apply_ask_wheel(
         &mut state,
         pane,
         AskWheelZone::Options,
         1,
-        Some((3, 20, 5))
+        Some((0, 20, 5))
     ));
-    assert_eq!(panel(&state, pane).viewport(), Some(6));
+    assert_eq!(panel(&state, pane).viewport(), Some(3));
+    assert_eq!(panel(&state, pane).preview_scroll(), 3);
     assert_eq!(panel(&state, pane).highlight[0], 0, "滚轮绝不动高亮");
 
     // 内容装得下时滚轮不产生位移，也不记视口。
@@ -827,6 +829,13 @@ fn wheel_scrolls_the_unified_list_without_moving_the_highlight() {
         &mut state,
         pane,
         AskWheelZone::Options,
+        1,
+        Some((0, 4, 8))
+    ));
+    assert!(!crate::app::update::apply_ask_wheel(
+        &mut state,
+        pane,
+        AskWheelZone::Preview,
         1,
         Some((0, 4, 8))
     ));

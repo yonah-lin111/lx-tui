@@ -1,38 +1,38 @@
-//! `ask` 面板：结构化单栏卡片流（`item:` / `description:` / 无边框 `preview:`，激活时**替换**输入框）。
+//! `ask` 面板：对齐 Claude Code 的清爽选项列表 + 自适应独立 Markdown 预览区（激活时**替换**输入框）。
 //!
 //! 纯渲染：只读 `Lx`，只写 lx 页网格。几何是唯一来源：绘制、鼠标命中与滚轮分区
 //! 全部走 [`AskLayout::compute`]，事件层禁止重算。
 //!
 //! ```text
-//! ─ Ask · Q1/4 ──────────────────────────────────────────────────────────
+//! ─ Ask · Q1/4 ──────────────────────────────────────────────────────────────────────────────
 //!   ✓ 1 Layout   ○ 2 Theme   Submit
 //!
 //!   Choose the preferred layout?
 //!
-//! ❯ 1. (•) item: Two columns (Recommended)
-//!          description: Left list, right preview.
-//!
-//!          preview:
-//!          ┌──┬──┐
-//!          │a │b │
-//!          └──┴──┘
-//!
-//!   2. ( ) item: Stacked
-//!          description: Top down flow.
-//! ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
-//!   ( ) Other...
-//! ───────────────────────────────────────────────────────────────────────
-//! ⇆ tab · 1-2 / ↑↓ select · ↵ confirm                          esc cancel
+//! ❯ 1. (•) Two columns (Recommended)      │ Preview ─────────────────────────────────────────
+//!          Left list, right preview.      │ ┌──────────┬──────────┐
+//!                                         │ │ Options  │ Preview  │
+//!   2. ( ) Stacked                        │ └──────────┴──────────┘
+//!          Top down flow.                 │
+//! ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
+//!   ( ) Other...                          │
+//! ───────────────────────────────────────────────────────────────────────────────────────────
+//! ⇆ tab · 1-2 / ↑↓ select · ↵ confirm                                              esc cancel
 //! ```
 //!
-//! 所有选项完整折行展示 `item:` 与 `description:`；仅当前高亮选项带非空 `preview` 时
-//! 在正下方展开无边框 `preview:`。内容超过「窗格高度 80%」时整块列表内部滚动。
+//! - 无 `preview` 时清爽单栏；标题加粗、下方紧接缩进压暗完整描述，选项间空 1 行。
+//! - 当前题任一选项带非空 `preview` 时：
+//!   - 宽屏（`>= 90` 列）：自动切左右双栏（左选项 ~45% `│` 右独立可滚 Markdown 预览 ~55%），
+//!     切换高亮选项时左侧列宽与面板高度保持稳定；
+//!   - 窄屏（`< 90` 列）：仅当前高亮选项带非空 `preview` 时回落为上下分区（上选项列表 /
+//!     `─ Preview ───` 分隔线 / 下独立可滚 Markdown 预览区），离开有预览项时预览区完全收起。
+//! - 面板高度不超过窗格内容区的 `80%`，列表区与预览区各自独立滚动。
 
 use ratatui::layout::Rect;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::state::{AskHit, AskState, AskWheelZone, Lx};
-use crate::ui::markdown_render::{MdLine, diagram};
+use crate::ui::markdown_render::{self, MdLine};
 use crate::ui::text::agent as a;
 
 mod render;
@@ -55,20 +55,30 @@ const ROW_PREFIX_OTHER: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
 const MAX_TAB_HEADER_COLS: usize = 18;
 /// 面板最小可用行数：顶线 + 一行可选行 + 底栏（题目 tab 另算）。
 const MIN_PANEL_ROWS: u16 = 3;
+/// 启用左右双栏分屏的最小面板宽度（列）。
+pub(super) const SPLIT_PREVIEW_MIN_WIDTH: u16 = 90;
+/// 左右双栏时左栏选项区占总宽百分比。
+const LEFT_PANE_PERCENT: u16 = 45;
+/// 窄屏上下分区显示预览所需的最小主体高度（至少 2 行选项 + 1 行分隔标题 + 2 行预览）。
+const MIN_STACKED_BODY_FOR_PREVIEW: u16 = 5;
+/// 窄屏上下分区溢出时预览区（含分隔标题行）默认占比上限。
+const STACKED_PREVIEW_PERCENT: u16 = 45;
+
+/// 预览区排布模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PreviewMode {
+    None,
+    SideBySide,
+    Stacked,
+}
 
 /// 列表区视觉行类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowKind {
-    /// 选项 `item:` 标题第 `line` 行（0 基）；`line == 0` 绘制游标 + 编号 + 单/多选标记 + `item: `。
+    /// 选项标题第 `line` 行（0 基）；`line == 0` 绘制游标 + 编号 + 单/多选标记 + 标题。
     OptionLabel { index: usize, line: usize },
-    /// 选项内部字段（`item:` / `description:` / `preview:`）之间的呼吸留白，归属该选项点击面。
-    FieldGap { index: usize },
-    /// 选项 `description:` 折行第 `line` 行（0 基；`line == 0` 带 `description: ` 前缀）。
+    /// 选项描述折行第 `line` 行（0 基；缩进对齐列 9，无机械前缀）。
     OptionDesc { index: usize, line: usize },
-    /// 当前高亮选项正下方的 `preview:` 标签行（无外层边框包裹）。
-    PreviewHeader { index: usize },
-    /// 无边框预览内容第 `line` 行（直接缩进绘制原字符图）。
-    PreviewLine { index: usize, line: usize },
     /// 相邻选项块之间的 1 行呼吸留白。
     OptionGap,
     /// 预设选项与 `Other...` 之间的轻虚线分隔 `┄┄┄`。
@@ -128,7 +138,7 @@ pub(super) struct AskLayout {
     pub(super) tabs_overflow_right: bool,
     /// 题干矩形（含缩进偏移；`Submit` 页或极矮窗格高度为 0）。
     pub(super) question: Rect,
-    /// 统一可滚列表（选项卡片流 / 无边框预览 / `Other` / `Submit` 回顾），恒占满全宽。
+    /// 选项列表区（单栏全宽 / 宽屏左栏 / 窄屏上栏）。
     pub(super) options: Rect,
     /// 列表行实际宽度（溢出出现滚动条时已扣减 1 列）。
     row_width: u16,
@@ -138,13 +148,25 @@ pub(super) struct AskLayout {
     content_rows: usize,
     /// 列表滚动起点（行）。
     scroll: usize,
+    /// 预览区排布模式（无 / 左右双栏 / 上下分区）。
+    pub(super) preview_mode: PreviewMode,
+    /// 左右双栏时的 1 列竖分割线矩形（其他模式宽/高为 0）。
+    pub(super) preview_divider: Rect,
+    /// 预览区整体矩形（用于鼠标滚轮命中；无预览区时宽或高为 0）。
+    pub(super) preview: Rect,
+    /// 预览区顶部 1 行轻标题/分隔行。
+    pub(super) preview_header: Rect,
+    /// 预览正文可视区（含左右留白，不含标题行）。
+    pub(super) preview_body: Rect,
+    /// 预览正文实际行宽（溢出出现滚动条时已扣减 1 列）。
+    pub(super) preview_text_width: u16,
+    /// 当前高亮选项的 Markdown 预览渲染行（布局计算期只解析一次）。
+    pub(super) preview_lines: Vec<MdLine>,
+    /// 预览区垂直滚动起点（行）。
+    pub(super) preview_scroll: usize,
     /// 主体与底栏之间的轻细分隔线（高度紧张时高度为 0）。
     pub(super) bottom_rule: Rect,
     pub(super) footer: Rect,
-    /// 当前高亮选项字符画预览的已渲染行（布局计算期只解析一次）。
-    preview_lines: Vec<MdLine>,
-    /// 当前预览所属选项下标（仅高亮项有非空 preview 时为 `Some`）。
-    preview_option: Option<usize>,
 }
 
 impl AskLayout {
@@ -169,10 +191,16 @@ impl AskLayout {
             rows: Vec::new(),
             content_rows: 0,
             scroll: 0,
+            preview_mode: PreviewMode::None,
+            preview_divider: Rect::default(),
+            preview: Rect::default(),
+            preview_header: Rect::default(),
+            preview_body: Rect::default(),
+            preview_text_width: 0,
+            preview_lines: Vec::new(),
+            preview_scroll: 0,
             bottom_rule: Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 0),
             footer: Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1),
-            preview_lines: Vec::new(),
-            preview_option: None,
         };
         if inner.width == 0 || inner.height < 2 {
             return lay;
@@ -234,22 +262,65 @@ impl AskLayout {
         if body_h == 0 {
             return lay;
         }
-        lay.options = Rect::new(inner.x, y, inner.width, body_h);
-        if !ask.is_confirm()
-            && let Some(content) = ask.preview()
-            && let Some(highlighted) = highlighted_option_index(ask)
+
+        let body = Rect::new(inner.x, y, inner.width, body_h);
+        let highlighted_preview = (!ask.is_confirm())
+            .then(|| active_preview_text(ask))
+            .flatten();
+
+        if !ask.is_confirm() && ask.question_has_preview() && body.width >= SPLIT_PREVIEW_MIN_WIDTH
         {
-            lay.preview_lines = diagram::render_preview_diagram(content);
-            if !lay.preview_lines.is_empty() {
-                lay.preview_option = Some(highlighted);
-            }
+            // 宽屏左右双栏：左侧选项（~45%）│ 右侧预览区（~55%，独立可滚）。
+            let (left_w, right_w) = split_widths(body.width);
+            lay.preview_mode = PreviewMode::SideBySide;
+            lay.options = Rect::new(body.x, body.y, left_w, body.height);
+            let div_x = body.x.saturating_add(left_w);
+            lay.preview_divider = Rect::new(div_x, body.y, 1, body.height);
+            let right_x = div_x.saturating_add(1);
+            lay.preview = Rect::new(right_x, body.y, right_w, body.height);
+            lay.preview_header = Rect::new(right_x, body.y, right_w, 1);
+            let body_x = right_x.saturating_add(u16::from(right_w > 2));
+            let body_w = right_w.saturating_sub(u16::from(right_w > 2));
+            lay.preview_body = Rect::new(
+                body_x,
+                body.y.saturating_add(1),
+                body_w,
+                body.height.saturating_sub(1),
+            );
+            populate_preview(&mut lay, ask, highlighted_preview);
+        } else if let Some(content) = highlighted_preview
+            && body.height >= MIN_STACKED_BODY_FOR_PREVIEW
+        {
+            // 窄屏上下分区：上方选项列表 + 中间 1 行 `─ Preview ───` + 下方独立可滚预览区。
+            let options_need = u16::try_from(rows_model(ask, body.width).len()).unwrap_or(u16::MAX);
+            let indent = stacked_preview_indent(body.width);
+            let probe_w = body.width.saturating_sub(indent).max(1);
+            let preview_line_need =
+                u16::try_from(render_preview_markdown(content, probe_w).len()).unwrap_or(u16::MAX);
+            let preview_need = 1u16.saturating_add(preview_line_need.max(1));
+            let (opt_h, prev_h) = allocate_stacked_heights(body.height, options_need, preview_need);
+            lay.preview_mode = PreviewMode::Stacked;
+            lay.options = Rect::new(body.x, body.y, body.width, opt_h);
+            let prev_y = body.y.saturating_add(opt_h);
+            lay.preview = Rect::new(body.x, prev_y, body.width, prev_h);
+            lay.preview_header = Rect::new(body.x, prev_y, body.width, 1);
+            lay.preview_body = Rect::new(
+                body.x.saturating_add(indent),
+                prev_y.saturating_add(1),
+                body.width.saturating_sub(indent),
+                prev_h.saturating_sub(1),
+            );
+            populate_preview(&mut lay, ask, Some(content));
+        } else {
+            lay.options = body;
         }
+
         place_rows(&mut lay, ask);
         lay
     }
 }
 
-/// 面板高度：内容需要多少给多少，但**不超过窗格内容区的 80%**；超出部分靠列表滚动。
+/// 面板高度：内容需要多少给多少，但**不超过窗格内容区的 80%**；超出部分各自滚动。
 pub(super) fn height(area_h: u16, width: u16, lx: &Lx) -> u16 {
     let Some(ask) = lx.ask.as_ref() else {
         return 0;
@@ -260,28 +331,55 @@ pub(super) fn height(area_h: u16, width: u16, lx: &Lx) -> u16 {
     let (_, q_w) = question_span(0, width);
     let q_rows = question_rows(ask, q_w);
     let q_gap = u16::from(q_rows > 0);
-    let (preview_opt, preview_lines) = if !ask.is_confirm()
-        && let Some(content) = ask.preview()
-        && let Some(highlighted) = highlighted_option_index(ask)
-    {
-        let count = diagram::render_preview_diagram(content).len();
-        if count > 0 {
-            (Some(highlighted), count)
+    let body_need =
+        if !ask.is_confirm() && ask.question_has_preview() && width >= SPLIT_PREVIEW_MIN_WIDTH {
+            let (left_w, right_w) = split_widths(width);
+            let left_rows = u16::try_from(rows_model(ask, left_w).len()).unwrap_or(u16::MAX);
+            let right_text_w = right_w.saturating_sub(u16::from(right_w > 2)).max(1);
+            // 宽屏左右双栏按当前题最大预览高度取稳定高度，避免 ↑↓ 切换选项时面板上下跳动。
+            let max_preview_rows = ask
+                .question()
+                .map(|question| {
+                    question
+                        .options
+                        .iter()
+                        .filter_map(|opt| {
+                            opt.preview
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        })
+                        .map(|p| {
+                            let count = render_preview_markdown(p, right_text_w).len();
+                            u16::try_from(count).unwrap_or(u16::MAX)
+                        })
+                        .max()
+                        .unwrap_or(0)
+                })
+                .unwrap_or(0);
+            left_rows.max(1u16.saturating_add(max_preview_rows))
         } else {
-            (None, 0)
-        }
-    } else {
-        (None, 0)
-    };
-    let rows =
-        u16::try_from(rows_model(ask, width, preview_opt, preview_lines).len()).unwrap_or(u16::MAX);
-    // 1 顶线 + tabs + tab_gap + question + q_gap + rows + 1 底线 + 1 底栏。
+            let opt_rows = u16::try_from(rows_model(ask, width).len()).unwrap_or(u16::MAX);
+            if let Some(content) = (!ask.is_confirm())
+                .then(|| active_preview_text(ask))
+                .flatten()
+            {
+                let indent = stacked_preview_indent(width);
+                let prev_w = width.saturating_sub(indent).max(1);
+                let prev_rows = u16::try_from(render_preview_markdown(content, prev_w).len())
+                    .unwrap_or(u16::MAX);
+                opt_rows.saturating_add(1).saturating_add(prev_rows.max(1))
+            } else {
+                opt_rows
+            }
+        };
+    // 1 顶线 + tabs + tab_gap + question + q_gap + body + 1 底线 + 1 底栏。
     let need = 1u16
         .saturating_add(tabs)
         .saturating_add(tab_gap)
         .saturating_add(q_rows)
         .saturating_add(q_gap)
-        .saturating_add(rows)
+        .saturating_add(body_need)
         .saturating_add(1)
         .saturating_add(1);
     let viable = MIN_PANEL_ROWS.saturating_add(tabs);
@@ -293,7 +391,7 @@ pub(crate) fn rect(area: Rect, lx: &Lx) -> Option<Rect> {
     super::layout(area, lx).ask
 }
 
-/// 命中：选项行（含字段留白与无边框预览）/ Other / 题目 tab。
+/// 命中：选项行 / Other / 题目 tab。
 pub(super) fn hit(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<AskHit> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
@@ -400,20 +498,108 @@ pub(super) fn list_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> 
     ))
 }
 
-/// 滚轮分区：面板内一律返回 [`AskWheelZone::Options`]（选项与预览共用一个视口），
-/// 面板外 None（事件层据此吞掉）。
-pub(super) fn wheel_zone(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<AskWheelZone> {
-    lx.ask.as_ref()?;
+/// 独立预览区的 `(窗口起点, 总行数, 可视行数)`；无激活预览区返回 None。
+pub(super) fn preview_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> {
+    let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
-    rect.contains((column, row).into())
-        .then_some(AskWheelZone::Options)
+    let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
+    if lay.preview_body.height == 0 || lay.preview_lines.is_empty() {
+        return None;
+    }
+    Some((
+        lay.preview_scroll,
+        lay.preview_lines.len(),
+        usize::from(lay.preview_body.height),
+    ))
 }
 
-/// 当前高亮是否指向某个预设选项（非 `Other`）。
-fn highlighted_option_index(ask: &AskState) -> Option<usize> {
-    let question = ask.question()?;
-    let idx = ask.highlight.get(ask.current).copied().unwrap_or(0);
-    (idx < question.options.len()).then_some(idx)
+/// 滚轮分区：落在独立预览区返回 [`AskWheelZone::Preview`]，其余面板内区域返回
+/// [`AskWheelZone::Options`]，面板外 None（事件层据此吞掉）。
+pub(super) fn wheel_zone(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<AskWheelZone> {
+    let ask = lx.ask.as_ref()?;
+    let rect = rect(area, lx)?;
+    let point = (column, row).into();
+    if !rect.contains(point) {
+        return None;
+    }
+    let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
+    if lay.preview.width > 0 && lay.preview.height > 0 && lay.preview.contains(point) {
+        Some(AskWheelZone::Preview)
+    } else {
+        Some(AskWheelZone::Options)
+    }
+}
+
+/// 宽屏左右双栏宽度拆分（扣减中间 1 列 `│` 分割线，保证左栏至少 24 列、右栏至少 20 列）。
+fn split_widths(total_width: u16) -> (u16, u16) {
+    let usable = total_width.saturating_sub(1);
+    let left_w = usable
+        .saturating_mul(LEFT_PANE_PERCENT)
+        .saturating_div(100)
+        .max(24)
+        .min(usable.saturating_sub(20));
+    let right_w = usable.saturating_sub(left_w);
+    (left_w, right_w)
+}
+
+/// 窄屏上下分区预览正文的左缩进列数（与题干 2 列缩进对齐）。
+fn stacked_preview_indent(width: u16) -> u16 {
+    if width >= 8 { QUESTION_INDENT } else { 0 }
+}
+
+/// 窄屏上下分区高度分配：两者装得下时紧凑贴合；溢出时优先满足较短的一侧，都长时按 55/45 拆分。
+fn allocate_stacked_heights(body_h: u16, options_need: u16, preview_need: u16) -> (u16, u16) {
+    let min_opt = 2u16.min(body_h.saturating_sub(3));
+    let min_prev = 3u16.min(body_h.saturating_sub(min_opt));
+    if options_need.saturating_add(preview_need) <= body_h {
+        let opt_h = options_need.max(min_opt);
+        return (opt_h, body_h.saturating_sub(opt_h));
+    }
+    let max_opt_share = body_h.saturating_sub(min_prev);
+    let default_prev_cap = (body_h.saturating_mul(STACKED_PREVIEW_PERCENT) / 100)
+        .max(min_prev)
+        .min(body_h.saturating_sub(min_opt));
+    if options_need <= body_h.saturating_sub(default_prev_cap) {
+        let opt_h = options_need.max(min_opt).min(max_opt_share);
+        return (opt_h, body_h.saturating_sub(opt_h));
+    }
+    if preview_need <= default_prev_cap {
+        let prev_h = preview_need.max(min_prev);
+        return (body_h.saturating_sub(prev_h), prev_h);
+    }
+    (body_h.saturating_sub(default_prev_cap), default_prev_cap)
+}
+
+/// 当前高亮选项的非空预览正文。
+fn active_preview_text(ask: &AskState) -> Option<&str> {
+    ask.preview().map(str::trim).filter(|text| !text.is_empty())
+}
+
+/// 使用项目 Markdown 渲染管线将预览按实际宽度软折行（支持代码块/列表/表格/框图）。
+fn render_preview_markdown(content: &str, width: u16) -> Vec<MdLine> {
+    markdown_render::render_wrapped(content, width.max(1))
+}
+
+/// 填充布局中的 Markdown 预览行、溢出滚动条扣宽与钳制后的滚动起点。
+fn populate_preview(lay: &mut AskLayout, ask: &AskState, content: Option<&str>) {
+    let Some(content) = content else {
+        lay.preview_text_width = lay.preview_body.width;
+        return;
+    };
+    let visible = usize::from(lay.preview_body.height);
+    let mut text_w = lay.preview_body.width;
+    if text_w == 0 {
+        return;
+    }
+    let mut lines = render_preview_markdown(content, text_w);
+    if visible > 0 && lines.len() > visible && text_w > 1 {
+        text_w = text_w.saturating_sub(1);
+        lines = render_preview_markdown(content, text_w);
+    }
+    lay.preview_text_width = text_w;
+    let max_scroll = lines.len().saturating_sub(visible);
+    lay.preview_scroll = ask.preview_scroll().min(max_scroll);
+    lay.preview_lines = lines;
 }
 
 /// 按显示列宽截断文本，超出时以 `…` 结尾。
@@ -551,13 +737,8 @@ fn place_tabs(ask: &AskState, x: u16, y: u16, width: u16) -> TabPlacement {
     }
 }
 
-/// 列表模型：每个视觉行一条（绘制、滚动与命中共用同一份几何）。
-fn rows_model(
-    ask: &AskState,
-    width: u16,
-    preview_option: Option<usize>,
-    preview_line_count: usize,
-) -> Vec<RowKind> {
+/// 列表模型：每个视觉行一条（绘制、滚动与命中共用同一份几何，不含预览行）。
+fn rows_model(ask: &AskState, width: u16) -> Vec<RowKind> {
     if ask.is_confirm() {
         let mut out = Vec::new();
         let ans_w = usize::from(width.saturating_sub(5)).max(1);
@@ -589,30 +770,15 @@ fn rows_model(
         if index > 0 {
             out.push(RowKind::OptionGap);
         }
-        let label_lines = wrap_with_first_prefix(a::ASK_FIELD_ITEM, option.label.trim(), opt_w)
-            .len()
-            .max(1);
+        let label_lines = wrap(option.label.trim(), opt_w).len().max(1);
         for line in 0..label_lines {
             out.push(RowKind::OptionLabel { index, line });
         }
         let desc = option.description.trim();
-        let has_preview = preview_option == Some(index) && preview_line_count > 0;
         if !desc.is_empty() {
-            let desc_lines = wrap_with_first_prefix(a::ASK_FIELD_DESC, desc, opt_w).len();
-            // 多行标签、多行描述或带展开预览时，在 `item:` 与 `description:` 之间留 1 行呼吸空行避免文字糊成一团。
-            if label_lines > 1 || desc_lines > 1 || has_preview {
-                out.push(RowKind::FieldGap { index });
-            }
+            let desc_lines = wrap(desc, opt_w).len();
             for line in 0..desc_lines {
                 out.push(RowKind::OptionDesc { index, line });
-            }
-        }
-        // 仅当前高亮选项带非空 preview 时紧跟正下方无边框展开（无外层框线，也无 `(no preview)` 占位）。
-        if has_preview {
-            out.push(RowKind::FieldGap { index });
-            out.push(RowKind::PreviewHeader { index });
-            for line in 0..preview_line_count {
-                out.push(RowKind::PreviewLine { index, line });
             }
         }
     }
@@ -658,15 +824,6 @@ fn question_span(x: u16, width: u16) -> (u16, u16) {
     }
 }
 
-/// 无边框预览左缩进：优先对齐 `ROW_PREFIX_OPTION`（9 列），极窄窗格退回 2 列。
-pub(super) fn preview_indent(row_width: u16) -> u16 {
-    if row_width >= ROW_PREFIX_OPTION.saturating_add(16) {
-        ROW_PREFIX_OPTION
-    } else {
-        2u16.min(row_width)
-    }
-}
-
 /// 「其他」行的视觉行数：编辑态按软折行视口，非编辑态按已写文本折行，空态 1 行。
 fn other_rows(ask: &AskState, width: usize) -> usize {
     if ask.editing {
@@ -702,11 +859,7 @@ fn other_window(ask: &AskState) -> (usize, usize) {
 /// 行种类 → 它所属的逻辑条目下标（`↑`/`↓` 的高亮与跟随滚动单位）。
 fn item_index(ask: &AskState, kind: RowKind) -> Option<usize> {
     match kind {
-        RowKind::OptionLabel { index, .. }
-        | RowKind::FieldGap { index }
-        | RowKind::OptionDesc { index, .. }
-        | RowKind::PreviewHeader { index }
-        | RowKind::PreviewLine { index, .. } => Some(index),
+        RowKind::OptionLabel { index, .. } | RowKind::OptionDesc { index, .. } => Some(index),
         RowKind::Other { .. } => Some(ask.other_row()),
         RowKind::OptionGap
         | RowKind::OtherDivider
@@ -721,12 +874,10 @@ fn item_index(ask: &AskState, kind: RowKind) -> Option<usize> {
 fn place_rows(lay: &mut AskLayout, ask: &AskState) {
     let visible = usize::from(lay.options.height);
     let mut width = lay.options.width;
-    let preview_opt = lay.preview_option;
-    let preview_count = lay.preview_lines.len();
-    let mut model = rows_model(ask, width, preview_opt, preview_count);
+    let mut model = rows_model(ask, width);
     if model.len() > visible && width > 1 {
         width = width.saturating_sub(1);
-        model = rows_model(ask, width, preview_opt, preview_count);
+        model = rows_model(ask, width);
     }
     lay.row_width = width;
     let total = model.len();
@@ -756,11 +907,9 @@ fn place_rows(lay: &mut AskLayout, ask: &AskState) {
             1,
         );
         let hit = match kind {
-            RowKind::OptionLabel { index: i, .. }
-            | RowKind::FieldGap { index: i }
-            | RowKind::OptionDesc { index: i, .. }
-            | RowKind::PreviewHeader { index: i }
-            | RowKind::PreviewLine { index: i, .. } => Some(AskHit::Option(*i)),
+            RowKind::OptionLabel { index: i, .. } | RowKind::OptionDesc { index: i, .. } => {
+                Some(AskHit::Option(*i))
+            }
             RowKind::Other { .. } => Some(AskHit::Other),
             RowKind::OptionGap
             | RowKind::OtherDivider
@@ -812,38 +961,8 @@ fn question_rows(ask: &AskState, width: u16) -> u16 {
         .clamp(1, MAX_QUESTION_ROWS)
 }
 
-/// 首行扣除字段前缀宽度（如 `item: ` / `description: `）、续行占满 `total_width` 的软折行。
-pub(super) fn wrap_with_first_prefix(prefix: &str, text: &str, total_width: usize) -> Vec<String> {
-    let total_width = total_width.max(1);
-    let prefix_w = prefix.width();
-    let first_w = total_width.saturating_sub(prefix_w).max(1);
-    let mut out = Vec::new();
-    let mut is_first_line = true;
-    for raw in text.split('\n') {
-        let mut current = String::new();
-        let mut col = 0usize;
-        for ch in raw.chars() {
-            let cell = UnicodeWidthChar::width(ch).unwrap_or(1).max(1);
-            let limit = if is_first_line { first_w } else { total_width };
-            if col + cell > limit && col > 0 {
-                out.push(std::mem::take(&mut current));
-                col = 0;
-                is_first_line = false;
-            }
-            current.push(ch);
-            col += cell;
-        }
-        out.push(current);
-        is_first_line = false;
-    }
-    if out.is_empty() {
-        out.push(String::new());
-    }
-    out
-}
-
 /// 按显示列换行（宽字符按两列，保留原空格；`\n` 是硬换行）。
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut out = Vec::new();
     for raw in text.split('\n') {

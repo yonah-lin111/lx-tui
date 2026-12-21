@@ -23,10 +23,7 @@ pub enum AskHit {
     Tab(usize),
 }
 
-/// 滚轮所在分区。
-///
-/// 选项与角色画预览共用同一个滚动视口，两个分区语义完全一致：保留枚举只为兼容
-/// 既有事件路由（`Options` / `Preview` 都是「滚动统一列表」）。
+/// 滚轮所在分区：选项列表与独立预览区各自滚动。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskWheelZone {
     Options,
@@ -76,6 +73,8 @@ pub struct AskState {
     /// **滚轮只动它，不动高亮**。键盘移动/点击选中会把它清空，窗口重新跟随高亮。
     /// 之前把滚动从高亮推导，导致「滚轮 = 移高亮」，滚到哪就选到哪。
     pub viewport: Option<usize>,
+    /// 独立预览区的垂直滚动起点（行）；切换高亮选项或题目时自动归零。
+    pub preview_scroll: usize,
 }
 
 impl AskState {
@@ -107,6 +106,7 @@ impl AskState {
             list_visible: 0,
             base_editor_width: None,
             viewport: None,
+            preview_scroll: 0,
         }
     }
 
@@ -283,6 +283,9 @@ impl AskState {
             .rem_euclid(len as isize) as usize;
         let moved = next != self.highlight[self.current];
         self.highlight[self.current] = next;
+        if moved {
+            self.preview_scroll = 0;
+        }
         let had_viewport = self.viewport.take().is_some();
         moved || had_viewport
     }
@@ -298,6 +301,7 @@ impl AskState {
             return scrolled;
         }
         self.highlight[self.current] = index;
+        self.preview_scroll = 0;
         true
     }
 
@@ -308,6 +312,7 @@ impl AskState {
         }
         self.highlight[self.current] = self.other_row();
         self.viewport = None;
+        self.preview_scroll = 0;
         if let Some(editor) = self.custom.get_mut(self.current) {
             editor.clear_text_selection();
             editor.set_cursor_end();
@@ -413,6 +418,7 @@ impl AskState {
             self.confirm = true;
             self.editing = false;
             self.viewport = None;
+            self.preview_scroll = 0;
             return true;
         }
         let index = index.min(self.questions.len().saturating_sub(1));
@@ -426,6 +432,7 @@ impl AskState {
         self.confirm = false;
         self.editing = Self::starts_in_edit(&self.questions, index);
         self.viewport = None;
+        self.preview_scroll = 0;
         self.restore_highlight();
         true
     }
@@ -558,6 +565,31 @@ impl AskState {
     /// 选项列表的显式视口起点；`None` 表示窗口跟随高亮。
     pub fn viewport(&self) -> Option<usize> {
         self.viewport
+    }
+
+    /// 独立预览区当前滚动起点（行）。
+    pub fn preview_scroll(&self) -> usize {
+        self.preview_scroll
+    }
+
+    /// 滚轮滚动独立预览区：不动高亮与选项列表视口，装得下时返回 false。
+    pub fn scroll_preview(
+        &mut self,
+        delta: isize,
+        base: usize,
+        total: usize,
+        visible: usize,
+    ) -> bool {
+        if total == 0 || visible == 0 || total <= visible {
+            return false;
+        }
+        let max = total.saturating_sub(visible);
+        let next = (base.min(max) as isize)
+            .saturating_add(delta)
+            .clamp(0, max as isize) as usize;
+        let changed = next != base;
+        self.preview_scroll = next;
+        changed
     }
 
     /// 该题手写缓冲（供编辑态按键/粘贴使用）。

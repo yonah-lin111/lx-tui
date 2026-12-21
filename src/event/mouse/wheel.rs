@@ -876,10 +876,15 @@ fn handle_lx_pane_wheel(
                     mouse.column,
                     mouse.row,
                 )?;
-                Some((
-                    zone,
-                    ui::main_content::lx::ask_list_window(inner, &target.lx),
-                ))
+                let window = match zone {
+                    crate::app::state::AskWheelZone::Options => {
+                        ui::main_content::lx::ask_list_window(inner, &target.lx)
+                    }
+                    crate::app::state::AskWheelZone::Preview => {
+                        ui::main_content::lx::ask_preview_window(inner, &target.lx)
+                    }
+                };
+                Some((zone, window))
             })
     {
         if update::apply_ask_wheel(state, pane, zone, direction, window) {

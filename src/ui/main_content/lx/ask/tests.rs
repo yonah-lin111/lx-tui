@@ -238,93 +238,102 @@ fn long_headers_ellipsize_and_overflow_tabs_use_centered_sliding_window() {
 }
 
 #[test]
-fn borderless_preview_expands_under_preview_label_and_collapses_when_highlight_leaves() {
+fn wide_screen_uses_side_by_side_split_and_narrow_screen_falls_back_to_stacked_preview() {
     let mut lx = lx_with(sample());
-    let area = surface(80, 30);
-    let panel = rect(area, &lx).expect("ask rect");
-    let lay = computed(&lx, area);
-    assert_eq!(lay.options.width, panel.width, "单栏占满全宽");
 
-    let opt0_desc = lay
-        .rows
-        .iter()
-        .position(|row| matches!(row.kind, RowKind::OptionDesc { index: 0, .. }))
-        .expect("option 0 desc");
-    let prev_header = lay
-        .rows
-        .iter()
-        .position(|row| matches!(row.kind, RowKind::PreviewHeader { index: 0 }))
-        .expect("borderless preview header");
-    let prev_line0 = lay
-        .rows
-        .iter()
-        .position(|row| matches!(row.kind, RowKind::PreviewLine { index: 0, line: 0 }))
-        .expect("preview line 0");
-    let opt1_label = lay
-        .rows
-        .iter()
-        .position(|row| matches!(row.kind, RowKind::OptionLabel { index: 1, line: 0 }))
-        .expect("option 1 label");
-
+    // 1) 宽屏（>= 90 列）：自动左右双栏（左选项 │ 右独立预览），切换焦点到无预览选项时不抖动左栏宽。
+    let wide = surface(110, 30);
+    let wide_lay = computed(&lx, wide);
+    assert_eq!(wide_lay.preview_mode, PreviewMode::SideBySide);
+    assert!(wide_lay.options.width < wide.width);
+    assert_eq!(wide_lay.preview_divider.width, 1);
+    assert_eq!(wide_lay.preview_divider.x, wide_lay.options.right());
+    assert_eq!(wide_lay.preview.x, wide_lay.preview_divider.right());
+    assert!(!wide_lay.preview_lines.is_empty());
+    let wide_grid = paint(&lx, wide);
+    assert_eq!(
+        wide_grid
+            .cell(wide_lay.preview_divider.x, wide_lay.preview_divider.y)
+            .ch,
+        '│'
+    );
     assert!(
-        opt0_desc < prev_header && prev_header < prev_line0 && prev_line0 < opt1_label,
-        "无边框 preview: 必须紧跟高亮选项 0 下方，并位于选项 1 上方"
+        row_text(
+            &wide_grid,
+            wide_lay.preview_header,
+            wide_lay.preview_header.y
+        )
+        .contains(a::ASK_PREVIEW_TITLE)
+    );
+    assert!(
+        row_text(&wide_grid, wide_lay.preview_body, wide_lay.preview_body.y).contains("┌──┬──┐")
+    );
+    let saved_left_width = wide_lay.options.width;
+    let saved_panel_h = rect(wide, &lx).expect("wide panel").height;
+
+    lx.ask.as_mut().expect("ask").set_highlight(1);
+    let wide_lay_unfocused = computed(&lx, wide);
+    assert_eq!(wide_lay_unfocused.preview_mode, PreviewMode::SideBySide);
+    assert_eq!(
+        wide_lay_unfocused.options.width, saved_left_width,
+        "切换高亮到无预览选项时左栏宽度必须稳定不抖动"
     );
     assert_eq!(
-        hit(
-            area,
-            &lx,
-            lay.rows[prev_line0].rect.x + ROW_PREFIX_OPTION,
-            lay.rows[prev_line0].rect.y
-        ),
-        Some(AskHit::Option(0))
+        rect(wide, &lx).expect("wide panel 2").height,
+        saved_panel_h,
+        "宽屏双栏切换焦点时面板高度必须稳定不跳动"
     );
-
-    let grid = paint(&lx, area);
-    let header_text = row_text(&grid, area, lay.rows[prev_header].rect.y);
-    assert!(
-        header_text.contains(a::ASK_FIELD_PREVIEW),
-        "预览区应显示 preview: 字段标签：{header_text:?}"
-    );
-    assert!(
-        !header_text.contains('┌') && !header_text.contains('┐'),
-        "必须移除外层 preview 边框包裹：{header_text:?}"
-    );
-    assert!(row_text(&grid, area, lay.rows[prev_line0].rect.y).contains("┌──┬──┐"));
-
-    // 高亮切到无预览的选项 1：preview: 彻底收起，不渲染 `(no preview)` 占位。
-    lx.ask.as_mut().expect("ask").set_highlight(1);
-    let lay2 = computed(&lx, area);
-    assert!(
-        !lay2.rows.iter().any(|row| matches!(
-            row.kind,
-            RowKind::PreviewHeader { .. } | RowKind::PreviewLine { .. }
-        )),
-        "离开有预览选项后预览区必须彻底收起，不占任何占位行"
-    );
-    let grid2 = paint(&lx, area);
-    let all_text: String = (panel.y..panel.bottom())
-        .map(|y| row_text(&grid2, area, y))
+    assert!(wide_lay_unfocused.preview_lines.is_empty());
+    let wide_grid2 = paint(&lx, wide);
+    let wide_all: String = (wide.y..wide.bottom())
+        .map(|y| row_text(&wide_grid2, wide, y))
         .collect();
-    assert!(!all_text.contains("(no preview)"));
+    assert!(!wide_all.contains("(no preview)"));
+
+    // 2) 窄屏（< 90 列）：高亮带预览项时回落上下分区，离开有预览项时彻底收起。
+    lx.ask.as_mut().expect("ask").set_highlight(0);
+    let narrow = surface(80, 30);
+    let narrow_panel = rect(narrow, &lx).expect("narrow panel");
+    let narrow_lay = computed(&lx, narrow);
+    assert_eq!(narrow_lay.preview_mode, PreviewMode::Stacked);
+    assert_eq!(narrow_lay.options.width, narrow_panel.width);
+    assert_eq!(narrow_lay.preview.y, narrow_lay.options.bottom());
+    let narrow_grid = paint(&lx, narrow);
+    let stacked_hdr = row_text(
+        &narrow_grid,
+        narrow_lay.preview_header,
+        narrow_lay.preview_header.y,
+    );
+    assert!(stacked_hdr.contains(a::ASK_PREVIEW_TITLE));
+    assert!(
+        row_text(
+            &narrow_grid,
+            narrow_lay.preview_body,
+            narrow_lay.preview_body.y
+        )
+        .contains("┌──┬──┐")
+    );
+
+    lx.ask.as_mut().expect("ask").set_highlight(1);
+    let narrow_lay2 = computed(&lx, narrow);
+    assert_eq!(narrow_lay2.preview_mode, PreviewMode::None);
+    assert!(narrow_lay2.preview_lines.is_empty());
 }
 
 #[test]
-fn questions_without_any_preview_reserve_no_space_at_all() {
+fn questions_without_any_preview_stay_single_column_and_reserve_no_preview_pane() {
     let lx = lx_with(vec![question(
         "q",
         false,
         vec![option("a", "da", None), option("b", "db", None)],
     )]);
-    let area = surface(80, 30);
-    let lay = computed(&lx, area);
-    assert!(
-        !lay.rows.iter().any(|row| matches!(
-            row.kind,
-            RowKind::PreviewHeader { .. } | RowKind::PreviewLine { .. }
-        )),
-        "无 preview 时不得预占任何高度"
-    );
+    for area in [surface(80, 30), surface(120, 30)] {
+        let panel = rect(area, &lx).expect("panel");
+        let lay = computed(&lx, area);
+        assert_eq!(lay.preview_mode, PreviewMode::None);
+        assert_eq!(lay.options.width, panel.width);
+        assert!(lay.preview_lines.is_empty());
+    }
 }
 
 #[test]
@@ -402,8 +411,15 @@ fn long_option_labels_and_descriptions_wrap_and_every_line_hits_the_option() {
 }
 
 #[test]
-fn descriptions_render_structured_item_and_description_prefixes_in_full() {
-    let lx = lx_with(sample());
+fn options_render_cleanly_without_field_prefixes_and_omit_empty_descriptions() {
+    let lx = lx_with(vec![question(
+        "q",
+        false,
+        vec![
+            option("two columns", "left list, right preview", None),
+            option("minimal", "", None),
+        ],
+    )]);
     let area = surface(80, 30);
     let lay = computed(&lx, area);
     let label0 = lay
@@ -416,36 +432,37 @@ fn descriptions_render_structured_item_and_description_prefixes_in_full() {
         .iter()
         .find(|row| matches!(row.kind, RowKind::OptionDesc { index: 0, line: 0 }))
         .expect("描述行");
-    let desc1 = lay
-        .rows
-        .iter()
-        .find(|row| matches!(row.kind, RowKind::OptionDesc { index: 1, line: 0 }))
-        .expect("非高亮项描述行也必须完整展示");
+    assert_eq!(
+        desc0.rect.y,
+        label0.rect.y + 1,
+        "标题与描述之间紧凑相邻，不插多余空行"
+    );
+    assert!(
+        !lay.rows
+            .iter()
+            .any(|row| matches!(row.kind, RowKind::OptionDesc { index: 1, .. })),
+        "空 description 不得占用额外描述行"
+    );
     let grid = paint(&lx, area);
     let rect = rect(area, &lx).expect("ask rect");
     let label_row = row_text(&grid, area, label0.rect.y);
-    assert!(
-        label_row.contains(a::ASK_FIELD_ITEM),
-        "item: 前缀必须出现：{label_row:?}"
-    );
+    assert!(!label_row.contains("item:"), "不得显示 item: 机械前缀");
     assert_eq!(
         grid.cell(rect.x + ROW_PREFIX_OPTION, label0.rect.y).ch,
-        'i',
-        "item: 前缀必须位于列 9：{label_row:?}"
-    );
-    assert_eq!(
-        grid.cell(rect.x + ROW_PREFIX_OPTION, label0.rect.y).style,
-        style::border_label_prefix()
+        't',
+        "标题正文必须直接对齐列 9：{label_row:?}"
     );
     let desc_row = row_text(&grid, area, desc0.rect.y);
-    assert!(desc_row.contains(a::ASK_FIELD_DESC));
+    assert!(
+        !desc_row.contains("description:"),
+        "不得显示 description: 机械前缀"
+    );
     assert_eq!(
         grid.cell(rect.x + ROW_PREFIX_OPTION, desc0.rect.y).ch,
-        'd',
-        "description: 前缀必须对齐列 9：{desc_row:?}"
+        'l',
+        "描述正文必须直接对齐列 9：{desc_row:?}"
     );
     assert!(desc_row.contains("left list, right preview"));
-    assert!(row_text(&grid, area, desc1.rect.y).contains("description: top down"));
 }
 
 #[test]
@@ -658,24 +675,22 @@ fn other_without_custom_text_stays_a_single_row() {
 }
 
 #[test]
-fn wheel_zone_targets_the_single_unified_list() {
+fn wheel_zone_distinguishes_options_and_preview_panes() {
     let lx = lx_with(sample());
-    let area = surface(80, 30);
-    let lay = computed(&lx, area);
-    let preview = lay
-        .rows
-        .iter()
-        .find(|row| matches!(row.kind, RowKind::PreviewLine { line: 0, .. }))
-        .expect("preview");
-    assert_eq!(
-        wheel_zone(area, &lx, preview.rect.x + 1, preview.rect.y),
-        Some(AskWheelZone::Options)
-    );
-    assert_eq!(
-        wheel_zone(area, &lx, lay.options.x + 1, lay.options.y),
-        Some(AskWheelZone::Options)
-    );
-    assert_eq!(wheel_zone(area, &lx, 0, 0), None);
+    // 宽屏左右双栏与窄屏上下分区均精确区分 Options 与 Preview。
+    for area in [surface(110, 30), surface(80, 30)] {
+        let lay = computed(&lx, area);
+        assert!(lay.preview.width > 0 && lay.preview.height > 0);
+        assert_eq!(
+            wheel_zone(area, &lx, lay.preview.x + 1, lay.preview.y + 1),
+            Some(AskWheelZone::Preview)
+        );
+        assert_eq!(
+            wheel_zone(area, &lx, lay.options.x + 1, lay.options.y),
+            Some(AskWheelZone::Options)
+        );
+        assert_eq!(wheel_zone(area, &lx, 0, 0), None);
+    }
 }
 
 #[test]
@@ -766,55 +781,51 @@ fn overflow_draws_one_scrollbar_and_reserves_its_column() {
 }
 
 #[test]
-fn preview_scrolls_together_with_the_options_through_the_same_viewport() {
-    let mut options: Vec<AskOption> = (0..6)
+fn preview_scrolls_independently_from_options_and_renders_markdown() {
+    let mut options: Vec<AskOption> = (0..4)
         .map(|index| option(&format!("o{index}"), "desc", None))
         .collect();
     options[0].preview = Some(
-        (0..15)
-            .map(|i| format!("P{i}"))
+        (0..20)
+            .map(|i| format!("- **Item {i}** with `code_{i}`"))
             .collect::<Vec<_>>()
             .join("\n"),
     );
     let mut lx = lx_with(vec![question("q", false, options)]);
-    let area = surface(60, 20);
+    let area = surface(110, 16);
     let before = computed(&lx, area);
+    assert_eq!(before.preview_mode, PreviewMode::SideBySide);
     assert!(
-        before.content_rows > usize::from(before.options.height),
-        "内容必须溢出"
+        before.preview_lines.len() > usize::from(before.preview_body.height),
+        "预览区必须溢出"
     );
-    // 高亮项 0 首行优先置顶可见，超长预览末行 P14 在视口外。
-    assert!(
-        before
-            .rows
-            .iter()
-            .any(|row| matches!(row.kind, RowKind::OptionLabel { index: 0, line: 0 })),
-        "超长预览时高亮项标题必须保持可见"
+    assert_eq!(before.preview_scroll, 0);
+    let (scroll, total, visible) = super::preview_window(area, &lx).expect("preview window");
+    assert_eq!(
+        (scroll, total, visible),
+        (
+            0,
+            before.preview_lines.len(),
+            usize::from(before.preview_body.height)
+        )
     );
-    assert!(
-        !before
-            .rows
-            .iter()
-            .any(|row| matches!(row.kind, RowKind::PreviewLine { line: 14, .. }))
-    );
+
     {
         let ask = lx.ask.as_mut().expect("ask");
-        assert!(ask.scroll_viewport(
-            10,
-            before.scroll,
-            before.content_rows,
-            usize::from(before.options.height)
-        ));
+        assert!(ask.scroll_preview(20, scroll, total, visible));
     }
     let after = computed(&lx, area);
-    let line = after
-        .rows
-        .iter()
-        .find(|row| matches!(row.kind, RowKind::PreviewLine { line: 14, .. }))
-        .expect("滚动后预览末行进入同一个视口");
+    assert!(after.preview_scroll > 0);
+    assert_eq!(after.scroll, 0, "滚动预览区绝不牵动左侧选项列表");
     let grid = paint(&lx, area);
-    assert!(row_text(&grid, area, line.rect.y).contains("P14"));
-    assert_eq!(lx.ask.as_ref().expect("ask").highlight[0], 0);
+    let visible_preview: String = (after.preview_body.y..after.preview_body.bottom())
+        .map(|y| row_text(&grid, after.preview_body, y))
+        .collect();
+    assert!(visible_preview.contains("Item 19"), "{visible_preview:?}");
+    assert!(visible_preview.contains("code_19"), "{visible_preview:?}");
+    // 切换高亮后 preview_scroll 自动重置回 0。
+    lx.ask.as_mut().expect("ask").set_highlight(1);
+    assert_eq!(lx.ask.as_ref().expect("ask").preview_scroll(), 0);
 }
 
 #[test]
@@ -925,15 +936,10 @@ fn cursor_cell_never_lands_on_footer_and_drag_cell_clamps_to_other_bounds() {
     }
     let lay = computed(&lx, area);
     let visible = usize::from(lay.options.height);
-    let other0_idx = rows_model(
-        lx.ask.as_ref().expect("ask"),
-        lay.row_width,
-        lay.preview_option,
-        lay.preview_lines.len(),
-    )
-    .iter()
-    .position(|kind| matches!(kind, RowKind::Other { line: 0 }))
-    .expect("other0");
+    let other0_idx = rows_model(lx.ask.as_ref().expect("ask"), lay.row_width)
+        .iter()
+        .position(|kind| matches!(kind, RowKind::Other { line: 0 }))
+        .expect("other0");
     let start = (other0_idx + 1).saturating_sub(visible);
     lx.ask.as_mut().expect("ask").viewport = Some(start);
     let lay = computed(&lx, area);
@@ -969,69 +975,54 @@ fn cursor_cell_never_lands_on_footer_and_drag_cell_clamps_to_other_bounds() {
 }
 
 #[test]
-fn preview_box_diagram_aligns_misaligned_borders_without_outer_frame() {
+fn preview_box_diagram_aligns_misaligned_borders_in_markdown_preview_pane() {
     let lx = lx_with(vec![question(
         "layout",
         false,
         vec![option(
             "panel",
             "box preview",
-            Some("┌Panel──┐\n│ alpha\n│ beta |\n└───────┘"),
+            Some("┌───────┐\n│ alpha\n│ beta |\n└───────┘"),
         )],
     )]);
-    let area = surface(60, 24);
+    let area = surface(100, 24);
     let lay = computed(&lx, area);
-    let preview_rows: Vec<&VisualRow> = lay
-        .rows
-        .iter()
-        .filter(|row| matches!(row.kind, RowKind::PreviewLine { .. }))
-        .collect();
-    assert_eq!(preview_rows.len(), 4);
+    assert_eq!(lay.preview_mode, PreviewMode::SideBySide);
+    assert_eq!(lay.preview_lines.len(), 4);
 
     let grid = paint(&lx, area);
-    let indent = preview_indent(preview_rows[0].rect.width);
-    let inner_x = preview_rows[0].rect.x + indent;
-    let expected = ["┌Panel──┐", "│ alpha │", "│ beta  │", "└───────┘"];
-    for (row, want) in preview_rows.iter().zip(expected) {
-        let rendered = row_text(&grid, row.rect, row.rect.y);
-        assert_eq!(
-            rendered.trim(),
-            want,
-            "无外层框线包裹时每行应只有原字符图本身：{rendered:?}"
-        );
-        assert_eq!(grid.cell(inner_x, row.rect.y).style, style::md_read_rule());
-        assert_eq!(
-            grid.cell(inner_x + 8, row.rect.y).style,
-            style::md_read_rule()
-        );
+    let inner_x = lay.preview_body.x;
+    let expected = ["┌───────┐", "│ alpha │", "│ beta  │", "└───────┘"];
+    for (offset, want) in expected.iter().enumerate() {
+        let y = lay.preview_body.y + offset as u16;
+        let rendered = row_text(&grid, lay.preview_body, y);
+        assert_eq!(rendered.trim(), *want, "框图对齐与纯边线绘制：{rendered:?}");
+        assert_eq!(grid.cell(inner_x, y).style, style::md_read_rule());
+        assert_eq!(grid.cell(inner_x + 8, y).style, style::md_read_rule());
     }
-    assert_eq!(grid.cell(inner_x + 2, preview_rows[1].rect.y).ch, 'a');
+    assert_eq!(grid.cell(inner_x + 2, lay.preview_body.y + 1).ch, 'a');
     assert_eq!(
-        grid.cell(inner_x + 2, preview_rows[1].rect.y).style,
+        grid.cell(inner_x + 2, lay.preview_body.y + 1).style,
         style::md_read_body()
     );
 }
 
 #[test]
-fn preview_fenced_diagram_strips_fence_lines_in_rows_model_and_grid() {
+fn preview_fenced_diagram_and_code_render_cleanly_in_preview_pane() {
     let fenced = "```text\n┌──┐\n│a│\n└──┘\n```";
     let lx = lx_with(vec![question(
         "layout",
         false,
         vec![option("fenced", "with fence", Some(fenced))],
     )]);
-    let area = surface(60, 24);
+    let area = surface(100, 24);
     let lay = computed(&lx, area);
-    let preview_rows: Vec<&VisualRow> = lay
-        .rows
-        .iter()
-        .filter(|row| matches!(row.kind, RowKind::PreviewLine { .. }))
-        .collect();
-    assert_eq!(preview_rows.len(), 3);
+    assert_eq!(lay.preview_lines.len(), 3);
 
     let grid = paint(&lx, area);
-    for (row, want) in preview_rows.iter().zip(["┌──┐", "│a │", "└──┘"]) {
-        assert!(row_text(&grid, row.rect, row.rect.y).contains(want));
+    for (offset, want) in ["┌──┐", "│a │", "└──┘"].iter().enumerate() {
+        let y = lay.preview_body.y + offset as u16;
+        assert!(row_text(&grid, lay.preview_body, y).contains(want));
     }
 }
 
@@ -1048,7 +1039,7 @@ fn ask_layout_caches_preview_lines_once_and_skips_confirm_step() {
         ),
         question("theme", false, vec![option("dark", "d", None)]),
     ]);
-    let area = surface(60, 24);
+    let area = surface(100, 24);
     let lay = computed(&lx, area);
     assert_eq!(
         lay.preview_lines
@@ -1058,12 +1049,7 @@ fn ask_layout_caches_preview_lines_once_and_skips_confirm_step() {
         vec!["┌────┐", "│   x│", "└────┘"],
     );
     let grid = paint(&lx, area);
-    let first_preview = lay
-        .rows
-        .iter()
-        .find(|row| matches!(row.kind, RowKind::PreviewLine { line: 0, .. }))
-        .expect("preview row 0");
-    assert!(row_text(&grid, area, first_preview.rect.y).contains("┌────┐"));
+    assert!(row_text(&grid, lay.preview_body, lay.preview_body.y).contains("┌────┐"));
 
     {
         let ask = lx.ask.as_mut().expect("ask");
@@ -1071,5 +1057,6 @@ fn ask_layout_caches_preview_lines_once_and_skips_confirm_step() {
         assert!(ask.is_confirm());
     }
     let confirm_lay = computed(&lx, area);
+    assert_eq!(confirm_lay.preview_mode, PreviewMode::None);
     assert!(confirm_lay.preview_lines.is_empty());
 }
