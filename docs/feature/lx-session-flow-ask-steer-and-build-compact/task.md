@@ -116,7 +116,7 @@
   - **验收与测试**：
     - 在 `src/daemon/coordinator/engine/tests.rs` 新增真实端到端复现测试：`push_then_cancel_single_and_multiple_steers_in_headless_engine`，覆盖单条撤销、2 条以上队列撤销队尾与撤销前序项，验证 `Cancel` 返回 `true`、移除准确条目且不留残留。
 
-- [ ] **T4.2 `DaemonBridge` 按会话串行化 Steer HTTP 请求与本地未发消解**
+- [x] **T4.2 `DaemonBridge` 按会话串行化 Steer HTTP 请求与本地未发消解**
   - **涉及文件**：`src/event/daemon.rs`
   - **实现要点**：
     - 在 `DaemonBridge` 为每个 `session_id` 建立有序 FIFO steer 发送通道（替代无序独立 `tokio::spawn`），严格按顺序执行 `SubmitDaemonSteer` 与 `CancelDaemonSteer`。
