@@ -30,6 +30,13 @@ pub enum AskWheelZone {
     Preview,
 }
 
+/// 异步提问挂入队列的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskAsyncPushError {
+    /// 已达同窗格待答上限 [`AskState::MAX_PENDING_ASYNC_ASKS`]。
+    TooMany,
+}
+
 /// 当前挂起的一次提问。
 #[derive(Debug)]
 pub struct AskState {
@@ -54,6 +61,10 @@ pub struct AskState {
     pub custom_on: Vec<bool>,
     /// 当前题是否处于编辑态。
     pub editing: bool,
+    /// 是否为异步提问（由 `ask_async` 工具创建；不阻塞主轮、不占同步 `ChatStreams.asks`）。
+    pub async_mode: bool,
+    /// 异步题归属的稳定标识（工具调用 `call_id`）；同步题为 None。
+    pub question_ref: Option<String>,
     /// 是否停在 `Submit` 汇总 tab（只有多题 / 单题多选才有）。
     ///
     /// 单题单选没有汇总 tab：选中即提交，`confirm` 恒为 `false`。
@@ -83,6 +94,9 @@ impl AskState {
     /// 「其他」行内输入框最多占用的视觉行数。
     pub const MAX_OTHER_EDIT_ROWS: usize = 3;
 
+    /// 同窗格最多挂起的异步提问数（与单次 `ask` 题目上限一致）。
+    pub const MAX_PENDING_ASYNC_ASKS: usize = 4;
+
     /// 以题目列表构造面板；每题初始高亮第 0 行、无勾选、无手写。
     ///
     /// 单题 0 选项（纯自由文本）直接进入编辑态：用户无需先按 `Enter` 命中 `Other...`。
@@ -102,6 +116,8 @@ impl AskState {
             custom: (0..count).map(|_| AskEditor::new()).collect(),
             custom_on: vec![false; count],
             editing,
+            async_mode: false,
+            question_ref: None,
             confirm: false,
             list_scroll: 0,
             list_total: 0,
@@ -117,6 +133,21 @@ impl AskState {
     /// 附带来源头（外部实例 `provider · title`）。
     pub fn with_source(mut self, source: impl Into<String>) -> Self {
         self.source = Some(source.into());
+        self
+    }
+
+    /// 构造异步提问面板（`async_mode = true`，记录工具调用 `call_id`）。
+    pub fn new_async(key: RequestKey, call_id: String, questions: Vec<AskQuestion>) -> Self {
+        let mut ask = Self::new(key, call_id, questions);
+        ask.async_mode = true;
+        ask.question_ref = Some(ask.call_id.clone());
+        ask
+    }
+
+    /// 标记为异步提问并记录稳定归属；返回自身便于链式构造。
+    pub fn with_async(mut self, call_id: impl Into<String>) -> Self {
+        self.async_mode = true;
+        self.question_ref = Some(call_id.into());
         self
     }
 

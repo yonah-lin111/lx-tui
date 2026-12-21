@@ -272,7 +272,15 @@ pub(crate) fn deliver_with_stats(
     let Some(batch) = state.pane_anywhere(key.pane).and_then(|pane| {
         crate::app::state::lx::chat::steer::build_batch(&pane.lx.chat.pending_steers)
     }) else {
-        // 没有用户 pending steer 时，检查是否有满足分批屏障的待投后台汇报（subagent / external / shell），
+        // 没有用户 pending steer 时，先检查异步提问答案（独立队列，不污染输入历史）。
+        if super::ask_async::has_pending(state, &key) {
+            let inputs = super::ask_async::take_pending_for_loop(state, key.pane);
+            if !inputs.is_empty() {
+                let _ = reply.send(Ok(inputs));
+                return true;
+            }
+        }
+        // 再检查是否有满足分批屏障的待投后台汇报（subagent / external / shell），
         // 在当前轮 step 边界以 synthetic steer 批量注入（与空闲唤醒共用同一分批屏障）。
         if super::background_reports::has_pending_for_session(
             state,
@@ -784,6 +792,7 @@ pub(crate) fn has_pending(state: &AppState, key: &crate::app::state::RequestKey)
     active_assistant_id(state, key).is_some()
         && state.pane_anywhere(key.pane).is_some_and(|pane| {
             pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
-                && !pane.lx.chat.pending_steers.is_empty()
+                && (!pane.lx.chat.pending_steers.is_empty()
+                    || !pane.lx.chat.pending_async_answers.is_empty())
         })
 }

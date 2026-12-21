@@ -60,6 +60,7 @@ fn tool_surfaces_are_exact() {
             "write_stdin",
             "update_plan",
             "ask",
+            "ask_async",
             "curr_time",
             "change_directory",
             "spawn_agent",
@@ -73,7 +74,7 @@ fn tool_surfaces_are_exact() {
             "request_build",
         ]
     );
-    assert_eq!(ToolSurface::HybridMain.names().len(), 22);
+    assert_eq!(ToolSurface::HybridMain.names().len(), 23);
     assert!(!ToolSurface::Main.names().contains(&"preview"));
     assert!(!ToolSurface::HybridMain.names().contains(&"preview"));
     assert!(
@@ -153,6 +154,7 @@ fn exec_main_surface_drops_only_ask() {
     let names = ToolSurface::ExecMain.names();
     assert_eq!(names.len(), 18);
     assert!(!names.contains(&"ask"));
+    assert!(!names.contains(&"ask_async"));
     assert!(!names.contains(&"preview"));
     assert!(names.contains(&"change_directory"));
     let expected: Vec<&str> = ToolSurface::Main
@@ -161,6 +163,7 @@ fn exec_main_surface_drops_only_ask() {
         .copied()
         .filter(|name| {
             *name != "ask"
+                && *name != "ask_async"
                 && *name != "preview"
                 && *name != "enter_plan"
                 && *name != "request_build"

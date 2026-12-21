@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-26");
+    assert_eq!(PROMPT_VERSION, "lx-27");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -144,6 +144,9 @@ fn prompt_documents_the_ask_tool() {
         "permission",
         "1-4 concise questions",
         "`preview`",
+        "`ask_async` returns",
+        "does NOT block the turn",
+        "do not poll",
     ] {
         assert!(
             LX_SYSTEM_PROMPT.contains(needle),
@@ -158,8 +161,9 @@ fn prompt_documents_the_ask_tool() {
     );
     assert!(
         LX_SYSTEM_PROMPT.contains("You can call these tools:")
-            && LX_SYSTEM_PROMPT.contains("`ask`"),
-        "工具清单必须含 ask"
+            && LX_SYSTEM_PROMPT.contains("`ask`")
+            && LX_SYSTEM_PROMPT.contains("`ask_async`"),
+        "工具清单必须含 ask 与 ask_async"
     );
 }
 

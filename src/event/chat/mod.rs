@@ -4,6 +4,7 @@
 
 pub mod approval;
 pub mod ask;
+pub(crate) mod ask_async;
 pub(crate) mod background_reports;
 pub mod btw;
 pub mod compact;
@@ -610,6 +611,8 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::CancelChatStream { .. }
                 | Effect::BackgroundRunningShell { .. }
                 | Effect::AnswerAsk { .. }
+                | Effect::AnswerAsyncAsk { .. }
+                | Effect::DismissAsyncAsk { .. }
                 | Effect::AnswerApproval { .. }
                 | Effect::PersistWorkMode { .. }
                 | Effect::ResolveBuildReview { .. }
@@ -759,6 +762,25 @@ pub fn pump_chat_streams(
                 } else {
                     changed |= ask::answer(state, streams, &key, &call_id, answers);
                 }
+            }
+            Effect::AnswerAsyncAsk {
+                pane,
+                call_id,
+                questions,
+                answers,
+            } => {
+                changed |= ask_async::answer(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                    &call_id,
+                    &questions,
+                    &answers,
+                );
+            }
+            Effect::DismissAsyncAsk { pane, call_id } => {
+                changed |= ask_async::dismiss(state, pane, &call_id);
             }
             Effect::AnswerApproval {
                 key,

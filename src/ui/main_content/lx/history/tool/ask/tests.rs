@@ -16,16 +16,19 @@ fn ask() -> ToolCallView {
         detail: Some(Box::new(ToolDetailView::Ask(AskDetailView {
             questions: vec![
                 AskAnsweredView {
+                    id: "layout".into(),
                     header: "布局".into(),
                     question: "你要哪种布局？".into(),
                     answers: vec!["双栏".into()],
                 },
                 AskAnsweredView {
+                    id: "theme".into(),
                     header: "主题".into(),
                     question: "深色还是浅色？".into(),
                     answers: vec!["深色".into(), "用青色".into()],
                 },
             ],
+            pending: false,
         }))),
         model_output: None,
     }
@@ -126,16 +129,19 @@ fn empty_answers_and_zero_width_do_not_panic() {
     let mut call = ask();
     call.detail = Some(Box::new(ToolDetailView::Ask(AskDetailView {
         questions: vec![AskAnsweredView {
+            id: "layout".into(),
             header: "布局".into(),
             question: "布局？".into(),
             answers: Vec::new(),
         }],
+        pending: false,
     })));
     let text = flat(&call, 40, false);
     assert!(text.contains(text_agent::ASK_NO_ANSWER), "{text}");
     assert_eq!(rows(&call, 0, false), 0);
     call.detail = Some(Box::new(ToolDetailView::Ask(AskDetailView {
         questions: Vec::new(),
+        pending: false,
     })));
     assert_eq!(rows(&call, 40, false), 1);
 }

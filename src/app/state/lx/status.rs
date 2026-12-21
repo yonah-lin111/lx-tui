@@ -24,9 +24,9 @@ impl Lx {
             || !self.hooks.is_empty()
     }
 
-    /// 是否有挂起的 `ask` 面板（输入分支、标签页标记与 sweep 共用）。
+    /// 是否有挂起的 `ask` 面板或待答异步题（输入分支、标签页标记与 sweep 共用）。
     pub fn has_pending_ask(&self) -> bool {
-        self.ask.is_some()
+        self.ask.is_some() || !self.async_asks.is_empty()
     }
 
     /// 是否停留在 lx 首页（未绑定会话、无历史记录、非加载中且无任务/审批/ask 接管）。

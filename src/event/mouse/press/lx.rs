@@ -87,6 +87,9 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         .pane_anywhere(pane)
         .filter(|target| !ui::main_content::lx::approval_visible(&target.lx))
         .and_then(|target| {
+            if ui::main_content::lx::async_notice_hit(inner, &target.lx, mouse.column, mouse.row) {
+                return Some(None);
+            }
             let rect = ui::main_content::lx::ask_rect(inner, &target.lx)?;
             if !rect.contains((mouse.column, mouse.row).into()) {
                 return None;
@@ -101,6 +104,11 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     if let Some(hit) = ask_hit {
         if let Some(hit) = hit {
             update::apply_ask_click(state, pane, hit);
+        } else if state
+            .pane_anywhere(pane)
+            .is_some_and(|target| !target.lx.async_asks.is_empty())
+        {
+            update::expand_async_ask(state, pane);
         }
         *dirty = true;
         return;

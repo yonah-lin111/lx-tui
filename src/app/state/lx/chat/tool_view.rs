@@ -244,6 +244,8 @@ impl PlanSnapshotView {
 /// 一道题的作答展示数据（`ask` 卡片；不含选项与 preview）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskAnsweredView {
+    /// 题目稳定 id（用于按 id 回填答案）。
+    pub id: String,
     /// 题目标签（短标题）。
     pub header: String,
     /// 完整题干。
@@ -257,6 +259,8 @@ pub struct AskAnsweredView {
 pub struct AskDetailView {
     /// 按提问顺序的作答记录。
     pub questions: Vec<AskAnsweredView>,
+    /// 异步提问（`ask_async`）且尚未作答时为 true。
+    pub pending: bool,
 }
 
 impl AskDetailView {
@@ -266,12 +270,51 @@ impl AskDetailView {
             questions: questions
                 .iter()
                 .map(|question| AskAnsweredView {
+                    id: question.id.clone(),
                     header: question.header.clone(),
                     question: question.question.clone(),
                     answers: question.answers.clone(),
                 })
                 .collect(),
+            pending: false,
         }
+    }
+
+    /// 由 `ask_async` 已登记题目构造待答视图（刚调用时 answers 为空、pending=true）。
+    pub fn from_async_questions(questions: &[crate::chat::tools::ask::AskQuestion]) -> Self {
+        Self {
+            questions: questions
+                .iter()
+                .map(|question| AskAnsweredView {
+                    id: question.id.clone(),
+                    header: question.header.clone(),
+                    question: question.question.clone(),
+                    answers: Vec::new(),
+                })
+                .collect(),
+            pending: true,
+        }
+    }
+
+    /// 用户已作答并注入：把 pending 标为 false，保留题目顺序。
+    pub fn mark_answered(&mut self) -> bool {
+        if !self.pending {
+            return false;
+        }
+        self.pending = false;
+        true
+    }
+
+    /// 按 id 写回结构化答案（保持题目原序；未答的题保留空数组）。
+    pub fn apply_answers(&mut self, answers: &crate::chat::tools::AskAnswers) -> bool {
+        let changed = self.pending;
+        for question in &mut self.questions {
+            if let Some(found) = answers.get(&question.id) {
+                question.answers = found.clone();
+            }
+        }
+        self.pending = false;
+        changed
     }
 
     /// 由落库结果 JSON 还原；非 `ask` 结果或字段缺失返回 None（沿用旧记录兜底策略）。
@@ -282,10 +325,12 @@ impl AskDetailView {
 
     /// 由已解析的结果 JSON 构造（`ToolDetailView::from_result_json` 共用）。
     fn from_value(value: &Value) -> Option<Self> {
-        if value.get("tool").and_then(Value::as_str)? != "ask" {
+        let tool = value.get("tool").and_then(Value::as_str)?;
+        if tool != "ask" && tool != crate::chat::tools::ask::ASK_ASYNC_TOOL {
             return None;
         }
         let entries = value.get("questions")?.as_array()?;
+        let pending = value.get("tool").and_then(Value::as_str) == Some("ask_async");
         let mut questions = Vec::with_capacity(entries.len());
         for entry in entries {
             let answers = entry
@@ -295,12 +340,17 @@ impl AskDetailView {
                 .map(|answer| answer.as_str().map(str::to_string))
                 .collect::<Option<Vec<_>>>()?;
             questions.push(AskAnsweredView {
+                id: entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
                 header: entry.get("header")?.as_str()?.to_string(),
                 question: entry.get("question")?.as_str()?.to_string(),
                 answers,
             });
         }
-        Some(Self { questions })
+        Some(Self { questions, pending })
     }
 }
 
@@ -673,7 +723,7 @@ impl ToolDetailView {
                 let snapshot = PlanSnapshot::from_json(&value)?;
                 Some(Self::Plan(PlanSnapshotView::from_snapshot(&snapshot)))
             }
-            "ask" => Some(Self::Ask(AskDetailView::from_value(&value)?)),
+            "ask" | "ask_async" => Some(Self::Ask(AskDetailView::from_value(&value)?)),
             "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "wait_agent"
             | "close_agent" | "list_agents" | "cancel_agent_input" => Some(Self::Subagent(
                 SubagentDetailView::from_outcome_value(&value)?,

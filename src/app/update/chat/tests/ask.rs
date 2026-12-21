@@ -1271,3 +1271,148 @@ fn zero_option_up_stays_in_edit_mode_and_native_esc_arms_then_cancels() {
         "第二次 Esc 取消主轮流"
     );
 }
+
+use crate::app::effects::Effect;
+
+#[test]
+fn async_submit_emits_answer_async_effect_without_clock_compensation() {
+    let mut state = ready_state("草稿 abc");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms() - 10_000);
+        target.lx.ask = Some(AskState::new_async(
+            key.clone(),
+            "call-async".into(),
+            vec![question("q", false, &["A", "B"])],
+        ));
+    }
+    let before = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .turn_started_at_ms;
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ask
+            .as_ref()
+            .is_none_or(|ask| ask.call_id != "call-async"),
+        "单题单选回车后异步面板离开活动槽"
+    );
+    let (call_id, answers) = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::AnswerAsyncAsk {
+                call_id, answers, ..
+            } => Some((call_id.clone(), answers.clone())),
+            _ => None,
+        })
+        .expect("AnswerAsyncAsk");
+    assert_eq!(call_id, "call-async");
+    assert_eq!(answers.get("q"), Some(&vec!["A".to_string()]));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .turn_started_at_ms,
+        before,
+        "异步等待不补偿主轮计时"
+    );
+}
+
+#[test]
+fn esc_collapses_async_question_back_to_queue_keeping_draft() {
+    let mut state = ready_state("草稿 abc");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target.lx.ask = Some(AskState::new_async(
+            key.clone(),
+            "call-async".into(),
+            vec![question("q", false, &["A"])],
+        ));
+    }
+    let input_before = state.pane_anywhere(pane).expect("pane").lx.input.clone();
+    press(&mut state, LxInput::Escape);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.ask.is_none(), "Esc 收起异步面板");
+    assert_eq!(
+        target.lx.async_asks.front().map(|ask| ask.call_id.as_str()),
+        Some("call-async"),
+        "异步题回到队列队首"
+    );
+    assert_eq!(target.lx.input, input_before, "草稿全程不动");
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::CancelChatStream { .. })),
+        "Esc 收起异步题不得取消主轮"
+    );
+}
+
+#[test]
+fn empty_enter_expands_pending_async_question() {
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target
+            .lx
+            .push_async_ask(AskState::new_async(
+                key.clone(),
+                "call-async".into(),
+                vec![question("q", false, &["A"])],
+            ))
+            .expect("push");
+    }
+    press(&mut state, LxInput::Enter);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.ask.is_some(), "空输入 Enter 展开异步题");
+    assert!(target.lx.async_asks.is_empty());
+}
+
+#[test]
+fn ctrl_d_dismisses_active_async_question_without_cancelling_turn() {
+    let mut state = ready_state("draft");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target.lx.ask = Some(AskState::new_async(
+            key.clone(),
+            "call-async".into(),
+            vec![question("q", false, &["A"])],
+        ));
+    }
+    press(&mut state, LxInput::StopProcess);
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::DismissAsyncAsk { call_id, .. } if call_id == "call-async")),
+        "Ctrl+D 发出 DismissAsyncAsk"
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::CancelChatStream { .. })),
+        "显式取消异步题不打断主轮"
+    );
+}

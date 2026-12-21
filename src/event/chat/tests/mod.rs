@@ -493,6 +493,7 @@ fn pump(
                 }
                 AgentHostEvent::ApproveSandbox { .. } => {}
                 AgentHostEvent::AskUser { .. }
+                | AgentHostEvent::AskUserAsync { .. }
                 | AgentHostEvent::EnterPlan { .. }
                 | AgentHostEvent::RequestBuild { .. } => {
                     // ask / work_mode 的 UI 挂起与回执由独立单测覆盖。

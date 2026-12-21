@@ -16,6 +16,9 @@ use crate::chat::tools::ask::{AskAnswers, AskQuestion};
 
 use super::{ChatStreams, PendingAsk, active_assistant_id};
 
+/// 同窗格待答异步题达到上限时的稳定失败码。
+pub const ASK_ASYNC_LIMIT_CODE: &str = "too many pending async asks";
+
 /// 该窗格已有挂起提问时的稳定失败码（模型侧按工具失败处理）。
 pub const ASK_BUSY_CODE: &str = "another ask is already pending";
 
@@ -77,6 +80,42 @@ pub(crate) fn request(
     true
 }
 
+/// `ask_async` 的异步登记：挂入窗格待答队列后立即回执，不阻塞主轮。
+pub(crate) fn request_async(
+    state: &mut AppState,
+    key: RequestKey,
+    call_id: String,
+    questions: Vec<AskQuestion>,
+    reply: oneshot::Sender<Result<(), HostError>>,
+) -> bool {
+    // 归属校验先于一切写入：旧 generation / 窗格已删除的迟到请求回 Cancelled。
+    if state.pane_anywhere(key.pane).is_none() {
+        let _ = reply.send(Err(HostError::Cancelled));
+        return false;
+    }
+    let Some(pane) = state.pane_mut_anywhere(key.pane) else {
+        let _ = reply.send(Err(HostError::Cancelled));
+        return false;
+    };
+    let mut ask = AskState::new_async(key.clone(), call_id.clone(), questions);
+    let editor_width = pane
+        .lx
+        .input_width()
+        .saturating_add(crate::tiling::LX_INPUT_PREFIX)
+        .saturating_add(crate::tiling::LX_INPUT_SCROLLBAR)
+        .saturating_sub(crate::tiling::LX_ASK_EDITOR_INSET)
+        .max(1);
+    ask.resize_editor(editor_width, crate::tiling::LX_ASK_EDITOR_ROWS);
+    if let Err(crate::app::state::lx::AskAsyncPushError::TooMany) = pane.lx.push_async_ask(ask) {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ASK_ASYNC_LIMIT_CODE.to_string(),
+        }));
+        return false;
+    }
+    let _ = reply.send(Ok(()));
+    true
+}
+
 /// 取消挂起提问：取走回执通道并回 `Err(Cancelled)`，同时清该窗格面板。
 ///
 /// 返回 UI 是否发生变化。
@@ -94,7 +133,11 @@ pub(crate) fn clear(state: &mut AppState, key: &RequestKey) -> bool {
     let Some(pane) = state.pane_mut_anywhere(key.pane) else {
         return false;
     };
-    let mine = pane.lx.ask.as_ref().is_some_and(|ask| ask.key == *key);
+    let mine = pane
+        .lx
+        .ask
+        .as_ref()
+        .is_some_and(|ask| ask.key == *key && !ask.async_mode);
     if !mine {
         return false;
     }
@@ -165,6 +208,7 @@ pub(crate) fn sweep_orphans(state: &mut AppState, streams: &mut ChatStreams) -> 
             continue;
         };
         if let Some(ask) = target.lx.ask.as_ref()
+            && !ask.async_mode
             && !ask
                 .call_id
                 .starts_with(super::hybrid::elicitation::EXTERNAL_ASK_PREFIX)

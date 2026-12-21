@@ -36,6 +36,8 @@ pub(super) struct Layout {
     pub chat_bar: Option<Rect>,
     /// 聊天栏上方的 pending steer 提示区（每条一行，最多 `MAX_VISIBLE` 行）；无则为 None。
     pub pending: Option<Rect>,
+    /// 待答异步提问通知条（输入框上沿一行）；无则为 None。
+    pub async_notice: Option<Rect>,
     /// 后台任务**输出容器**矩形：占用原历史区（消息列表的位置）；未打开时为 None。
     pub task_output: Option<Rect>,
     /// 后台任务 **item 列表**矩形：仍在输入框原来的位置（替换输入框）；未打开时为 None。
@@ -65,6 +67,7 @@ impl Layout {
             input_visible: 0,
             chat_bar: None,
             pending: None,
+            async_notice: None,
             task_output: None,
             task_list: None,
             entries: Vec::new(),
@@ -191,6 +194,16 @@ pub(super) fn layout_with_openclaw(
         && y >= area.y
     {
         out.pending = Some(Rect::new(input.x, y, input.width, pending_h));
+    }
+
+    // 待答异步提问通知条：贴在输入框上沿之上，与输入框同宽（无 task/无展开 ask 时）。
+    if lx.ask.is_none()
+        && lx.task.is_none()
+        && !lx.async_asks.is_empty()
+        && let Some(y) = stack_top(&out, input).checked_sub(1)
+        && y >= area.y
+    {
+        out.async_notice = Some(Rect::new(input.x, y, input.width, 1));
     }
 
     if lx.task.is_some() {
@@ -358,14 +371,20 @@ pub(super) fn layout_with_openclaw(
 
 /// 输入框上方堆叠区（pending 提示区 → 聊天栏 → 输入框）的最上沿。
 pub(super) fn stack_top(lay: &Layout, input: Rect) -> u16 {
+    if let Some(notice) = lay.async_notice {
+        return notice.y;
+    }
     if let Some(pending) = lay.pending {
         return pending.y;
     }
     lay.chat_bar.map_or(input.y, |bar| bar.y)
 }
 
-/// 历史区底边：pending 提示区上沿 > 聊天栏上沿 > 输入框/ask/task 列表上沿。
+/// 历史区底边：异步通知条/pending 提示区上沿 > 聊天栏上沿 > 输入框/ask/task 列表上沿。
 pub(super) fn history_bottom(area: Rect, lay: &Layout) -> u16 {
+    if let Some(notice) = lay.async_notice {
+        return notice.y;
+    }
     if let Some(pending) = lay.pending {
         return pending.y;
     }

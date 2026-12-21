@@ -167,7 +167,11 @@ pub(super) fn rows_with_group(
         }
         None if call.name == "update_plan" => plan::rows(call, width, folds.body),
         None if call.name == "preview" => preview::rows(width),
-        None if call.name == crate::chat::tools::ask::ASK_TOOL => {
+        None if matches!(
+            call.name.as_str(),
+            crate::chat::tools::ask::ASK_TOOL | crate::chat::tools::ask::ASK_ASYNC_TOOL
+        ) =>
+        {
             ask::rows(call, width, folds.body)
         }
         None if call.name == "change_directory" => cwd::rows(call, width, folds.body),
@@ -524,7 +528,11 @@ pub(super) fn draw_animated(
             );
             return;
         }
-        None if call.name == crate::chat::tools::ask::ASK_TOOL => {
+        None if matches!(
+            call.name.as_str(),
+            crate::chat::tools::ask::ASK_TOOL | crate::chat::tools::ask::ASK_ASYNC_TOOL
+        ) =>
+        {
             ask::draw(
                 grid,
                 rect,
@@ -681,6 +689,7 @@ pub(super) fn has_expandable_content_with_group(
         | Some(crate::app::state::ToolDetailView::Ask(_)) => false,
         None if call.name == "update_plan"
             || call.name == crate::chat::tools::ask::ASK_TOOL
+            || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL
             || call.name == "preview" =>
         {
             false
@@ -918,7 +927,10 @@ pub(super) fn card_regions_with_group(
         ),
         Some(crate::app::state::ToolDetailView::Plan(_))
         | Some(crate::app::state::ToolDetailView::Ask(_)) => Vec::new(),
-        None if call.name == "update_plan" || call.name == crate::chat::tools::ask::ASK_TOOL => {
+        None if call.name == "update_plan"
+            || call.name == crate::chat::tools::ask::ASK_TOOL
+            || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL =>
+        {
             Vec::new()
         }
         Some(crate::app::state::ToolDetailView::Subagent(_)) => {

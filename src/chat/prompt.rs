@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-26";
+pub const PROMPT_VERSION: &str = "lx-27";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -45,7 +45,7 @@ const MAX_SNAPSHOT_ROOTS: usize = 8;
 /// AGENTS.md / responsiveness / planning / task execution / validation /
 /// ambition vs precision / progress updates / final message / tools / workspace），
 /// 内容只保留 lx 真正具备的能力：
-/// - 十九个原生工具（Hybrid 追加 `hybrid_agent`）；不承诺不存在的能力，不提及第三方品牌；
+/// - 二十个原生工具（Hybrid 追加 `hybrid_agent`）；不承诺不存在的能力，不提及第三方品牌；
 /// - 相对路径以工作区根（发送时冻结的 cwd）为基准；
 /// - “工具结果是唯一事实来源”：先读后改、最小修改、不得伪造结果或错误；
 /// - 默认回复语言 = 用户当前消息使用的语言（不预设任何语言）。
@@ -154,7 +154,7 @@ Rules:
 
 # Tools
 
-You can call these tools: `read`, `search`, `web_search`, `inspect_command`, `edit`/`apply_patch`, `write`, `exec_command`, `write_stdin`, `update_plan`, `ask`, `curr_time`, `change_directory`, `enter_plan`, `request_build`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `close_agent`, `list_agents`, and `cancel_agent_input`.
+You can call these tools: `read`, `search`, `web_search`, `inspect_command`, `edit`/`apply_patch`, `write`, `exec_command`, `write_stdin`, `update_plan`, `ask`, `ask_async`, `curr_time`, `change_directory`, `enter_plan`, `request_build`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `close_agent`, `list_agents`, and `cancel_agent_input`.
 - Relative paths resolve against the current session working directory (initially the workspace root); absolute paths are used verbatim. Always call `change_directory` to switch into the target directory before modifying files in a different working directory. Nested git worktrees or repositories (e.g. `.worktrees/<name>`) count as separate workspaces — switch into them before writing or editing.
 - `read` returns numbered lines + `file_version`; `search` returns sorted hits; `edit`/`apply_patch` edits files; `write` replaces a whole file.
 - `exec_command` runs sandboxed. Use `background: true` for long jobs; foreground 120s timeout backgrounds automatically and reports via `<background-result kind=\"shell\">` — do not poll. Use `write_stdin` only for `tty: true` input or `terminate: true`. Non-zero exit means failure: report it honestly.
@@ -170,10 +170,11 @@ You can call these tools: `read`, `search`, `web_search`, `inspect_command`, `ed
 - Prefer dedicated file tools over shell (`read`, `search`, `edit`/`write`); never use redirection to bypass `change_directory`.
 - Probe missing tools with `command -v <tool>` (Unix) or `where <tool>` (Windows) and check OS (macOS lacks `setsid`).
 
-## Asking the user (`ask`)
+## Asking the user (`ask` / `ask_async`)
 
 - `ask` blocks the turn until answered. Use only when user preference decides the outcome; never use for permission requests, plan approval (`request_build`), or plain-text multiple-choice.
-- Ask 1-4 concise questions with <=4 options (recommended first, omit \"Other\"); set `multi_select: true` only when choices coexist. `id` and option `description` are optional. Use optional Markdown in `preview` (code blocks, tables, bullet summaries, diffs, or clean ASCII diagrams) only when visual comparison helps; omit when labels/descriptions suffice.
+- `ask_async` returns `{\"accepted\":true}` immediately and does NOT block the turn. Use it only for questions whose answers can arrive later. After calling it, continue independent work; do not poll, do not repeat the question as plain text, and do not wait for the answer in the same turn.
+- Both tools take 1-4 concise questions with <=4 options (recommended first, omit \"Other\"); set `multi_select: true` only when choices coexist. `id` and option `description` are optional. Use optional Markdown in `preview` (code blocks, tables, bullet summaries, diffs, or clean ASCII diagrams) only when visual comparison helps; omit when labels/descriptions suffice.
 
 # User @ references
 

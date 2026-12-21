@@ -148,3 +148,52 @@ async fn cancelled_ask_interrupts_turn_and_settles_remaining_calls() {
     );
     assert!(!fixture.exists("never.txt"), "无文件副作用");
 }
+
+/// 异步提问：立即返回 `{"accepted":true}`，不等待答案并继续下一步采样。
+#[tokio::test]
+async fn ask_async_returns_accepted_immediately_and_continues_sampling() {
+    let fixture = Fixture::new("ask-async-ok");
+    let script = Script::new(
+        vec![
+            tool_calls(&[("c1", "ask_async", ASK_ARGS, 0)], None),
+            final_response("continued", None),
+        ],
+        StopReason::Complete,
+    );
+    let host = RecordingHost::new();
+    let executor = RecordingExecutor::new();
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        host.clone(),
+        executor,
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        host.trace(),
+        vec![
+            HostTrace::Begin("c1".into()),
+            HostTrace::AskAsync("c1".into(), 1),
+            HostTrace::Finish("c1".into(), false),
+        ],
+        "AskUserAsync 立即登记并夹在 Begin/Finish 之间"
+    );
+    assert_eq!(script.request_count(), 2, "登记成功后继续下一步采样");
+    let result = script
+        .items_of(1)
+        .into_iter()
+        .find_map(|item| match item {
+            ModelItem::ToolResult {
+                call_id,
+                content,
+                is_error,
+                ..
+            } if call_id == "c1" => Some((content, is_error)),
+            _ => None,
+        })
+        .expect("ask_async result present");
+    assert!(!result.1);
+    assert_eq!(result.0, "{\"accepted\":true}");
+}

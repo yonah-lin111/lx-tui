@@ -20,6 +20,7 @@ pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
             | "apply_patch"
             | "write"
             | "ask"
+            | "ask_async"
             | "update_plan"
             | "change_directory"
             | "enter_plan"

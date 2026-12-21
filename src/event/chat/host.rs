@@ -71,6 +71,13 @@ pub enum AgentHostEvent {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
+    /// 异步提问登记：挂入窗格 pending 队列后立即回执，不等待作答。
+    AskUserAsync {
+        key: RequestKey,
+        call_id: String,
+        questions: Vec<AskQuestion>,
+        reply: oneshot::Sender<Result<(), HostError>>,
+    },
     EnterPlan {
         key: RequestKey,
         args: crate::chat::work_mode::EnterPlanArgs,
@@ -180,6 +187,7 @@ impl AgentHostEvent {
             Self::BeginTool { key, .. }
             | Self::FinishTool { key, .. }
             | Self::AskUser { key, .. }
+            | Self::AskUserAsync { key, .. }
             | Self::EnterPlan { key, .. }
             | Self::RequestBuild { key, .. }
             | Self::ApproveSandbox { key, .. }
@@ -262,6 +270,16 @@ impl AgentHost for EventHost {
                 questions,
                 reply,
             } => AgentHostEvent::AskUser {
+                key: self.key.clone(),
+                call_id,
+                questions,
+                reply,
+            },
+            AgentHostRequest::AskUserAsync {
+                call_id,
+                questions,
+                reply,
+            } => AgentHostEvent::AskUserAsync {
                 key: self.key.clone(),
                 call_id,
                 questions,
@@ -449,6 +467,12 @@ pub fn handle_agent_host_event(
             questions,
             reply,
         } => super::ask::request(state, streams, key, call_id, questions, reply),
+        AgentHostEvent::AskUserAsync {
+            key,
+            call_id,
+            questions,
+            reply,
+        } => super::ask::request_async(state, key, call_id, questions, reply),
         AgentHostEvent::EnterPlan { key, args, reply } => {
             super::work_mode::handle_enter_plan(state, streams, persistence, key, args, reply)
         }
@@ -483,10 +507,19 @@ pub fn handle_agent_host_event(
                 let _ = reply.send(Vec::new());
                 return false;
             }
-            let Some(xml) = streams.drain_mid_turn_state_update_xml(&key.session) else {
-                let _ = reply.send(Vec::new());
+            let Some(mut xml) = streams.drain_mid_turn_state_update_xml(&key.session) else {
+                // 没有用户侧状态更新时，若仍有待答异步题则附一句步边界提醒。
+                let updates = super::ask_async::pending_reminder(state, key.pane)
+                    .map(|line| vec![line])
+                    .unwrap_or_default();
+                let _ = reply.send(updates);
                 return false;
             };
+            if let Some(reminder) = super::ask_async::pending_reminder(state, key.pane) {
+                xml.push_str(&format!(
+                    "\n<turn_context><runtime_context>\n{reminder}\n</runtime_context></turn_context>"
+                ));
+            }
             let mut ui_changed = false;
             let assistant_id =
                 state

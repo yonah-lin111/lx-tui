@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 /// 稳定工具名清单（错误消息、系统提示与测试共用一份，不各写一遍）。
-pub const TOOL_NAMES: [&str; 12] = [
+pub const TOOL_NAMES: [&str; 13] = [
     "read",
     "search",
     "web_search",
@@ -17,6 +17,7 @@ pub const TOOL_NAMES: [&str; 12] = [
     "write_stdin",
     "update_plan",
     "ask",
+    "ask_async",
     "curr_time",
     "change_directory",
     "inspect_command",
@@ -377,6 +378,13 @@ pub enum ToolExecutionResult {
     Ask {
         /// 按题目顺序的作答记录。
         questions: Vec<super::ask::AnsweredQuestion>,
+    },
+    /// 异步提问已登记；模型立即拿到 `{"accepted":true}`，答案稍后以结构化消息回投。
+    ///
+    /// 落库 JSON 自包含待答题目与 `call_id`，供历史卡片与事件层后续匹配。
+    AskAsyncAccepted {
+        call_id: String,
+        questions: Vec<super::ask::AskQuestion>,
     },
     /// 子 agent 控制工具的结果。
     ///

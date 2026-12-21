@@ -229,6 +229,7 @@ fn work_mode_tool_surface_filters_plan_and_build_tools_strictly() {
     assert!(plan_ro_names.contains(&"read"));
     assert!(plan_ro_names.contains(&"search"));
     assert!(plan_ro_names.contains(&"ask"));
+    assert!(plan_ro_names.contains(&"ask_async"));
     assert!(!plan_ro_names.contains(&"edit"));
     assert!(!plan_ro_names.contains(&"write"));
     assert!(!plan_ro_names.contains(&"exec_command"));

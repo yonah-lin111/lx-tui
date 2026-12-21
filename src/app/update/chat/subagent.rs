@@ -568,6 +568,103 @@ pub fn on_subagent_finished(
     true
 }
 
+/// 异步提问答案作为合成 user 消息提交：加入消息 + assistant 流式占位并启动网络流。
+///
+/// 不消费用户草稿、不写 `prompt_history`（文本在 `<user_answer>` 包裹内）。
+pub fn on_async_answer_committed(
+    state: &mut AppState,
+    pane: PaneId,
+    committed: &crate::db::chat::TurnCommitted,
+    envelope: String,
+) -> bool {
+    let models = state.models.clone();
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    target.lx.chat.turn_started_at_ms = Some(committed.created_at_ms);
+    target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
+    target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
+    target.lx.chat.messages.push(ChatMessageView {
+        id: committed.user_message_id.clone(),
+        sequence: committed.user_sequence,
+        kind: "chat".into(),
+        role: "user".into(),
+        status: "complete".into(),
+        turn_index: committed.turn_index,
+        shell: None,
+        steps: vec![crate::app::state::AssistantStepView::Part {
+            position: 0,
+            part: crate::app::state::ChatPartView {
+                kind: crate::chat::events::PartKind::Text,
+                content: envelope,
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    let model_label = target
+        .lx
+        .chat
+        .effective_selection(&models)
+        .map(|selection| models.model_display_name(&selection.provider, &selection.model));
+    target.lx.chat.messages.push(ChatMessageView {
+        id: committed.assistant_message_id.clone(),
+        sequence: committed.assistant_sequence,
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "streaming".into(),
+        turn_index: committed.turn_index,
+        shell: None,
+        steps: Vec::new(),
+        model_label,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    target.lx.chat.follow_bottom = true;
+    target.lx.chat.clear_retry();
+    target.lx.chat.generation_counter = target.lx.chat.generation_counter.wrapping_add(1);
+    let key = crate::app::state::RequestKey {
+        pane,
+        session: committed.session_id.clone(),
+        generation: target.lx.chat.generation_counter,
+    };
+    target.lx.chat.main_stopped = false;
+    target.lx.chat.request = crate::app::state::RequestState::Streaming {
+        key: key.clone(),
+        assistant_id: committed.assistant_message_id.clone(),
+    };
+    target.lx.chat.status.streaming = true;
+    state
+        .effects
+        .push(crate::app::effects::Effect::StartChatStream {
+            key,
+            assistant_id: committed.assistant_message_id.clone(),
+        });
+    true
+}
+
 /// 报告批次已提交：加入报告消息 + assistant 流式占位，并启动网络流。
 ///
 /// 报告消息只在后台自动轮出现；`wait_agent` 已消费的报告不会走到这里。

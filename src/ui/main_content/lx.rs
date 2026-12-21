@@ -584,6 +584,9 @@ fn build_with_context(
     if let Some(rect) = lay.pending {
         steer_strip::draw(&mut grid, rect, lx);
     }
+    if let Some(rect) = lay.async_notice {
+        draw_async_notice(&mut grid, rect, lx);
+    }
     chat_bar::draw(&mut grid, lay.chat_bar, lx);
     let mut cursor = None;
     let mut sticky = None;
@@ -718,6 +721,9 @@ fn build_chat(
     if let Some(rect) = lay.pending {
         steer_strip::draw(&mut grid, rect, lx);
     }
+    if let Some(rect) = lay.async_notice {
+        draw_async_notice(&mut grid, rect, lx);
+    }
     chat_bar::draw(&mut grid, lay.chat_bar, lx);
     let mut cursor = None;
     // 后台任务面板：输出容器占原消息列表位置，item 列表仍在原输入框位置。
@@ -778,6 +784,25 @@ fn build_chat(
         }
     }
     (grid, cursor, sticky)
+}
+
+/// 绘制待答异步提问通知条：`● N pending question(s) · Enter to answer`（单行，尾部截断）。
+fn draw_async_notice(grid: &mut Grid, rect: Rect, lx: &Lx) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    let count = lx.async_asks.len();
+    if count == 0 {
+        return;
+    }
+    let text = text::agent::ask_async_notice(count);
+    grid.put_clipped(
+        rect.x.saturating_add(1),
+        rect.y,
+        &format!("{} {text}", text::agent::STEP_MARK_DOT_FILLED),
+        style::accent(),
+        rect.width.saturating_sub(1),
+    );
 }
 
 /// 本地会话输入框顶边标签：右侧绘制沙箱权限模式，独立终端回退时左侧附带当前工作目录。
@@ -969,6 +994,13 @@ pub fn ask_preview_window(area: Rect, lx: &Lx) -> Option<(usize, usize, usize)> 
 /// 一次布局同时返回 `ask` 列表窗口、独立预览窗口与 `Other` 编辑器精确正文列宽（避免每帧重复计算）。
 pub fn ask_windows_and_editor_width(area: Rect, lx: &Lx) -> Option<ask::AskWindows> {
     ask::windows_and_editor_width(area, lx)
+}
+
+/// 异步提问通知条命中：坐标落在通知条内返回 true（点击展开队首异步题）。
+pub(crate) fn async_notice_hit(area: Rect, lx: &Lx, column: u16, row: u16) -> bool {
+    layout(area, lx)
+        .async_notice
+        .is_some_and(|rect| rect.contains((column, row).into()))
 }
 
 #[cfg(test)]

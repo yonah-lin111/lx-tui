@@ -1229,10 +1229,12 @@ fn ask_step(position: i64, question: &str) -> AssistantStepView {
             result_json: None,
             detail: Some(Box::new(ToolDetailView::Ask(AskDetailView {
                 questions: vec![AskAnsweredView {
+                    id: "q".into(),
                     header: "Q".into(),
                     question: question.into(),
                     answers: vec!["yes".into()],
                 }],
+                pending: false,
             }))),
             model_output: None,
         },

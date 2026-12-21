@@ -66,6 +66,9 @@ impl AgentHost for ScriptedHookHost {
             AgentHostRequest::AskUser { reply, .. } => {
                 let _ = reply.send(Err(HostError::Cancelled));
             }
+            AgentHostRequest::AskUserAsync { reply, .. } => {
+                let _ = reply.send(Err(HostError::Cancelled));
+            }
             AgentHostRequest::EnterPlan { reply, .. } => {
                 let _ = reply.send(Err(HostError::Cancelled));
             }

@@ -478,6 +478,9 @@ impl ExecSubagentPool {
             AgentHostRequest::AskUser { reply, .. } => {
                 let _ = reply.send(Err(failed("unsupported in subagent")));
             }
+            AgentHostRequest::AskUserAsync { reply, .. } => {
+                let _ = reply.send(Err(failed("unsupported in subagent")));
+            }
             AgentHostRequest::EnterPlan { reply, .. } => {
                 let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
                     reason: "subagents cannot change work mode".into(),

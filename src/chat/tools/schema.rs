@@ -10,8 +10,9 @@
 use serde_json::{Value, json};
 
 use super::ask::{
-    MAX_ASK_DESC_CHARS, MAX_ASK_HEADER_CHARS, MAX_ASK_ID_CHARS, MAX_ASK_LABEL_CHARS,
-    MAX_ASK_OPTIONS, MAX_ASK_PREVIEW_BYTES, MAX_ASK_QUESTION_CHARS, MAX_ASK_QUESTIONS,
+    ASK_ASYNC_TOOL, ASK_TOOL, MAX_ASK_DESC_CHARS, MAX_ASK_HEADER_CHARS, MAX_ASK_ID_CHARS,
+    MAX_ASK_LABEL_CHARS, MAX_ASK_OPTIONS, MAX_ASK_PREVIEW_BYTES, MAX_ASK_QUESTION_CHARS,
+    MAX_ASK_QUESTIONS,
 };
 use super::types::ToolSpec;
 use super::{MAX_READ_LINES, MAX_SEARCH_RESULTS};
@@ -22,7 +23,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 22] = [
+static TOOLS: [ToolSpec; 23] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -129,6 +130,17 @@ static TOOLS: [ToolSpec; 22] = [
         ask_parameters,
     ),
     ToolSpec::new(
+        ASK_ASYNC_TOOL,
+        "Ask the user 1-4 short questions and return {\"accepted\":true} immediately without \
+         blocking the turn. Continue independent work after calling it; do not poll, do not wait \
+         for the answer in the same turn, and do not repeat the questions as plain text. Use the \
+         blocking `ask` tool when the next step truly depends on the answer; do not use this for \
+         permission requests. Each question has 0-4 options (recommended first) plus automatic \
+         free-form input; `multi_select` allows several choices. Optional `preview` rules match \
+         `ask`. Answers arrive later as a structured user message with the call_id.",
+        ask_async_parameters,
+    ),
+    ToolSpec::new(
         "curr_time",
         "Return the current real-time UTC clock in `YYYY-MM-DD HH:MM:SS UTC` format. \
          Takes an empty JSON object `{}`.",
@@ -179,7 +191,7 @@ static TOOLS: [ToolSpec; 22] = [
     ),
 ];
 
-/// 全部可用工具规格（固定二十一个：20 项原生工具 + `hybrid_agent`）。
+/// 全部可用工具规格（固定二十三项：21 项原生工具 + `hybrid_agent` + `ask_async`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
@@ -496,7 +508,8 @@ pub fn filter_tools_for_work_mode(
                         | "web_search"
                         | "inspect_command"
                         | "curr_time"
-                        | "ask"
+                        | ASK_TOOL
+                        | ASK_ASYNC_TOOL
                         | "spawn_agent"
                         | "interrupt_agent"
                         | "close_agent"
@@ -992,6 +1005,16 @@ fn update_plan_parameters() -> Value {
 
 /// `ask` 参数 schema。
 fn ask_parameters() -> Value {
+    ask_questions_parameters()
+}
+
+/// `ask_async` 参数 schema（与 `ask` 共用 questions 结构）。
+fn ask_async_parameters() -> Value {
+    ask_questions_parameters()
+}
+
+/// `ask` / `ask_async` 共用的 questions 参数 schema。
+fn ask_questions_parameters() -> Value {
     json!({
         "type": "object",
         "properties": {

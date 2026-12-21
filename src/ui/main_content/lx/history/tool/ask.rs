@@ -111,7 +111,13 @@ pub(super) fn status_of(call: &ToolCallView) -> Option<String> {
         return Some(a::ASK_WAITING.to_string());
     }
     match call.detail.as_deref() {
-        Some(ToolDetailView::Ask(view)) => Some(a::ask_question_count(view.questions.len())),
+        Some(ToolDetailView::Ask(view)) => {
+            if view.pending {
+                Some(a::ASK_ASYNC_PENDING.to_string())
+            } else {
+                Some(a::ask_question_count(view.questions.len()))
+            }
+        }
         _ => None,
     }
 }

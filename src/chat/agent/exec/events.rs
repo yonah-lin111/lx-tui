@@ -472,6 +472,7 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
             }
         }
         ToolExecutionResult::Process(process) => process_summary(process),
+        ToolExecutionResult::AskAsyncAccepted { .. } => "accepted".to_string(),
         ToolExecutionResult::Plan(snapshot) => format!(
             "{}/{} steps completed",
             snapshot.completed(),

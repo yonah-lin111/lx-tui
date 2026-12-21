@@ -574,3 +574,41 @@ fn is_question_answered_tracks_selected_multi_and_custom_answers() {
     assert!(ask.commit_edit());
     assert!(ask.is_question_answered(2));
 }
+
+#[test]
+fn async_ask_queue_is_separate_bounded_and_clears_with_all_asks() {
+    let mut lx = Lx::new();
+    let ask = AskState::new_async(
+        key(),
+        "call-async".into(),
+        vec![question("q", false, &["A"])],
+    );
+    assert!(ask.async_mode);
+    assert_eq!(ask.question_ref.as_deref(), Some("call-async"));
+    assert!(lx.push_async_ask(ask).is_ok());
+    assert!(lx.ask.is_none(), "异步题不抢占同步活动槽");
+    for index in 1..AskState::MAX_PENDING_ASYNC_ASKS {
+        let ask = AskState::new_async(
+            key(),
+            format!("call-{index}"),
+            vec![question("q", false, &["A"])],
+        );
+        assert!(lx.push_async_ask(ask).is_ok());
+    }
+    let extra = AskState::new_async(key(), "call-5".into(), vec![question("q", false, &["A"])]);
+    assert_eq!(lx.push_async_ask(extra), Err(AskAsyncPushError::TooMany));
+    assert_eq!(lx.async_asks.len(), AskState::MAX_PENDING_ASYNC_ASKS);
+    assert!(lx.promote_next_async_ask());
+    assert_eq!(
+        lx.ask.as_ref().map(|ask| ask.call_id.as_str()),
+        Some("call-async")
+    );
+    assert!(lx.collapse_active_async_ask());
+    assert_eq!(
+        lx.async_asks.front().map(|ask| ask.call_id.as_str()),
+        Some("call-async")
+    );
+    lx.clear_all_asks();
+    assert!(lx.async_asks.is_empty(), "clear_all_asks 同步清空异步题");
+    assert!(lx.ask.is_none());
+}

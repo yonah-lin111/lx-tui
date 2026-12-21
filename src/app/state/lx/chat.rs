@@ -34,7 +34,7 @@ pub use queries::{
     summary_slot,
 };
 pub use shell::{PendingShell, QueuedSubmission, UserShellView};
-pub use steer::{PendingSteer, SteerBatch, build_batch};
+pub use steer::{PendingAsyncAnswer, PendingSteer, SteerBatch, build_batch};
 pub use steps::{
     AssistantStepView, ChatMessageView, ChatPartView, ToolCallView, ToolStatus, ToolSummary,
     relativize_project_path,
@@ -337,6 +337,8 @@ pub struct LxChat {
     pub queue: Vec<QueuedSubmission>,
     /// 已提交、尚未注入当前轮的 steer（按提交顺序；只存在内存）。
     pub pending_steers: Vec<PendingSteer>,
+    /// 已作答、等待注入的异步提问答案（与 `pending_steers` 分离，避免被 Esc 撤回/进输入历史）。
+    pub pending_async_answers: std::collections::VecDeque<PendingAsyncAnswer>,
     /// 正常结束后正在提升为下一轮的 pending 条数；`on_turn_committed` 据此消费。
     pub promoting_steers: usize,
     /// Daemon 模式下已由共享 Daemon 确认接收（`SteerAccepted`）的 `pending_steers` 数量。
@@ -471,6 +473,7 @@ impl LxChat {
             pending_shells: Vec::new(),
             queue: Vec::new(),
             pending_steers: Vec::new(),
+            pending_async_answers: std::collections::VecDeque::new(),
             promoting_steers: 0,
             daemon_accepted_steers: 0,
             daemon_steer_ids: Vec::new(),
@@ -587,6 +590,7 @@ impl LxChat {
         self.pending_shells.clear();
         self.queue.clear();
         self.pending_steers.clear();
+        self.pending_async_answers.clear();
         self.promoting_steers = 0;
         self.daemon_accepted_steers = 0;
         self.daemon_steer_ids.clear();

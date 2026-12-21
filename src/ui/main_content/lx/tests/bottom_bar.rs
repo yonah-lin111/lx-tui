@@ -485,3 +485,36 @@ fn agents_editing_renders_footer_above_clean_pane_border() {
         expected_clean_bottom_border(pane_rect.width)
     );
 }
+
+#[test]
+fn async_notice_renders_above_input_and_clears_when_expanded() {
+    let pane_rect = Rect::new(0, 0, 80, 18);
+    let mut lx = Lx::new();
+    lx.push_async_ask(AskState::new_async(
+        RequestKey {
+            pane: PaneId::alloc(),
+            session: "s".into(),
+            generation: 1,
+        },
+        "call-async".into(),
+        sample_ask().questions.clone(),
+    ))
+    .expect("push async");
+    let (buf, inner, _cursor) = render_bordered_pane(pane_rect, &lx);
+    let lay = layout(inner, &lx);
+    let notice = lay.async_notice.expect("async notice rect");
+    let input = lay.input.expect("input rect");
+    assert_eq!(notice.bottom(), input.y, "通知条贴在输入框上沿之上");
+    assert_eq!(notice.x, input.x, "通知条与输入框同宽");
+    assert_eq!(notice.width, input.width);
+    let line = row_string(&buf, inner, notice.y);
+    assert!(
+        line.contains("1 pending question · Enter to answer"),
+        "{line:?}"
+    );
+    // 展开后通知条隐藏、面板替换输入框。
+    assert!(lx.promote_next_async_ask());
+    let expanded = layout(inner, &lx);
+    assert!(expanded.async_notice.is_none(), "展开后不再显示通知条");
+    assert!(expanded.ask.is_some());
+}

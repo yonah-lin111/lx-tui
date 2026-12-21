@@ -57,7 +57,7 @@ pub use approval::{
     ApprovalAction, ApprovalOption, ApprovalState, ExternalApprovalKind, ExternalApprovalOption,
     ExternalUrlDecision,
 };
-pub use ask::{AskEditor, AskHit, AskState, AskWheelZone};
+pub use ask::{AskAsyncPushError, AskEditor, AskHit, AskState, AskWheelZone};
 pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
 pub use chat::{
@@ -291,6 +291,8 @@ pub struct Lx {
     pub ask: Option<AskState>,
     /// 并发提问的 FIFO 待答队列（主 Agent 与多个外部实例同时提问时排队）。
     pub ask_queue: std::collections::VecDeque<AskState>,
+    /// 异步提问待答队列（不占主 `ask` 槽位、不阻塞输入）；上限见 [`AskState::MAX_PENDING_ASYNC_ASKS`]。
+    pub async_asks: std::collections::VecDeque<AskState>,
     /// 待处理的沙箱审批（FIFO，队首展示）。
     pub approvals: std::collections::VecDeque<ApprovalState>,
     /// 本会话的沙箱模式覆盖（None = 跟随全局默认）。
@@ -480,6 +482,7 @@ impl Lx {
             task: None,
             ask: None,
             ask_queue: std::collections::VecDeque::new(),
+            async_asks: std::collections::VecDeque::new(),
             approvals: std::collections::VecDeque::new(),
             sandbox_mode: None,
             sandbox_exact_rules: Vec::new(),

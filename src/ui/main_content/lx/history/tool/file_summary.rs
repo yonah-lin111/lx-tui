@@ -444,6 +444,7 @@ fn curr_time_value(call: &ToolCallView) -> Option<String> {
 fn suppresses_raw_json_fallback(name: &str) -> bool {
     name == "update_plan"
         || name == crate::chat::tools::ask::ASK_TOOL
+        || name == crate::chat::tools::ask::ASK_ASYNC_TOOL
         || name == crate::chat::tools::WEB_SEARCH_TOOL
         || name == crate::chat::hybrid::HYBRID_TOOL_NAME
         || crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&name)

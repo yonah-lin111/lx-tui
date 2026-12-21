@@ -35,6 +35,8 @@ enum HostTrace {
     Begin(String),
     /// 向 UI 提问（call ID + 题数）。
     Ask(String, usize),
+    /// 向 UI 异步登记提问（call ID + 题数）。
+    AskAsync(String, usize),
     /// 工作目录切换（call ID + directory 参数）。
     ChangeDirectory(String, String),
     /// call ID + 是否为「未执行就取消」结算。
@@ -79,6 +81,8 @@ struct RecordingHost {
     finished_outcomes: Arc<Mutex<Vec<(String, ToolOutcome)>>>,
     /// 提问回执脚本（默认空答案）。`HostError` 可 Clone，可重复消费。
     ask_result: Arc<Mutex<Result<AskAnswers, HostError>>>,
+    /// 异步提问登记回执脚本（默认成功）。
+    ask_async_result: Arc<Mutex<Result<(), HostError>>>,
     /// 子 agent 控制操作回执（默认取消：模拟无事件层）。
     subagent_result: Arc<Mutex<Result<crate::chat::agent::SubagentOutcome, HostError>>>,
     subagent_queue: Arc<Mutex<VecDeque<Result<crate::chat::agent::SubagentOutcome, HostError>>>>,
@@ -116,6 +120,7 @@ impl Default for RecordingHost {
             begun_calls: Arc::new(Mutex::new(Vec::new())),
             finished_outcomes: Arc::new(Mutex::new(Vec::new())),
             ask_result: Arc::new(Mutex::new(Ok(AskAnswers::new()))),
+            ask_async_result: Arc::new(Mutex::new(Ok(()))),
             subagent_result: Arc::new(Mutex::new(Err(HostError::Cancelled))),
             subagent_queue: Arc::new(Mutex::new(VecDeque::new())),
             subagent_ops: Arc::new(Mutex::new(Vec::new())),
@@ -345,6 +350,18 @@ impl AgentHost for RecordingHost {
                     .expect("lock")
                     .push(HostTrace::Ask(call_id, questions.len()));
                 let result = self.ask_result.lock().expect("lock").clone();
+                let _ = reply.send(result);
+            }
+            AgentHostRequest::AskUserAsync {
+                call_id,
+                questions,
+                reply,
+            } => {
+                self.trace
+                    .lock()
+                    .expect("lock")
+                    .push(HostTrace::AskAsync(call_id, questions.len()));
+                let result = self.ask_async_result.lock().expect("lock").clone();
                 let _ = reply.send(result);
             }
             AgentHostRequest::EnterPlan { reply, .. } => {

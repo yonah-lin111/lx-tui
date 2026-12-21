@@ -603,8 +603,16 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             after_editor_edit(state, pane_id, command);
         }
         // 无面板且 Native 空闲时 Enter 发送；流中不重复发送。
+        // 存在待答异步题且输入为空时，Enter 改为展开队首异步题（不触碰草稿）。
         LxInput::Enter => {
-            super::chat::try_send(state, pane_id);
+            let expand_async = state.pane_anywhere(pane_id).is_some_and(|target| {
+                target.lx.input.trim().is_empty() && !target.lx.async_asks.is_empty()
+            });
+            if expand_async {
+                super::chat::expand_async_ask(state, pane_id);
+            } else {
+                super::chat::try_send(state, pane_id);
+            }
         }
         // 无面板：先清理展开芯片选区或收起全部展开芯片；再退回 Web 一级态；再判空 Shell 退出或停止待命。
         LxInput::Escape => {
@@ -961,6 +969,9 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
             }
             for queued in &mut pane.lx.ask_queue {
                 queued.resize_editor(ask_width, ask_rows);
+            }
+            for pending in &mut pane.lx.async_asks {
+                pending.resize_editor(ask_width, ask_rows);
             }
             if (old_size.cols, old_size.rows) != (cols, rows) {
                 for run in &mut pane.lx.agents.runs {
