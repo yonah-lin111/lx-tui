@@ -13,9 +13,9 @@ use crate::ui::text::agent as a;
 
 use super::super::grid::Grid;
 use super::{
-    AskChrome, AskLayout, PreviewMode, ROW_PREFIX_OPTION, ROW_PREFIX_OTHER, RowKind,
-    option_text_width, other_text, other_text_width, other_window, review_answer_lines, tab_label,
-    truncate_to_width, wrap,
+    AskChrome, AskLayout, PreviewMode, QUESTION_INDENT, REVIEW_INDENT, ROW_PREFIX_OPTION,
+    ROW_PREFIX_OTHER, RowKind, option_text_width, other_text, other_text_width, other_window,
+    review_answer_lines, tab_label, truncate_to_width, wrap,
 };
 
 /// 绘制面板；返回聚焦且编辑态时的光标绝对坐标（行, 列）。
@@ -219,7 +219,7 @@ fn option_marker(multi: bool, selected: bool) -> &'static str {
     }
 }
 
-/// 选项标题折行：首行绘制 `❯ 1. (•) <label>`，续行对齐列 9（无 `item:` 机械前缀）。
+/// 选项标题折行：首行绘制 `❯ (•) <label>`，续行对齐 `ROW_PREFIX_OPTION`（无 `item:` 机械前缀）。
 fn draw_option_label(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, line: usize) {
     let Some(option) = ask
         .question()
@@ -251,21 +251,13 @@ fn draw_option_label(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, 
         } else {
             style::muted()
         };
-        let number = format!("{}. ", index + 1);
+        let multi = ask.question().is_some_and(|question| question.multi_select);
         grid.put_clipped(
             rect.x.saturating_add(2),
             rect.y,
-            &number,
-            meta_style,
-            rect.width.saturating_sub(2),
-        );
-        let multi = ask.question().is_some_and(|question| question.multi_select);
-        grid.put_clipped(
-            rect.x.saturating_add(5),
-            rect.y,
             option_marker(multi, selected),
             meta_style,
-            rect.width.saturating_sub(5),
+            rect.width.saturating_sub(2),
         );
     }
     if body_w > 0 && !text.is_empty() {
@@ -273,7 +265,7 @@ fn draw_option_label(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, 
     }
 }
 
-/// 选项描述：缩进对齐列 9、压暗完整折行展示（无 `description:` 机械前缀）。
+/// 选项描述：缩进对齐 `ROW_PREFIX_OPTION`、压暗完整折行展示（无 `description:` 机械前缀）。
 fn draw_option_desc(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, line: usize) {
     let Some(description) = ask
         .question()
@@ -601,7 +593,7 @@ fn draw_scrollbar(grid: &mut Grid, lay: &AskLayout) {
     }
 }
 
-/// `Submit` 汇总：题目头 `  ✓ 1. <header>` / `  ○ 1. <header>`。
+/// `Submit` 汇总：题目头 `  ✓ <header>` / `  ○ <header>`。
 fn draw_review_header(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize) {
     let Some(question) = ask.questions.get(index) else {
         return;
@@ -612,8 +604,8 @@ fn draw_review_header(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize)
     } else {
         a::ASK_TAB_TODO
     };
-    let x = rect.x.saturating_add(2);
-    let avail = rect.width.saturating_sub(2);
+    let x = rect.x.saturating_add(QUESTION_INDENT);
+    let avail = rect.width.saturating_sub(QUESTION_INDENT);
     if avail == 0 {
         return;
     }
@@ -628,7 +620,7 @@ fn draw_review_header(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize)
         },
         avail,
     );
-    let title = format!(" {}. {}", index + 1, question.header.trim());
+    let title = format!(" {}", question.header.trim());
     let title_x = x.saturating_add(1);
     if rect.right() > title_x {
         grid.put_clipped(
@@ -645,13 +637,13 @@ fn draw_review_header(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize)
     }
 }
 
-/// `Submit` 汇总：题干单行摘要（缩进 5 列、压暗截断）。
+/// `Submit` 汇总：题干单行摘要（缩进 `REVIEW_INDENT` 列、压暗截断）。
 fn draw_review_question(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize) {
     let Some(question) = ask.questions.get(index) else {
         return;
     };
-    let x = rect.x.saturating_add(5);
-    let w = rect.width.saturating_sub(5);
+    let x = rect.x.saturating_add(REVIEW_INDENT);
+    let w = rect.width.saturating_sub(REVIEW_INDENT);
     if w == 0 {
         return;
     }
@@ -660,10 +652,10 @@ fn draw_review_question(grid: &mut Grid, rect: Rect, ask: &AskState, index: usiz
     grid.put_clipped(x, rect.y, &summary, style::muted(), w);
 }
 
-/// `Submit` 汇总：答案行（缩进 5 列，已答用 `style::text()`，未答用 `style::muted()`）。
+/// `Submit` 汇总：答案行（缩进 `REVIEW_INDENT` 列，已答用 `style::text()`，未答用 `style::muted()`）。
 fn draw_review_answer(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, line: usize) {
-    let x = rect.x.saturating_add(5);
-    let w = rect.width.saturating_sub(5);
+    let x = rect.x.saturating_add(REVIEW_INDENT);
+    let w = rect.width.saturating_sub(REVIEW_INDENT);
     if w == 0 {
         return;
     }

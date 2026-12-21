@@ -1,5 +1,5 @@
 //! `ask` 面板几何与绘制（方案 B：紧凑单栏卡片流 + 焦点下挂带框预览）：
-//! 顶线内嵌标题进度与来源、已答标记滑窗 Tab、加粗题干、编号与折行 label、选项间呼吸空行、
+//! 顶线内嵌标题进度与来源、已答标记滑窗 Tab、加粗题干、无编号折行 label、选项间呼吸空行、
 //! 焦点下挂带框预览（无 `(no preview)`）、轻虚线隔开 `Other...` 与结构化 `Submit` 回顾。
 
 use super::super::grid::Grid;
@@ -149,11 +149,11 @@ fn tabs_show_answered_markers_and_are_always_visible_in_short_panes() {
     assert_eq!(lay.tabs.last().map(|(index, _)| *index), Some(2));
     assert_eq!(
         tab_label(lx.ask.as_ref().expect("ask"), 0),
-        format!(" {} 1 layout ", a::ASK_TAB_DONE)
+        format!(" {} layout ", a::ASK_TAB_DONE)
     );
     assert_eq!(
         tab_label(lx.ask.as_ref().expect("ask"), 1),
-        format!(" {} 2 theme ", a::ASK_TAB_TODO)
+        format!(" {} theme ", a::ASK_TAB_TODO)
     );
     assert_eq!(
         tab_label(lx.ask.as_ref().expect("ask"), 2),
@@ -397,10 +397,19 @@ fn options_render_cleanly_without_field_prefixes_and_omit_empty_descriptions() {
     let rect = rect(area, &lx).expect("ask rect");
     let label_row = row_text(&grid, area, label0.rect.y);
     assert!(!label_row.contains("item:"), "不得显示 item: 机械前缀");
+    assert!(
+        !label_row.trim_start().starts_with("1."),
+        "选项行不再绘制显式编号前缀：{label_row:?}"
+    );
+    assert_eq!(
+        grid.cell(rect.x + 2, label0.rect.y).ch,
+        '(',
+        "单/多选标记直接位于游标后 2 列：{label_row:?}"
+    );
     assert_eq!(
         grid.cell(rect.x + ROW_PREFIX_OPTION, label0.rect.y).ch,
         't',
-        "标题正文必须直接对齐列 9：{label_row:?}"
+        "标题正文必须直接对齐列 {ROW_PREFIX_OPTION}：{label_row:?}"
     );
     let desc_row = row_text(&grid, area, desc0.rect.y);
     assert!(
@@ -410,7 +419,7 @@ fn options_render_cleanly_without_field_prefixes_and_omit_empty_descriptions() {
     assert_eq!(
         grid.cell(rect.x + ROW_PREFIX_OPTION, desc0.rect.y).ch,
         'l',
-        "描述正文必须直接对齐列 9：{desc_row:?}"
+        "描述正文必须直接对齐列 {ROW_PREFIX_OPTION}：{desc_row:?}"
     );
     assert!(desc_row.contains("left list, right preview"));
 }
@@ -530,6 +539,37 @@ fn multi_question_flow_uses_structured_submit_tab_review() {
         .find(|row| matches!(row.kind, RowKind::ReviewAnswer { index: 1, line: 0 }))
         .expect("q1 answer");
     assert!(row_text(&grid, area, q1_ans.rect.y).contains(a::ASK_NO_ANSWER));
+    let q0_head = review
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::ReviewHeader { index: 0 }))
+        .expect("q0 header");
+    let head_row = row_text(&grid, area, q0_head.rect.y);
+    let head = head_row.trim();
+    assert!(
+        !head.contains("1."),
+        "Submit 汇总题头不再显示显式编号：{head_row:?}"
+    );
+    assert!(
+        head.contains("layout"),
+        "Submit 汇总题头保留 header：{head_row:?}"
+    );
+    let panel = rect(area, &lx).expect("ask rect");
+    assert_eq!(
+        grid.cell(panel.x + REVIEW_INDENT, q0_ans.rect.y).ch,
+        '→',
+        "答案行与题干/汇总缩进常量同源"
+    );
+    let q0_question = review
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::ReviewQuestion { index: 0 }))
+        .expect("q0 question");
+    assert_eq!(
+        grid.cell(panel.x + REVIEW_INDENT, q0_question.rect.y).ch,
+        'l',
+        "题干行与答案行缩进对齐"
+    );
 }
 
 #[test]
