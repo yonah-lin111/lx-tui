@@ -99,7 +99,7 @@
   - **验收与测试**：
     - 更新并扩充 `src/ui/main_content/lx/ask/tests.rs`：覆盖长折行 `label`、40 字符 `header` Tab 截断与滑窗 `‹`/`›`、已答 `✓`/`○` 标记、焦点下挂带框 `Preview` 切换展开/收起、无 `(no preview)` 残留、`Other` 分隔线、点击命中与编辑器光标定位、极矮/极窄窗格不 panic。
 
-- [ ] **T3.3 同步更新 TUI 设计规范文档**
+- [x] **T3.3 同步更新 TUI 设计规范文档**
   - **涉及文件**：`docs/standards/tui-design-requirements.md`
   - **实现要点**：更新 L132 的 `ask` 底部面板布局规格说明，使其与方案 B 保持唯一真源一致。
 
