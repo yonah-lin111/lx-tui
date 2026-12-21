@@ -238,86 +238,36 @@ fn long_headers_ellipsize_and_overflow_tabs_use_centered_sliding_window() {
 }
 
 #[test]
-fn wide_screen_uses_side_by_side_split_and_narrow_screen_falls_back_to_stacked_preview() {
+fn full_width_options_with_bottom_preview_pane_and_collapse_when_highlight_leaves() {
     let mut lx = lx_with(sample());
 
-    // 1) 宽屏（>= 90 列）：自动左右双栏（左选项 │ 右独立预览），切换焦点到无预览选项时不抖动左栏宽。
-    let wide = surface(110, 30);
-    let wide_lay = computed(&lx, wide);
-    assert_eq!(wide_lay.preview_mode, PreviewMode::SideBySide);
-    assert!(wide_lay.options.width < wide.width);
-    assert_eq!(wide_lay.preview_divider.width, 1);
-    assert_eq!(wide_lay.preview_divider.x, wide_lay.options.right());
-    assert_eq!(wide_lay.preview.x, wide_lay.preview_divider.right());
-    assert!(!wide_lay.preview_lines.is_empty());
-    let wide_grid = paint(&lx, wide);
-    assert_eq!(
-        wide_grid
-            .cell(wide_lay.preview_divider.x, wide_lay.preview_divider.y)
-            .ch,
-        '│'
-    );
-    assert!(
-        row_text(
-            &wide_grid,
-            wide_lay.preview_header,
-            wide_lay.preview_header.y
-        )
-        .contains(a::ASK_PREVIEW_TITLE)
-    );
-    assert!(
-        row_text(&wide_grid, wide_lay.preview_body, wide_lay.preview_body.y).contains("┌──┬──┐")
-    );
-    let saved_left_width = wide_lay.options.width;
-    let saved_panel_h = rect(wide, &lx).expect("wide panel").height;
+    // 无论宽屏（110 列）还是常规屏（80 列），选项区恒占满 100% 全宽，预览区在下方独立分区。
+    for area in [surface(110, 30), surface(80, 30)] {
+        lx.ask.as_mut().expect("ask").set_highlight(0);
+        let panel = rect(area, &lx).expect("ask panel");
+        let lay = computed(&lx, area);
+        assert_eq!(lay.preview_mode, PreviewMode::Stacked);
+        assert_eq!(lay.options.width, panel.width, "选项列表恒占满全宽");
+        assert_eq!(lay.preview.width, panel.width, "底部预览区恒占满全宽");
+        assert_eq!(lay.preview.y, lay.options.bottom());
+        assert!(!lay.preview_lines.is_empty());
 
-    lx.ask.as_mut().expect("ask").set_highlight(1);
-    let wide_lay_unfocused = computed(&lx, wide);
-    assert_eq!(wide_lay_unfocused.preview_mode, PreviewMode::SideBySide);
-    assert_eq!(
-        wide_lay_unfocused.options.width, saved_left_width,
-        "切换高亮到无预览选项时左栏宽度必须稳定不抖动"
-    );
-    assert_eq!(
-        rect(wide, &lx).expect("wide panel 2").height,
-        saved_panel_h,
-        "宽屏双栏切换焦点时面板高度必须稳定不跳动"
-    );
-    assert!(wide_lay_unfocused.preview_lines.is_empty());
-    let wide_grid2 = paint(&lx, wide);
-    let wide_all: String = (wide.y..wide.bottom())
-        .map(|y| row_text(&wide_grid2, wide, y))
-        .collect();
-    assert!(!wide_all.contains("(no preview)"));
+        let grid = paint(&lx, area);
+        let hdr = row_text(&grid, lay.preview_header, lay.preview_header.y);
+        assert!(hdr.contains(a::ASK_PREVIEW_TITLE), "{hdr:?}");
+        assert!(row_text(&grid, lay.preview_body, lay.preview_body.y).contains("┌──┬──┐"));
 
-    // 2) 窄屏（< 90 列）：高亮带预览项时回落上下分区，离开有预览项时彻底收起。
-    lx.ask.as_mut().expect("ask").set_highlight(0);
-    let narrow = surface(80, 30);
-    let narrow_panel = rect(narrow, &lx).expect("narrow panel");
-    let narrow_lay = computed(&lx, narrow);
-    assert_eq!(narrow_lay.preview_mode, PreviewMode::Stacked);
-    assert_eq!(narrow_lay.options.width, narrow_panel.width);
-    assert_eq!(narrow_lay.preview.y, narrow_lay.options.bottom());
-    let narrow_grid = paint(&lx, narrow);
-    let stacked_hdr = row_text(
-        &narrow_grid,
-        narrow_lay.preview_header,
-        narrow_lay.preview_header.y,
-    );
-    assert!(stacked_hdr.contains(a::ASK_PREVIEW_TITLE));
-    assert!(
-        row_text(
-            &narrow_grid,
-            narrow_lay.preview_body,
-            narrow_lay.preview_body.y
-        )
-        .contains("┌──┬──┐")
-    );
-
-    lx.ask.as_mut().expect("ask").set_highlight(1);
-    let narrow_lay2 = computed(&lx, narrow);
-    assert_eq!(narrow_lay2.preview_mode, PreviewMode::None);
-    assert!(narrow_lay2.preview_lines.is_empty());
+        // 切到无预览选项 1：底部预览区彻底收起，不显示 `(no preview)`。
+        lx.ask.as_mut().expect("ask").set_highlight(1);
+        let lay2 = computed(&lx, area);
+        assert_eq!(lay2.preview_mode, PreviewMode::None);
+        assert!(lay2.preview_lines.is_empty());
+        let grid2 = paint(&lx, area);
+        let all: String = (panel.y..panel.bottom())
+            .map(|y| row_text(&grid2, area, y))
+            .collect();
+        assert!(!all.contains("(no preview)"));
+    }
 }
 
 #[test]
@@ -792,9 +742,9 @@ fn preview_scrolls_independently_from_options_and_renders_markdown() {
             .join("\n"),
     );
     let mut lx = lx_with(vec![question("q", false, options)]);
-    let area = surface(110, 16);
+    let area = surface(110, 20);
     let before = computed(&lx, area);
-    assert_eq!(before.preview_mode, PreviewMode::SideBySide);
+    assert_eq!(before.preview_mode, PreviewMode::Stacked);
     assert!(
         before.preview_lines.len() > usize::from(before.preview_body.height),
         "预览区必须溢出"
@@ -987,7 +937,7 @@ fn preview_box_diagram_aligns_misaligned_borders_in_markdown_preview_pane() {
     )]);
     let area = surface(100, 24);
     let lay = computed(&lx, area);
-    assert_eq!(lay.preview_mode, PreviewMode::SideBySide);
+    assert_eq!(lay.preview_mode, PreviewMode::Stacked);
     assert_eq!(lay.preview_lines.len(), 4);
 
     let grid = paint(&lx, area);

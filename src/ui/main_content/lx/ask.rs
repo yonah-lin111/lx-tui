@@ -1,32 +1,34 @@
-//! `ask` 面板：对齐 Claude Code 的清爽选项列表 + 自适应独立 Markdown 预览区（激活时**替换**输入框）。
+//! `ask` 面板：全宽清爽选项列表 + 底部独立可滚 Markdown 预览区（激活时**替换**输入框）。
 //!
 //! 纯渲染：只读 `Lx`，只写 lx 页网格。几何是唯一来源：绘制、鼠标命中与滚轮分区
 //! 全部走 [`AskLayout::compute`]，事件层禁止重算。
 //!
 //! ```text
-//! ─ Ask · Q1/4 ──────────────────────────────────────────────────────────────────────────────
+//! ─ Ask · Q1/4 ──────────────────────────────────────────────────────────────────────
 //!   ✓ 1 Layout   ○ 2 Theme   Submit
 //!
 //!   Choose the preferred layout?
 //!
-//! ❯ 1. (•) Two columns (Recommended)      │ Preview ─────────────────────────────────────────
-//!          Left list, right preview.      │ ┌──────────┬──────────┐
-//!                                         │ │ Options  │ Preview  │
-//!   2. ( ) Stacked                        │ └──────────┴──────────┘
-//!          Top down flow.                 │
-//! ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
-//!   ( ) Other...                          │
-//! ───────────────────────────────────────────────────────────────────────────────────────────
-//! ⇆ tab · 1-2 / ↑↓ select · ↵ confirm                                              esc cancel
+//! ❯ 1. (•) Two columns (Recommended)
+//!          Left list, right preview.
+//!
+//!   2. ( ) Stacked
+//!          Top down flow.
+//! ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+//!   ( ) Other...
+//! ─ Preview ─────────────────────────────────────────────────────────────────────────
+//!   ┌──────────┬──────────┐
+//!   │ Options  │ Preview  │
+//!   └──────────┴──────────┘
+//! ───────────────────────────────────────────────────────────────────────────────────
+//! ⇆ tab · 1-2 / ↑↓ select · ↵ confirm                                      esc cancel
 //! ```
 //!
-//! - 无 `preview` 时清爽单栏；标题加粗、下方紧接缩进压暗完整描述，选项间空 1 行。
-//! - 当前题任一选项带非空 `preview` 时：
-//!   - 宽屏（`>= 90` 列）：自动切左右双栏（左选项 ~45% `│` 右独立可滚 Markdown 预览 ~55%），
-//!     切换高亮选项时左侧列宽与面板高度保持稳定；
-//!   - 窄屏（`< 90` 列）：仅当前高亮选项带非空 `preview` 时回落为上下分区（上选项列表 /
-//!     `─ Preview ───` 分隔线 / 下独立可滚 Markdown 预览区），离开有预览项时预览区完全收起。
-//! - 面板高度不超过窗格内容区的 `80%`，列表区与预览区各自独立滚动。
+//! - 不管窗格宽度，选项区恒占满 100% 全宽横向排布（不做左右分栏）；标题加粗、下方紧接
+//!   缩进压暗完整描述，选项间空 1 行。
+//! - 仅当前高亮选项带非空 `preview` 时，在所有选项下方以 `─ Preview ───` 展示全宽独立
+//!   可滚 Markdown 预览区；离开有预览项时预览区完全收起。
+//! - 面板高度不超过窗格内容区的 `80%`，选项区与预览区各自独立滚动。
 
 use ratatui::layout::Rect;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -55,20 +57,15 @@ const ROW_PREFIX_OTHER: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
 const MAX_TAB_HEADER_COLS: usize = 18;
 /// 面板最小可用行数：顶线 + 一行可选行 + 底栏（题目 tab 另算）。
 const MIN_PANEL_ROWS: u16 = 3;
-/// 启用左右双栏分屏的最小面板宽度（列）。
-pub(super) const SPLIT_PREVIEW_MIN_WIDTH: u16 = 90;
-/// 左右双栏时左栏选项区占总宽百分比。
-const LEFT_PANE_PERCENT: u16 = 45;
-/// 窄屏上下分区显示预览所需的最小主体高度（至少 2 行选项 + 1 行分隔标题 + 2 行预览）。
+/// 上下分区显示底部预览所需的最小主体高度（至少 2 行选项 + 1 行分隔标题 + 2 行预览）。
 const MIN_STACKED_BODY_FOR_PREVIEW: u16 = 5;
-/// 窄屏上下分区溢出时预览区（含分隔标题行）默认占比上限。
+/// 上下分区溢出时预览区（含分隔标题行）默认占比上限。
 const STACKED_PREVIEW_PERCENT: u16 = 45;
 
 /// 预览区排布模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PreviewMode {
     None,
-    SideBySide,
     Stacked,
 }
 
@@ -138,7 +135,7 @@ pub(super) struct AskLayout {
     pub(super) tabs_overflow_right: bool,
     /// 题干矩形（含缩进偏移；`Submit` 页或极矮窗格高度为 0）。
     pub(super) question: Rect,
-    /// 选项列表区（单栏全宽 / 宽屏左栏 / 窄屏上栏）。
+    /// 选项列表区（恒占满全宽）。
     pub(super) options: Rect,
     /// 列表行实际宽度（溢出出现滚动条时已扣减 1 列）。
     row_width: u16,
@@ -148,10 +145,8 @@ pub(super) struct AskLayout {
     content_rows: usize,
     /// 列表滚动起点（行）。
     scroll: usize,
-    /// 预览区排布模式（无 / 左右双栏 / 上下分区）。
+    /// 预览区排布模式（无 / 底部独立分区）。
     pub(super) preview_mode: PreviewMode,
-    /// 左右双栏时的 1 列竖分割线矩形（其他模式宽/高为 0）。
-    pub(super) preview_divider: Rect,
     /// 预览区整体矩形（用于鼠标滚轮命中；无预览区时宽或高为 0）。
     pub(super) preview: Rect,
     /// 预览区顶部 1 行轻标题/分隔行。
@@ -192,7 +187,6 @@ impl AskLayout {
             content_rows: 0,
             scroll: 0,
             preview_mode: PreviewMode::None,
-            preview_divider: Rect::default(),
             preview: Rect::default(),
             preview_header: Rect::default(),
             preview_body: Rect::default(),
@@ -268,30 +262,10 @@ impl AskLayout {
             .then(|| active_preview_text(ask))
             .flatten();
 
-        if !ask.is_confirm() && ask.question_has_preview() && body.width >= SPLIT_PREVIEW_MIN_WIDTH
-        {
-            // 宽屏左右双栏：左侧选项（~45%）│ 右侧预览区（~55%，独立可滚）。
-            let (left_w, right_w) = split_widths(body.width);
-            lay.preview_mode = PreviewMode::SideBySide;
-            lay.options = Rect::new(body.x, body.y, left_w, body.height);
-            let div_x = body.x.saturating_add(left_w);
-            lay.preview_divider = Rect::new(div_x, body.y, 1, body.height);
-            let right_x = div_x.saturating_add(1);
-            lay.preview = Rect::new(right_x, body.y, right_w, body.height);
-            lay.preview_header = Rect::new(right_x, body.y, right_w, 1);
-            let body_x = right_x.saturating_add(u16::from(right_w > 2));
-            let body_w = right_w.saturating_sub(u16::from(right_w > 2));
-            lay.preview_body = Rect::new(
-                body_x,
-                body.y.saturating_add(1),
-                body_w,
-                body.height.saturating_sub(1),
-            );
-            populate_preview(&mut lay, ask, highlighted_preview);
-        } else if let Some(content) = highlighted_preview
+        if let Some(content) = highlighted_preview
             && body.height >= MIN_STACKED_BODY_FOR_PREVIEW
         {
-            // 窄屏上下分区：上方选项列表 + 中间 1 行 `─ Preview ───` + 下方独立可滚预览区。
+            // 全宽上下分区：上方全宽选项列表 + 中间 1 行 `─ Preview ───` + 下方全宽独立可滚 Markdown 预览区。
             let options_need = u16::try_from(rows_model(ask, body.width).len()).unwrap_or(u16::MAX);
             let indent = stacked_preview_indent(body.width);
             let probe_w = body.width.saturating_sub(indent).max(1);
@@ -331,48 +305,19 @@ pub(super) fn height(area_h: u16, width: u16, lx: &Lx) -> u16 {
     let (_, q_w) = question_span(0, width);
     let q_rows = question_rows(ask, q_w);
     let q_gap = u16::from(q_rows > 0);
-    let body_need =
-        if !ask.is_confirm() && ask.question_has_preview() && width >= SPLIT_PREVIEW_MIN_WIDTH {
-            let (left_w, right_w) = split_widths(width);
-            let left_rows = u16::try_from(rows_model(ask, left_w).len()).unwrap_or(u16::MAX);
-            let right_text_w = right_w.saturating_sub(u16::from(right_w > 2)).max(1);
-            // 宽屏左右双栏按当前题最大预览高度取稳定高度，避免 ↑↓ 切换选项时面板上下跳动。
-            let max_preview_rows = ask
-                .question()
-                .map(|question| {
-                    question
-                        .options
-                        .iter()
-                        .filter_map(|opt| {
-                            opt.preview
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                        })
-                        .map(|p| {
-                            let count = render_preview_markdown(p, right_text_w).len();
-                            u16::try_from(count).unwrap_or(u16::MAX)
-                        })
-                        .max()
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
-            left_rows.max(1u16.saturating_add(max_preview_rows))
-        } else {
-            let opt_rows = u16::try_from(rows_model(ask, width).len()).unwrap_or(u16::MAX);
-            if let Some(content) = (!ask.is_confirm())
-                .then(|| active_preview_text(ask))
-                .flatten()
-            {
-                let indent = stacked_preview_indent(width);
-                let prev_w = width.saturating_sub(indent).max(1);
-                let prev_rows = u16::try_from(render_preview_markdown(content, prev_w).len())
-                    .unwrap_or(u16::MAX);
-                opt_rows.saturating_add(1).saturating_add(prev_rows.max(1))
-            } else {
-                opt_rows
-            }
-        };
+    let opt_rows = u16::try_from(rows_model(ask, width).len()).unwrap_or(u16::MAX);
+    let body_need = if let Some(content) = (!ask.is_confirm())
+        .then(|| active_preview_text(ask))
+        .flatten()
+    {
+        let indent = stacked_preview_indent(width);
+        let prev_w = width.saturating_sub(indent).max(1);
+        let prev_rows =
+            u16::try_from(render_preview_markdown(content, prev_w).len()).unwrap_or(u16::MAX);
+        opt_rows.saturating_add(1).saturating_add(prev_rows.max(1))
+    } else {
+        opt_rows
+    };
     // 1 顶线 + tabs + tab_gap + question + q_gap + body + 1 底线 + 1 底栏。
     let need = 1u16
         .saturating_add(tabs)
@@ -530,19 +475,7 @@ pub(super) fn wheel_zone(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<A
     }
 }
 
-/// 宽屏左右双栏宽度拆分（扣减中间 1 列 `│` 分割线，保证左栏至少 24 列、右栏至少 20 列）。
-fn split_widths(total_width: u16) -> (u16, u16) {
-    let usable = total_width.saturating_sub(1);
-    let left_w = usable
-        .saturating_mul(LEFT_PANE_PERCENT)
-        .saturating_div(100)
-        .max(24)
-        .min(usable.saturating_sub(20));
-    let right_w = usable.saturating_sub(left_w);
-    (left_w, right_w)
-}
-
-/// 窄屏上下分区预览正文的左缩进列数（与题干 2 列缩进对齐）。
+/// 底部预览正文的左缩进列数（与题干 2 列缩进对齐）。
 fn stacked_preview_indent(width: u16) -> u16 {
     if width >= 8 { QUESTION_INDENT } else { 0 }
 }

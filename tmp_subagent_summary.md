@@ -1,110 +1,103 @@
 # 子代理调研汇总
 
-## 1. `src/chat/tools/ask.rs` 校验常量
+调研工作区：`/Users/yonah/projects/agent/lx-tui/.worktrees/lx-session-flow-ask-steer-and-build-compact`
 
-`src/chat/tools/ask.rs` 共定义 14 个校验相关常量（12 个公开限额常量 + 2 个私有字段白名单常量；`ASK_TOOL` 仅为工具名常量，位于 `src/chat/tools/ask.rs:17`）。
+## 1. `src/chat/tools/ask.rs` 校验常量（Turing）
 
-### 公开限额常量（`src/chat/tools/ask.rs:20-42`）
+### 常量清单
 
-| 常量 | 值 | 含义/用途 | 校验位置 |
-|---|---:|---|---|
-| `MAX_ASK_QUESTIONS` | `4` | 单次 ask 最大题目数（`1..=4`） | `parse_arguments`（`ask.rs:121-125`）；`schema.rs:976` |
-| `MAX_ASK_OPTIONS` | `4` | 每题最多选项数（`0..=4`，0 表示自由输入） | `parse_structure`（`ask.rs:184-188`）；`schema.rs:1001,1003` |
-| `MAX_ASK_HEADER_CHARS` | `40` | `header` 字符上限（软引导 `<=16`） | `check_character_limits` / `check_field`（`ask.rs:255-261,316`）；`schema.rs:989` |
-| `MAX_ASK_QUESTION_CHARS` | `2000` | `question` 字符上限 | `ask.rs:262-268,316`；`schema.rs:993` |
-| `MAX_ASK_LABEL_CHARS` | `160` | 选项 `label` 字符上限 | `ask.rs:271-277,316`；`schema.rs:1010` |
-| `MAX_ASK_DESC_CHARS` | `800` | 选项 `description` 字符上限 | `ask.rs:278-284,316`；`schema.rs:1014` |
-| `MAX_ASK_ID_CHARS` | `64` | 题目 `id` 字符上限（需满足 `[a-z0-9_]+`） | `ask.rs:253,316`；`schema.rs:984` |
-| `MAX_ASK_PREVIEW_BYTES` | `16384` | 单个 `preview` 字节上限 | `check_previews`（`ask.rs:365-369`）；`schema.rs:14` |
-| `MAX_ASK_PREVIEW_LINES` | `80` | 单个 `preview` 行数上限（按 `\n` 计） | `ask.rs:375-379`；`schema.rs:14` |
-| `MAX_ASK_PREVIEW_LINE_CHARS` | `500` | `preview` 单行字符上限 | `ask.rs:380-387`；`schema.rs:14` |
-| `MAX_ASK_PREVIEW_TOTAL_BYTES` | `65536` | 单次调用所有 `preview` 合计字节上限 | `ask.rs:388-393` |
-| `MAX_ASK_CUSTOM_BYTES` | `8192` | 手写自定义回答 UTF-8 字节上限 | 不在 `ask.rs` 解析中校验；由 `AskCustomEditor::can_replace`（`src/app/state/lx/ask.rs:693-702`）拦截 |
+| 常量名 | 类型 | 值 | 定义行 | 用途 | 本文件内引用位置 |
+| --- | --- | --- | --- | --- | --- |
+| `MAX_ASK_QUESTIONS` | `usize` | `4` | `:20` | 单次 `ask` 最大题目数（`1..=4`） | `parse_arguments`: `:117`, `:119` |
+| `MAX_ASK_OPTIONS` | `usize` | `4` | `:22` | 每题最多选项数（0 合法=纯自由输入） | `parse_structure`: `:184`, `:186` |
+| `MAX_ASK_HEADER_CHARS` | `usize` | `200` | `:24` | `header` 字符上限（防 DoS） | `check_character_limits`: `:255` |
+| `MAX_ASK_QUESTION_CHARS` | `usize` | `8000` | `:26` | `question` 字符上限 | `check_character_limits`: `:262` |
+| `MAX_ASK_LABEL_CHARS` | `usize` | `1000` | `:28` | 选项 `label` 字符上限 | `check_character_limits`: `:271` |
+| `MAX_ASK_DESC_CHARS` | `usize` | `4000` | `:30` | 选项 `description` 字符上限 | `check_character_limits`: `:278` |
+| `MAX_ASK_ID_CHARS` | `usize` | `64` | `:32` | 题目 `id` 字符上限 | `check_character_limits`: `:247` |
+| `MAX_ASK_PREVIEW_BYTES` | `usize` | `16 * 1024`（16384） | `:34` | 单选项 `preview` 字节上限 | `check_previews`: `:372`, `:374` |
+| `MAX_ASK_PREVIEW_TOTAL_BYTES` | `usize` | `64 * 1024`（65536） | `:36` | 单次调用全部 `preview` 合计字节上限 | `check_previews`: `:383`, `:385` |
+| `MAX_ASK_CUSTOM_BYTES` | `usize` | `8192` | `:38` | 单题手写答案字节上限 | 文件内无引用，`pub const` 导出供外部使用 |
+| `QUESTION_FIELDS` | `[&str; 5]` | `["id", "header", "question", "multi_select", "options"]` | `:88` | 题目对象字段白名单（私有） | `parse_structure`: `:159`, `:163` |
+| `OPTION_FIELDS` | `[&str; 3]` | `["label", "description", "preview"]` | `:90` | 选项对象字段白名单（私有） | `parse_options`: `:220`, `:224` |
 
-### 私有白名单常量（`src/chat/tools/ask.rs:92-94`）
+另有非校验常量 `pub const ASK_TOOL: &str = "ask";`（`:17`）。
 
-- `QUESTION_FIELDS`: `["id", "header", "question", "multi_select", "options"]`，用于 `parse_structure`（`ask.rs:160-168`）。
-- `OPTION_FIELDS`: `["label", "description", "preview"]`，用于 `parse_options`（`ask.rs:218-226`）。
+### 校验调用链
 
-### 校验流水线与未核验项
+- `parse_arguments`（`:95`）：顶层白名单仅允许 `"questions"`（`:105`），数量 `1..=MAX_ASK_QUESTIONS`（`:117`）
+- `parse_structure`（`:150`）：`QUESTION_FIELDS`（`:159`）+ `MAX_ASK_OPTIONS`（`:184`），并调用 `parse_options`（`:209`）
+- `check_character_limits`（`:243`）-> `check_field`（`:299`，先 `chars().count()` 再 `has_control`）：
+  - `id`: `MAX_ASK_ID_CHARS`（`:247`）+ `check_id_format`（`:248`，ASCII 字母/数字/`_`/`-`）
+  - `header`: `:255`；`question`: `:262`；`label`: `:271`；`description`: `:278`
+- `resolve_and_check_duplicates`（`:322`）：跨题 id / 题内 label 去重并补全 `q1..qN`
+- `check_previews`（`:363`）：`MAX_ASK_PREVIEW_BYTES`（`:372`）+ `has_control`（`:377`）+ `MAX_ASK_PREVIEW_TOTAL_BYTES`（`:383`）
 
-`parse_arguments`（`ask.rs:99-150`）-> 顶层对象与唯一 `questions` 参数 -> `parse_structure` -> `parse_options` -> `check_character_limits` -> `check_duplicates` -> `check_previews`。
+未跨文件追踪 `MAX_ASK_CUSTOM_BYTES` 等 `pub const` 的外部调用方；未修改文件或运行测试。
 
-未逐字读全 `schema.rs:1019` 后的 preview 描述字符串；确认其导入并使用了 `MAX_ASK_PREVIEW_BYTES`、`MAX_ASK_PREVIEW_LINES`、`MAX_ASK_PREVIEW_LINE_CHARS`，未导入 `MAX_ASK_PREVIEW_TOTAL_BYTES`。仅只读调研，未运行测试。
+## 2. `src/event/daemon.rs` steer 队列（Curie）
 
-## 2. `src/event/daemon.rs` steer 队列实现
-
-整体为按 `session_id` 分片、FIFO 串行执行、无界内存缓冲的 HTTP Steer 操作队列，用于避免快速 `Enter -> Esc` 时 `DELETE /steer/:id` 抢跑 `POST /steer` 导致 409 竞态。
+按 `session_id` 隔离、严格 FIFO 串行化的 steer HTTP 操作队列：`StdMutex<VecDeque<SteerOp>>` + `tokio::sync::Notify` 驱动每会话最多一个 worker；入队时对未发出的同 `steer_id` 的 `Submit`/`Cancel` 做本地成对消解，避免快速 `Enter -> Esc` 竞态触发 409。
 
 ### 数据结构
 
-- `SteerOp`（`src/event/daemon.rs:22-35`）：`Submit { pane, session_id, steer_id, text }` 与 `Cancel { pane, session_id, steer_id, recalled_text }`。
-- `SessionSteerQueue`（`src/event/daemon.rs:53-88`）：
-  - `pending: StdMutex<VecDeque<SteerOp>>`（短同步锁，不跨 `.await` 持有）。
-  - `notify: tokio::sync::Notify`（单消费者唤醒）。
-  - 锁中毒统一用 `.unwrap_or_else(PoisonError::into_inner)`（`daemon.rs:68-70,76-78,83-85,144-145,723-725`）。
-- `DaemonBridge.steer_queues`（`daemon.rs:95`）：`Arc<StdMutex<HashMap<String, Arc<SessionSteerQueue>>>>`，按 `session_id` 索引。
+- `SteerOp`（`:22-35`）：`Submit { pane, session_id, steer_id, text }` / `Cancel { pane, session_id, steer_id, recalled_text }`
+- `SessionSteerQueue`（`:53-56`）：`pending: StdMutex<VecDeque<SteerOp>>`（短同步锁，不跨 `.await`）+ `notify: Notify`
+- `DaemonBridge.steer_queues`（`:95`）：`Arc<StdMutex<HashMap<String, Arc<SessionSteerQueue>>>>`
 
-### 数据流与关键机制
+### 核心操作
 
-`Effect::SubmitDaemonSteer` / `CancelDaemonSteer`（`daemon.rs:408-449`）
--> `DaemonBridge::enqueue_steer_op`（`daemon.rs:134-176`）
-  - 查/建 `SessionSteerQueue` 并 `push()` -> `enqueue_and_coalesce_steer_op`（`daemon.rs:39-50`）。
-  - 新建且成功入队（`spawned == true`）：注册 `steer_queues`，`tokio::spawn(run_steer_worker(...))`。
-  - 已有队列且入队成功：`queue.notify.notify_one()`（`daemon.rs:174`）。
--> `run_steer_worker`（`daemon.rs:707-743`）
-  - `queue.pop()`（`pop_front`）-> `execute_daemon_steer_op(client, tx, op).await`（`daemon.rs:665-704`）。
-  - 队列空：锁住 `steer_queues` 双检 `queue.is_empty()` -> `Arc::ptr_eq` 确认自身 -> `map.remove(&session_id)` 退出；否则 `queue.notify.notified().await`。
+- `enqueue_and_coalesce_steer_op`（`:39-50`）：新操作为 `Cancel` 时用 `rposition` 从队尾找同 `steer_id` 的 `Submit`，命中则 `remove` 并返回 `false`（本地抵消）；否则 `push_back` 返回 `true`
+- `SessionSteerQueue::{new, push, pop, is_empty}`（`:58-88`）：`pop` 用 `pop_front()`；无独立 `clear` 与外部查询 API，队列私有
+- `DaemonBridge::enqueue_steer_op`（`:134-176`）：会话已存在则 `push` 返回 `(queued, spawned=false)`；否则建队列并 `push`，仅 `queued == true` 时注册并 `spawned = true`；`spawned` 时 `tokio::spawn(run_steer_worker)`，否则 `notify_one()`
+- `run_steer_worker`（`:707-743`）：循环 `pop -> execute(op).await`；空队列时在 `queues` 锁下双检 `is_empty()` 与 `Arc::ptr_eq` 后 `map.remove` 并退出，否则 `notify.notified().await`
+- `execute_daemon_steer_op`（`:665-704`）：`Submit -> client.submit_steer`，`Cancel -> client.cancel_steer`
 
-### 合并、清理与错误处理
+### 调用链
 
-- 合并：仅当 `Cancel(steer_id)` 遇到尚未出队的同 `steer_id` `Submit`（队尾 `rposition`）时，`pending.remove(pos)` 本地成对消解并返回 `false`，不发 HTTP；若 `Submit` 已出队在途或不在队列中，`Cancel` 正常入队等待前序完成（`daemon.rs:39-50`）。
-- 防丢唤醒：worker 仅在 `steer_queues` 锁内确认 `queue.is_empty()` 后摘除自身（`daemon.rs:722-737`）；入队也持 `steer_queues` 锁完成 `get/insert + push`（`daemon.rs:141-159`），避免永久挂起。
-- 自动回收：无独立定时清理；worker 排空后移除条目并退出。
-- 错误处理（`daemon.rs:665-704`）：`Submit` 失败 warn 日志并回发 `DaemonClientEvent::SteerSubmitFailed`；`Cancel` 返回 `Ok(false)` 回发 `SteerCancelRejected`，`Err` 仅 warn；单条失败不中断后续执行。
+`DaemonBridge::pump_effects`（`:213, 408-449`）：
+- `Effect::SubmitDaemonSteer` -> `enqueue_steer_op`（`:417`）
+- `Effect::CancelDaemonSteer` -> `enqueue_steer_op`（`:438`）
 
-### 并发边界与注意点
+### 关键行为
 
-- `VecDeque` 无容量上限，无显式 `clear/cancel_all`，退出/切换会话不主动清空。
-- 多条 `Submit` 严格 FIFO 逐条发 HTTP，无合并或重排。
-- 新建队列直接收到 `Cancel` 时仍会注册并拉起 worker 执行 `DELETE /steer/:id`（`daemon.rs:150-157`）。
-- 锁顺序：`enqueue_steer_op` 先锁 `steer_queues` 再锁 `queue.pending`；worker 退场同样先 `steer_queues` 后 `queue.pending`，顺序一致。
-- 已有单测：`src/event/daemon/tests.rs:3-158` 覆盖本地成对消解、在途 `Submit` 先于 `Cancel` 执行、排空后注册表自动清理。
+- 同一会话严格 FIFO、单 worker 串行 `.await`；不同会话互不阻塞
+- 锁中毒用 `unwrap_or_else(PoisonError::into_inner)`；`queues` 锁下双检 + `Arc::ptr_eq` 防丢唤醒/误删新队列
+- 错误处理：`submit_steer` 失败 -> `warn!` + 发 `SteerSubmitFailed`（`:677-683`）；`cancel_steer` 返回 `Ok(false)` -> 发 `SteerCancelRejected`（`:692-698`）；`Err` -> 仅 `warn!`，不上报回退（`:699-701`）
 
-未运行测试，未追踪 Daemon 服务端 `/steer` HTTP 与 SSE 端到端状态机。
+仅静态分析，未读测试、未运行 `cargo test`。
 
-## 3. `src/event/chat/background_reports.rs` 分批唤醒逻辑
+## 3. `src/event/chat/background_reports.rs` 分批唤醒（Euler）
 
-三类后台任务（subagent / external ACP / 后台 shell）共用统一分批屏障与合并投递：空闲态走新回合，忙碌态走 synthetic steer，共用 `has_ready_batch_for_idle_drain`。
+基于 `spawn_message_id` 批次屏障的即时合并唤醒：无固定时间节流/防抖窗口，也无批大小上限；满足屏障即同步投递，并由 `collect_pending`（`:62-233, 327`）一次性捎带 subagent / external / shell 三类待投汇报。空闲态 `drain_if_idle` 与忙碌态 `has_pending_for_session` 共用 `has_ready_batch_for_idle_drain`（`:51-59, 461-465`）。
 
-### 分批条件与屏障（`has_ready_batch_for_idle_drain`: `background_reports.rs:332-429`）
+### 屏障条件 `has_ready_batch_for_idle_drain`（`:332-429`）
 
-- 父窗格 `main_stopped` 时直接返回 `false`（`339-344`）。
-- 满足任一条件即就绪（唤醒时经 `collect_pending` 一次性捎带全部已就绪汇报）：
-  1. 存在 `pending_shell_reports` 或未投递 external ACP 汇报（`345-364`）。
-  2. 存在 `report.status != "completed"` 的非成功终态子代理汇报（`401-403`）。
-  3. 找不到子代理 DB 记录、`role.base() == Monitor`、在 `streams.follow_up_subagents` 中，或缺少非空 `spawn_message_id`（`404-418`）。
-  4. 按 `spawn_message_id` 分组后，至少一个批次已无运行中/待启动的非 `monitor` 兄弟（`is_running_non_monitor`：非 `Monitor`、不在 `user_stopped`，且 DB 状态为 `running|pending` 或内存 `streams.subagents` 中 `status == "running"` 且未 `stopped_by_user`/`closed_without_report`，`381-397,419-426`）。
+前提 `!target.lx.chat.main_stopped`（`:339-344`），满足任一即唤醒：
+1. 非空 `streams.pending_shell_reports[session_id]`（`:345-351`）
+2. 存在未投递外部 ACP 汇报（`:355-364`）
+3. 遍历 DB `database.pending_reports(&workspace, session_id)`（`:368-427`）：
+   - `report.status != "completed"`（`:401-403`）
+   - `by_id` 查无 subagent（`:404-406`）
+   - `BaseRole::Monitor` 或 `follow_up_subagents` 包含该 id（`:407-411`）
+   - `spawn_message_id` 为空/缺失（`:412-418`）
+   - 同 `spawn_message_id` 下无 running/pending 且非 monitor、未被 `user_stopped` 的兄弟（`:392-397, 419-426`）
 
-### 批次状态与队列来源
+> 注释 `:330` 写 `resumed_subagents`，实际 `:408` 检查 `streams.follow_up_subagents`（注释与代码偏差）。
 
-- Subagent：DB `agent_subagent_report` 中 `delivered_at_ms IS NULL` 记录，经 `database.pending_reports` 按 `completed_at_ms, external_id` 升序读取（`background_reports.rs:86-88`、`src/db/chat/subagent/report.rs:236-268`）；坏 JSON 直接标记 delivered 丢弃（`90-102`）。
-- External ACP：`hybrid::settle::collect_undelivered_reports_for_session`（`background_reports.rs:127-132`）。
-- 后台 Shell：内存 `streams.pending_shell_reports[session_id]`（`background_reports.rs:172-214`）。
-- 统一打包为 `CollectedBackgroundBatch`（XML `<background-result>` + `SubagentReportView` + `reports_json` + 三类 IDs，`26-34,220-232`），并附带 `collect_still_running_all`（`236-297`）。
+### 旁路强制唤醒（`force_wake = true`）
 
-### 唤醒触发与调用链
+`subagent/settle.rs:414-425`：结算且 `!continued` 时调用 `drain_if_idle_with_trigger`；当 `!was_closed && !was_stopped_by_user && (was_follow_up || role == Monitor || status != STATUS_COMPLETED)` 时跳过屏障。
 
-- 空闲态要求 `parent_idle`（`Idle` 且 `queue`/`pending_actions`/`pending_steers` 全空、无运行中 `!cmd`，`37-45`）且非 `main_stopped`（`455-457`）。
-- 忙碌态步边界：`host.rs:549-560` -> `has_pending_for_session` -> `steer.rs:276-298` -> `collect_pending` -> `deliver_background_report_steer`（`steer.rs:48-220`）。
-- 空闲态触发：
-  - `subagent/settle.rs:414-425` -> `drain_if_idle_with_trigger(force_wake)`（非关闭、非用户停止且 `was_follow_up | Monitor | status != COMPLETED` 时置 `force_wake=true` 绕过屏障，`461-465`）。
-  - `hybrid/settle.rs:136`、`subagent/lifecycle.rs:445`、`subagent/mod.rs:531,930` -> `drain_if_idle`（`force_wake=false`）。
+### 空闲条件与状态提交
 
-### 去重与重试语义
+- `parent_idle`（`:37-45`）：`RequestState::Idle` 且 `queue`、`pending_actions`、`pending_steers` 均空、`!has_running_shell()`
+- 提交（`:488-504`）：`begin_report_batch_with_ids` 事务（`:488-496`）；`mark_non_db_delivered`（`:300-323`）清理 external / `pending_shell_reports` / `follow_up_subagents`；`update::on_report_batch_committed`（`:504`）
+- 异常 JSON：`collect_pending` 打 warn 并 `mark_reports_delivered_in_batch` 跳过（`:90-102`）
 
-- DB 原子去重：`begin_report_batch_with_ids` 同一事务插入消息并仅对 `delivered_at_ms IS NULL` 执行 `UPDATE`（`report.rs:104-126`）；`subagent_agent_ids` 收集时去重（`background_reports.rs:103-105`）。
-- 内存态消费时机：仅 DB 提交成功后调用 `mark_non_db_delivered`（`background_reports.rs:300-323,503`、`steer.rs:116`），清理 external 标记、`pending_shell_reports` 已投递 `process_id` 及 `follow_up_subagents`。
-- 无主动定时重试/退避：`begin_report_batch_with_ids` 失败只记 `tracing::warn!` 返回 `false`（`498-501`），记录留在队列，等下一次空闲/步边界/子代理结算事件自然重投。
+### 调用链
 
-未逐行核对 `background_reports/tests.rs` 及 `begin_steer_report_turn_with_stats` 内部 SQL；未改动文件、未运行测试。
+- 空闲态：`subagent/settle.rs:419` -> `drain_if_idle_with_trigger`；`subagent/{lifecycle.rs:445, mod.rs:531,930}`、`hybrid/settle.rs:136` -> `drain_if_idle` -> `parent_idle` -> `has_ready_batch_for_idle_drain` -> `collect_pending` -> `collect_still_running_all`（`:236`）-> `begin_report_batch_with_ids` -> `mark_non_db_delivered` -> `on_report_batch_committed`
+- 忙碌态：`host.rs:553` / `steer.rs:276` -> `has_pending_for_session`；`steer.rs:282` -> `collect_pending`；`steer.rs:116` -> `mark_non_db_delivered`
+
+未运行测试；未核查 `begin_report_batch_with_ids` 内部 SQL 与 `on_report_batch_committed` 详情。

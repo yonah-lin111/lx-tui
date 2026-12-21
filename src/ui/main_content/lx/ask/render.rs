@@ -294,25 +294,17 @@ fn draw_option_desc(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, l
     grid.put_clipped(body_x, rect.y, text, style::muted(), body_w);
 }
 
-/// 独立预览区：宽屏左右双栏绘制竖分割线 + 顶标题 + Markdown 正文 + 右滚动条；
-/// 窄屏上下分区绘制横分割标题线 + Markdown 正文 + 右滚动条。
+/// 独立预览区：在选项列表下方绘制横分割标题线 `─ Preview ───` + Markdown 正文 + 右滚动条。
 fn draw_preview(grid: &mut Grid, lay: &AskLayout) {
     if lay.preview_mode == PreviewMode::None || lay.preview.width == 0 || lay.preview.height == 0 {
         return;
-    }
-    if lay.preview_mode == PreviewMode::SideBySide && lay.preview_divider.width > 0 {
-        for y in lay.preview_divider.y..lay.preview_divider.bottom() {
-            grid.set(lay.preview_divider.x, y, '│', style::muted_on_border());
-        }
     }
     draw_preview_header(grid, lay);
     draw_preview_body(grid, lay);
     draw_preview_scrollbar(grid, lay);
 }
 
-/// 预览区顶部标题行：
-/// - 左右双栏：` Preview ─────────`
-/// - 上下分区：`─ Preview ─────────`
+/// 预览区顶部标题行：`─ Preview ─────────`。
 fn draw_preview_header(grid: &mut Grid, lay: &AskLayout) {
     let header = lay.preview_header;
     if header.width == 0 || header.height == 0 {
@@ -320,13 +312,9 @@ fn draw_preview_header(grid: &mut Grid, lay: &AskLayout) {
     }
     let mut x = header.x;
     let right = header.right();
-    if lay.preview_mode == PreviewMode::Stacked {
-        if right.saturating_sub(x) >= 2 {
-            grid.put_clipped(x, header.y, "─ ", style::muted_on_border(), 2);
-            x = x.saturating_add(2);
-        }
-    } else if right.saturating_sub(x) >= 1 {
-        x = x.saturating_add(1);
+    if right.saturating_sub(x) >= 2 {
+        grid.put_clipped(x, header.y, "─ ", style::muted_on_border(), 2);
+        x = x.saturating_add(2);
     }
     let avail = right.saturating_sub(x);
     if avail == 0 {
