@@ -32,7 +32,7 @@
   - **验收与测试**：
     - 新增测试：`pending_wait_spec_waits_when_one_server_ready_and_another_still_connecting` 与 `replace_mcp_snapshot_does_not_duplicate_ready_server_tools`。
 
-- [ ] **T1.4 并行子代理按 `spawn_message_id` 分批合并唤醒（P2）**
+- [x] **T1.4 并行子代理按 `spawn_message_id` 分批合并唤醒（P2）**
   - **涉及文件**：`src/event/chat/background_reports.rs`、`src/event/chat/subagent/settle.rs`、`src/event/chat/subagent/mod.rs`、`src/event/chat/mod.rs`、`src/event/chat/background_reports/tests.rs`（或同层外部测试文件）
   - **实现要点**：
     - 实现分批屏障函数 `has_ready_batch_for_idle_drain(state, streams, persistence, pane, session_id) -> bool`：

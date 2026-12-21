@@ -440,6 +440,8 @@ pub(crate) fn stop_subagents_by_user(
         target.lx.sync_mention_subagent_runs();
     }
     update::request_subagent_cards_refresh(state, pane);
+    let _ =
+        crate::event::chat::background_reports::drain_if_idle(state, streams, persistence, pane);
     stopped
 }
 

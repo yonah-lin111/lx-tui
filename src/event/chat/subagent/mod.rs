@@ -527,6 +527,12 @@ fn close(
     if let Some(pane) = state.pane_mut_anywhere(key.pane) {
         pane.lx.sync_mention_subagent_runs();
     }
+    let _ = crate::event::chat::background_reports::drain_if_idle(
+        state,
+        streams,
+        persistence,
+        key.pane,
+    );
     Ok(SubagentOutcome::Closed {
         agent_id: canonical_id,
         previous_status,

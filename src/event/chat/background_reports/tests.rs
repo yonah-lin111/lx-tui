@@ -302,3 +302,391 @@ fn multiple_reports_batch_into_single_xml_envelope() {
     let _ = AgentRole::Explorer;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn add_parent_turn(persistence: &Persistence, dir: &std::path::Path, session_id: &str) -> String {
+    let model = ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: None,
+    };
+    let db = persistence.database().expect("db");
+    let committed = db
+        .begin_turn(dir, Some(session_id), "dispatch", &model)
+        .expect("begin parent turn");
+    db.finish(
+        dir,
+        &committed.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("stop".into()),
+        },
+        crate::db::chat::Usage::default(),
+    )
+    .expect("finish parent turn");
+    committed.assistant_message_id
+}
+
+fn spawn_child(
+    persistence: &Persistence,
+    dir: &std::path::Path,
+    parent_session: &str,
+    role: AgentRole,
+    title: &str,
+    spawn_message_id: Option<&str>,
+) -> crate::db::chat::SubagentCommitted {
+    let model = ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: None,
+    };
+    persistence
+        .database()
+        .expect("db")
+        .begin_subagent_turn(
+            dir,
+            parent_session,
+            role,
+            title,
+            "inspect",
+            &model,
+            spawn_message_id,
+        )
+        .expect("spawn child")
+}
+
+fn complete_child(
+    persistence: &Persistence,
+    dir: &std::path::Path,
+    child: &crate::db::chat::SubagentCommitted,
+    outcome: crate::db::chat::TurnOutcome,
+    title: &str,
+    body: &str,
+) {
+    let report = crate::db::chat::ReportPayload {
+        title: title.into(),
+        body: body.into(),
+        files_changed: 0,
+        changed_paths: Vec::new(),
+        duration_ms: Some(100),
+    };
+    persistence
+        .database()
+        .expect("db")
+        .finish_subagent_turn(
+            dir,
+            &child.agent_id,
+            &child.child_assistant_id,
+            &[],
+            &outcome,
+            crate::db::chat::Usage::default(),
+            crate::db::chat::Usage::default(),
+            crate::db::chat::TurnStats::default(),
+            Some(&report),
+        )
+        .expect("finish child");
+}
+
+#[test]
+fn same_batch_explorers_coalesce_until_all_three_complete() {
+    let (mut state, mut streams, persistence, pane, session_id, dir) = setup_session();
+    let batch_a = add_parent_turn(&persistence, &dir, &session_id);
+    let e1 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "E1",
+        Some(&batch_a),
+    );
+    let e2 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "E2",
+        Some(&batch_a),
+    );
+    let e3 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "E3",
+        Some(&batch_a),
+    );
+
+    // 第 1 个完成：还有 e2/e3 运行中，暂缓唤醒。
+    complete_child(
+        &persistence,
+        &dir,
+        &e1,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "E1",
+        "result 1",
+    );
+    assert!(
+        !drain_if_idle(&mut state, &mut streams, &persistence, pane),
+        "first sibling completing must defer idle wakeup"
+    );
+
+    // 第 2 个完成：还有 e3 运行中，仍暂缓。
+    complete_child(
+        &persistence,
+        &dir,
+        &e2,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "E2",
+        "result 2",
+    );
+    assert!(
+        !drain_if_idle(&mut state, &mut streams, &persistence, pane),
+        "second sibling completing must still defer while third is running"
+    );
+
+    // 第 3 个完成：整批全齐，一次性合并 3 份汇报唤醒。
+    complete_child(
+        &persistence,
+        &dir,
+        &e3,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "E3",
+        "result 3",
+    );
+    assert!(
+        drain_if_idle(&mut state, &mut streams, &persistence, pane),
+        "last sibling completing must trigger coalesced wakeup"
+    );
+    let target = state.pane_anywhere(pane).expect("pane");
+    let report_msg = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find(|m| !m.reports.is_empty())
+        .expect("coalesced report message");
+    assert_eq!(report_msg.reports.len(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn completed_later_batch_wakes_immediately_and_piggybacks_earlier_ready_report() {
+    let (mut state, mut streams, persistence, pane, session_id, dir) = setup_session();
+    let batch_a = add_parent_turn(&persistence, &dir, &session_id);
+    let batch_b = add_parent_turn(&persistence, &dir, &session_id);
+    let a1 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "A1",
+        Some(&batch_a),
+    );
+    let a2 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "A2",
+        Some(&batch_a),
+    );
+    let b1 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "B1",
+        Some(&batch_b),
+    );
+    let b2 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "B2",
+        Some(&batch_b),
+    );
+
+    // A1 先完，但 A2 仍在跑 -> 暂缓。
+    complete_child(
+        &persistence,
+        &dir,
+        &a1,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "A1",
+        "res A1",
+    );
+    assert!(!drain_if_idle(&mut state, &mut streams, &persistence, pane));
+
+    // B1 完成但 B2 仍在跑 -> 两批都没齐 -> 暂缓。
+    complete_child(
+        &persistence,
+        &dir,
+        &b1,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "B1",
+        "res B1",
+    );
+    assert!(!drain_if_idle(&mut state, &mut streams, &persistence, pane));
+
+    // B2 完成：批次 B 全齐！立即唤醒并一次性捎带 A1 + B1 + B2（不等 A2）。
+    complete_child(
+        &persistence,
+        &dir,
+        &b2,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "B2",
+        "res B2",
+    );
+    assert!(drain_if_idle(&mut state, &mut streams, &persistence, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    let report_msg = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find(|m| !m.reports.is_empty())
+        .expect("report message");
+    assert_eq!(
+        report_msg.reports.len(),
+        3,
+        "batch B completing must piggyback ready A1 report"
+    );
+
+    // 之后回到空闲，A2 完成 -> 批次 A 全齐，立即唤醒投递 A2。
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Idle;
+    complete_child(
+        &persistence,
+        &dir,
+        &a2,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "A2",
+        "res A2",
+    );
+    assert!(drain_if_idle(&mut state, &mut streams, &persistence, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    let last_report = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find(|m| !m.reports.is_empty())
+        .expect("A2 report message");
+    assert_eq!(last_report.reports.len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_sibling_or_monitor_report_wakes_immediately_without_waiting_for_running_siblings() {
+    let (mut state, mut streams, persistence, pane, session_id, dir) = setup_session();
+    let batch_fail = add_parent_turn(&persistence, &dir, &session_id);
+    let e1 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "E1",
+        Some(&batch_fail),
+    );
+    let _e2_running = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "E2",
+        Some(&batch_fail),
+    );
+    complete_child(
+        &persistence,
+        &dir,
+        &e1,
+        crate::db::chat::TurnOutcome::Failed {
+            error_code: "boom".into(),
+        },
+        "E1",
+        "failed",
+    );
+    assert!(
+        drain_if_idle(&mut state, &mut streams, &persistence, pane),
+        "failed sibling must wake immediately even while another sibling is running"
+    );
+
+    // 回到空闲，测试 monitor 角色在同批次仍有普通 running 兄弟时也立即唤醒。
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Idle;
+    let mon = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Monitor,
+        "Mon",
+        Some(&batch_fail),
+    );
+    complete_child(
+        &persistence,
+        &dir,
+        &mon,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "Mon",
+        "alert",
+    );
+    assert!(
+        drain_if_idle(&mut state, &mut streams, &persistence, pane),
+        "monitor report must wake immediately"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stopping_last_running_sibling_unblocks_completed_sibling_wakeup() {
+    let (mut state, mut streams, persistence, pane, session_id, dir) = setup_session();
+    let batch_stop = add_parent_turn(&persistence, &dir, &session_id);
+    let e1 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "E1",
+        Some(&batch_stop),
+    );
+    let e2 = spawn_child(
+        &persistence,
+        &dir,
+        &session_id,
+        AgentRole::Explorer,
+        "E2",
+        Some(&batch_stop),
+    );
+    complete_child(
+        &persistence,
+        &dir,
+        &e1,
+        crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        "E1",
+        "done",
+    );
+    assert!(!drain_if_idle(&mut state, &mut streams, &persistence, pane));
+
+    // 用户手动停止唯一剩余 running 兄弟 e2 -> 立即解除屏障并唤醒 e1 汇报。
+    let stopped = crate::event::chat::subagent::stop_subagents_by_user(
+        &mut state,
+        &mut streams,
+        &persistence,
+        pane,
+        &session_id,
+        Some(&e2.agent_id),
+    );
+    assert_eq!(stopped, 1);
+    let target = state.pane_anywhere(pane).expect("pane");
+    let report_msg = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find(|m| !m.reports.is_empty())
+        .expect("stopping last running sibling must wake completed sibling");
+    assert_eq!(report_msg.reports.len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
