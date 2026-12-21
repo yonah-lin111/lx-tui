@@ -550,7 +550,110 @@ pub fn render_plan_mode_context(bound_docs: &[String]) -> String {
     )
 }
 
-/// 构造审批通过后的 Build 实施首轮英文指令（显式携带已审定计划文档路径或提案正文）。
+/// Build 批准后注入给模型的系统提示词外层标签（用于免迁移识别 `◆ Build approved` 系统事件卡）。
+pub const BUILD_APPROVED_OPEN_TAG: &str = "<build_approved";
+pub const BUILD_APPROVED_CLOSE_TAG: &str = "</build_approved>";
+
+/// 解析后的 Build 批准执行提示词结构（供 `◆ Build approved` 系统卡片展示元信息与折叠正文）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildApprovedPromptInfo {
+    pub compacted: bool,
+    pub version: Option<String>,
+    pub title: Option<String>,
+    pub docs: Vec<String>,
+    pub user_note: Option<String>,
+    /// 去掉外层 `<build_approved ...>` 标签后实际注入给模型的完整英文指令正文。
+    pub prompt_body: String,
+}
+
+/// 判断一段消息正文是否为系统生成的 Build 批准执行注入块。
+pub fn is_build_approved_prompt(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.starts_with(BUILD_APPROVED_OPEN_TAG) && trimmed.ends_with(BUILD_APPROVED_CLOSE_TAG)
+}
+
+/// 解析 `<build_approved ...>...</build_approved>` 块的结构化元信息与纯指令正文。
+pub fn parse_build_approved_prompt(raw: &str) -> Option<BuildApprovedPromptInfo> {
+    let trimmed = raw.trim();
+    if !is_build_approved_prompt(trimmed) {
+        return None;
+    }
+    let open_end = trimmed.find('>')?;
+    let open_header = &trimmed[..=open_end];
+    let inner_end = trimmed.len().checked_sub(BUILD_APPROVED_CLOSE_TAG.len())?;
+    if open_end + 1 > inner_end {
+        return None;
+    }
+    let inner = trimmed[open_end + 1..inner_end].trim();
+
+    let compacted = open_header.contains("compacted=\"true\"")
+        || inner.starts_with("Approved after compacting context.");
+    let version = extract_xml_attr(open_header, "version");
+
+    let mut title = None;
+    let mut docs = Vec::new();
+    let mut in_docs = false;
+    let mut user_note = None;
+
+    if let Some(idx) = inner.find("\n\nAdditional user instructions:\n") {
+        let note = inner[idx + "\n\nAdditional user instructions:\n".len()..].trim();
+        if !note.is_empty() {
+            user_note = Some(note.to_string());
+        }
+    }
+
+    for line in inner.lines() {
+        let l = line.trim();
+        if let Some(rest) = l.strip_prefix("Reviewed plan title:") {
+            in_docs = false;
+            let raw_title = rest.trim();
+            // 去掉末尾的 ` (v:xxxxxxxx)` 版本标签，版本号已在卡片标题展示。
+            let clean = match raw_title.rfind(" (v:") {
+                Some(pos) if raw_title.ends_with(')') => raw_title[..pos].trim(),
+                _ => raw_title,
+            };
+            if !clean.is_empty() {
+                title = Some(clean.to_string());
+            }
+            continue;
+        }
+        if l.starts_with("Reviewed plan documents") {
+            in_docs = true;
+            continue;
+        }
+        if in_docs {
+            if let Some(doc) = l.strip_prefix("- ") {
+                let doc = doc.trim();
+                if !doc.is_empty() {
+                    docs.push(doc.to_string());
+                }
+                continue;
+            }
+            in_docs = false;
+        }
+    }
+
+    Some(BuildApprovedPromptInfo {
+        compacted,
+        version,
+        title,
+        docs,
+        user_note,
+        prompt_body: inner.to_string(),
+    })
+}
+
+fn extract_xml_attr(header: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let start = header.find(&needle)? + needle.len();
+    let rest = &header[start..];
+    let end = rest.find('"')?;
+    let val = rest[..end].trim();
+    (!val.is_empty()).then(|| val.to_string())
+}
+
+/// 构造审批通过后的 Build 实施首轮英文指令（以 `<build_approved>` 系统标签包裹，
+/// 模型侧照常读取完整计划与附言，UI 层渲染为 `◆ Build approved` 系统事件卡片而非普通用户消息）。
 pub fn build_approved_execution_prompt(
     title: &str,
     body: &ReviewBody,
@@ -591,15 +694,30 @@ pub fn build_approved_execution_prompt(
             }
         }
         ReviewBody::Proposal { text } => {
-            lines.push("Reviewed plan proposal:".to_string());
-            lines.push(text.trim().to_string());
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                lines.push("Reviewed plan proposal:".to_string());
+                lines.push(trimmed.to_string());
+            }
         }
     }
     if let Some(msg) = custom_message.map(str::trim).filter(|s| !s.is_empty()) {
         lines.push(String::new());
         lines.push(format!("Additional user instructions:\n{msg}"));
     }
-    lines.join("\n")
+    let mut attrs = Vec::new();
+    if !short_ver.is_empty() {
+        attrs.push(format!("version=\"{short_ver}\""));
+    }
+    if compacted {
+        attrs.push("compacted=\"true\"".to_string());
+    }
+    let open = if attrs.is_empty() {
+        format!("{BUILD_APPROVED_OPEN_TAG}>")
+    } else {
+        format!("{BUILD_APPROVED_OPEN_TAG} {}>", attrs.join(" "))
+    };
+    format!("{open}\n{}\n{BUILD_APPROVED_CLOSE_TAG}", lines.join("\n"))
 }
 
 /// 计算字节切片的 SHA-256 小写十六进制字符串。

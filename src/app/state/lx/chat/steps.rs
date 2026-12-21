@@ -508,6 +508,14 @@ impl ChatMessageView {
         self.kind == "user_shell" || self.shell.is_some()
     }
 
+    /// 是否为 Plan 批准切 Build 的系统注入消息（以 `◆ Build approved` 系统卡片渲染，非普通用户气泡）。
+    pub fn is_build_approved(&self) -> bool {
+        self.role == "user"
+            && self.shell.is_none()
+            && self.reports.is_empty()
+            && crate::chat::work_mode::is_build_approved_prompt(&self.text())
+    }
+
     /// 全部内容块（按时间线顺序；不含工具步骤）。
     pub fn parts(&self) -> impl Iterator<Item = &ChatPartView> {
         self.steps.iter().filter_map(AssistantStepView::part)

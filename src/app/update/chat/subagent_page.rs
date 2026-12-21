@@ -272,6 +272,11 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
             "context_injection",
             crate::app::state::CardSection::Body,
         ),
+        CardTarget::BuildApproved { message_id } => run.chat.toggle_section(
+            &message_id,
+            "build_approved",
+            crate::app::state::CardSection::Body,
+        ),
         CardTarget::Report {
             message_id,
             agent_id,

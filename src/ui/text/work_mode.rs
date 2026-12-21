@@ -59,3 +59,5 @@ pub const LX_BUILD_REVIEW_EMPTY_RETURN_DESC: &str =
 pub const LX_BUILD_REVIEW_CTX_PLAN: &str = "plan";
 pub const LX_BUILD_REVIEW_CTX_DOCS: &str = "docs";
 pub const LX_BUILD_REVIEW_CTX_SUMMARY: &str = "summary";
+/// Plan 批准切 Build 的系统卡片标题（渲染为 `◆ Build approved · ...`）。
+pub const LX_BUILD_APPROVED_NOTICE_TITLE: &str = "Build approved";

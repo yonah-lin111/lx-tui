@@ -28,7 +28,10 @@ pub fn open_fork_panel(state: &mut AppState, pane: PaneId) -> bool {
             .messages
             .iter()
             .filter(|message| {
-                message.role == "user" && message.kind == "chat" && message.reports.is_empty()
+                message.role == "user"
+                    && message.kind == "chat"
+                    && message.reports.is_empty()
+                    && !message.is_build_approved()
             })
             .rev()
             .map(|message| {

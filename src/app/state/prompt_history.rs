@@ -65,11 +65,13 @@ pub struct PromptHistory {
     entries: Vec<PromptHistoryEntry>,
 }
 
-/// 判断文本是否为合成唤醒/汇报消息（`<preview-result>` / `<background-result>`），
+/// 判断文本是否为合成唤醒/汇报/系统审批注入消息（`<preview-result>` / `<background-result>` / `<build_approved>`），
 /// 此类合成文本禁止进入或回放至用户输入历史。
 pub fn is_synthetic_report_history_text(text: &str) -> bool {
     let trimmed = text.trim_start();
-    trimmed.starts_with("<preview-result") || trimmed.starts_with("<background-result")
+    trimmed.starts_with("<preview-result")
+        || trimmed.starts_with("<background-result")
+        || trimmed.starts_with(crate::chat::work_mode::BUILD_APPROVED_OPEN_TAG)
 }
 
 impl PromptHistory {

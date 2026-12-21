@@ -416,24 +416,24 @@ pub(super) fn finalize_approve_and_build(
                         custom_message.as_deref(),
                         compacted,
                     ),
-                    None => custom_message.unwrap_or_else(|| {
-                        if compacted {
-                            "Approved after compacting context. Switch to Build mode and implement the reviewed plan."
-                                .to_string()
-                        } else {
-                            "Approved. Proceed with implementing the reviewed plan in Build mode."
-                                .to_string()
-                        }
-                    }),
+                    None => build_approved_execution_prompt(
+                        "",
+                        &ReviewBody::Proposal {
+                            text: String::new(),
+                        },
+                        content_version,
+                        custom_message.as_deref(),
+                        compacted,
+                    ),
                 };
                 if has_custom {
                     target.lx.replace_input(&handoff_prompt);
-                    update::try_send(state, pane);
+                    update::try_send_synthetic(state, pane);
                 } else {
                     let saved_draft =
                         (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
                     target.lx.replace_input(&handoff_prompt);
-                    update::try_send(state, pane);
+                    update::try_send_synthetic(state, pane);
                     if let Some(draft) = saved_draft
                         && let Some(target) = state.pane_mut_anywhere(pane)
                     {

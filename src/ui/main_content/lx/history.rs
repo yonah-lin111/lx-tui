@@ -29,6 +29,7 @@ use super::Grid;
 use super::notice;
 
 mod anchor;
+mod build_approved;
 mod cache;
 mod cards;
 mod compact;

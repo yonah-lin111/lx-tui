@@ -383,7 +383,8 @@ impl SessionCoordinator {
                 _session_guard: guard,
             },
         );
-        let record_history = subagent_report_json.is_none();
+        let record_history = subagent_report_json.is_none()
+            && !crate::app::state::is_synthetic_report_history_text(&user_text);
         let seq = self
             .inner
             .bus

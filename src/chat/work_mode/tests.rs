@@ -155,23 +155,45 @@ fn build_approved_execution_prompt_includes_docs_proposal_and_custom_message() {
         Some("Start with Phase 1"),
         true,
     );
+    assert!(compacted_prompt.starts_with("<build_approved "));
+    assert!(compacted_prompt.ends_with("</build_approved>"));
     assert!(compacted_prompt.contains("Approved after compacting context."));
     assert!(compacted_prompt.contains("Reviewed plan title: Demo plan (v:12345678)"));
     assert!(compacted_prompt.contains("- docs/feature/demo/design.md"));
     assert!(compacted_prompt.contains("- docs/feature/demo/task.md"));
     assert!(compacted_prompt.contains("Additional user instructions:\nStart with Phase 1"));
 
+    let parsed = parse_build_approved_prompt(&compacted_prompt).expect("parse compacted");
+    assert!(parsed.compacted);
+    assert_eq!(parsed.version.as_deref(), Some("12345678"));
+    assert_eq!(parsed.title.as_deref(), Some("Demo plan"));
+    assert_eq!(
+        parsed.docs,
+        vec!["docs/feature/demo/design.md", "docs/feature/demo/task.md"]
+    );
+    assert_eq!(parsed.user_note.as_deref(), Some("Start with Phase 1"));
+    assert!(!parsed.prompt_body.contains("<build_approved"));
+
     let proposal_body = ReviewBody::Proposal {
         text: "Step 1: edit src/lib.rs\nStep 2: run tests".into(),
     };
     let direct_prompt =
         build_approved_execution_prompt("Inline plan", &proposal_body, "deadbeefcafe", None, false);
+    assert!(is_build_approved_prompt(&direct_prompt));
     assert!(
         direct_prompt
             .contains("Approved. Proceed with implementing the reviewed plan in Build mode.")
     );
     assert!(direct_prompt.contains("Reviewed plan proposal:\nStep 1: edit src/lib.rs"));
     assert!(!direct_prompt.contains("Additional user instructions"));
+
+    let parsed_direct = parse_build_approved_prompt(&direct_prompt).expect("parse direct");
+    assert!(!parsed_direct.compacted);
+    assert_eq!(parsed_direct.version.as_deref(), Some("deadbeef"));
+    assert_eq!(parsed_direct.title.as_deref(), Some("Inline plan"));
+    assert!(parsed_direct.docs.is_empty());
+    assert_eq!(parsed_direct.user_note, None);
+    assert!(!is_build_approved_prompt("Approved. Regular user text."));
 }
 
 #[test]
