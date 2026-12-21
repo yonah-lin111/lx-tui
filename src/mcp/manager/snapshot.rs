@@ -92,6 +92,57 @@ impl McpToolSnapshot {
         })
     }
 
+    /// 单调不减合并：将冷启动刷新返回的 `incoming` 合并入已有冻结快照 `self`。
+    ///
+    /// 仅当两者属于同一项目根（或其中一方无项目根）时合并；绝不用包含更少 server 的局部快照
+    /// 覆盖掉已有已就绪 server，防止模型工具表与执行器快照失步（`permission_denied`）。
+    pub fn merge_monotonic(self: &Arc<Self>, incoming: &Arc<Self>) -> Arc<Self> {
+        if incoming.servers.is_empty() && incoming.tools.is_empty() {
+            return Arc::clone(self);
+        }
+        if self.servers.is_empty() && self.tools.is_empty() {
+            return Arc::clone(incoming);
+        }
+        if let (Some(a), Some(b)) = (&self.project, &incoming.project)
+            && a != b
+        {
+            return Arc::clone(self);
+        }
+        let mut servers = self.servers.clone();
+        for server in &incoming.servers {
+            if let Some(existing) = servers.iter_mut().find(|s| s.name == server.name) {
+                *existing = server.clone();
+            } else {
+                servers.push(server.clone());
+            }
+        }
+        servers.sort_by(|left, right| left.name.cmp(&right.name));
+
+        let incoming_servers: std::collections::HashSet<&str> =
+            incoming.servers.iter().map(|s| s.name.as_str()).collect();
+        let mut tools: Vec<McpToolEntry> = self
+            .tools
+            .iter()
+            .filter(|tool| !incoming_servers.contains(tool.server.as_str()))
+            .cloned()
+            .collect();
+        for tool in &incoming.tools {
+            if !tools
+                .iter()
+                .any(|existing| existing.qualified == tool.qualified)
+            {
+                tools.push(tool.clone());
+            }
+        }
+        tools.sort_by(|left, right| left.qualified.cmp(&right.qualified));
+
+        Arc::new(Self {
+            project: self.project.clone().or_else(|| incoming.project.clone()),
+            tools,
+            servers,
+        })
+    }
+
     /// `## MCP servers` 系统提示段；没有 Ready server 时返回 None。
     pub fn instructions_prompt(&self) -> Option<String> {
         if self.servers.is_empty() {

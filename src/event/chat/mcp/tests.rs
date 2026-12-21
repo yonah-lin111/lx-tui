@@ -359,3 +359,55 @@ async fn pending_wait_spec_waits_when_one_server_ready_and_another_still_connect
     manager.shutdown().await;
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn cold_start_wait_budget_is_3000ms_and_snapshot_root_prevents_worktree_relaunch() {
+    assert_eq!(COLD_START_WAIT_BUDGET, Duration::from_millis(3000));
+    let base = temp_dir("worktree-root-bind");
+    let workspace = base.join("main-repo");
+    let worktree = base.join("worktree-feat");
+    std::fs::create_dir_all(&workspace).expect("ws");
+    std::fs::create_dir_all(&worktree).expect("wt");
+
+    let manager = Arc::new(McpManager::new());
+    let cbm = echo_server("codebase-memory-mcp", "echo", vec![]);
+    let cg = echo_server("codegraph", "echo", vec![]);
+    manager.store_test_snapshot(
+        workspace.clone(),
+        vec![
+            ServerSnapshot {
+                name: "codebase-memory-mcp".into(),
+                instructions: None,
+                has_resources: false,
+            },
+            ServerSnapshot {
+                name: "codegraph".into(),
+                instructions: None,
+                has_resources: false,
+            },
+        ],
+        vec![],
+    );
+
+    let persistence = Persistence::without_database();
+    let snap = resolve_cwd_or_workspace_snapshot(
+        &manager,
+        &persistence,
+        Some(&worktree),
+        Some(&workspace),
+        &BTreeSet::new(),
+        |_| false,
+    );
+    // 无独立项目级 MCP 的 worktree 必须解析回主仓 workspace，且对主仓而言所有启用 server 已就绪无需再等。
+    let effective = snap.project().expect("effective project root");
+    assert_eq!(
+        effective,
+        crate::git::canonical_or_raw(&workspace).as_path()
+    );
+    assert!(
+        pending_wait_spec_for_manager(&manager, effective, vec![cbm, cg], &BTreeSet::new(),)
+            .is_none(),
+        "继承主仓已就绪快照时不得对 worktree 重复触发冷启动等待"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

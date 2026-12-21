@@ -76,9 +76,9 @@ pub(crate) fn snapshot_for_cwd_or_workspace_with_disabled(
     )
 }
 
-/// 异步获取本轮冻结 MCP 快照：若当前缓存为空且存在启用的 server，
-/// 冷启动异步短等预算（仅在同步缓存为空且目标根配置了启用 MCP server 时触发）。
-pub(crate) const COLD_START_WAIT_BUDGET: Duration = Duration::from_millis(1500);
+/// 异步获取本轮冻结 MCP 快照：若存在尚未结算的启用 server，在有界预算内等待结算
+/// （3000ms 覆盖常见 `npx` 冷启动 server ~2s；全部就绪会立刻提前返回，热启动 0ms）。
+pub(crate) const COLD_START_WAIT_BUDGET: Duration = Duration::from_millis(3000);
 
 /// 供 `tokio::spawn` 异步启动阶段使用的 MCP 短等上下文（提前在主线程采集非 `Send` 配置）。
 pub(crate) struct PendingMcpWait {
@@ -96,6 +96,18 @@ pub(crate) fn pending_wait_spec(
     let root = root?;
     let servers = effective_for_root(persistence, root);
     pending_wait_spec_for_manager(global_manager(), root, servers, disabled_servers)
+}
+
+/// 严格按已解析冻结快照 `snapshot.project()`（缺失时回退 `fallback_root`）判定是否需要异步短等，
+/// 避免 linked worktree 无独立 `.mcp.json` 时误对 `cwd` 重复拉起一套 MCP 覆盖主仓快照。
+pub(crate) fn pending_wait_spec_for_snapshot(
+    persistence: &Persistence,
+    snapshot: &McpToolSnapshot,
+    fallback_root: Option<&Path>,
+    disabled_servers: &BTreeSet<String>,
+) -> Option<PendingMcpWait> {
+    let effective_root = snapshot.project().or(fallback_root)?;
+    pending_wait_spec(persistence, Some(effective_root), disabled_servers)
 }
 
 pub(crate) fn pending_wait_spec_for_manager(

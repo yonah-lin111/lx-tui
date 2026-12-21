@@ -417,12 +417,16 @@ pub(super) fn launch_child_turn(
             .pane_anywhere(parent_key.pane)
             .map(|pane| pane.lx.disabled_mcp_servers().clone())
             .unwrap_or_default();
-        super::super::mcp::pending_wait_spec(persistence, Some(cwd), &disabled).or_else(|| {
-            super::super::mcp::pending_wait_spec(persistence, Some(workspace), &disabled)
-        })
+        super::super::mcp::pending_wait_spec_for_snapshot(
+            persistence,
+            &mcp_snapshot,
+            Some(workspace),
+            &disabled,
+        )
     } else {
         None
     };
+    let initial_mcp_snapshot = std::sync::Arc::clone(&mcp_snapshot);
     let child_hook_mcp = Some(super::super::hooks::make_mcp_executor(
         mcp_snapshot,
         &record.child_session_id,
@@ -463,9 +467,10 @@ pub(super) fn launch_child_turn(
                 super::super::mcp::COLD_START_WAIT_BUDGET,
             )
             .await;
-            if !refreshed.tools().is_empty() || !refreshed.servers().is_empty() {
-                context.replace_mcp_snapshot(&refreshed);
-                executor.set_mcp_snapshot(refreshed);
+            let merged = initial_mcp_snapshot.merge_monotonic(&refreshed);
+            if !merged.tools().is_empty() || !merged.servers().is_empty() {
+                context.replace_mcp_snapshot(&merged);
+                executor.set_mcp_snapshot(merged);
             }
         }
         if !child_hook_engine.is_empty() {

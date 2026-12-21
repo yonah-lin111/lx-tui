@@ -582,8 +582,14 @@ pub(super) fn start_stream(
             .map(|pane| pane.lx.disabled_mcp_servers())
             .cloned()
             .unwrap_or_default();
-        mcp::pending_wait_spec(persistence, config_root_for_hook.as_deref(), &disabled)
+        mcp::pending_wait_spec_for_snapshot(
+            persistence,
+            &mcp_snapshot,
+            config_root_for_hook.as_deref(),
+            &disabled,
+        )
     };
+    let initial_mcp_snapshot = std::sync::Arc::clone(&mcp_snapshot);
     let hook_mcp = Some(hooks::make_mcp_executor(mcp_snapshot, &key.session));
     let session_start_source = streams.hooks.take_session_start_source(&key.session);
     streams.hooks.register_turn(
@@ -626,9 +632,10 @@ pub(super) fn start_stream(
                 mcp::COLD_START_WAIT_BUDGET,
             )
             .await;
-            if !refreshed.tools().is_empty() || !refreshed.servers().is_empty() {
-                prepared.context.replace_mcp_snapshot(&refreshed);
-                executor.set_mcp_snapshot(refreshed);
+            let merged = initial_mcp_snapshot.merge_monotonic(&refreshed);
+            if !merged.tools().is_empty() || !merged.servers().is_empty() {
+                prepared.context.replace_mcp_snapshot(&merged);
+                executor.set_mcp_snapshot(merged);
             }
         }
         if !hook_engine.is_empty() {
