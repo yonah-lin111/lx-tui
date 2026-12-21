@@ -7,7 +7,7 @@
 
 ## Phase 1：会话执行链路缺陷修复（`sess-18f3249e87a2c500-0` 复盘）
 
-- [ ] **T1.1 子代理汇报唤醒父回合补齐 `begin_turn_scope`（P0）**
+- [x] **T1.1 子代理汇报唤醒父回合补齐 `begin_turn_scope`（P0）**
   - **涉及文件**：`src/db/chat/subagent/report.rs`、`src/db/chat/subagent/tests.rs`（或 `src/db/chat/rewind/tests.rs`）
   - **实现要点**：
     - 在 `Database::begin_report_batch_with_ids` 插入完 `user_message_id` / `assistant_message_id` 后调用 `super::super::rewind::begin_turn_scope(&transaction, session_id, &user_message_id, now)?;`。

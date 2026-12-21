@@ -755,3 +755,73 @@ fn prepare_allows_move_destination_without_version() {
         .expect("移动目标不需要读版本");
     assert_eq!(ticket.ids.len(), 2);
 }
+
+/// 子代理汇报唤醒父回合必须创建 capturing scope，确保该回合内 write/edit 不报 RewindUnavailable。
+#[test]
+fn report_batch_turn_creates_capturing_scope_and_allows_file_mutations() {
+    let (database, workspace) = temp("report-batch-scope");
+    let first = started(&database, &workspace);
+    sealed(&database, &workspace, &first);
+
+    let report_turn = database
+        .begin_report_batch_with_ids(
+            &workspace,
+            &first.session_id,
+            "<subagent_report>done</subagent_report>",
+            "[]",
+            &[],
+            &[],
+            &model(),
+        )
+        .expect("report batch turn");
+
+    let scope = database
+        .turn_scope(&report_turn.user_message_id)
+        .expect("scope query")
+        .expect("report batch turn must create scope");
+    assert_eq!(scope.state, SCOPE_CAPTURING);
+
+    let mut created = change("design.md", b"", b"# Design\n");
+    created.operation = "create".into();
+    created.before = crate::db::chat::ImageWrite {
+        kind: "missing".into(),
+        bytes: None,
+        mode: None,
+        link_target: None,
+        git_oid: None,
+        worktree_root: None,
+        git_dir: None,
+        head_ref: None,
+        head_oid: None,
+    };
+    created.expected_version = None;
+    let ticket = database
+        .prepare_mutations(
+            &workspace,
+            &report_turn.session_id,
+            &report_turn.user_message_id,
+            "call-write",
+            &[created],
+        )
+        .expect("report batch turn must allow file mutations");
+    assert_eq!(ticket.ids.len(), 1);
+
+    database
+        .commit_mutations(
+            &workspace,
+            &report_turn.session_id,
+            &ticket,
+            &[ObservedWrite {
+                actual_after: regular(b"# Design\n"),
+                success: true,
+            }],
+        )
+        .expect("commit mutations");
+    sealed(&database, &workspace, &report_turn);
+
+    let sealed_scope = database
+        .turn_scope(&report_turn.user_message_id)
+        .expect("scope query")
+        .expect("scope present");
+    assert_eq!(sealed_scope.state, SCOPE_COMPLETE);
+}
