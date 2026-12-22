@@ -435,6 +435,7 @@ fn live_and_reloaded_summaries_are_identical() {
                     external_change_warning: false,
                 }],
                 partial: false,
+                skipped_noops: Vec::new(),
             },
         ),
         (
@@ -460,6 +461,7 @@ fn live_and_reloaded_summaries_are_identical() {
                     },
                 ],
                 partial: false,
+                skipped_noops: Vec::new(),
             },
         ),
         (
@@ -475,6 +477,7 @@ fn live_and_reloaded_summaries_are_identical() {
                     external_change_warning: false,
                 }],
                 partial: true,
+                skipped_noops: Vec::new(),
             },
         ),
         (

@@ -224,21 +224,24 @@ fn edit_schema_has_replace_fields_and_apply_patch_has_patch_fields() {
         .expect("edit");
     let parameters = edit.parameters();
     let properties = parameters["properties"].as_object().expect("properties");
-    assert_eq!(properties.len(), 5);
+    assert_eq!(properties.len(), 6);
     for key in [
         "path",
         "old_string",
         "new_string",
         "replace_all",
+        "edits",
         "read_version",
     ] {
         assert!(properties.contains_key(key), "missing {key}");
     }
-    assert_eq!(
-        parameters["required"],
-        serde_json::json!(["path", "old_string", "new_string"])
-    );
+    assert_eq!(parameters["required"], serde_json::json!(["path"]));
     assert_eq!(parameters["additionalProperties"], false);
+    assert!(uses_patch_edit_surface(Some("openai"), Some("gpt-6-astra")));
+    assert!(!uses_patch_edit_surface(
+        Some("deepseek"),
+        Some("deepseek-v4.1-flash")
+    ));
 
     let patch = apply_patch_spec();
     assert_eq!(patch.name, "apply_patch");

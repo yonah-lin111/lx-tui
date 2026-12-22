@@ -51,7 +51,11 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
             truncated,
             files_scanned,
         } => format_search(matches, *truncated, *files_scanned),
-        ToolExecutionResult::Edit { changes, partial } => format_edit(changes, *partial),
+        ToolExecutionResult::Edit {
+            changes,
+            partial,
+            skipped_noops,
+        } => format_edit(changes, *partial, skipped_noops),
         ToolExecutionResult::Write {
             path,
             created,
@@ -464,12 +468,19 @@ fn format_search(matches: &[SearchMatch], truncated: bool, files_scanned: usize)
     text
 }
 
-/// `edit` 的文本表示：逐文件列出动作与增删行数，必要时附外部变更告警。
-fn format_edit(changes: &[FileChange], partial: bool) -> String {
+/// `edit` 的文本表示：逐文件列出动作与增删行数，必要时附跳过空项与外部变更告警。
+fn format_edit(changes: &[FileChange], partial: bool, skipped_noops: &[usize]) -> String {
     let mut text = String::new();
     text.push_str(&format!("Applied patch to {} file(s)\n", changes.len()));
     if partial {
         text.push_str("partial: true (some hunks produced no content change)\n");
+    }
+    if !skipped_noops.is_empty() {
+        let items: Vec<String> = skipped_noops.iter().map(|i| format!("#{i}")).collect();
+        text.push_str(&format!(
+            "Note: skipped no-op edit item(s): {}\n",
+            items.join(", ")
+        ));
     }
     for change in changes {
         text.push_str(&format!("{}\n", describe_change(change)));
@@ -568,7 +579,9 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
             truncated: *truncated,
             ..ToolSummary::default()
         },
-        ToolExecutionResult::Edit { changes, partial } => {
+        ToolExecutionResult::Edit {
+            changes, partial, ..
+        } => {
             let path = single_path(changes);
             let (added, removed) = sum_counts(changes);
             let counts_known = changes
@@ -732,7 +745,9 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             "truncated": truncated,
             "files_scanned": files_scanned,
         }),
-        ToolExecutionResult::Edit { changes, partial } => file::edit_json(changes, *partial),
+        ToolExecutionResult::Edit {
+            changes, partial, ..
+        } => file::edit_json(changes, *partial),
         ToolExecutionResult::Write {
             path,
             created,

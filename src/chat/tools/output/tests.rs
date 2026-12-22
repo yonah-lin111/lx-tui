@@ -326,6 +326,7 @@ fn edit_text_lists_each_change() {
             },
         ],
         partial: true,
+        skipped_noops: Vec::new(),
     };
     let text = format_for_model(&result);
     assert!(text.contains("updated /tmp/a.txt (+2 -1)"));
@@ -426,6 +427,7 @@ fn multi_file_summary_has_no_single_path() {
             },
         ],
         partial: false,
+        skipped_noops: Vec::new(),
     };
     let summary = to_summary(&result);
     assert_eq!(summary.path, None);
@@ -446,6 +448,7 @@ fn edit_summary_reports_partial() {
             external_change_warning: false,
         }],
         partial: true,
+        skipped_noops: Vec::new(),
     };
     let summary = to_summary(&result);
     assert!(summary.partial, "partial 必须透传进摘要");
@@ -505,6 +508,7 @@ fn result_json_covers_every_variant() {
             external_change_warning: false,
         }],
         partial: false,
+        skipped_noops: Vec::new(),
     };
     let value: serde_json::Value =
         serde_json::from_str(&to_result_json(&edit).expect("json")).expect("parse");
@@ -892,6 +896,7 @@ fn to_result_json_round_trips_into_summary() {
                     external_change_warning: false,
                 }],
                 partial: false,
+                skipped_noops: Vec::new(),
             },
         },
         RoundTripCase {
@@ -919,6 +924,7 @@ fn to_result_json_round_trips_into_summary() {
                     },
                 ],
                 partial: true,
+                skipped_noops: Vec::new(),
             },
         },
         RoundTripCase {
@@ -934,6 +940,7 @@ fn to_result_json_round_trips_into_summary() {
                     external_change_warning: false,
                 }],
                 partial: true,
+                skipped_noops: Vec::new(),
             },
         },
         RoundTripCase {

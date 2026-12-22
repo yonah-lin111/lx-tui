@@ -202,17 +202,19 @@ pub fn uses_patch_edit_surface(provider: Option<&str>, model_id: Option<&str>) -
     if !is_openai_family {
         return false;
     }
-    lower.contains("codex") || lower.contains("gpt-5")
+    lower.contains("codex") || lower.contains("gpt-5") || lower.contains("gpt-6")
 }
 
 /// Exact/tolerant string-replacement `edit` tool specification (default for general models).
 pub const fn edit_replace_spec() -> ToolSpec {
     ToolSpec::new(
         "edit",
-        "Edit an existing UTF-8 text file by replacing `old_string` with `new_string`. \
-         If the file was previously read in this session, edits verify it has not been \
-         modified externally since (`read_version` is optional; the session tracks \
-         read/written versions automatically). \
+        "Edit an existing UTF-8 text file by replacing `old_string` with `new_string`, or \
+         apply multiple sequential edits to the same file atomically in one call via `edits: [...]`. \
+         Prefer batching multiple changes to the same file into a single `edit` call with `edits` \
+         instead of issuing many small sequential calls. \
+         If the file was previously read in this session, edits verify external changes \
+         (`read_version` is optional; the session tracks read/written versions automatically). \
          Copy `old_string` verbatim from the file (preserve indentation and omit line-number \
          prefixes such as `1: ` from `read` output). When `replace_all` is false (default), \
          `old_string` must match uniquely; provide enough surrounding lines to disambiguate, \
@@ -746,7 +748,7 @@ fn web_search_parameters() -> Value {
     })
 }
 
-/// `edit` 精确/宽容替换参数 schema。
+/// `edit` 精确/宽容替换参数 schema（支持单处 `old_string`/`new_string` 与同文件原子批量 `edits[]`）。
 fn edit_replace_parameters() -> Value {
     json!({
         "type": "object",
@@ -757,22 +759,47 @@ fn edit_replace_parameters() -> Value {
             },
             "old_string": {
                 "type": "string",
-                "description": "Exact text to find and replace. Preserve indentation and omit line-number prefixes such as `1: ` from `read` output."
+                "description": "Exact text to find and replace (single-edit mode; omit when using `edits`). Preserve indentation and omit line-number prefixes such as `1: ` from `read` output."
             },
             "new_string": {
                 "type": "string",
-                "description": "Replacement text (must differ from `old_string`)."
+                "description": "Replacement text (single-edit mode; must differ from `old_string`)."
             },
             "replace_all": {
                 "type": "boolean",
                 "description": "Replace every occurrence of `old_string` when true; when false (default), `old_string` must match uniquely."
+            },
+            "edits": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "description": "Batch multiple sequential replacements in this single file atomically in one call (mutually exclusive with top-level `old_string`/`new_string`). Each item operates on the result of the previous item; if any item fails to match uniquely, zero changes are written.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "old_string": {
+                            "type": "string",
+                            "description": "Exact text to find and replace."
+                        },
+                        "new_string": {
+                            "type": "string",
+                            "description": "Replacement text."
+                        },
+                        "replace_all": {
+                            "type": "boolean",
+                            "description": "Replace every occurrence of `old_string` when true (default false)."
+                        }
+                    },
+                    "required": ["old_string", "new_string"],
+                    "additionalProperties": false
+                }
             },
             "read_version": {
                 "type": "string",
                 "description": "Optional `file_version` token from `read`. The session tracks read/written versions automatically."
             }
         },
-        "required": ["path", "old_string", "new_string"],
+        "required": ["path"],
         "additionalProperties": false
     })
 }

@@ -455,7 +455,9 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
             let suffix = if *truncated { " (truncated)" } else { "" };
             format!("{} matches{suffix}", matches.len())
         }
-        ToolExecutionResult::Edit { changes, partial } => {
+        ToolExecutionResult::Edit {
+            changes, partial, ..
+        } => {
             let suffix = if *partial { " · partial" } else { "" };
             format!("{} changed{suffix}", changes.len())
         }

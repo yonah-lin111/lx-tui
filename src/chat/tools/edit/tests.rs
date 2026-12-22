@@ -329,7 +329,9 @@ fn combined_patch_handles_all_four_actions() {
     );
     let result = execute(&fixture.ctx(), "edit", &edit_args(&patch));
     match &result {
-        ToolExecutionResult::Edit { changes, partial } => {
+        ToolExecutionResult::Edit {
+            changes, partial, ..
+        } => {
             assert_eq!(changes.len(), 4);
             assert!(!partial, "全部 hunk 都有实际变更");
         }
@@ -376,7 +378,9 @@ fn no_op_hunk_marks_partial() {
     );
     let result = execute(&fixture.ctx(), "edit", &edit_args(&patch));
     match &result {
-        ToolExecutionResult::Edit { changes, partial } => {
+        ToolExecutionResult::Edit {
+            changes, partial, ..
+        } => {
             assert_eq!(changes.len(), 1, "no-op hunk 不应产生 change");
             assert!(*partial, "有 hunk 未产生实际变更必须置 partial");
         }

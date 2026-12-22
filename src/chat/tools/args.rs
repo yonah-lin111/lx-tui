@@ -36,6 +36,16 @@ impl Args {
         Ok(Self { object })
     }
 
+    /// 按键只读取值（供自定义结构化数组字段解析使用）。
+    pub(crate) fn get(&self, key: &str) -> Option<&Value> {
+        self.object.get(key)
+    }
+
+    /// 检查字段是否存在（不区分值是否为 `null`）。
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.object.contains_key(key)
+    }
+
     /// 必填字符串字段；类型不符或为空白时报错。
     pub(crate) fn required_str(&self, key: &str) -> ToolResult<&str> {
         match self.object.get(key) {

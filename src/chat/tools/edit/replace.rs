@@ -29,14 +29,141 @@ use super::diagnostics::{
 };
 use super::locate::format_candidate_lines;
 
-/// 精确/宽容替换模式允许的参数白名单。
-const ALLOWED: [&str; 5] = [
+/// 精确/宽容替换模式允许的参数白名单（单处替换或同文件原子批量 `edits[]`）。
+const ALLOWED: [&str; 6] = [
     "path",
     "old_string",
     "new_string",
     "replace_all",
+    "edits",
     "read_version",
 ];
+
+/// 单次 `edit` 调用批量 `edits[]` 的最大条目数。
+const MAX_BATCH_EDITS: usize = 64;
+
+/// 单条替换操作。
+#[derive(Debug, Clone)]
+struct EditOp {
+    old_string: String,
+    new_string: String,
+    replace_all: bool,
+}
+
+/// 解析单处或批量 `edits[]` 参数，保证互斥与字段白名单严格校验。
+fn parse_edit_ops(args: &Args) -> ToolResult<(Vec<EditOp>, bool)> {
+    let has_edits = args.contains_key("edits");
+    let has_single = args.contains_key("old_string")
+        || args.contains_key("new_string")
+        || args.contains_key("replace_all");
+    if has_edits && has_single {
+        return Err(ToolFailure::invalid(
+            "specify either top-level old_string/new_string or edits[], not both",
+        ));
+    }
+    if !has_edits && !has_single {
+        return Err(ToolFailure::invalid(
+            "missing edit operation: provide old_string and new_string, or edits[]",
+        ));
+    }
+    if !has_edits {
+        let old_string = args.required_text("old_string")?;
+        if old_string.is_empty() {
+            return Err(ToolFailure::invalid(
+                "old_string must not be empty; use write to create or overwrite a file",
+            ));
+        }
+        let new_string = args.required_text("new_string")?;
+        let replace_all = args.optional_bool("replace_all")?.unwrap_or(false);
+        if old_string == new_string {
+            return Err(ToolFailure::new(
+                ToolErrorCode::NoChanges,
+                "new_string is identical to old_string; no changes made",
+            ));
+        }
+        return Ok((
+            vec![EditOp {
+                old_string: old_string.to_string(),
+                new_string: new_string.to_string(),
+                replace_all,
+            }],
+            false,
+        ));
+    }
+
+    let Some(serde_json::Value::Array(items)) = args.get("edits") else {
+        return Err(ToolFailure::invalid("'edits' must be an array of objects"));
+    };
+    if items.is_empty() {
+        return Err(ToolFailure::invalid("'edits' must contain at least 1 item"));
+    }
+    if items.len() > MAX_BATCH_EDITS {
+        return Err(ToolFailure::invalid(format!(
+            "'edits' exceeds maximum of {MAX_BATCH_EDITS} items"
+        )));
+    }
+    let mut ops = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let label = format!("edits[#{}]", idx + 1);
+        let Some(obj) = item.as_object() else {
+            return Err(ToolFailure::invalid(format!("{label} must be an object")));
+        };
+        if let Some(unknown) = obj
+            .keys()
+            .find(|k| !matches!(k.as_str(), "old_string" | "new_string" | "replace_all"))
+        {
+            return Err(ToolFailure::invalid(format!(
+                "{label} has unknown argument '{unknown}'; allowed: old_string, new_string, replace_all"
+            )));
+        }
+        let old_string = match obj.get("old_string") {
+            Some(serde_json::Value::String(s)) => s.as_str(),
+            Some(_) => {
+                return Err(ToolFailure::invalid(format!(
+                    "{label}.old_string must be a string"
+                )));
+            }
+            None => {
+                return Err(ToolFailure::invalid(format!(
+                    "{label} missing required argument 'old_string'"
+                )));
+            }
+        };
+        if old_string.is_empty() {
+            return Err(ToolFailure::invalid(format!(
+                "{label}.old_string must not be empty; use write to create or overwrite a file"
+            )));
+        }
+        let new_string = match obj.get("new_string") {
+            Some(serde_json::Value::String(s)) => s.as_str(),
+            Some(_) => {
+                return Err(ToolFailure::invalid(format!(
+                    "{label}.new_string must be a string"
+                )));
+            }
+            None => {
+                return Err(ToolFailure::invalid(format!(
+                    "{label} missing required argument 'new_string'"
+                )));
+            }
+        };
+        let replace_all = match obj.get("replace_all") {
+            None | Some(serde_json::Value::Null) => false,
+            Some(serde_json::Value::Bool(flag)) => *flag,
+            Some(_) => {
+                return Err(ToolFailure::invalid(format!(
+                    "{label}.replace_all must be a boolean"
+                )));
+            }
+        };
+        ops.push(EditOp {
+            old_string: old_string.to_string(),
+            new_string: new_string.to_string(),
+            replace_all,
+        });
+    }
+    Ok((ops, true))
+}
 
 /// 执行 `edit` 替换模式，可注入 mutation recorder。
 pub(super) fn run_with(
@@ -57,21 +184,8 @@ fn run_inner(
 ) -> ToolResult<ToolExecutionResult> {
     let args = Args::parse(arguments_json, &ALLOWED)?;
     let raw_path = args.required_str("path")?;
-    let old_string = args.required_text("old_string")?;
-    if old_string.is_empty() {
-        return Err(ToolFailure::invalid(
-            "old_string must not be empty; use write to create or overwrite a file",
-        ));
-    }
-    let new_string = args.required_text("new_string")?;
-    let replace_all = args.optional_bool("replace_all")?.unwrap_or(false);
+    let (ops, is_batch) = parse_edit_ops(&args)?;
     let expected = args.optional_str("read_version")?;
-    if old_string == new_string {
-        return Err(ToolFailure::new(
-            ToolErrorCode::NoChanges,
-            "new_string is identical to old_string; no changes made",
-        ));
-    }
 
     let target = path::resolve(ctx, raw_path)?;
     let resolved = path::write_target(&target);
@@ -88,23 +202,20 @@ fn run_inner(
             ctx,
             target.as_path(),
             resolved.as_path(),
-            old_string,
-            new_string,
-            replace_all,
+            &ops,
+            is_batch,
             expected,
             recorder,
         )
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_locked(
     ctx: &ToolContext,
     target: &Path,
     resolved: &Path,
-    old_string: &str,
-    new_string: &str,
-    replace_all: bool,
+    ops: &[EditOp],
+    is_batch: bool,
     expected: Option<&str>,
     recorder: Option<&dyn MutationRecorder>,
 ) -> ToolResult<ToolExecutionResult> {
@@ -149,62 +260,79 @@ fn run_locked(
 
     let before_bytes = before_image.bytes.clone();
     let source = SourceText::parse(&before_bytes)?;
-    let lf_content = build_lf_view(&source);
-    let lf_old = old_string.replace("\r\n", "\n");
-    let lf_new = new_string.replace("\r\n", "\n");
-    if lf_old == lf_new {
-        return Err(ToolFailure::new(
-            ToolErrorCode::NoChanges,
-            "new_string is identical to old_string; no changes made",
-        ));
-    }
+    let mut lf_working = build_lf_view(&source);
+    let mut skipped_noops: Vec<usize> = Vec::new();
+    let batch_multi = is_batch && ops.len() > 1;
 
-    let hits = find_tiered_matches(&lf_content, &lf_old);
-    if hits.is_empty() {
-        let expected_lines = split_lines(&lf_old);
-        let (code, mut message) = if version_check.modified_externally {
-            (
-                ToolErrorCode::StaleRead,
-                format!(
-                    "{} changed on disk since it was read and old_string no longer matches; read it again before editing",
-                    path::display(target)
-                ),
-            )
+    for (idx, op) in ops.iter().enumerate() {
+        let prefix = if is_batch {
+            format!("edits[#{}]: ", idx + 1)
         } else {
-            (
-                ToolErrorCode::PatchContextMismatch,
-                format!("old_string not found in {}", path::display(target)),
-            )
+            String::new()
         };
-        if let Some(closest) = format_closest_mismatch(&source.lines, &expected_lines, target) {
-            message.push_str("\n\n");
-            message.push_str(&closest);
+        let lf_old = op.old_string.replace("\r\n", "\n");
+        let lf_new = op.new_string.replace("\r\n", "\n");
+        if lf_old == lf_new {
+            if batch_multi {
+                skipped_noops.push(idx + 1);
+                continue;
+            }
+            return Err(ToolFailure::new(
+                ToolErrorCode::NoChanges,
+                format!("{prefix}new_string is identical to old_string; no changes made"),
+            ));
         }
-        return Err(ToolFailure::new(code, message));
-    }
-    if hits.len() > 1 && !replace_all {
-        let hit_lines: Vec<usize> = hits
-            .iter()
-            .map(|(start, _)| byte_offset_to_line(&lf_content, *start))
-            .collect();
-        let preview = format_multi_match_preview(&source.lines, &hit_lines);
-        return Err(ToolFailure::new(
-            ToolErrorCode::PatchContextMismatch,
-            format!(
-                "old_string matches {} places in {} ({}); provide more surrounding context or set replace_all to true:\n{preview}",
-                hits.len(),
-                path::display(target),
-                format_candidate_lines(&hit_lines),
-            ),
-        ));
+
+        let hits = find_tiered_matches(&lf_working, &lf_old);
+        if hits.is_empty() {
+            let expected_lines = split_lines(&lf_old);
+            let current_lines = split_lines(&lf_working);
+            let (code, mut message) = if version_check.modified_externally {
+                (
+                    ToolErrorCode::StaleRead,
+                    format!(
+                        "{prefix}{} changed on disk since it was read and old_string no longer matches; read it again before editing",
+                        path::display(target)
+                    ),
+                )
+            } else {
+                (
+                    ToolErrorCode::PatchContextMismatch,
+                    format!("{prefix}old_string not found in {}", path::display(target)),
+                )
+            };
+            if let Some(closest) = format_closest_mismatch(&current_lines, &expected_lines, target)
+            {
+                message.push_str("\n\n");
+                message.push_str(&closest);
+            }
+            return Err(ToolFailure::new(code, message));
+        }
+        if hits.len() > 1 && !op.replace_all {
+            let current_lines = split_lines(&lf_working);
+            let hit_lines: Vec<usize> = hits
+                .iter()
+                .map(|(start, _)| byte_offset_to_line(&lf_working, *start))
+                .collect();
+            let preview = format_multi_match_preview(&current_lines, &hit_lines);
+            return Err(ToolFailure::new(
+                ToolErrorCode::PatchContextMismatch,
+                format!(
+                    "{prefix}old_string matches {} places in {} ({}); provide more surrounding context or set replace_all to true:\n{preview}",
+                    hits.len(),
+                    path::display(target),
+                    format_candidate_lines(&hit_lines),
+                ),
+            ));
+        }
+
+        for &(start, end) in hits.iter().rev() {
+            lf_working.replace_range(start..end, &lf_new);
+        }
     }
 
-    let mut lf_after = lf_content;
-    for &(start, end) in hits.iter().rev() {
-        lf_after.replace_range(start..end, &lf_new);
-    }
-    let after_lines = split_lines(&lf_after);
-    let after_trailing = lf_after.ends_with('\n');
+    let after_lines = split_lines(&lf_working);
+    let after_trailing = lf_working.ends_with('\n');
     if after_lines == source.lines && after_trailing == source.trailing_newline {
         return Err(ToolFailure::new(
             ToolErrorCode::NoChanges,
@@ -247,6 +375,7 @@ fn run_locked(
         }
     }
 
+    let partial = !skipped_noops.is_empty();
     Ok(ToolExecutionResult::Edit {
         changes: vec![FileChange {
             path: target.to_path_buf(),
@@ -256,7 +385,8 @@ fn run_locked(
             diff: Some(diff),
             external_change_warning: version_check.modified_externally,
         }],
-        partial: false,
+        partial,
+        skipped_noops,
     })
 }
 

@@ -246,3 +246,111 @@ fn validates_empty_old_identical_new_and_read_registry() {
     assert!(!ok_changes[0].external_change_warning);
     assert_eq!(fixture.read("a.txt"), "final\n");
 }
+
+#[test]
+fn batch_edits_apply_sequentially_and_atomically() {
+    let fixture = Fixture::new("replace-batch-atomic");
+    fixture.write(
+        "src/lib.rs",
+        "fn foo() {\n    let a = 1;\n    let b = 2;\n}\n",
+    );
+
+    // 1. 顺序应用多处修改（第 3 项依赖第 1 项改名后的结果）。
+    let batch = serde_json::json!({
+        "path": "src/lib.rs",
+        "edits": [
+            { "old_string": "fn foo()", "new_string": "fn bar()" },
+            { "old_string": "let a = 1;", "new_string": "let a = 10;" },
+            { "old_string": "fn bar() {\n    let a = 10;", "new_string": "pub fn bar() {\n    let a = 10;" }
+        ]
+    })
+    .to_string();
+    let res = execute(&fixture.ctx(), "edit", &batch);
+    expect_changes(&res);
+    assert_eq!(
+        fixture.read("src/lib.rs"),
+        "pub fn bar() {\n    let a = 10;\n    let b = 2;\n}\n"
+    );
+
+    // 2. 第 2 项失配时必须原子回滚（磁盘零写入），报错带 edits[#2] 定位。
+    let fail_batch = serde_json::json!({
+        "path": "src/lib.rs",
+        "edits": [
+            { "old_string": "let b = 2;", "new_string": "let b = 99;" },
+            { "old_string": "does_not_exist", "new_string": "x" }
+        ]
+    })
+    .to_string();
+    let failed = execute(&fixture.ctx(), "edit", &fail_batch);
+    let ToolExecutionResult::Failed { code, message, .. } = &failed else {
+        panic!("expected failure, got {failed:?}");
+    };
+    assert_eq!(*code, ToolErrorCode::PatchContextMismatch);
+    assert!(message.contains("edits[#2]"), "{message}");
+    assert_eq!(
+        fixture.read("src/lib.rs"),
+        "pub fn bar() {\n    let a = 10;\n    let b = 2;\n}\n",
+        "批量中途失败必须零写入"
+    );
+}
+
+#[test]
+fn batch_edits_skip_partial_noops_and_reject_all_noops_or_mixed_args() {
+    let fixture = Fixture::new("replace-batch-noop");
+    fixture.write("a.txt", "one\ntwo\nthree\n");
+
+    // 1. 互斥校验：不能同时传顶层 old_string 与 edits。
+    let mixed = serde_json::json!({
+        "path": "a.txt",
+        "old_string": "one",
+        "new_string": "ONE",
+        "edits": [{ "old_string": "two", "new_string": "TWO" }]
+    })
+    .to_string();
+    assert_eq!(
+        expect_failure(&execute(&fixture.ctx(), "edit", &mixed)),
+        ToolErrorCode::InvalidArguments
+    );
+
+    // 2. 全部无变更必须报 NoChanges。
+    let all_noop = serde_json::json!({
+        "path": "a.txt",
+        "edits": [
+            { "old_string": "one", "new_string": "one" },
+            { "old_string": "two", "new_string": "two" }
+        ]
+    })
+    .to_string();
+    assert_eq!(
+        expect_failure(&execute(&fixture.ctx(), "edit", &all_noop)),
+        ToolErrorCode::NoChanges
+    );
+
+    // 3. 部分项无变更且其余项有实质改动：跳过空项并在模型输出标注 skipped 序号。
+    let partial_noop = serde_json::json!({
+        "path": "a.txt",
+        "edits": [
+            { "old_string": "one", "new_string": "ONE" },
+            { "old_string": "two", "new_string": "two" },
+            { "old_string": "three", "new_string": "THREE" }
+        ]
+    })
+    .to_string();
+    let res = execute(&fixture.ctx(), "edit", &partial_noop);
+    let ToolExecutionResult::Edit {
+        partial,
+        skipped_noops,
+        ..
+    } = &res
+    else {
+        panic!("expected edit success, got {res:?}");
+    };
+    assert!(*partial);
+    assert_eq!(skipped_noops, &[2]);
+    let text = crate::chat::tools::format_for_model(&res);
+    assert!(
+        text.contains("skipped no-op edit item(s): #2"),
+        "输出必须标明跳过的空项：{text}"
+    );
+    assert_eq!(fixture.read("a.txt"), "ONE\ntwo\nTHREE\n");
+}

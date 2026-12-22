@@ -241,7 +241,11 @@ fn commit(
         )
         .into_result(Vec::new());
     }
-    ToolExecutionResult::Edit { changes, partial }
+    ToolExecutionResult::Edit {
+        changes,
+        partial,
+        skipped_noops: Vec::new(),
+    }
 }
 
 /// 模型声明的 `read_versions`：路径文本 → 规范化键 → token。

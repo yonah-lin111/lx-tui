@@ -355,6 +355,8 @@ pub enum ToolExecutionResult {
         changes: Vec<FileChange>,
         /// 是否有 hunk 未产生实际变更（例如内容原本相同）。
         partial: bool,
+        /// 批量 `edits[]` 中跳过的无变更项（1-based 序号；单点模式或 `apply_patch` 为空）。
+        skipped_noops: Vec<usize>,
     },
     /// 写入成功。
     Write {
