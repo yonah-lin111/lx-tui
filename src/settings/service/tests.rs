@@ -4,6 +4,7 @@ mod api;
 mod docs_commands;
 mod hooks;
 mod page;
+mod plan_mode;
 mod remote;
 mod subagents;
 mod todo_types;

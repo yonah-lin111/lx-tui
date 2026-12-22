@@ -161,6 +161,9 @@ pub(crate) fn drain_settings_events(
             SettingsEvent::AiWebPromptsChanged(updated) => {
                 state.ai_web_prompts = *updated;
             }
+            SettingsEvent::PlanModeConfigChanged(updated) => {
+                state.plan_mode_config = *updated;
+            }
             SettingsEvent::RemoteChanged(updated) => {
                 state.remote_config = *updated;
                 crate::app::update::sync_remote_workspaces_with_config(state);
