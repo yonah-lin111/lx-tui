@@ -58,9 +58,8 @@ pub(crate) use wait::settle_wait;
 
 use crate::app::state::RequestKey;
 use crate::chat::agent::{
-    AgentListItemView, AgentRole, FINISHED_CODE, INPUT_NOT_FOUND_CODE, NOT_FOUND_CODE,
-    SubagentInputItem, SubagentOp, SubagentOutcome, is_strict_descendant_path,
-    path_matches_caller_prefix,
+    AgentListItemView, AgentRole, INPUT_NOT_FOUND_CODE, NOT_FOUND_CODE, SubagentInputItem,
+    SubagentOp, SubagentOutcome, is_strict_descendant_path, path_matches_caller_prefix,
 };
 use crate::db::chat::{SubagentQueueState, SubagentRecord};
 use crate::event::AppEvent;
@@ -462,8 +461,10 @@ fn close(
             && is_strict_descendant_path(&record.agent_path, &handle.agent_path)
     });
     if handle_status.is_none() && !idle && !running_descendants {
-        return Err(HostError::Failed {
-            code: FINISHED_CODE.to_string(),
+        // 幂等关闭：子代理已自然结束/已关闭时直接返回成功结果，避免无意义红字报错。
+        return Ok(SubagentOutcome::Closed {
+            agent_id: canonical_id,
+            previous_status: record.status.clone(),
         });
     }
     let previous_status = handle_status.unwrap_or(STATUS_IDLE).to_string();
