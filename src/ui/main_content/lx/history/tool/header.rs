@@ -58,7 +58,7 @@ impl Kind {
     pub(in crate::ui::main_content::lx::history) fn of(name: &str) -> Self {
         match name {
             "read" => Self::Read,
-            "search" => Self::Search,
+            "search" | "glob" => Self::Search,
             "edit" | "apply_patch" => Self::Edit,
             "write" => Self::Write,
             _ => Self::Other,

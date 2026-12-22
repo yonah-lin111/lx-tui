@@ -21,6 +21,7 @@ pub mod ask;
 pub mod cwd;
 mod diff;
 mod edit;
+mod glob;
 pub mod inspect_command;
 mod lock;
 pub mod mcp_policy;
@@ -139,6 +140,15 @@ pub const MAX_SEARCH_FILES: usize = 20_000;
 /// `search` 遍历总时长上限：超时返回已收集结果并置 `truncated`。
 pub const SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// `glob` 默认返回文件数上限。
+pub const MAX_GLOB_RESULTS: usize = 200;
+
+/// `glob` 单次调用可请求的 `limit` 硬上限。
+pub const MAX_GLOB_RESULTS_CAP: usize = 500;
+
+/// `glob` 单次遍历扫描文件数上限。
+pub const MAX_GLOB_FILES_SCANNED: usize = 50_000;
+
 /// `search` 单个文件读取上限：更大的文件跳过，避免误读巨型二进制/日志。
 pub const MAX_SEARCH_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -182,6 +192,7 @@ pub fn execute_with(
     match name {
         "read" => wrap(read::run(ctx, arguments_json)),
         "search" => wrap(search::run(ctx, arguments_json)),
+        "glob" => wrap(glob::run(ctx, arguments_json)),
         // `edit` / `apply_patch` 自带已提交变更累积，失败时需把部分成功一并返回。
         "edit" => edit::run_with(ctx, arguments_json, recorder),
         "apply_patch" => edit::run_patch(ctx, arguments_json, recorder),

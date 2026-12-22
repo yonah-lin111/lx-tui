@@ -185,7 +185,7 @@ fn collect_stats(
                         stats.read_count += 1;
                         stats.read_running |= is_running;
                     }
-                    "search" => {
+                    "search" | "glob" => {
                         stats.search_count += 1;
                         stats.search_running |= is_running;
                     }

@@ -22,7 +22,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 22] = [
+static TOOLS: [ToolSpec; 23] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -50,6 +50,15 @@ static TOOLS: [ToolSpec; 22] = [
          by path and line. Truncation (limit, file cap, depth cap or timeout) is reported \
          explicitly via `truncated`.",
         search_parameters,
+    ),
+    ToolSpec::new(
+        "glob",
+        "Fast filename/path pattern matching across a directory (default: current session working \
+         directory; absolute paths may point anywhere readable). Honors `.gitignore`/`.ignore` in \
+         git repos and always skips `.git/` and `.jj/`. Returns matching file paths sorted by \
+         modification time (newest first). Prefer `glob` over `inspect_command(find/ls)` whenever \
+         you want to locate files by name or extension.",
+        glob_parameters,
     ),
     ToolSpec::new(
         "web_search",
@@ -506,7 +515,7 @@ pub fn filter_tools_for_work_mode_with_config(
                 && !plan_config.inspect_programs.is_empty();
             decls.retain(|d| {
                 let name = d.name.as_str();
-                if matches!(name, "read" | "search")
+                if matches!(name, "read" | "search" | "glob")
                     || name == crate::chat::work_mode::ENTER_PLAN_TOOL
                     || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
                 {
@@ -742,6 +751,30 @@ fn search_parameters() -> Value {
                 "type": "integer",
                 "minimum": 1,
                 "description": format!("Maximum number of matches to return (default and cap {MAX_SEARCH_RESULTS}).")
+            }
+        },
+        "required": ["pattern"],
+        "additionalProperties": false
+    })
+}
+
+fn glob_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "pattern": {
+                "type": "string",
+                "description": "Glob pattern to match file paths, e.g. '**/*.rs', 'src/**/*.ts', or '*.md'."
+            },
+            "path": {
+                "type": "string",
+                "description": "Directory to search (default '.' = current session working directory); absolute paths may point anywhere readable."
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": super::MAX_GLOB_RESULTS_CAP,
+                "description": format!("Maximum number of file paths to return (default {}, cap {}).", super::MAX_GLOB_RESULTS, super::MAX_GLOB_RESULTS_CAP)
             }
         },
         "required": ["pattern"],

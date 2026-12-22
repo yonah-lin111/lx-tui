@@ -7,9 +7,10 @@
 use std::path::PathBuf;
 
 /// 稳定工具名清单（错误消息、系统提示与测试共用一份，不各写一遍）。
-pub const TOOL_NAMES: [&str; 12] = [
+pub const TOOL_NAMES: [&str; 13] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "edit",
     "write",
@@ -36,9 +37,10 @@ pub fn is_edit_tool_name(name: &str) -> bool {
 /// - 必须是 [`TOOL_NAMES`] 的子集（测试锁定）；
 /// - 不得包含任何会产生文件/进程/会话副作用的工具；
 /// - MCP 工具名带 `server__tool` 前缀，不会命中本表。
-pub const PARALLEL_SAFE_TOOL_NAMES: [&str; 5] = [
+pub const PARALLEL_SAFE_TOOL_NAMES: [&str; 6] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "curr_time",
     "inspect_command",
@@ -351,6 +353,15 @@ pub enum ToolExecutionResult {
     /// 搜索成功。
     Search {
         matches: Vec<SearchMatch>,
+        truncated: bool,
+        files_scanned: usize,
+    },
+    /// 文件名通配查找成功。
+    Glob {
+        root: PathBuf,
+        pattern: String,
+        paths: Vec<PathBuf>,
+        total_matched: usize,
         truncated: bool,
         files_scanned: usize,
     },

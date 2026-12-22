@@ -440,6 +440,26 @@ pub(crate) fn detail_of(
                 files_scanned: *files_scanned,
             },
         )),
+        ToolExecutionResult::Glob {
+            paths,
+            truncated,
+            files_scanned,
+            ..
+        } => Some(crate::app::state::ToolDetailView::Search(
+            crate::app::state::SearchDetailView {
+                matches: paths
+                    .iter()
+                    .map(|p| crate::app::state::SearchMatchView {
+                        path: p.display().to_string(),
+                        line: 0,
+                        text: String::new(),
+                        line_truncated: false,
+                    })
+                    .collect(),
+                truncated: *truncated,
+                files_scanned: *files_scanned,
+            },
+        )),
         ToolExecutionResult::Ask { questions } => Some(crate::app::state::ToolDetailView::Ask(
             crate::app::state::AskDetailView::from_answered(questions),
         )),

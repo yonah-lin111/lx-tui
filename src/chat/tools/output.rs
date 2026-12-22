@@ -55,6 +55,21 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
             truncated,
             files_scanned,
         } => format_search(matches, *truncated, *files_scanned),
+        ToolExecutionResult::Glob {
+            root,
+            pattern,
+            paths,
+            total_matched,
+            truncated,
+            files_scanned,
+        } => format_glob(
+            root,
+            pattern,
+            paths,
+            *total_matched,
+            *truncated,
+            *files_scanned,
+        ),
         ToolExecutionResult::Edit {
             changes,
             partial,
@@ -493,6 +508,36 @@ fn push_truncation(text: &mut String, cuts: Vec<String>) {
 }
 
 /// `search` 的文本表示：每行 `path:line: text`，行截断在末尾显式标注。
+fn format_glob(
+    root: &std::path::Path,
+    pattern: &str,
+    paths: &[std::path::PathBuf],
+    total_matched: usize,
+    truncated: bool,
+    files_scanned: usize,
+) -> String {
+    let mut text = if paths.is_empty() {
+        format!(
+            "No files matched `{pattern}` under {} (scanned {files_scanned} file(s))\n",
+            root.display()
+        )
+    } else {
+        format!(
+            "Found {} file(s) matching `{pattern}` under {} (showing {}):\n",
+            total_matched,
+            root.display(),
+            paths.len()
+        )
+    };
+    for p in paths {
+        text.push_str(&format!("{}\n", p.display()));
+    }
+    if truncated {
+        text.push_str("[results truncated; narrow `pattern` or `path`, or increase `limit`]\n");
+    }
+    text
+}
+
 fn format_search(matches: &[SearchMatch], truncated: bool, files_scanned: usize) -> String {
     let mut text = String::new();
     text.push_str(&format!(
@@ -624,6 +669,13 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
             matches, truncated, ..
         } => ToolSummary {
             matches: Some(matches.len()),
+            truncated: *truncated,
+            ..ToolSummary::default()
+        },
+        ToolExecutionResult::Glob {
+            paths, truncated, ..
+        } => ToolSummary {
+            matches: Some(paths.len()),
             truncated: *truncated,
             ..ToolSummary::default()
         },
@@ -791,6 +843,22 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
                     "line_truncated": hit.line_truncated,
                 }))
                 .collect::<Vec<_>>(),
+            "truncated": truncated,
+            "files_scanned": files_scanned,
+        }),
+        ToolExecutionResult::Glob {
+            root,
+            pattern,
+            paths,
+            total_matched,
+            truncated,
+            files_scanned,
+        } => json!({
+            "tool": "glob",
+            "root": root.display().to_string(),
+            "pattern": pattern,
+            "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            "total_matched": total_matched,
             "truncated": truncated,
             "files_scanned": files_scanned,
         }),
