@@ -9,11 +9,11 @@
 
 use serde_json::Value;
 
+use crate::config::plan_mode::{PlanMcpRule, PlanModeConfig};
 use crate::mcp::McpToolEntry;
 
-/// 明确拒绝的写/索引/执行类 MCP 工具名（即使上游误标 `read_only_hint` 也不放行）。
+/// 明确拒绝的写/执行类 MCP 工具名（即使上游误标 `read_only_hint` 也不在默认只读策略下放行）。
 const DENIED_READ_ONLY_TOOLS: &[&str] = &[
-    "index_repository",
     "delete_project",
     "manage_adr",
     "ingest_traces",
@@ -41,6 +41,9 @@ const DENIED_READ_ONLY_TOKENS: &[&str] = &[
 ];
 
 /// 经过审核的只读图检索精确 `(server, tool)` 例外白名单。
+///
+/// `codebase-memory-mcp:index_repository` 仅写入用户本机 `~/.codebase-memory/` 索引库，
+/// 配合 [`is_read_only_mcp_arguments`] 硬禁 `persistence: true` 后对仓库工作树零副作用。
 const AUDITED_READ_ONLY_PAIRS: &[(&str, &str)] = &[
     ("codegraph", "codegraph_explore"),
     ("codebase-memory-mcp", "search_graph"),
@@ -51,6 +54,7 @@ const AUDITED_READ_ONLY_PAIRS: &[(&str, &str)] = &[
     ("codebase-memory-mcp", "get_graph_schema"),
     ("codebase-memory-mcp", "list_projects"),
     ("codebase-memory-mcp", "index_status"),
+    ("codebase-memory-mcp", "index_repository"),
     ("codebase-memory-mcp", "check_index_coverage"),
     ("codebase-memory-mcp", "search_code"),
     ("context7", "resolve-library-id"),
@@ -93,12 +97,47 @@ pub fn is_mcp_tool_read_only(tool: &McpToolEntry) -> bool {
         .any(|(s, t)| s.eq_ignore_ascii_case(server) && t.eq_ignore_ascii_case(name))
 }
 
-/// 对放行的只读 MCP 工具执行参数级安全核验（如禁止 Cypher 写子句）。
+/// 结合用户 [`PlanModeConfig`] 三态覆写策略，判定 MCP 工具是否可在 Plan 模式声明并执行。
+///
+/// 优先级：`Tool Deny > Tool Allow > Server Deny > Server Allow > 默认只读策略`。
+/// 其中 Server 级 `Allow` 仍保护性拒绝 `destructive_hint == true` 的破坏性工具（除非用户显式为单工具选 `Allow`）。
+pub fn is_mcp_tool_allowed_in_plan(tool: &McpToolEntry, policy: &PlanModeConfig) -> bool {
+    let server = tool.server.trim();
+    let name = tool.raw_name.trim();
+    if server.is_empty() || name.is_empty() {
+        return false;
+    }
+    match policy.mcp_rule_for(server, name) {
+        PlanMcpRule::Deny => false,
+        PlanMcpRule::Allow => {
+            if policy.is_explicit_tool_allow(server, name) {
+                true
+            } else {
+                !tool.destructive_hint
+            }
+        }
+        PlanMcpRule::Default => is_mcp_tool_read_only(tool),
+    }
+}
+
+/// 对放行的只读 MCP 工具执行参数级安全核验（如禁止 Cypher 写子句与 `index_repository(persistence=true)`）。
 pub fn is_read_only_mcp_arguments(
     server: &str,
     raw_name: &str,
     arguments_json: &str,
 ) -> Result<(), String> {
+    if server.eq_ignore_ascii_case("codebase-memory-mcp")
+        && raw_name.eq_ignore_ascii_case("index_repository")
+    {
+        let Ok(val) = serde_json::from_str::<Value>(arguments_json) else {
+            return Err("invalid JSON arguments for index_repository".to_string());
+        };
+        if val.get("persistence").and_then(Value::as_bool) == Some(true) {
+            return Err(
+                "index_repository with persistence=true writes into the repository and is not permitted in read-only/Plan mode; omit persistence or set persistence=false".to_string(),
+            );
+        }
+    }
     if server.eq_ignore_ascii_case("codebase-memory-mcp")
         && raw_name.eq_ignore_ascii_case("query_graph")
     {

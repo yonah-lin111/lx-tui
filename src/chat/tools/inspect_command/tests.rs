@@ -97,3 +97,57 @@ async fn inspect_command_executes_wc_and_counts_lines_accurately() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn inspect_command_extended_readonly_programs_and_safety_guards() {
+    // 1. 新增只读 git 子命令放行与高危写选项拒绝。
+    assert!(parse_inspect_args(r#"{"program":"git","args":["show","--stat","HEAD"]}"#).is_ok());
+    assert!(
+        parse_inspect_args(r#"{"program":"git","args":["rev-parse","--abbrev-ref","HEAD"]}"#)
+            .is_ok()
+    );
+    assert!(parse_inspect_args(r#"{"program":"git","args":["ls-files","-m"]}"#).is_ok());
+    assert!(
+        parse_inspect_args(r#"{"program":"git","args":["blame","-L","1,10","src/lib.rs"]}"#)
+            .is_ok()
+    );
+    assert!(parse_inspect_args(r#"{"program":"git","args":["branch","--show-current"]}"#).is_ok());
+    assert!(parse_inspect_args(r#"{"program":"git","args":["branch","-a","-v"]}"#).is_ok());
+    assert!(parse_inspect_args(r#"{"program":"git","args":["branch","new-branch"]}"#).is_err());
+    assert!(parse_inspect_args(r#"{"program":"git","args":["branch","-D","old"]}"#).is_err());
+    assert!(
+        parse_inspect_args(r#"{"program":"git","args":["worktree","list","--porcelain"]}"#).is_ok()
+    );
+    assert!(
+        parse_inspect_args(r#"{"program":"git","args":["worktree","add",".worktrees/x"]}"#)
+            .is_err()
+    );
+
+    // 2. 新增只读查看程序 ls / stat / file / diff / find。
+    assert!(parse_inspect_args(r#"{"program":"ls","args":["-la","src"]}"#).is_ok());
+    assert!(parse_inspect_args(r#"{"program":"stat","args":["Cargo.toml"]}"#).is_ok());
+    assert!(parse_inspect_args(r#"{"program":"file","args":["-b","Cargo.toml"]}"#).is_ok());
+    assert!(parse_inspect_args(r#"{"program":"diff","args":["-u","a.rs","b.rs"]}"#).is_ok());
+    assert!(
+        parse_inspect_args(r#"{"program":"find","args":["src","-maxdepth","2","-name","*.rs"]}"#)
+            .is_ok()
+    );
+    // find 严禁任何执行/删除/写文件谓词。
+    assert!(parse_inspect_args(r#"{"program":"find","args":["src","-delete"]}"#).is_err());
+    assert!(
+        parse_inspect_args(r#"{"program":"find","args":["src","-exec","rm","{}","+"]}"#).is_err()
+    );
+    assert!(parse_inspect_args(r#"{"program":"find","args":["..","-name","*.rs"]}"#).is_err());
+
+    // 3. PlanModeConfig allowed_programs 过滤生效。
+    let allowed: std::collections::BTreeSet<String> =
+        ["rg", "git"].iter().map(|s| s.to_string()).collect();
+    assert!(
+        parse_inspect_args_with_allowed(r#"{"program":"git","args":["status"]}"#, Some(&allowed))
+            .is_ok()
+    );
+    let blocked =
+        parse_inspect_args_with_allowed(r#"{"program":"find","args":["src"]}"#, Some(&allowed))
+            .expect_err("find disabled");
+    assert!(blocked.contains("Settings -> Plan Mode"), "{blocked}");
+}
