@@ -17,24 +17,24 @@
 | 编号 | 级别 | 关键点 | 涉及位置 | 状态 |
 |---|---|---|---|---|
 | — | **P0** | 无（未发现崩溃、数据丢失、XSS 或沙箱逃逸级缺陷） | — | — |
-| `P1-1` | **P1** | `glob` 使用 `WalkBuilder::overrides` 导致 `.gitignore`/`.ignore` 失效，且未过滤目录/悬空符号链接 | `src/chat/tools/glob.rs` | 待修复 |
-| `P1-2` | **P1** | `glob` 会话重载丢结果与计数，`/resume` 遗漏 `seed_known_paths` | `src/app/state/lx/chat/{tool_view.rs,steps.rs,steps/summary.rs}`、`src/event/chat/stream_start.rs` | 待修复 |
-| `P1-3` | **P1** | `glob` 实时卡片与合并组仍显示 `Search` 且每行带 `:0: ` 伪行号 | `src/ui/main_content/lx/history/tool/{search.rs,group.rs}` | 待修复 |
-| `P1-4` | **P1** | Plan 模式 `change_directory` 切目录后未清空旧工作区的 `plan_bound_docs` | `src/event/chat/cwd_switch.rs` | 待修复 |
-| `P1-5` | **P1** | 冷启动 MCP 预热 `replace_mcp_snapshot` 未按 `PlanModeConfig` 过滤 | `src/chat/agent_loop/context.rs` | 待修复 |
-| `P1-6` | **P1** | Daemon `engine.rs` 与跨进程 `config_reload` 未加载/热重载 `config/plan_mode.json` | `src/daemon/coordinator/engine.rs`、`src/event/config_reload/mod.rs` | 待修复 |
-| `P1-7` | **P1** | `#view-plan` 滚动修复导致 `settings/service/tests/page.rs:1199` 旧 CSS 断言失效 | `src/settings/service/tests/page.rs` | 待修复 |
-| `P2-1` | **P2** | `read_large_file_slice` 1 MiB 按字节截断可能切断多字节 UTF-8 误报 `NotUtf8` | `src/chat/tools/read.rs` | 待修复 |
-| `P2-2` | **P2** | `apply_patch` 尾空行重试无条件 `pop()` `new_lines` 且未限定 EOF | `src/chat/tools/edit/locate.rs` | 待修复 |
-| `P2-3` | **P2** | `require_write_eligibility` 对 0 字节文件在 CAS 查表前提前放行 | `src/chat/tools/read_version.rs` | 待修复 |
-| `P2-4` | **P2** | `inspect_command` 捆绑短旗标绕过黑名单、BSD `find` 前置旗标漏识别、`resolve_trusted_program` 未排除外部 `effective_cwd`、`diff --from-file` 误拒 | `src/chat/tools/inspect_command.rs` | 待修复 |
-| `P2-5` | **P2** | `close_agent` 幂等早退漏查非运行态后代，且已完成子代理输出误导文案 `"It produced no report."` | `src/event/chat/subagent/mod.rs`、`src/chat/tools/output/subagent.rs` | 待修复 |
-| `P2-6` | **P2** | Web `Plan Mode` 页缺 13 条后端文案中文翻译、`#plan-status` 报错后切语言被覆盖、`inspect_command` 说明文案过期 | `assets/{i18n_dict.js,settings_plan.js,web.html}` | 待修复 |
-| `P2-7` | **P2** | `settings_plan.js` 缺少 `hasOwnProperty` 防护、斜杠校验与后端不一致、保存后未主动 `refreshActionBars()` | `assets/settings_plan.js` | 待修复 |
-| `P2-8` | **P2** | `GET /api/plan-mode` 在 linked worktree 缺 `resolve_repo_root` 回退，且缺未信任项目隔离单测 | `src/settings/service/plan_mode.rs`、`src/settings/service/tests/plan_mode.rs` | 待修复 |
-| `P3-1` | **P3** | `to_result_json` 未持久化 `offset_past_eof`/`large_file_slice`/`skipped_noops`/`external_change_warning` | `src/chat/tools/output.rs`、`src/chat/tools/output/file.rs` | 待修复 |
-| `P3-2` | **P3** | `render_plan_mode_context_with_tools` 与 `EXPLORER_PROMPT` 漏列 `glob` / `change_directory` / `inspect_command` | `src/chat/work_mode.rs`、`src/chat/agent/prompts.rs` | 待修复 |
-| `P3-3` | **P3** | `design.md` / `task.md` 未同步后续演进（`glob`、OS 沙箱黑名单、`change_directory` 默认启用、`lx-28` 与完成状态） | `docs/feature/lx-file-tools-and-plan-mode-reliability/{design.md,task.md}` | 待修复 |
+| `P1-1` | **P1** | `glob` 使用 `WalkBuilder::overrides` 导致 `.gitignore`/`.ignore` 失效，且未过滤目录/悬空符号链接 | `src/chat/tools/glob.rs` | 已修复 |
+| `P1-2` | **P1** | `glob` 会话重载丢结果与计数，`/resume` 遗漏 `seed_known_paths` | `src/app/state/lx/chat/{tool_view.rs,steps.rs,steps/summary.rs}`、`src/event/chat/stream_start.rs` | 已修复 |
+| `P1-3` | **P1** | `glob` 实时卡片与合并组仍显示 `Search` 且每行带 `:0: ` 伪行号 | `src/ui/main_content/lx/history/tool/{search.rs,group.rs}` | 已修复 |
+| `P1-4` | **P1** | Plan 模式 `change_directory` 切目录后未清空旧工作区的 `plan_bound_docs` | `src/event/chat/cwd_switch.rs` | 已修复 |
+| `P1-5` | **P1** | 冷启动 MCP 预热 `replace_mcp_snapshot` 未按 `PlanModeConfig` 过滤 | `src/chat/agent_loop/context.rs` | 已修复 |
+| `P1-6` | **P1** | Daemon `engine.rs` 与跨进程 `config_reload` 未加载/热重载 `config/plan_mode.json` | `src/daemon/coordinator/engine.rs`、`src/event/config_reload/mod.rs` | 已修复 |
+| `P1-7` | **P1** | `#view-plan` 滚动修复导致 `settings/service/tests/page.rs:1199` 旧 CSS 断言失效 | `src/settings/service/tests/page.rs` | 已修复 |
+| `P2-1` | **P2** | `read_large_file_slice` 1 MiB 按字节截断可能切断多字节 UTF-8 误报 `NotUtf8` | `src/chat/tools/read.rs` | 已修复 |
+| `P2-2` | **P2** | `apply_patch` 尾空行重试无条件 `pop()` `new_lines` 且未限定 EOF | `src/chat/tools/edit/locate.rs` | 已修复 |
+| `P2-3` | **P2** | `require_write_eligibility` 对 0 字节文件在 CAS 查表前提前放行 | `src/chat/tools/read_version.rs` | 已修复 |
+| `P2-4` | **P2** | `inspect_command` 捆绑短旗标绕过黑名单、BSD `find` 前置旗标漏识别、`resolve_trusted_program` 未排除外部 `effective_cwd`、`diff --from-file` 误拒 | `src/chat/tools/inspect_command.rs` | 已修复 |
+| `P2-5` | **P2** | `close_agent` 幂等早退漏查非运行态后代，且已完成子代理输出误导文案 `"It produced no report."` | `src/event/chat/subagent/mod.rs`、`src/chat/tools/output/subagent.rs` | 已修复 |
+| `P2-6` | **P2** | Web `Plan Mode` 页缺 13 条后端文案中文翻译、`#plan-status` 报错后切语言被覆盖、`inspect_command` 说明文案过期 | `assets/{i18n_dict.js,settings_plan.js,web.html}` | 已修复 |
+| `P2-7` | **P2** | `settings_plan.js` 缺少 `hasOwnProperty` 防护、斜杠校验与后端不一致、保存后未主动 `refreshActionBars()` | `assets/settings_plan.js` | 已修复 |
+| `P2-8` | **P2** | `GET /api/plan-mode` 在 linked worktree 缺 `resolve_repo_root` 回退，且缺未信任项目隔离单测 | `src/settings/service/plan_mode.rs`、`src/settings/service/tests/plan_mode.rs` | 已修复 |
+| `P3-1` | **P3** | `to_result_json` 未持久化 `offset_past_eof`/`large_file_slice`/`skipped_noops`/`external_change_warning` | `src/chat/tools/output.rs`、`src/chat/tools/output/file.rs` | 已修复 |
+| `P3-2` | **P3** | `render_plan_mode_context_with_tools` 与 `EXPLORER_PROMPT` 漏列 `glob` / `change_directory` / `inspect_command` | `src/chat/work_mode.rs`、`src/chat/agent/prompts.rs` | 已修复 |
+| `P3-3` | **P3** | `design.md` / `task.md` 未同步后续演进（`glob`、OS 沙箱黑名单、`change_directory` 默认启用、`lx-28` 与完成状态） | `docs/feature/lx-file-tools-and-plan-mode-reliability/{design.md,task.md}` | 已修复 |
 
 ---
 

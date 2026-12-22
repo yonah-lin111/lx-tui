@@ -124,11 +124,10 @@ fn locate_and_prepare_block(
                         line_hint,
                     ) {
                         let trimmed_old = block_old_lines(&trimmed_block);
-                        let mut trimmed_new = new_lines;
-                        if trimmed_new.last().is_some_and(String::is_empty) {
-                            trimmed_new.pop();
+                        if pos + trimmed_old.len() == lines.len() {
+                            let trimmed_new = block_new_lines(&trimmed_block);
+                            return Ok((pos, trimmed_old, trimmed_new));
                         }
-                        return Ok((pos, trimmed_old, trimmed_new));
                     }
                 }
             }

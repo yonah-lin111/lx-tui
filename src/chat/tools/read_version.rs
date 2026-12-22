@@ -286,9 +286,6 @@ pub fn require_write_eligibility(
         return Ok(None);
     }
     let actual = version_token_of(current);
-    if current.bytes.is_empty() {
-        return Ok(Some(actual));
-    }
     if let Some((followed, entry)) = registry.views_for(canonical_key) {
         if actual == followed {
             return Ok(Some(followed));
@@ -302,6 +299,9 @@ pub fn require_write_eligibility(
                 "{display_path} changed on disk since it was read; read it again before writing"
             ),
         ));
+    }
+    if current.bytes.is_empty() {
+        return Ok(Some(actual));
     }
     if registry.is_known(canonical_key) {
         return Ok(Some(actual));

@@ -8,7 +8,13 @@ let planModeCatalog = null;
 let planModeBaseline = null;
 let planModeDraft = null;
 let planModeWarning = null;
+let planModeLoadError = '';
 let planModeFilter = '';
+
+function ownPlanRule(map, key) {
+  if (!map || !Object.prototype.hasOwnProperty.call(map, key)) { return 'default'; }
+  return map[key] || 'default';
+}
 
 function clonePlanConfig(cfg) {
   const src = cfg || {};
@@ -255,7 +261,7 @@ function renderPlanMcp() {
     }
     head.appendChild(titleWrap);
 
-    const curSrvRule = (planModeDraft.mcpServerRules && planModeDraft.mcpServerRules[srv.name]) || 'default';
+    const curSrvRule = ownPlanRule(planModeDraft.mcpServerRules, srv.name);
     head.appendChild(buildPlanRuleToggle(curSrvRule, (rule) => setPlanMcpServerRule(srv.name, rule)));
     card.appendChild(head);
 
@@ -277,7 +283,7 @@ function renderPlanMcp() {
         left.appendChild(badge);
         row.appendChild(left);
 
-        const curToolRule = (planModeDraft.mcpToolRules && planModeDraft.mcpToolRules[key]) || 'default';
+        const curToolRule = ownPlanRule(planModeDraft.mcpToolRules, key);
         row.appendChild(buildPlanRuleToggle(curToolRule, (rule) => setPlanMcpToolRule(key, rule)));
         toolsWrap.appendChild(row);
       }
@@ -315,7 +321,9 @@ function renderPlanLocked() {
 function renderPlanStatus() {
   const status = document.getElementById('plan-status');
   if (!status) { return; }
-  if (planModeWarning) {
+  if (planModeLoadError) {
+    status.textContent = planModeLoadError;
+  } else if (planModeWarning) {
     status.textContent = tf('Warning: {msg}', { msg: planModeWarning });
   } else if (planModeState) {
     status.textContent = t('Saved to config/plan_mode.json');
@@ -347,16 +355,18 @@ function addPlanCustomMcpRule() {
     }
     return;
   }
-  if (raw.includes('/')) {
-    const parts = raw.split('/');
-    if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
+  const slash = raw.indexOf('/');
+  if (slash !== -1) {
+    const srvPart = raw.slice(0, slash).trim();
+    const toolPart = raw.slice(slash + 1).trim();
+    if (!srvPart || !toolPart) {
       if (errEl) {
         errEl.textContent = t('Invalid format: use server or server/tool');
         errEl.hidden = false;
       }
       return;
     }
-    setPlanMcpToolRule(parts[0].trim() + '/' + parts[1].trim(), rule);
+    setPlanMcpToolRule(srvPart + '/' + toolPart, rule);
   } else {
     setPlanMcpServerRule(raw, rule);
   }
@@ -365,6 +375,7 @@ function addPlanCustomMcpRule() {
 
 async function loadPlanMode(force) {
   if (planModeState && !force) { return; }
+  planModeLoadError = '';
   const status = document.getElementById('plan-status');
   if (status) { status.textContent = t('Loading…'); }
   try {
@@ -372,14 +383,16 @@ async function loadPlanMode(force) {
     planModeState = payload.config || {};
     planModeCatalog = payload.catalog || {};
     planModeWarning = payload.warning || null;
+    planModeLoadError = '';
     planModeBaseline = clonePlanConfig(planModeState);
     planModeDraft = clonePlanConfig(planModeState);
     renderPlanMode();
     if (typeof refreshActionBars === 'function') { refreshActionBars(); }
     if (planModeWarning) { showToast(planModeWarning, 'error'); }
   } catch (error) {
-    if (status) { status.textContent = error.message; }
-    showToast(error.message, 'error');
+    planModeLoadError = error.message || String(error);
+    if (status) { status.textContent = planModeLoadError; }
+    showToast(planModeLoadError, 'error');
   }
 }
 
@@ -394,9 +407,11 @@ async function savePlanMode() {
     planModeState = payload.config || body;
     planModeCatalog = payload.catalog || planModeCatalog;
     planModeWarning = null;
+    planModeLoadError = '';
     planModeBaseline = clonePlanConfig(planModeState);
     planModeDraft = clonePlanConfig(planModeState);
     renderPlanMode();
+    if (typeof refreshActionBars === 'function') { refreshActionBars(); }
     showToast(t('Plan Mode settings saved'), 'ok');
   } catch (error) {
     error.tab = 'plan';
@@ -420,7 +435,11 @@ async function savePlanMode() {
 })();
 
 onWebLangChange(() => {
-  if (planModeState) { renderPlanMode(); }
+  if (planModeState) {
+    renderPlanMode();
+  } else {
+    renderPlanStatus();
+  }
 });
 
 actionBars.plan = createActionBar('actions-plan', {

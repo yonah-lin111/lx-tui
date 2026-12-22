@@ -262,60 +262,75 @@ fn validate_git_args(args: &[String]) -> Result<(), String> {
         if after_double_dash {
             continue;
         }
-        if arg.starts_with('-') {
+        if let Some(short) = arg.strip_prefix('-') {
             let name = flag_name(arg);
-            if matches!(
-                name,
-                "-c" | "--config-env"
-                    | "--git-dir"
-                    | "--work-tree"
-                    | "--exec-path"
-                    | "--upload-pack"
-                    | "--ext-diff"
-                    | "--textconv"
-                    | "--output"
-                    | "-o"
-            ) {
+            let is_short_attached_o = short.starts_with('o') && short.len() > 1;
+            if is_short_attached_o
+                || matches!(
+                    name,
+                    "-c" | "--config-env"
+                        | "--git-dir"
+                        | "--work-tree"
+                        | "--exec-path"
+                        | "--upload-pack"
+                        | "--ext-diff"
+                        | "--textconv"
+                        | "--output"
+                        | "-o"
+                )
+            {
                 return Err(format!(
                     "disallowed git {sub} option '{arg}' in read-only inspect_command"
                 ));
             }
             if sub == "branch" {
-                if matches!(
-                    name,
-                    "-d" | "-D"
-                        | "--delete"
-                        | "-m"
-                        | "-M"
-                        | "--move"
-                        | "-c"
-                        | "-C"
-                        | "--copy"
-                        | "-f"
-                        | "--force"
-                        | "--edit-description"
-                        | "--set-upstream-to"
-                        | "-u"
-                        | "--unset-upstream"
-                        | "--create-reflog"
-                ) {
+                let bundled_write = !short.starts_with('-')
+                    && short.len() > 1
+                    && short
+                        .chars()
+                        .any(|c| matches!(c, 'd' | 'D' | 'm' | 'M' | 'c' | 'C' | 'f' | 'u'));
+                if bundled_write
+                    || matches!(
+                        name,
+                        "-d" | "-D"
+                            | "--delete"
+                            | "-m"
+                            | "-M"
+                            | "--move"
+                            | "-c"
+                            | "-C"
+                            | "--copy"
+                            | "-f"
+                            | "--force"
+                            | "--edit-description"
+                            | "--set-upstream-to"
+                            | "-u"
+                            | "--unset-upstream"
+                            | "--create-reflog"
+                    )
+                {
                     return Err(format!(
                         "disallowed git branch write option '{arg}' in read-only inspect_command"
                     ));
                 }
-                if matches!(
-                    name,
-                    "-l" | "--list"
-                        | "-a"
-                        | "--all"
-                        | "-r"
-                        | "--remotes"
-                        | "--contains"
-                        | "--no-contains"
-                        | "--merged"
-                        | "--no-merged"
-                        | "--show-current"
-                ) {
+                let bundled_list = !short.starts_with('-')
+                    && short.len() > 1
+                    && short.chars().any(|c| matches!(c, 'l' | 'a' | 'r'));
+                if bundled_list
+                    || matches!(
+                        name,
+                        "-l" | "--list"
+                            | "-a"
+                            | "--all"
+                            | "-r"
+                            | "--remotes"
+                            | "--contains"
+                            | "--no-contains"
+                            | "--merged"
+                            | "--no-merged"
+                            | "--show-current"
+                    )
+                {
                     branch_list_mode = true;
                 }
             }
@@ -431,7 +446,8 @@ fn validate_file_args(args: &[String]) -> Result<(), String> {
         }
         if !after_double_dash && arg.starts_with('-') && arg != "-" {
             let name = flag_name(arg);
-            if matches!(name, "-C" | "--compile") {
+            let bundled_compile = !arg.starts_with("--") && arg.len() > 2 && arg[1..].contains('C');
+            if bundled_compile || matches!(name, "-C" | "--compile") {
                 return Err(format!(
                     "disallowed file option '{arg}' in read-only inspect_command"
                 ));
@@ -466,10 +482,20 @@ fn validate_diff_args(args: &[String]) -> Result<(), String> {
         }
         if !after_double_dash && arg.starts_with('-') && arg != "-" {
             let name = flag_name(arg);
-            if matches!(name, "-o" | "--output") {
+            let is_short_o = arg.starts_with("-o") && !arg.starts_with("--") && arg.len() > 2;
+            if is_short_o || matches!(name, "-o" | "--output") {
                 return Err(format!(
                     "disallowed diff option '{arg}' in read-only inspect_command"
                 ));
+            }
+            if matches!(name, "--from-file" | "--to-file") {
+                files += 1;
+                if arg.contains('=') {
+                    i += 1;
+                } else {
+                    i += 2;
+                }
+                continue;
             }
             if matches!(
                 name,
@@ -567,8 +593,11 @@ impl Drop for SandboxArtifactCleanup {
     }
 }
 
-/// 从 `PATH` 的绝对目录中解析受控程序，拒绝工作区内或相对路径下的同名二进制劫持。
-fn resolve_trusted_program(program: InspectProgram, canon_root: &Path) -> Result<PathBuf, String> {
+/// 从 `PATH` 的绝对目录中解析受控程序，拒绝工作区及当前执行目录下的同名二进制劫持。
+fn resolve_trusted_program(
+    program: InspectProgram,
+    excluded_roots: &[&Path],
+) -> Result<PathBuf, String> {
     let bin = program.as_str();
     let candidates = [
         #[cfg(target_os = "windows")]
@@ -581,7 +610,9 @@ fn resolve_trusted_program(program: InspectProgram, canon_root: &Path) -> Result
                 continue;
             }
             if let Ok(canon_dir) = std::fs::canonicalize(&dir)
-                && canon_dir.starts_with(canon_root)
+                && excluded_roots
+                    .iter()
+                    .any(|root| canon_dir.starts_with(root))
             {
                 continue;
             }
@@ -629,13 +660,13 @@ fn build_program_argv(parsed: &InspectCommandArgs) -> Vec<OsString> {
             }
         }
     } else if parsed.program == InspectProgram::Find {
-        // macOS BSD find 要求起始路径位于谓词之前（`-H`/`-L`/`-P` 除外）；
+        // macOS BSD find 要求起始路径位于谓词之前（前置全局选项 `-H`/`-L`/`-P`/`-E`/`-X`/`-d`/`-s`/`-x` 除外）；
         // 若调用方省略起始路径（如 `find -maxdepth 4 -type d`），自动补 `"."` 保持与 GNU find 一致。
         let mut leading_opts = Vec::new();
         let mut rest_idx = 0usize;
         while rest_idx < parsed.args.len() {
             let a = parsed.args[rest_idx].as_str();
-            if matches!(a, "-H" | "-L" | "-P") {
+            if matches!(a, "-H" | "-L" | "-P" | "-E" | "-X" | "-d" | "-s" | "-x") {
                 leading_opts.push(a);
                 rest_idx += 1;
             } else {
@@ -643,10 +674,15 @@ fn build_program_argv(parsed: &InspectCommandArgs) -> Vec<OsString> {
             }
         }
         let rest = &parsed.args[rest_idx..];
+        let starts_with_double_dash = rest.first().is_some_and(|a| a == "--");
         let first_non_sep = rest.iter().find(|a| a.as_str() != "--").map(String::as_str);
-        let missing_start_path = match first_non_sep {
-            None => true,
-            Some(first) => first.starts_with('-') || matches!(first, "!" | "(" | ")"),
+        let missing_start_path = if starts_with_double_dash {
+            first_non_sep.is_none()
+        } else {
+            match first_non_sep {
+                None => true,
+                Some(first) => first.starts_with('-') || matches!(first, "!" | "(" | ")"),
+            }
         };
         for opt in leading_opts {
             argv.push(OsString::from(opt));
@@ -655,9 +691,6 @@ fn build_program_argv(parsed: &InspectCommandArgs) -> Vec<OsString> {
             argv.push(OsString::from("."));
         }
         for arg in rest {
-            if arg == "--" {
-                continue;
-            }
             argv.push(OsString::from(arg));
         }
     } else {
@@ -753,7 +786,10 @@ pub async fn execute_inspect_command_with_allowed(
         }
         None => canon_root.clone(),
     };
-    let trusted_program = match resolve_trusted_program(parsed.program, &canon_root) {
+    let trusted_program = match resolve_trusted_program(
+        parsed.program,
+        &[canon_root.as_path(), effective_cwd.as_path()],
+    ) {
         Ok(path) => path,
         Err(msg) => {
             return ToolFailure::new(ToolErrorCode::Io, msg).into_result(Vec::new());

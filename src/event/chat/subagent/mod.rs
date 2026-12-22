@@ -454,14 +454,17 @@ fn close(
         .find(|handle| handle.agent_id == canonical_id)
         .map(|handle| handle.status);
     let idle = streams.resumed_subagents.contains(&canonical_id);
-    // 目标句柄可能已结算，但严格后代仍在跑：仍要级联关闭，不能直接报 FINISHED。
-    let running_descendants = streams.subagents.values().any(|handle| {
+    // 目标句柄可能已结算，但严格后代仍在跑或处于可恢复闲置态：仍要级联关闭，不能直接早退。
+    let active_descendants = streams.subagents.values().any(|handle| {
         handle.root_session == tree.root_session
-            && handle.status == STATUS_RUNNING
             && is_strict_descendant_path(&record.agent_path, &handle.agent_path)
+    }) || tree.records.iter().any(|candidate| {
+        is_strict_descendant_path(&record.agent_path, &candidate.agent_path)
+            && (streams.resumed_subagents.contains(&candidate.agent_id)
+                || matches!(candidate.status.as_str(), STATUS_RUNNING | STATUS_IDLE))
     });
-    if handle_status.is_none() && !idle && !running_descendants {
-        // 幂等关闭：子代理已自然结束/已关闭时直接返回成功结果，避免无意义红字报错。
+    if handle_status.is_none() && !idle && !active_descendants {
+        // 幂等关闭：子代理及其后代均已自然结束/已关闭时直接返回成功结果，避免无意义红字报错。
         return Ok(SubagentOutcome::Closed {
             agent_id: canonical_id,
             previous_status: record.status.clone(),

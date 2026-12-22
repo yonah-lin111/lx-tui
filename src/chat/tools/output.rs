@@ -808,7 +808,8 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             entries_truncated,
             total_lines,
             version,
-            ..
+            offset_past_eof,
+            large_file_slice,
         } => json!({
             "tool": "read",
             "path": path.display().to_string(),
@@ -827,6 +828,8 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             "total_lines": total_lines,
             "file_version": version,
             "image": image,
+            "offset_past_eof": offset_past_eof,
+            "large_file_slice": large_file_slice,
         }),
         ToolExecutionResult::Search {
             matches,

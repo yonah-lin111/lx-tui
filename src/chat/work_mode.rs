@@ -590,10 +590,15 @@ pub fn render_plan_mode_context_with_tools(
             )
         }
     };
+    let cwd_note = if plan_config.is_builtin_enabled("change_directory") {
+        ", switching working directory (`change_directory`, subject to user approval)"
+    } else {
+        ""
+    };
     format!(
         "<plan_mode>\n\
          Plan mode is active. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents.\n\
-         Allowed actions: read-only inspection (`read`, `search`, `inspect_command`, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`, read-only `explorer` subagents), clarifying user questions (`ask`), binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
+         Allowed actions: read-only inspection (`read`, `search`, `glob`, `inspect_command`, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`, read-only `explorer` subagents), clarifying user questions (`ask`){cwd_note}, binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
          {inspect_summary}\n\
          {mcp_summary}\n\
          {docs_block}\n\

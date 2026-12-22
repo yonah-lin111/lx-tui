@@ -442,7 +442,7 @@ fn read_line_bounded<R: BufRead>(
     loop {
         let available = reader.fill_buf()?;
         if available.is_empty() {
-            return Ok(total);
+            break;
         }
         let newline_pos = available.iter().position(|&b| b == b'\n');
         let consume = newline_pos.map_or(available.len(), |pos| pos + 1);
@@ -454,8 +454,22 @@ fn read_line_bounded<R: BufRead>(
         reader.consume(consume);
         total += consume;
         if newline_pos.is_some() {
-            return Ok(total);
+            break;
         }
+    }
+    // 若在 max_bytes 处按字节硬截断，回退末尾最多 3 字节以避免劈断合法多字节 UTF-8 字符。
+    if total > buf.len() && !buf.is_empty() {
+        trim_incomplete_utf8_tail(buf);
+    }
+    Ok(total)
+}
+
+fn trim_incomplete_utf8_tail(buf: &mut Vec<u8>) {
+    let tail_start = buf.len().saturating_sub(4);
+    if let Err(err) = std::str::from_utf8(&buf[tail_start..])
+        && err.error_len().is_none()
+    {
+        buf.truncate(tail_start + err.valid_up_to());
     }
 }
 

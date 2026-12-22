@@ -122,7 +122,13 @@ fn collect_mcp_servers(state: &ServiceState) -> Vec<PlanMcpServerView> {
         if !proj.trusted || !seen_roots.insert(proj.root.clone()) {
             continue;
         }
-        let snap = manager.cached_snapshot(&proj.root);
+        let mut snap = manager.cached_snapshot(&proj.root);
+        if snap.tools().is_empty() && snap.servers().is_empty() {
+            let repo_root = crate::config::hooks::resolve_repo_root(&proj.root);
+            if repo_root != proj.root {
+                snap = manager.cached_snapshot(&repo_root);
+            }
+        }
         for srv in snap.servers() {
             server_enabled.entry(srv.name.clone()).or_insert(true);
         }
