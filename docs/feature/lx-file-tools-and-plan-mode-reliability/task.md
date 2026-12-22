@@ -1,6 +1,6 @@
 # `lx` 文件读写工具可靠性与 Plan 模式能力/配置升级任务清单
 
-> **状态**：待用户审核（审核确认前不执行任何代码修改）
+> **状态**：已完成实现与审查修复（详见 `verification.md` 与 `review.md`）
 > **设计依据**：`docs/feature/lx-file-tools-and-plan-mode-reliability/design.md`
 > **代码规范**：严格遵守 `docs/standards/code-writing-standards.md`（测试一律写外部文件、生产代码零 `unwrap`/`expect`、英文提示词与可见文案）与 `docs/standards/html-assets.md`
 
@@ -227,9 +227,18 @@
 
 ## 阶段六：全量精确校验与收尾
 
-- [ ] `cargo fmt --check`
-- [ ] `cargo clippy --all-targets -- -D warnings`
-- [ ] `cargo test --test web_assets`
-- [ ] `cargo test --lib chat::tools chat::prompt chat::work_mode chat::agent_loop config::plan_mode settings::service db::chat::rewind`
-- [ ] `cargo test`（提交前全量回归）
-- [ ] 输出简洁验收清单供用户执行 `cargo run` 验证 TUI 与浏览器 `Settings -> Plan Mode` 页面。
+- [x] `cargo fmt --check`
+- [x] `cargo clippy --all-targets -- -D warnings`
+- [x] `cargo test --test web_assets`
+- [x] `cargo test --lib chat::tools chat::prompt chat::work_mode chat::agent_loop config::plan_mode settings::service db::chat::rewind`
+- [x] 独立端到端验证套 `tests/lx_file_tools_and_plan_mode_reliability_verify.rs`（`V5`–`V13`）与 `verification.md`
+- [x] 3 路 `explore` 代码评审与 `review.md` P1–P3 全量修复
+
+---
+
+## 阶段七：实机会话复盘与 Grill-Me 演进增补（已实施）
+
+- [x] **T7.1 `inspect_command` 架构升级**：从严格旗标白名单改为**强制 OS 只读沙箱（`writable_roots = []`、禁网）+ 只读子命令边界 + 危险写/执行/配置覆写旗标黑名单**，放开可读绝对路径与 `cwd`，自动兼容 macOS BSD `find` 省略起始路径与前置选项。
+- [x] **T7.2 新增一等内置 `glob` 工具**：`glob(pattern, path?, limit?)` 全模式常驻（纳入 `PLAN_REQUIRED_BUILTIN_TOOLS` 与并行只读白名单），尊重 `.gitignore`，独立显示为 `■ Glob` 并完整接入 DB 重载与 `/resume` 已知路径。
+- [x] **T7.3 Plan 模式默认启用 `change_directory`**：`PlanModeConfig` 默认开启 `change_directory`（仍受用户审批弹窗保护），切目录自动清空旧 `plan_bound_docs`，`enter_plan` 报错直接引导先切目录。
+- [x] **T7.4 跨工具高频误报收口与 `PROMPT_VERSION = lx-28`**：`exec_command` 在默认沙箱下忽略无害 `justification`；`close_agent` 对已结束子代理幂等关闭；系统提示词递增至 `lx-28` 引导优先使用 `glob` + `read`。
