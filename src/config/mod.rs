@@ -10,6 +10,7 @@ pub mod hybrid;
 pub mod mcp;
 pub mod openclaw;
 pub mod paste;
+pub mod plan_mode;
 pub mod remote;
 pub mod sandbox;
 pub mod skills;
