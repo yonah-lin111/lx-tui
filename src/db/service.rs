@@ -681,6 +681,7 @@ impl Persistence {
             | Effect::AnswerAsk { .. }
             | Effect::AnswerAsyncAsk { .. }
             | Effect::DismissAsyncAsk { .. }
+            | Effect::RequeueAsyncAsk { .. }
             | Effect::AnswerApproval { .. } => {
                 tracing::warn!("chat network effect reached persistence pump");
                 false
@@ -768,6 +769,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::AnswerAsk { .. }
             | Effect::AnswerAsyncAsk { .. }
             | Effect::DismissAsyncAsk { .. }
+            | Effect::RequeueAsyncAsk { .. }
             | Effect::AnswerApproval { .. }
             | Effect::PersistWorkMode { .. }
             | Effect::ResolveBuildReview { .. }

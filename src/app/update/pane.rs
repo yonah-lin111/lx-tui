@@ -560,6 +560,20 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         LxInput::BackgroundShell => {
             let _ = super::chat::background::background_running_shell(state, pane_id);
         }
+        // Shift+→：存在待答异步提问且当前未在做输入文本选区、无浮层时直接打开队首问题面板
+        // （对齐 Codex 快捷键行为，保留输入框草稿不变）。
+        LxInput::SelectRight
+            if !lx.has_text_selection()
+                && !lx.async_asks.is_empty()
+                && lx.ask.is_none()
+                && lx.task.is_none()
+                && !panel_open
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none() =>
+        {
+            super::chat::expand_async_ask(state, pane_id);
+        }
         command if is_select_command(command) => {
             if command == LxInput::SelectAll || !lx.has_text_selection() {
                 clear_selection(state);
@@ -892,6 +906,9 @@ pub fn resize_standalone_lx(state: &mut AppState, area: Rect) {
             ask.resize_editor(ask_width, ask_rows);
         }
         for queued in &mut pane.lx.ask_queue {
+            queued.resize_editor(ask_width, ask_rows);
+        }
+        for queued in &mut pane.lx.async_asks {
             queued.resize_editor(ask_width, ask_rows);
         }
         (old_size.cols, old_size.rows) != (cols, rows)

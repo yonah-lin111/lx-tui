@@ -32,6 +32,7 @@ pub fn open_fork_panel(state: &mut AppState, pane: PaneId) -> bool {
                     && message.kind == "chat"
                     && message.reports.is_empty()
                     && !message.is_build_approved()
+                    && !message.is_async_answer()
             })
             .rev()
             .map(|message| {

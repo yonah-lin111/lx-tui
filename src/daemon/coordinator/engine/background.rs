@@ -281,6 +281,7 @@ pub(super) fn mirror_background_started_runs(
             },
             sandbox_mode: "default".into(),
             sandbox_allow_all: p.lx.sandbox_allow_all,
+            work_mode: p.lx.work_mode,
             ..Default::default()
         };
         let model =
@@ -306,6 +307,13 @@ pub(super) fn mirror_background_started_runs(
             env,
             false,
         ) {
+            coordinator.sync_live_work_mode(
+                sid,
+                p.lx.work_mode,
+                p.lx.work_mode_epoch,
+                p.lx.plan_bound_docs.clone(),
+                p.lx.pending_build_review.clone(),
+            );
             steer_rxs.insert(sid.clone(), steer_rx);
         }
     }

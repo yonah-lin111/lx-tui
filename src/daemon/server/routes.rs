@@ -12,8 +12,8 @@ use tokio::sync::watch;
 use super::ServerContext;
 use crate::daemon::coordinator::ResolveAttentionResult;
 use crate::daemon::protocol::{
-    AttentionReply, BackgroundControlRequest, FavoriteRequest, RenameRequest, ShutdownRequest,
-    StartTurnRequest, SteerRequest,
+    AsyncAskAnswerRequest, AttentionReply, BackgroundControlRequest, FavoriteRequest,
+    RenameRequest, ShutdownRequest, StartTurnRequest, SteerRequest,
 };
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -216,6 +216,36 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
         }
         ("POST", ["api", "sessions", _, "preview", _, "reply"]) => {
             JsonResponse::err(410, "preview tab and tool are no longer supported")
+        }
+        ("POST", ["api", "sessions", sid, "ask-async", call_id, "answer"]) => {
+            let payload: AsyncAskAnswerRequest = match serde_json::from_slice(&req.body) {
+                Ok(p) => p,
+                Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),
+            };
+            match ctx
+                .coordinator
+                .answer_async_ask(sid, call_id, payload)
+                .await
+            {
+                Ok(()) => JsonResponse::ok(&serde_json::json!({ "accepted": true })),
+                Err(e) => JsonResponse::err(e.status_code(), e.message()),
+            }
+        }
+        ("POST", ["api", "sessions", sid, "ask-async", call_id, "dismiss"]) => {
+            match ctx.coordinator.dismiss_async_ask(sid, call_id).await {
+                Ok(()) => JsonResponse::ok(&serde_json::json!({ "dismissed": true })),
+                Err(e) => JsonResponse::err(e.status_code(), e.message()),
+            }
+        }
+        ("POST", ["api", "sessions", sid, "ask-async", call_id, "requeue"]) => {
+            let payload: crate::daemon::protocol::AsyncAskRequeueRequest =
+                match serde_json::from_slice(&req.body) {
+                    Ok(p) => p,
+                    Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),
+                };
+            ctx.coordinator
+                .requeue_async_ask(sid, call_id.to_string(), payload.questions);
+            JsonResponse::ok(&serde_json::json!({ "requeued": true }))
         }
         ("POST", ["api", "sessions", sid, "ask" | "approval", req_id, "reply"]) => {
             let payload: AttentionReply = match serde_json::from_slice(&req.body) {

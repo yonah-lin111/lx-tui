@@ -83,13 +83,21 @@ pub(crate) fn request(
 /// `ask_async` 的异步登记：挂入窗格待答队列后立即回执，不阻塞主轮。
 pub(crate) fn request_async(
     state: &mut AppState,
+    streams: &ChatStreams,
     key: RequestKey,
     call_id: String,
     questions: Vec<AskQuestion>,
     reply: oneshot::Sender<Result<(), HostError>>,
 ) -> bool {
-    // 归属校验先于一切写入：旧 generation / 窗格已删除的迟到请求回 Cancelled。
-    if state.pane_anywhere(key.pane).is_none() {
+    // 归属与取消态校验先于一切写入：旧 generation / 已取消 / 窗格已切会话的迟到请求回 Cancelled。
+    let cancelled = streams
+        .cancels
+        .get(&key)
+        .is_some_and(|cancel| *cancel.borrow());
+    let live = state
+        .pane_anywhere(key.pane)
+        .is_some_and(|pane| pane.lx.chat.session_id.as_deref() == Some(key.session.as_str()));
+    if cancelled || !live {
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     }

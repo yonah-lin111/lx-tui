@@ -1416,3 +1416,106 @@ fn ctrl_d_dismisses_active_async_question_without_cancelling_turn() {
         "显式取消异步题不打断主轮"
     );
 }
+
+#[test]
+fn shift_right_opens_async_question_preserving_draft_and_shift_left_collapses() {
+    let mut state = ready_state("keep my draft");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target
+            .lx
+            .push_async_ask(AskState::new_async(
+                key.clone(),
+                "async-1".into(),
+                vec![question("q1", false, &["A", "B"])],
+            ))
+            .expect("push 1");
+        target
+            .lx
+            .push_async_ask(AskState::new_async(
+                key.clone(),
+                "async-2".into(),
+                vec![question("q2", false, &["X", "Y"])],
+            ))
+            .expect("push 2");
+    }
+    // 输入框有草稿但无文本选区时，Shift+Right 直接打开队首异步题且不改草稿。
+    press(&mut state, LxInput::SelectRight);
+    {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(
+            target.lx.ask.as_ref().map(|a| a.call_id.as_str()),
+            Some("async-1"),
+            "Shift+Right 打开队首异步题"
+        );
+        assert_eq!(target.lx.input, "keep my draft", "草稿完整保留");
+    }
+    // 面板展开态按 Shift+Right 切到下一条待答异步题。
+    press(&mut state, LxInput::SelectRight);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.lx.ask.as_ref())
+            .map(|a| a.call_id.as_str()),
+        Some("async-2"),
+        "Shift+Right 轮转到下一条异步题"
+    );
+    // 面板展开态存在多条异步题时，Shift+Left 反向切回上一条异步题，Esc 收起回输入框。
+    press(&mut state, LxInput::SelectLeft);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.lx.ask.as_ref())
+            .map(|a| a.call_id.as_str()),
+        Some("async-1"),
+        "多条异步题时 Shift+Left 切回上一条"
+    );
+    press(&mut state, LxInput::Escape);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.ask.is_none(), "Esc 收起异步面板");
+    assert_eq!(
+        target.lx.async_asks.front().map(|a| a.call_id.as_str()),
+        Some("async-1"),
+        "收起的异步题回到队列队首"
+    );
+    assert_eq!(target.lx.input, "keep my draft");
+}
+
+#[test]
+fn shift_right_preserves_active_text_selection_instead_of_opening_async_question() {
+    let mut state = ready_state("hello");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target.lx.cursor = 1;
+        target
+            .lx
+            .push_async_ask(AskState::new_async(
+                key.clone(),
+                "async-sel".into(),
+                vec![question("q", false, &["A"])],
+            ))
+            .expect("push");
+    }
+    // 先用 Shift+Left 建立输入框选区，随后 Shift+Right 应继续调整选区而不是突然打开异步题。
+    press(&mut state, LxInput::SelectLeft);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .has_text_selection()
+    );
+    press(&mut state, LxInput::SelectRight);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(
+        target.lx.ask.is_none(),
+        "有激活文本选区时不抢占 Shift+Right"
+    );
+    assert_eq!(target.lx.async_asks.len(), 1);
+}

@@ -211,3 +211,90 @@ async fn favorite_and_rename_persist_and_publish_metadata_events() {
 
     let _ = std::fs::remove_dir_all(db_path.parent().expect("parent"));
 }
+
+#[tokio::test]
+async fn async_ask_broadcasts_and_hydrates_snapshot() {
+    use crate::chat::tools::ask::{AskOption, AskQuestion};
+
+    let db_path = temp_db_path("async_ask");
+    let coord = SessionCoordinator::new(db_path.clone(), EventFeed::default());
+    let (mut sub, _) = coord.bus().subscribe(1, "fp");
+
+    let questions = vec![AskQuestion {
+        id: "q1".into(),
+        header: "Mode".into(),
+        question: "Pick a mode".into(),
+        multi_select: false,
+        options: vec![AskOption {
+            label: "Fast".into(),
+            description: String::new(),
+            preview: None,
+        }],
+    }];
+    coord.record_async_ask("sess-a", 3, "call-1".into(), questions.clone());
+    // 幂等去重：同 call_id 不会重复入队。
+    coord.record_async_ask("sess-a", 3, "call-1".into(), questions);
+
+    let frame = sub.recv().await.expect("added frame");
+    let env = decode_sse_data(frame.trim()).expect("added env");
+    assert!(matches!(
+        env.event,
+        DaemonEvent::AsyncAskAdded {
+            ref session_id,
+            generation: 3,
+            ref call_id,
+            ..
+        } if session_id == "sess-a" && call_id == "call-1"
+    ));
+
+    let snap = coord.session_snapshot("sess-a");
+    assert_eq!(snap.pending_async_asks.len(), 1);
+    assert_eq!(snap.pending_async_asks[0].call_id, "call-1");
+
+    coord.resolve_async_ask_state("sess-a", "call-1", None);
+    let resolved_frame = sub.recv().await.expect("resolved frame");
+    let resolved_env = decode_sse_data(resolved_frame.trim()).expect("resolved env");
+    assert!(matches!(
+        resolved_env.event,
+        DaemonEvent::AsyncAskResolved {
+            ref session_id,
+            ref call_id,
+            answers: None,
+        } if session_id == "sess-a" && call_id == "call-1"
+    ));
+    assert!(
+        coord
+            .session_snapshot("sess-a")
+            .pending_async_asks
+            .is_empty()
+    );
+
+    // 批量清空（压缩）与重入队（/rewind 撤销回答注入）广播与快照一致。
+    coord.requeue_async_ask("sess-a", "call-2".into(), Vec::new());
+    let requeued_frame = sub.recv().await.expect("requeued frame");
+    let requeued_env = decode_sse_data(requeued_frame.trim()).expect("requeued env");
+    assert!(matches!(
+        requeued_env.event,
+        DaemonEvent::AsyncAskAdded {
+            ref session_id,
+            ref call_id,
+            ..
+        } if session_id == "sess-a" && call_id == "call-2"
+    ));
+    assert!(coord.has_pending_async_asks("sess-a"));
+
+    coord.clear_async_asks("sess-a");
+    let cleared_frame = sub.recv().await.expect("cleared frame");
+    let cleared_env = decode_sse_data(cleared_frame.trim()).expect("cleared env");
+    assert!(matches!(
+        cleared_env.event,
+        DaemonEvent::AsyncAskResolved {
+            ref session_id,
+            ref call_id,
+            answers: None,
+        } if session_id == "sess-a" && call_id == "call-2"
+    ));
+    assert!(!coord.has_pending_async_asks("sess-a"));
+
+    let _ = std::fs::remove_dir_all(db_path.parent().expect("parent"));
+}

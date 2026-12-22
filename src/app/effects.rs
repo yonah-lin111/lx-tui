@@ -314,9 +314,19 @@ pub enum Effect {
         answers: crate::chat::tools::AskAnswers,
     },
     /// 显式取消一条异步提问（标记 dismissed，不打断主 Agent 轮次）。
+    ///
+    /// 可选携带 `session_id`，避免删空会话重置窗格 `session_id` 后 Daemon 桥丢弃取消同步。
     DismissAsyncAsk {
         pane: crate::tiling::PaneId,
+        session_id: Option<String>,
         call_id: String,
+    },
+    /// `/rewind` 撤销 `◆ Async answer` 后，通知 Daemon 将对应异步提问重新登记回待答队列。
+    RequeueAsyncAsk {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        call_id: String,
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
     },
     /// Committing 阶段取消：等 DB ack 后直接落 interrupted、不发 HTTP。
     CancelChatCommit {

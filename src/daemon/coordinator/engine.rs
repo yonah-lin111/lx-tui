@@ -56,6 +56,18 @@ pub enum EngineCommand {
         active_process_id: Option<u64>,
         reply: oneshot::Sender<crate::daemon::protocol::SessionProcessesResponse>,
     },
+    AnswerAsyncAsk {
+        session_id: String,
+        call_id: String,
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
+        answers: crate::chat::tools::ask::AskAnswers,
+        reply: oneshot::Sender<Result<(), CoordinatorError>>,
+    },
+    DismissAsyncAsk {
+        session_id: String,
+        call_id: String,
+        reply: oneshot::Sender<Result<(), CoordinatorError>>,
+    },
     Shutdown,
 }
 
@@ -176,6 +188,154 @@ async fn run_engine_loop(
                     }) => {
                         let resp = list_session_processes(&streams, &session_id, active_process_id);
                         let _ = reply.send(resp);
+                    }
+                    Some(EngineCommand::AnswerAsyncAsk {
+                        session_id,
+                        call_id,
+                        questions,
+                        answers,
+                        reply,
+                    }) => {
+                        // 幂等去重：多终端并发提交同一 call_id 时先到先胜，已消解项直接返回 Ok 不重复注入。
+                        if !coordinator.has_pending_async_ask(&session_id, &call_id) {
+                            let _ = reply.send(Ok(()));
+                            continue;
+                        }
+                        let resolved_pane = if let Some(&pane) = session_panes.get(&session_id) {
+                            // 若 TUI 刚执行过 `/rewind` 等直接改库操作，空闲虚拟窗格需先重载最新 DB 历史。
+                            let stale_idle = state.pane_anywhere(pane).is_some_and(|p| {
+                                matches!(p.lx.chat.request, crate::app::state::RequestState::Idle)
+                                    && persistence
+                                        .with_db(|db| db.session_revision(&session_id))
+                                        .and_then(|rev| u64::try_from(rev).ok())
+                                        .is_some_and(|db_rev| db_rev != p.lx.chat.revision)
+                            });
+                            if stale_idle
+                                && let Some(ws) = state
+                                    .chat_session_key_for_pane(pane)
+                                    .or_else(|| {
+                                        persistence
+                                            .with_db(|db| db.session_workspace(&session_id))
+                                            .flatten()
+                                    })
+                            {
+                                let _ = persistence.load_chat_session_into_pane(
+                                    &mut state,
+                                    pane,
+                                    &ws,
+                                    &session_id,
+                                );
+                            }
+                            Ok(pane)
+                        } else if let Some(ws) = persistence
+                            .with_db(|db| db.session_workspace(&session_id))
+                            .flatten()
+                        {
+                            // `/rewind` 撤销 `◆ Async answer` 后原虚拟窗格可能已被回收：按 DB 工作区惰性重建并装载。
+                            reload_engine_configs(&mut state).await;
+                            let synth_req = StartTurnRequest {
+                                prompt: String::new(),
+                                model: None,
+                                env: crate::daemon::protocol::ClientTurnEnv {
+                                    workspace: ws.clone(),
+                                    cwd: ws.clone(),
+                                    entry_mode: "native".into(),
+                                    ..Default::default()
+                                },
+                                attachments: Vec::new(),
+                                subagent_report_json: None,
+                            };
+                            match allocate_virtual_pane(
+                                &mut state,
+                                &mut session_panes,
+                                Some(&session_id),
+                                &synth_req,
+                            ) {
+                                Ok(pane) => {
+                                    let _ = persistence.ensure_workspace_for_daemon(&ws);
+                                    if persistence.load_chat_session_into_pane(
+                                        &mut state,
+                                        pane,
+                                        &ws,
+                                        &session_id,
+                                    ) {
+                                        session_panes.insert(session_id.clone(), pane);
+                                        Ok(pane)
+                                    } else {
+                                        pane_lifecycle::remove_virtual_pane(
+                                            &mut state, pane, root_pane,
+                                        );
+                                        Err(CoordinatorError::NotFound(
+                                            "failed to load session into daemon engine".into(),
+                                        ))
+                                    }
+                                }
+                                Err(err) => Err(err),
+                            }
+                        } else {
+                            Err(CoordinatorError::NotFound(
+                                "session has no active engine context".into(),
+                            ))
+                        };
+                        let res = match resolved_pane {
+                            Ok(pane) => {
+                                let ok = chat::ask_async::answer(
+                                    &mut state,
+                                    &mut streams,
+                                    &persistence,
+                                    pane,
+                                    &call_id,
+                                    &questions,
+                                    &answers,
+                                );
+                                if ok {
+                                    persistence.pump(&mut state);
+                                    chat::pump_chat_streams(
+                                        &mut state,
+                                        &mut streams,
+                                        &ev_tx,
+                                        &persistence,
+                                    );
+                                    mirror_background_started_runs(
+                                        &state,
+                                        &coordinator,
+                                        &session_panes,
+                                        &mut steer_rxs,
+                                    );
+                                    coordinator.resolve_async_ask_state(
+                                        &session_id,
+                                        &call_id,
+                                        Some(answers),
+                                    );
+                                    Ok(())
+                                } else {
+                                    Err(CoordinatorError::BadRequest(
+                                        "async answer could not be delivered".into(),
+                                    ))
+                                }
+                            }
+                            Err(err) => Err(err),
+                        };
+                        let _ = reply.send(res);
+                    }
+                    Some(EngineCommand::DismissAsyncAsk {
+                        session_id,
+                        call_id,
+                        reply,
+                    }) => {
+                        if let Some(&pane) = session_panes.get(&session_id) {
+                            let _ = chat::ask_async::dismiss(&mut state, pane, &call_id);
+                        }
+                        coordinator.resolve_async_ask_state(&session_id, &call_id, None);
+                        pane_lifecycle::cleanup_idle_virtual_panes(
+                            &mut state,
+                            &streams,
+                            &persistence,
+                            &coordinator,
+                            &mut session_panes,
+                            root_pane,
+                        );
+                        let _ = reply.send(Ok(()));
                     }
                 }
             }
@@ -665,6 +825,7 @@ fn handle_engine_event(
                             )
                         })
                         .unwrap_or((0, usage.cache_read, None));
+                    let completed = matches!(reason, crate::chat::events::StopReason::Complete);
                     let (status, stop_reason, error_code) = match reason {
                         crate::chat::events::StopReason::Complete => {
                             ("complete".into(), Some("complete".into()), None)
@@ -706,6 +867,16 @@ fn handle_engine_event(
                         );
                     }
                     steer_rxs.remove(&key.session);
+                    if completed && chat::ask_async::drain_if_idle(state, persistence, key.pane) {
+                        persistence.pump(state);
+                        chat::pump_chat_streams(state, streams, ev_tx, persistence);
+                        mirror_background_started_runs(
+                            state,
+                            coordinator,
+                            session_panes,
+                            steer_rxs,
+                        );
+                    }
                     drain_daemon_background_reports(
                         state,
                         streams,
@@ -821,6 +992,24 @@ fn handle_engine_event(
                     });
                 } else {
                     let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
+                }
+            }
+            AgentHostEvent::AskUserAsync {
+                key,
+                call_id,
+                questions,
+                reply,
+            } => {
+                let recorded = chat::ask::request_async(
+                    state,
+                    streams,
+                    key.clone(),
+                    call_id.clone(),
+                    questions.clone(),
+                    reply,
+                );
+                if recorded && !streams.subagents.contains_key(&key.session) {
+                    coordinator.record_async_ask(&key.session, key.generation, call_id, questions);
                 }
             }
             other => {
@@ -1133,7 +1322,18 @@ fn handle_engine_event(
             }
         }
         AppEvent::SubagentAutoCompact { key, notice, reply } => {
-            chat::handle_subagent_auto_compact(state, streams, persistence, &key, &notice, reply);
+            let is_main = !streams.subagents.contains_key(&key.session);
+            let persisted = chat::handle_subagent_auto_compact(
+                state,
+                streams,
+                persistence,
+                &key,
+                &notice,
+                reply,
+            );
+            if is_main && persisted {
+                coordinator.clear_async_asks(&key.session);
+            }
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
         }

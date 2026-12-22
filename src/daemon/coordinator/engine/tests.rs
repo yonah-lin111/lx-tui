@@ -150,6 +150,99 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
     assert!(state.pane_anywhere(pane).is_none());
 }
 
+#[test]
+fn cleanup_idle_virtual_panes_retains_session_with_pending_async_ask_until_resolved() {
+    let mut state = AppState::demo_lx();
+    let root_pane = state.active_tab().layout.focus();
+    let mut session_panes = HashMap::new();
+    let ws = PathBuf::from("/tmp/lx-ws-async-ask-retain");
+    let req = StartTurnRequest {
+        prompt: "hi".into(),
+        model: None,
+        env: crate::daemon::protocol::ClientTurnEnv {
+            workspace: ws.clone(),
+            cwd: ws,
+            entry_mode: "native".into(),
+            ..Default::default()
+        },
+        attachments: Vec::new(),
+        subagent_report_json: None,
+    };
+    let pane =
+        allocate_virtual_pane(&mut state, &mut session_panes, Some("s-async"), &req).expect("pane");
+    session_panes.insert("s-async".into(), pane);
+    let coordinator = SessionCoordinator::new(
+        PathBuf::from("/tmp/lx-test-cleanup-async-ask.db"),
+        crate::daemon::bus::EventFeed::with_capacity(32),
+    );
+    let persistence = Persistence::without_database();
+    let streams = ChatStreams::default();
+
+    let questions = vec![crate::chat::tools::ask::AskQuestion {
+        id: "q1".into(),
+        header: "Mode".into(),
+        question: "Which mode?".into(),
+        options: vec![
+            crate::chat::tools::ask::AskOption {
+                label: "Fast".into(),
+                description: "fast".into(),
+                preview: None,
+            },
+            crate::chat::tools::ask::AskOption {
+                label: "Safe".into(),
+                description: "safe".into(),
+                preview: None,
+            },
+        ],
+        multi_select: false,
+    }];
+    coordinator.record_async_ask("s-async", 1, "call-async-1".into(), questions.clone());
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        let _ = target
+            .lx
+            .push_async_ask(crate::app::state::AskState::new_async(
+                crate::app::state::RequestKey {
+                    pane,
+                    session: "s-async".into(),
+                    generation: 1,
+                },
+                "call-async-1".into(),
+                questions,
+            ));
+    }
+
+    // 轮次结束后即使会话已 Idle，只要存在待答异步提问，就必须保留虚拟窗格供后续提交答案。
+    pane_lifecycle::cleanup_idle_virtual_panes(
+        &mut state,
+        &streams,
+        &persistence,
+        &coordinator,
+        &mut session_panes,
+        root_pane,
+    );
+    assert!(
+        session_panes.contains_key("s-async"),
+        "存在 pending_async_asks 时不得提前回收虚拟窗格"
+    );
+    assert!(state.pane_anywhere(pane).is_some());
+
+    // 异步提问消解（作答/取消）且无其他后台工作后，再正确回收虚拟窗格。
+    coordinator.resolve_async_ask_state("s-async", "call-async-1", None);
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.remove_async_ask("call-async-1");
+    }
+    pane_lifecycle::cleanup_idle_virtual_panes(
+        &mut state,
+        &streams,
+        &persistence,
+        &coordinator,
+        &mut session_panes,
+        root_pane,
+    );
+    assert!(!session_panes.contains_key("s-async"));
+    assert!(state.pane_anywhere(pane).is_none());
+}
+
 #[tokio::test]
 async fn drain_daemon_background_reports_wakes_idle_session_with_pending_shell_report() {
     let dir = std::env::temp_dir().join(format!(

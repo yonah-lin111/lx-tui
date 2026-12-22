@@ -105,16 +105,32 @@ struct VisualRow {
 #[derive(Clone, Copy, Default)]
 pub(super) struct AskChrome<'a> {
     pub(super) source: Option<&'a str>,
+    pub(super) index: usize,
     pub(super) total: usize,
+    pub(super) async_mode: bool,
 }
 
 impl<'a> AskChrome<'a> {
     pub(super) fn of(lx: &'a Lx) -> Self {
+        let async_mode = lx.ask.as_ref().is_some_and(|ask| ask.async_mode);
+        let (index, total) = if async_mode {
+            lx.async_ask_position()
+        } else {
+            let total = lx.ask_total_count();
+            (usize::from(total > 0), total)
+        };
         Self {
             source: lx.ask.as_ref().and_then(|ask| ask.source.as_deref()),
-            total: lx.ask_total_count(),
+            index,
+            total,
+            async_mode,
         }
     }
+}
+
+/// 顶栏多异步提问切换器几何（` ‹ cur/total › `）。
+pub(super) fn async_switcher_label(index: usize, total: usize) -> String {
+    format!(" ‹ {index}/{total} › ")
 }
 
 /// Tab 栏滑窗落位结果。
@@ -128,6 +144,10 @@ struct TabPlacement {
 pub(super) struct AskLayout {
     /// 顶线区域（内嵌 `Ask · Q{cur}/{total}`、外部来源与排队计数）。
     pub(super) top_rule: Rect,
+    /// 多异步提问时顶线右侧 `‹` 命中区（上一条）。
+    pub(super) prev_async_hit: Option<Rect>,
+    /// 多异步提问时顶线右侧 `›` 命中区（下一条）。
+    pub(super) next_async_hit: Option<Rect>,
     /// Tab 行整体矩形（无 Tab 时高度为 0）。
     pub(super) tabs_row: Rect,
     /// 顶部可选中的题目 tab：`(题目下标, 矩形)`；`questions.len()` 是 `Submit` 汇总。
@@ -168,8 +188,34 @@ pub(super) struct AskLayout {
 
 impl AskLayout {
     /// 按面板外框、状态与顶线来源信息计算内部几何。
-    pub(super) fn compute(rect: Rect, ask: &AskState, _chrome: AskChrome<'_>) -> Self {
+    pub(super) fn compute(rect: Rect, ask: &AskState, chrome: AskChrome<'_>) -> Self {
         let top_rule = Rect::new(rect.x, rect.y, rect.width, u16::from(rect.height > 0));
+        let (prev_async_hit, next_async_hit) = if chrome.async_mode
+            && chrome.total > 1
+            && top_rule.height > 0
+            && top_rule.width >= 6
+        {
+            let counter = async_switcher_label(chrome.index.max(1), chrome.total);
+            let cw = u16::try_from(counter.width()).unwrap_or(u16::MAX);
+            if cw.saturating_add(4) < top_rule.width {
+                let cx = top_rule.right().saturating_sub(cw).saturating_sub(1);
+                let prev_w = 3u16.min(cw);
+                let next_w = 3u16.min(cw.saturating_sub(prev_w));
+                (
+                    Some(Rect::new(cx, top_rule.y, prev_w, 1)),
+                    Some(Rect::new(
+                        cx.saturating_add(cw.saturating_sub(next_w)),
+                        top_rule.y,
+                        next_w,
+                        1,
+                    )),
+                )
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
         let inner = Rect::new(
             rect.x,
             rect.y.saturating_add(1),
@@ -178,6 +224,8 @@ impl AskLayout {
         );
         let mut lay = Self {
             top_rule,
+            prev_async_hit,
+            next_async_hit,
             tabs_row: Rect::new(inner.x, inner.y, inner.width, 0),
             tabs: Vec::new(),
             tabs_overflow_left: false,
@@ -349,6 +397,12 @@ pub(super) fn hit(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<AskHit> 
     let rect = rect(area, lx)?;
     let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
     let point = (column, row).into();
+    if lay.prev_async_hit.is_some_and(|r| r.contains(point)) {
+        return Some(AskHit::PrevAsyncAsk);
+    }
+    if lay.next_async_hit.is_some_and(|r| r.contains(point)) {
+        return Some(AskHit::NextAsyncAsk);
+    }
     lay.rows
         .iter()
         .find_map(|line| line.hit.filter(|_| line.rect.contains(point)))

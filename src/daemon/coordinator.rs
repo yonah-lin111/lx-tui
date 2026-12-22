@@ -22,9 +22,10 @@ use super::bus::EventFeed;
 use super::discovery::binary_fingerprint;
 use super::live_state::LiveTurnBuffer;
 use super::protocol::{
-    ActiveSessionsResponse, AttentionPrompt, AttentionReply, ClientTurnEnv,
+    ActiveSessionsResponse, AsyncAskAnswerRequest, AttentionPrompt, AttentionReply, ClientTurnEnv,
     DAEMON_PROTOCOL_VERSION, DaemonEvent, FavoriteResponse, HealthResponse, LiveToolSnapshot,
-    SessionActivitySummary, SessionSnapshotResponse, StartTurnRequest, StartTurnResponse,
+    PendingAsyncAskSnapshot, SessionActivitySummary, SessionSnapshotResponse, StartTurnRequest,
+    StartTurnResponse,
 };
 
 /// 协调器错误分类（直接映射为 HTTP 状态码）。
@@ -103,6 +104,8 @@ struct ActiveSessionRun {
 #[derive(Default)]
 struct CoordinatorState {
     active: HashMap<String, ActiveSessionRun>,
+    /// 各会话挂起中的异步提问（独立于 `active`，跨轮保留，供重连与多终端水合）。
+    pending_async_asks: HashMap<String, Vec<PendingAsyncAskSnapshot>>,
     active_processes: usize,
     active_subagents: usize,
 }
@@ -249,10 +252,16 @@ impl SessionCoordinator {
         let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot_seq = self.inner.bus.current_seq();
         let live = st.active.get(session_id).map(|run| run.live.to_snapshot());
+        let pending_async_asks = st
+            .pending_async_asks
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default();
         SessionSnapshotResponse {
             snapshot_seq,
             session_id: session_id.to_string(),
             live,
+            pending_async_asks,
         }
     }
 
@@ -743,6 +752,159 @@ impl SessionCoordinator {
         ResolveAttentionResult::Applied
     }
 
+    /// 登记一条异步提问并经 SSE 广播到所有挂载终端（幂等去重，跨轮保留）。
+    pub fn record_async_ask(
+        &self,
+        session_id: &str,
+        generation: u64,
+        call_id: String,
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
+    ) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = st
+            .pending_async_asks
+            .entry(session_id.to_string())
+            .or_default();
+        if entry.iter().any(|item| item.call_id == call_id) {
+            return;
+        }
+        entry.push(PendingAsyncAskSnapshot {
+            call_id: call_id.clone(),
+            generation,
+            questions: questions.clone(),
+        });
+        drop(st);
+        self.inner.bus.publish(DaemonEvent::AsyncAskAdded {
+            session_id: session_id.to_string(),
+            generation,
+            call_id,
+            questions,
+        });
+    }
+
+    /// 消解一条异步提问并广播 `AsyncAskResolved`（`answers == None` 表示显式取消）。
+    pub fn resolve_async_ask_state(
+        &self,
+        session_id: &str,
+        call_id: &str,
+        answers: Option<crate::chat::tools::ask::AskAnswers>,
+    ) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let removed = if let Some(list) = st.pending_async_asks.get_mut(session_id) {
+            let before = list.len();
+            list.retain(|item| item.call_id != call_id);
+            let removed = list.len() != before;
+            if list.is_empty() {
+                st.pending_async_asks.remove(session_id);
+            }
+            removed
+        } else {
+            false
+        };
+        drop(st);
+        if removed {
+            self.inner.bus.publish(DaemonEvent::AsyncAskResolved {
+                session_id: session_id.to_string(),
+                call_id: call_id.to_string(),
+                answers,
+            });
+        }
+    }
+
+    /// 查询某会话是否仍有未消解的异步提问（用于无头虚拟窗格保活，避免轮次结束后提前回收导致提交 404）。
+    pub fn has_pending_async_asks(&self, session_id: &str) -> bool {
+        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.pending_async_asks
+            .get(session_id)
+            .is_some_and(|list| !list.is_empty())
+    }
+
+    /// 查询某会话的指定 `call_id` 是否仍在待答异步提问队列中（用于多终端并发提交幂等去重）。
+    pub fn has_pending_async_ask(&self, session_id: &str, call_id: &str) -> bool {
+        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.pending_async_asks
+            .get(session_id)
+            .is_some_and(|list| list.iter().any(|item| item.call_id == call_id))
+    }
+
+    /// 压缩后清空某会话的全部未答异步提问并逐条广播 `AsyncAskResolved(None)`。
+    pub fn clear_async_asks(&self, session_id: &str) {
+        let removed = {
+            let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+            st.pending_async_asks.remove(session_id).unwrap_or_default()
+        };
+        for item in removed {
+            self.inner.bus.publish(DaemonEvent::AsyncAskResolved {
+                session_id: session_id.to_string(),
+                call_id: item.call_id,
+                answers: None,
+            });
+        }
+    }
+
+    /// `/rewind` 撤销回答注入后，重新把原异步提问登记回待答队列并广播 `AsyncAskAdded`。
+    pub fn requeue_async_ask(
+        &self,
+        session_id: &str,
+        call_id: String,
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
+    ) {
+        self.record_async_ask(session_id, 0, call_id, questions);
+    }
+
+    /// 将客户端提交的异步提问答案转发给无头执行引擎（忙时步边界注入，闲时起合成轮）。
+    pub async fn answer_async_ask(
+        &self,
+        session_id: &str,
+        call_id: &str,
+        req: AsyncAskAnswerRequest,
+    ) -> Result<(), CoordinatorError> {
+        let tx = self
+            .inner
+            .engine_tx
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| CoordinatorError::Internal("daemon engine not attached".into()))?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        tx.send(engine::EngineCommand::AnswerAsyncAsk {
+            session_id: session_id.to_string(),
+            call_id: call_id.to_string(),
+            questions: req.questions,
+            answers: req.answers,
+            reply: reply_tx,
+        })
+        .map_err(|_| CoordinatorError::Internal("daemon engine stopped".into()))?;
+        reply_rx
+            .await
+            .map_err(|_| CoordinatorError::Internal("daemon engine dropped reply".into()))?
+    }
+
+    /// 将客户端显式取消的异步提问转发给无头执行引擎并广播消解。
+    pub async fn dismiss_async_ask(
+        &self,
+        session_id: &str,
+        call_id: &str,
+    ) -> Result<(), CoordinatorError> {
+        let tx = self
+            .inner
+            .engine_tx
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| CoordinatorError::Internal("daemon engine not attached".into()))?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        tx.send(engine::EngineCommand::DismissAsyncAsk {
+            session_id: session_id.to_string(),
+            call_id: call_id.to_string(),
+            reply: reply_tx,
+        })
+        .map_err(|_| CoordinatorError::Internal("daemon engine stopped".into()))?;
+        reply_rx
+            .await
+            .map_err(|_| CoordinatorError::Internal("daemon engine dropped reply".into()))?
+    }
+
     /// 向运行中会话注入引导/排队消息。
     pub fn submit_steer(
         &self,
@@ -1039,6 +1201,9 @@ impl SessionCoordinator {
                 }
                 other => CoordinatorError::Internal(format!("delete failed: {other}")),
             })?;
+        if let Ok(mut st) = self.inner.state.lock() {
+            st.pending_async_asks.remove(session_id);
+        }
         let seq = self.inner.bus.publish(DaemonEvent::SessionDeleted {
             session_id: session_id.to_string(),
             workspace: workspace.to_string_lossy().into_owned(),

@@ -516,6 +516,16 @@ impl ChatMessageView {
             && crate::chat::work_mode::is_build_approved_prompt(&self.text())
     }
 
+    /// 是否为异步提问答案的系统注入消息（以 `◆ Async answer` 系统卡片渲染，非普通用户气泡）。
+    pub fn is_async_answer(&self) -> bool {
+        self.role == "user"
+            && self.shell.is_none()
+            && self.reports.is_empty()
+            && crate::ui::main_content::lx::history::async_answer::is_async_answer_envelope(
+                &self.text(),
+            )
+    }
+
     /// 全部内容块（按时间线顺序；不含工具步骤）。
     pub fn parts(&self) -> impl Iterator<Item = &ChatPartView> {
         self.steps.iter().filter_map(AssistantStepView::part)

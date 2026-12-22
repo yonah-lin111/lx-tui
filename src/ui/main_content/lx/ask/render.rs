@@ -60,26 +60,57 @@ fn draw_top_rule(grid: &mut Grid, lay: &AskLayout, ask: &AskState, chrome: AskCh
 
     let mut right_limit = area.right();
     if chrome.total > 1 {
-        let counter = format!(" 1/{} ", chrome.total);
+        let counter = if chrome.async_mode {
+            super::async_switcher_label(chrome.index, chrome.total)
+        } else {
+            format!(" {}/{} ", chrome.index.max(1), chrome.total)
+        };
         let cw = u16::try_from(counter.width()).unwrap_or(u16::MAX);
         if cw.saturating_add(4) < area.width {
             let cx = area.right().saturating_sub(cw).saturating_sub(1);
-            grid.put_clipped(cx, area.y, &counter, style::muted(), cw);
+            if chrome.async_mode {
+                let left = " ‹ ";
+                let mid = format!("{}/{}", chrome.index.max(1), chrome.total);
+                let right = " › ";
+                let left_w = u16::try_from(left.width()).unwrap_or(u16::MAX);
+                let mid_w = u16::try_from(mid.width()).unwrap_or(u16::MAX);
+                grid.put_clipped(cx, area.y, left, style::accent(), left_w);
+                grid.put_clipped(
+                    cx.saturating_add(left_w),
+                    area.y,
+                    &mid,
+                    style::strong(),
+                    mid_w,
+                );
+                grid.put_clipped(
+                    cx.saturating_add(left_w).saturating_add(mid_w),
+                    area.y,
+                    right,
+                    style::accent(),
+                    cw.saturating_sub(left_w).saturating_sub(mid_w),
+                );
+            } else {
+                grid.put_clipped(cx, area.y, &counter, style::muted(), cw);
+            }
             right_limit = cx;
         }
     }
 
+    let base_title = if ask.async_mode {
+        format!("{} · {}", a::ASK_TITLE, a::ASK_ASYNC_TITLE_TAG)
+    } else {
+        a::ASK_TITLE.to_string()
+    };
     let title = if ask.is_confirm() {
-        format!(" {} · {} ", a::ASK_TITLE, a::ASK_TITLE_REVIEW)
+        format!(" {base_title} · {} ", a::ASK_TITLE_REVIEW)
     } else if ask.tab_len() > 1 {
         format!(
-            " {} · Q{}/{} ",
-            a::ASK_TITLE,
+            " {base_title} · Q{}/{} ",
             ask.current + 1,
             ask.questions.len()
         )
     } else {
-        format!(" {} ", a::ASK_TITLE)
+        format!(" {base_title} ")
     };
     let mut x = area.x.saturating_add(1);
     let avail = right_limit.saturating_sub(x);
@@ -698,7 +729,13 @@ fn draw_footer(grid: &mut Grid, lay: &AskLayout, lx: &Lx) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let right = if stop_armed(lx) {
+    let right = if lx.ask.as_ref().is_some_and(|ask| ask.async_mode) {
+        if lx.async_ask_count() > 1 {
+            a::ASK_ASYNC_FOOTER_MULTI.to_string()
+        } else {
+            a::ASK_ASYNC_FOOTER_HIDE.to_string()
+        }
+    } else if stop_armed(lx) {
         a::ASK_FOOTER_CANCEL_ARMED.to_string()
     } else {
         a::ASK_FOOTER_CANCEL.to_string()

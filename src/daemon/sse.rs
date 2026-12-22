@@ -80,6 +80,13 @@ pub enum DaemonClientEvent {
         session_id: String,
         response: crate::daemon::protocol::SessionProcessesResponse,
     },
+    /// 客户端向 Daemon 提交异步提问答案失败（网络/会话异常）：恢复题目到队首并弹窗格内警告。
+    AsyncAskAnswerFailed {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        call_id: String,
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
+    },
 }
 
 /// 合并同一批次中相邻且属于同一 `(session_id, generation, assistant_message_id, position, kind)`

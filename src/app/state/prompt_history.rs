@@ -65,7 +65,7 @@ pub struct PromptHistory {
     entries: Vec<PromptHistoryEntry>,
 }
 
-/// 判断文本是否为合成唤醒/汇报/系统审批注入消息（`<preview-result>` / `<background-result>` / `<build_approved>`），
+/// 判断文本是否为合成唤醒/汇报/系统审批/异步问答注入消息（`<preview-result>` / `<background-result>` / `<build_approved>` / `<user_answer>`），
 /// 此类合成文本禁止进入或回放至用户输入历史。
 pub fn is_synthetic_report_history_text(text: &str) -> bool {
     let trimmed = text.trim_start();
@@ -73,6 +73,7 @@ pub fn is_synthetic_report_history_text(text: &str) -> bool {
         || trimmed.starts_with("<background-result")
         || trimmed.starts_with("<build_approved ")
         || trimmed.starts_with("<build_approved>")
+        || trimmed.starts_with("<user_answer ")
 }
 
 impl PromptHistory {

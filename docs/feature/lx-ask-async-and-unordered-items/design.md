@@ -1,8 +1,8 @@
 # `ask` 移除展示编号前缀 + 异步提问（`ask_async`）技术设计文档
 
-> **状态**：待用户审核（审核通过前不修改任何生产代码）
+> **状态**：已实现并完成 P0–P3 审查修复
 > **归属目录**：`docs/feature/lx-ask-async-and-unordered-items/`
-> **关联文档**：`docs/feature/lx-ask-async-and-unordered-items/task.md`
+> **关联文档**：`docs/feature/lx-ask-async-and-unordered-items/task.md`、`docs/feature/lx-ask-async-and-unordered-items/review.md`
 > **依据**：`lx-grill` 三轮盘问已确认的全部边界；本地 codegraph / codebase-memory 检索结果；最新 Codex `request_user_input_async`（PR [#42178](https://github.com/openai/codex/pull/42178)）与本地 `codex-main` 实现。
 > **涉及模块**：`src/chat/tools/ask.rs`、`src/chat/tools/schema.rs`、`src/chat/tools/types.rs`、`src/chat/tools/output.rs`、`src/chat/prompt.rs`、`src/chat/agent_loop/mod.rs`、`src/chat/agent_loop/executor.rs`、`src/event/chat/{ask,host,mod,steer,background_reports}.rs`、`src/app/state/lx/{ask,ask/queue,chat}.rs`、`src/app/update/chat/{ask,mod,view}.rs`、`src/app/state/lx/chat/tool_view.rs`、`src/ui/main_content/lx/{ask.rs,ask/render.rs,history/tool/ask.rs,input.rs}`、`src/ui/text/agent.rs`、`src/ui/tab_bar.rs`。
 
@@ -457,6 +457,26 @@ ask_async 工具调用（主 agent）
 | 主 agent 忘记有 pending 异步题 | 答案长期滞留 | 通知条常驻 + 步边界上下文提醒（G10） |
 | 外部 ACP `serde_json::Map` 顺序（本次未解） | 外部题仍按 key 字母序 | 非本次范围；如需可另开任务启用 `preserve_order` / 解析原始 JSON 顺序 |
 | 提示词预算 | 系统提示超 12 KiB | 文案简洁并跑提示预算测试 |
+
+---
+
+## 8. 实施期增补与最终对齐（Daemon / UI / Compact / Rewind）
+
+以下为实施与实机验证阶段基于真实场景确认并落地的演进：
+
+1. **Daemon 全链路同步与虚拟窗格保活**：
+   - 新增 REST 路由：`POST /api/sessions/:id/ask-async/:call_id/{answer,dismiss,requeue}`；SSE 事件：`AsyncAskAdded` / `AsyncAskResolved`；`/snapshot` 携带 `pending_async_asks` 并做全量对账（移除过期项 + 补齐缺失项）。
+   - `cleanup_idle_virtual_panes` 与 `has_active_background_work` 纳入 `coordinator.has_pending_async_asks(sid)`、`p.lx.async_ask_count() > 0` 与 `pending_async_answers`，防止主轮完成后提前回收虚拟窗格导致提交 404；同时 `EngineCommand::AnswerAsyncAsk` 支持惰性重建/按 `revision` 重载虚拟窗格，以及按 `has_pending_async_ask` 幂等去重。
+2. **忙期快速连答落库成独立段**：
+   - `steer::deliver_with_stats` 在步边界消费 `pending_async_answers` 时改为走 `deliver_async_answer_steer`（`persistence.begin_steer_report_turn_with_stats`），封口旧 assistant、落库 `<user_answer ...>` + 新 assistant 占位并切换 `assistant_id`，确保本端时间线、DB 回放与 Daemon `TurnSegmentStarted` 完整展示每一条 `◆ Async answer`。
+3. **UI 与交互最终口径**：
+   - 历史异步回答注入渲染为 `◆ Async answer · N question(s)` 系统事件卡片（`src/ui/main_content/lx/history/async_answer.rs`），不铺用户底色、不置顶、不进 `prompt_history`/`/fork`/`/recap`。
+   - 异步区分标签统一由 `pending` 替换为 `async`（`■ Ask · async`、`Ask · async`）。
+   - 输入框上方通知条固定单行：`? n question(s) · shift + →`；多条异步提问展开后顶栏右侧显示可点击的 `‹ cur/total ›` 切换器，支持 `Shift+←`/`Shift+→` 与鼠标双向循环切换，`Esc` 收起。
+4. **`/compact` 与 `/rewind` 协同**：
+   - 手动 `/compact` 启动瞬间即移除待答异步提问并暂存，压缩失败/空增量自动还原；压缩成功后挂到新检查点 ID，`/rewind` 撤销该 `/compact` 时按检查点 ID 精确恢复并通知 Daemon `RequeueAsyncAsk`。轮内 `auto_compact` 落库成功后清空未答异步提问（保留已提交的 `pending_async_answers`）。
+   - `/rewind` 撤销 `◆ Async answer`（删对话）时不回填原始 XML 到草稿，从剩余有效上下文中的 `ask_async` 工具调用 `arguments_json` 重建原题放回队列并同步 Daemon；Rewind 面板与 `◆ Rewind` 卡片均展示异步回答专属文案（`load_notices` 通过 `agent_rewind_operation.user_text` 投影，保持零迁移且符合 SQLite `CHECK` 约束）。
+   - `/rewind` 撤销含未答 `ask_async` 的轮次（删对话/删空会话）时同步清理本地与 Daemon 待答队列；仅回滚代码（`RevertOnly`）不动队列。
 
 ### 7.1 明确不做
 

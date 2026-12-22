@@ -504,17 +504,62 @@ fn async_notice_renders_above_input_and_clears_when_expanded() {
     let lay = layout(inner, &lx);
     let notice = lay.async_notice.expect("async notice rect");
     let input = lay.input.expect("input rect");
-    assert_eq!(notice.bottom(), input.y, "通知条贴在输入框上沿之上");
+    assert_eq!(notice.bottom(), input.y, "通知区贴在输入框上沿之上");
+    assert_eq!(notice.height, 1, "通知条固定占单行");
     assert_eq!(notice.x, input.x, "通知条与输入框同宽");
     assert_eq!(notice.width, input.width);
-    let line = row_string(&buf, inner, notice.y);
-    assert!(
-        line.contains("1 pending question · Enter to answer"),
-        "{line:?}"
-    );
+    let line0 = row_string(&buf, inner, notice.y);
+    assert!(line0.contains("? 1 question · shift + →"), "{line0:?}");
     // 展开后通知条隐藏、面板替换输入框。
     assert!(lx.promote_next_async_ask());
     let expanded = layout(inner, &lx);
     assert!(expanded.async_notice.is_none(), "展开后不再显示通知条");
     assert!(expanded.ask.is_some());
+}
+
+#[test]
+fn multi_async_ask_panel_shows_counter_and_switches_freely() {
+    let pane_rect = Rect::new(0, 0, 80, 20);
+    let mut lx = Lx::new();
+    let pane = PaneId::alloc();
+    for id in ["call-1", "call-2"] {
+        lx.push_async_ask(AskState::new_async(
+            RequestKey {
+                pane,
+                session: "s".into(),
+                generation: 1,
+            },
+            id.into(),
+            sample_ask().questions.clone(),
+        ))
+        .expect("push async");
+    }
+    let (buf, inner, _) = render_bordered_pane(pane_rect, &lx);
+    let lay = layout(inner, &lx);
+    let notice = lay.async_notice.expect("notice");
+    assert_eq!(notice.height, 1);
+    let notice_line = row_string(&buf, inner, notice.y);
+    assert!(
+        notice_line.contains("? 2 questions · shift + →"),
+        "{notice_line:?}"
+    );
+
+    assert!(lx.promote_next_async_ask());
+    let (buf, inner, _) = render_bordered_pane(pane_rect, &lx);
+    let ask_rect = layout(inner, &lx).ask.expect("ask rect");
+    let top_line = row_string(&buf, inner, ask_rect.y);
+    assert!(top_line.contains("Ask · async"), "{top_line:?}");
+    assert!(top_line.contains("‹ 1/2 ›"), "{top_line:?}");
+    let footer_line = row_string(&buf, inner, ask_rect.bottom().saturating_sub(1));
+    assert!(footer_line.contains("shift+←/→ switch"), "{footer_line:?}");
+
+    assert!(lx.rotate_next_async_ask());
+    let (buf, inner, _) = render_bordered_pane(pane_rect, &lx);
+    let top_line = row_string(&buf, inner, ask_rect.y);
+    assert!(top_line.contains("‹ 2/2 ›"), "{top_line:?}");
+
+    assert!(lx.rotate_prev_async_ask());
+    let (buf, inner, _) = render_bordered_pane(pane_rect, &lx);
+    let top_line = row_string(&buf, inner, ask_rect.y);
+    assert!(top_line.contains("‹ 1/2 ›"), "{top_line:?}");
 }

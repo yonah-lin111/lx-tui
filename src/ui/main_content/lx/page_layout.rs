@@ -196,14 +196,12 @@ pub(super) fn layout_with_openclaw(
         out.pending = Some(Rect::new(input.x, y, input.width, pending_h));
     }
 
-    // 待答异步提问通知条：贴在输入框上沿之上，与输入框同宽（无 task/无展开 ask 时）。
-    if lx.ask.is_none()
-        && lx.task.is_none()
-        && !lx.async_asks.is_empty()
-        && let Some(y) = stack_top(&out, input).checked_sub(1)
-        && y >= area.y
-    {
-        out.async_notice = Some(Rect::new(input.x, y, input.width, 1));
+    // 待答异步提问通知条：贴在输入框上沿之上，固定单行 `? n question(s) · shift + →`（无 task/无展开 ask 时）。
+    if lx.ask.is_none() && lx.task.is_none() && !lx.async_asks.is_empty() {
+        let top = stack_top(&out, input);
+        if top > area.y {
+            out.async_notice = Some(Rect::new(input.x, top.saturating_sub(1), input.width, 1));
+        }
     }
 
     if lx.task.is_some() {

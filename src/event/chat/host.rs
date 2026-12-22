@@ -472,7 +472,7 @@ pub fn handle_agent_host_event(
             call_id,
             questions,
             reply,
-        } => super::ask::request_async(state, key, call_id, questions, reply),
+        } => super::ask::request_async(state, streams, key, call_id, questions, reply),
         AgentHostEvent::EnterPlan { key, args, reply } => {
             super::work_mode::handle_enter_plan(state, streams, persistence, key, args, reply)
         }
@@ -507,19 +507,15 @@ pub fn handle_agent_host_event(
                 let _ = reply.send(Vec::new());
                 return false;
             }
-            let Some(mut xml) = streams.drain_mid_turn_state_update_xml(&key.session) else {
-                // 没有用户侧状态更新时，若仍有待答异步题则附一句步边界提醒。
+            let Some(xml) = streams.drain_mid_turn_state_update_xml(&key.session) else {
+                // 没有用户侧状态更新时，若仍有待答异步题则附一句步边界提醒（不持久化为系统卡片）。
                 let updates = super::ask_async::pending_reminder(state, key.pane)
                     .map(|line| vec![line])
                     .unwrap_or_default();
                 let _ = reply.send(updates);
                 return false;
             };
-            if let Some(reminder) = super::ask_async::pending_reminder(state, key.pane) {
-                xml.push_str(&format!(
-                    "\n<turn_context><runtime_context>\n{reminder}\n</runtime_context></turn_context>"
-                ));
-            }
+            let reminder = super::ask_async::pending_reminder(state, key.pane);
             let mut ui_changed = false;
             let assistant_id =
                 state
@@ -562,7 +558,11 @@ pub fn handle_agent_host_event(
                     ui_changed |= msg.upsert_context_injection(pos, id, content);
                 }
             }
-            let _ = reply.send(vec![xml]);
+            let mut updates = vec![xml];
+            if let Some(line) = reminder {
+                updates.push(line);
+            }
+            let _ = reply.send(updates);
             ui_changed
         }
         AgentHostEvent::SteerInputs {

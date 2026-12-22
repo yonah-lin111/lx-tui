@@ -417,9 +417,15 @@ pub const LX_REWIND_PANEL_FOOTER: &str = "↑↓ select · ↵ open · esc back"
 
 /// 面板范围说明。
 pub const LX_REWIND_SCOPE: &str = "Files changed by edit/write only";
+/// 撤销 `◆ Async answer` 轮次时面板顶边右侧范围说明。
+pub const LX_REWIND_ASYNC_ANSWER_SCOPE: &str = "Async answer · reopens question to re-answer";
 /// 四项动作文案（顺序与 `RewindAction::ALL` 一致）。
 pub const LX_REWIND_ACTION_REVERT_AND_DELETE: &str = "Restore files and undo conversation";
 pub const LX_REWIND_ACTION_DELETE_ONLY: &str = "Undo conversation only";
+/// 撤销 `◆ Async answer` 轮次时的专用动作文案。
+pub const LX_REWIND_ACTION_ASYNC_ANSWER_REVERT_AND_DELETE: &str =
+    "Restore files and undo async answer";
+pub const LX_REWIND_ACTION_ASYNC_ANSWER_DELETE_ONLY: &str = "Undo async answer only";
 pub const LX_REWIND_ACTION_REVERT_ONLY: &str = "Restore files only";
 pub const LX_REWIND_ACTION_CANCEL: &str = "Cancel";
 pub const LX_REWIND_ACTION_RESTORE_MODEL: &str = "Undo model switch";
@@ -495,10 +501,21 @@ pub fn rewind_notice_title(count: usize) -> String {
 /// 撤销提示描述：按动作、恢复数量与“此前已恢复”生成准确文案。
 pub fn rewind_notice(kind: &str, restored: usize, already_restored: bool) -> String {
     if already_restored && kind != "revert_only" {
+        if kind == "async_answer_revert_and_delete" || kind == "async_answer_delete_only" {
+            return LX_REWIND_NOTICE_ASYNC_ANSWER_ALREADY_RESTORED.to_string();
+        }
         return LX_REWIND_NOTICE_ALREADY_RESTORED.to_string();
     }
     match kind {
         "restore_preview_report" => LX_REWIND_NOTICE_PREVIEW_REPORT.to_string(),
+        "async_answer_delete_only" => LX_REWIND_NOTICE_ASYNC_ANSWER_DELETE_ONLY.to_string(),
+        "async_answer_revert_and_delete" => {
+            if restored == 0 {
+                format!("Async answer undone; question reopened ({LX_REWIND_NOTICE_NO_FILES}).")
+            } else {
+                format!("Async answer undone; question reopened and restored {restored} files.")
+            }
+        }
         "delete_only" => LX_REWIND_NOTICE_DELETE_ONLY.to_string(),
         "revert_only" => {
             if restored == 0 {
@@ -522,6 +539,10 @@ pub const LX_REWIND_NOTICE_REVERT_AND_DELETE: &str = "Conversation undone; resto
 pub const LX_REWIND_NOTICE_DELETE_ONLY: &str = "Conversation undone; files kept.";
 pub const LX_REWIND_NOTICE_PREVIEW_REPORT: &str =
     "Preview submission undone; reopened to re-answer.";
+pub const LX_REWIND_NOTICE_ASYNC_ANSWER_DELETE_ONLY: &str =
+    "Async answer undone; question reopened (files kept).";
+pub const LX_REWIND_NOTICE_ASYNC_ANSWER_ALREADY_RESTORED: &str =
+    "Async answer undone; question reopened (files were restored earlier).";
 pub const LX_REWIND_NOTICE_REVERT_ONLY: &str = "Restored files; conversation kept.";
 pub const LX_REWIND_NOTICE_ALREADY_RESTORED: &str =
     "Conversation undone; files were restored earlier.";

@@ -98,6 +98,8 @@ pub(crate) enum BlockSource {
     StandaloneContextInjection { index: usize },
     /// Plan 批准切 Build 的系统注入事件卡片。
     BuildApproved { message_index: usize },
+    /// 异步提问答案回注的系统事件卡片。
+    AsyncAnswer { message_index: usize },
     /// 消息内的汇报块（第 `index` 份）。
     Report { message_index: usize, index: usize },
     /// 助手消息末尾的附件引用树。
@@ -510,6 +512,10 @@ fn system_event_selected(history: HistorySource<'_>, source: BlockSource) -> boo
             .get(message_index)
             .is_some_and(|item| item.id == selected_id),
         (RewindTargetKind::Usage, BlockSource::Usage { message_index }) => history
+            .messages
+            .get(message_index)
+            .is_some_and(|item| item.id == selected_id),
+        (RewindTargetKind::Turn, BlockSource::AsyncAnswer { message_index }) => history
             .messages
             .get(message_index)
             .is_some_and(|item| item.id == selected_id),

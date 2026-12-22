@@ -12,7 +12,8 @@ pub(super) use projection::resolve_turn_attachments;
 pub(crate) use projection::sync_open_history_live_statuses;
 use projection::{
     close_prior_open_reasoning, ensure_streaming_assistant_message, ensure_turn_messages_ordered,
-    live_tool_to_view, panes_bound_to_session, project_attention_to_pane, show_active_lx_notice,
+    live_tool_to_view, panes_bound_to_session, project_async_ask_to_pane,
+    project_attention_to_pane, show_active_lx_notice, sync_pending_async_asks_to_pane,
 };
 
 use std::time::Instant;
@@ -64,24 +65,29 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                         pane: Some(pane),
                         session_id: sid,
                     });
-                } else if locally_streaming
-                    && !super::web::is_ai_web_session(&sid)
+                } else if !super::web::is_ai_web_session(&sid)
                     && !crate::app::state::is_openclaw_session(&sid)
                 {
-                    if let Some(target) = state.pane_mut_anywhere(pane) {
-                        target.lx.chat.request = RequestState::Idle;
-                        target.lx.chat.committing_spans.clear();
-                        target.lx.chat.status.streaming = false;
-                        target.lx.chat.clear_turn_loading_state();
-                        target.lx.approvals.clear();
-                        target.lx.clear_all_asks();
+                    if locally_streaming {
+                        if let Some(target) = state.pane_mut_anywhere(pane) {
+                            target.lx.chat.request = RequestState::Idle;
+                            target.lx.chat.committing_spans.clear();
+                            target.lx.chat.status.streaming = false;
+                            target.lx.chat.clear_turn_loading_state();
+                            target.lx.approvals.clear();
+                            target.lx.clear_sync_asks();
+                        }
+                        state.effects.push(Effect::LoadChatSession {
+                            pane,
+                            session_id: sid.clone(),
+                        });
+                        crate::app::update::mark_pane_layout_dirty(state, pane);
+                        super::refresh_lx_status(state, pane);
                     }
-                    state.effects.push(Effect::LoadChatSession {
-                        pane,
+                    state.effects.push(Effect::RequestDaemonSessionSnapshot {
+                        pane: Some(pane),
                         session_id: sid,
                     });
-                    crate::app::update::mark_pane_layout_dirty(state, pane);
-                    super::refresh_lx_status(state, pane);
                 }
             }
             true
@@ -119,16 +125,23 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
         DaemonClientEvent::SessionSnapshot { pane, snapshot } => {
             // 注意：绝不用单会话 `snapshot_seq` 覆盖全局 `state.daemon.last_seq`，
             // 否则跨会话并发时会静默丢弃其他会话在 `[old_seq, snapshot_seq]` 之间的 SSE 事件。
-            let Some(live) = snapshot.live else {
-                return false;
-            };
             let targets: Vec<PaneId> = match pane {
                 Some(p) => vec![p],
                 None => panes_bound_to_session(state, &snapshot.session_id),
             };
             let mut changed = false;
-            for p in targets {
-                changed |= attach_live_turn_snapshot(state, p, &live);
+            if let Some(live) = snapshot.live {
+                for &p in &targets {
+                    changed |= attach_live_turn_snapshot(state, p, &live);
+                }
+            }
+            for &p in &targets {
+                changed |= sync_pending_async_asks_to_pane(
+                    state,
+                    p,
+                    &snapshot.session_id,
+                    &snapshot.pending_async_asks,
+                );
             }
             changed
         }
@@ -411,6 +424,49 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 response.output_lines,
             );
             listed || shown
+        }
+        DaemonClientEvent::AsyncAskAnswerFailed {
+            pane,
+            session_id,
+            call_id,
+            questions,
+        } => {
+            let matched = state.pane_anywhere(pane).is_some_and(|target| {
+                target.lx.chat.session_id.as_deref() == Some(session_id.as_str())
+            });
+            if !matched {
+                return false;
+            }
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                let key = RequestKey {
+                    pane,
+                    session: session_id,
+                    generation: 0,
+                };
+                let mut ask = crate::app::state::AskState::new_async(key, call_id, questions);
+                let editor_width = target
+                    .lx
+                    .input_width()
+                    .saturating_add(crate::tiling::LX_INPUT_PREFIX)
+                    .saturating_add(crate::tiling::LX_INPUT_SCROLLBAR)
+                    .saturating_sub(crate::tiling::LX_ASK_EDITOR_INSET)
+                    .max(1);
+                ask.resize_editor(editor_width, crate::tiling::LX_ASK_EDITOR_ROWS);
+                target.lx.push_async_ask_front(ask);
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                super::refresh_lx_status(state, pane);
+            }
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    text::agent::ASK_ASYNC_DELIVERY_FAILED,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
         }
     }
 }
@@ -933,6 +989,50 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             sync_open_history_live_statuses(state);
             true
         }
+        DaemonEvent::AsyncAskAdded {
+            session_id,
+            generation,
+            call_id,
+            questions,
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane)
+                    && project_async_ask_to_pane(
+                        target,
+                        pane,
+                        &session_id,
+                        generation,
+                        &call_id,
+                        &questions,
+                    )
+                {
+                    changed = true;
+                }
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                super::refresh_lx_status(state, pane);
+            }
+            changed
+        }
+        DaemonEvent::AsyncAskResolved {
+            session_id,
+            call_id,
+            answers,
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    changed |= crate::event::chat::ask_async::apply_resolved_to_pane(
+                        target,
+                        &call_id,
+                        answers.as_ref(),
+                    );
+                }
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                super::refresh_lx_status(state, pane);
+            }
+            changed
+        }
         DaemonEvent::SteerAccepted { session_id, .. } => {
             for pane in panes_bound_to_session(state, &session_id) {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
@@ -985,7 +1085,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         }
                     }
                     target.lx.approvals.clear();
-                    target.lx.clear_all_asks();
+                    target.lx.clear_sync_asks();
                     target.lx.chat.request = RequestState::Idle;
                     target.lx.chat.status.streaming = false;
                     target.lx.chat.clear_turn_loading_state();

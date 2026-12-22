@@ -337,6 +337,10 @@ impl Database {
             r#"SELECT n.id, n.sequence,
                       CASE WHEN o.action = 'restore_preview_report'
                            THEN 'restore_preview_report'
+                           WHEN TRIM(o.user_text) GLOB '<user_answer *</user_answer>' AND n.kind = 'delete_only'
+                           THEN 'async_answer_delete_only'
+                           WHEN TRIM(o.user_text) GLOB '<user_answer *</user_answer>' AND n.kind = 'revert_and_delete'
+                           THEN 'async_answer_revert_and_delete'
                            ELSE n.kind
                       END,
                       n.target_user_message_id,

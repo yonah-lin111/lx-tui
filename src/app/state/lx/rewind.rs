@@ -205,6 +205,8 @@ pub struct RewindPanel {
     pub detail: Option<DetailRewindPanel>,
     /// 目标是否为 `/report` 总结（UI 使用报告专用文案）。
     pub report: bool,
+    /// 目标是否为 `◆ Async answer` 异步回答注入轮（UI 使用异步回答专用文案）。
+    pub async_answer: bool,
 }
 
 impl RewindPanel {
@@ -216,6 +218,19 @@ impl RewindPanel {
             actions: RewindAction::ALL.to_vec(),
             detail: None,
             report: false,
+            async_answer: false,
+        }
+    }
+
+    /// `◆ Async answer` 异步回答注入轮的四项动作面板（使用异步回答专用文案）。
+    pub fn for_async_answer(snapshot: SnapshotState) -> Self {
+        Self {
+            window: PanelWindow::new(0),
+            snapshot,
+            actions: RewindAction::ALL.to_vec(),
+            detail: None,
+            report: false,
+            async_answer: true,
         }
     }
 
@@ -227,6 +242,7 @@ impl RewindPanel {
             actions: vec![RewindAction::RestoreCompact, RewindAction::Cancel],
             detail: None,
             report: false,
+            async_answer: false,
         }
     }
 
@@ -238,6 +254,7 @@ impl RewindPanel {
             actions: vec![RewindAction::RestoreModel, RewindAction::Cancel],
             detail: None,
             report: false,
+            async_answer: false,
         }
     }
 
@@ -249,6 +266,7 @@ impl RewindPanel {
             actions: vec![RewindAction::DeleteRecap, RewindAction::Cancel],
             detail: None,
             report: false,
+            async_answer: false,
         }
     }
 
@@ -260,6 +278,7 @@ impl RewindPanel {
             actions: vec![RewindAction::DeleteUsage, RewindAction::Cancel],
             detail: None,
             report: false,
+            async_answer: false,
         }
     }
 
@@ -271,6 +290,7 @@ impl RewindPanel {
             actions: vec![RewindAction::DeleteUserShell, RewindAction::Cancel],
             detail: None,
             report: false,
+            async_answer: false,
         }
     }
 
@@ -282,6 +302,7 @@ impl RewindPanel {
             actions: RewindAction::ALL.to_vec(),
             detail: Some(DetailRewindPanel { kind }),
             report: false,
+            async_answer: false,
         }
     }
 
@@ -293,6 +314,7 @@ impl RewindPanel {
             actions: vec![RewindAction::RestoreCompact, RewindAction::Cancel],
             detail: Some(DetailRewindPanel { kind }),
             report: false,
+            async_answer: false,
         }
     }
 
@@ -304,6 +326,7 @@ impl RewindPanel {
             actions: vec![RewindAction::RestoreCompact, RewindAction::Cancel],
             detail: Some(DetailRewindPanel { kind }),
             report: true,
+            async_answer: false,
         }
     }
 

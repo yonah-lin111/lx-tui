@@ -33,7 +33,11 @@ pub(super) fn has_active_background_work(
                 .and_then(|db| db.pending_reports(&ws, session_id).ok())
         })
         .is_some_and(|reports| !reports.is_empty());
+    let has_pending_async_asks = state
+        .pane_anywhere(pane)
+        .is_some_and(|p| p.lx.async_ask_count() > 0 || !p.lx.chat.pending_async_answers.is_empty());
     has_db_pending_reports
+        || has_pending_async_asks
         || streams
             .subagents
             .values()
@@ -132,6 +136,9 @@ pub(super) fn cleanup_idle_virtual_panes(
                 return None;
             }
             if coordinator.has_active_run(sid) {
+                return None;
+            }
+            if coordinator.has_pending_async_asks(sid) {
                 return None;
             }
             if state

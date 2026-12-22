@@ -87,6 +87,34 @@ pub fn compact_command(state: &mut AppState, pane: PaneId) -> bool {
         return false;
     };
     target.lx.compact.start(operation_id.clone(), started_at_ms);
+    // 压缩开始时即移除待答异步提问，同时暂存原题（失败/空增量自动还原，成功后挂到检查点供 /rewind 恢复）。
+    let mut cleared_asks: Vec<crate::app::state::AskState> = Vec::new();
+    for target_pane in state.all_pane_ids() {
+        if let Some(pane_state) = state.pane_mut_anywhere(target_pane)
+            && pane_state.lx.chat.session_id.as_deref() == Some(session_id.as_str())
+        {
+            for ask in crate::event::chat::ask_async::take_for_compact_in_pane(pane_state) {
+                if !cleared_asks
+                    .iter()
+                    .any(|existing| existing.call_id == ask.call_id)
+                {
+                    cleared_asks.push(ask);
+                }
+            }
+            crate::app::update::mark_pane_layout_dirty(state, target_pane);
+        }
+    }
+    let cleared_call_ids: Vec<String> = cleared_asks.iter().map(|a| a.call_id.clone()).collect();
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.compact_pending_cleared_asks = cleared_asks;
+    }
+    for call_id in cleared_call_ids {
+        state.effects.push(Effect::DismissAsyncAsk {
+            pane,
+            session_id: Some(session_id.clone()),
+            call_id,
+        });
+    }
     state.effects.push(Effect::ExecuteCompact(CompactRequest {
         pane,
         workspace,
@@ -131,6 +159,8 @@ pub fn on_compact_finished(
     if target.lx.chat.session_id.as_deref() != Some(session_id) {
         return false;
     }
+    let prev_active_id = target.lx.compact.active().map(|cp| cp.id.clone());
+    let has_checkpoints = checkpoints.is_some();
     if let Some(checkpoints) = checkpoints {
         let views: Vec<CompactNoticeView> = checkpoints
             .iter()
@@ -147,7 +177,7 @@ pub fn on_compact_finished(
         pane,
         InputHintLevel::Warning,
         &match active {
-            Some(checkpoint) => {
+            Some(ref checkpoint) => {
                 format!(
                     "{} model: {}",
                     text::LX_COMPACT_DONE,
@@ -157,18 +187,63 @@ pub fn on_compact_finished(
             None => text::LX_COMPACT_DONE.to_string(),
         },
     );
-    // 压缩后视图只显示摘要条目与其后消息：跟随底部重新计算几何。
+    // 压缩后视图只显示摘要条目与其后消息：跟随底部重新计算几何，并把本次清空的异步提问挂到新检查点 ID。
+    let mut newly_cleared: Vec<crate::app::state::AskState> = Vec::new();
+    for target_pane in state.all_pane_ids() {
+        if let Some(target) = state.pane_mut_anywhere(target_pane)
+            && target.lx.chat.session_id.as_deref() == Some(session_id)
+        {
+            for ask in crate::event::chat::ask_async::take_for_compact_in_pane(target) {
+                if !newly_cleared
+                    .iter()
+                    .any(|existing| existing.call_id == ask.call_id)
+                {
+                    newly_cleared.push(ask);
+                }
+            }
+            if target_pane == pane {
+                target.lx.chat.follow_bottom = true;
+                target.lx.chat.suppressed_prompt_header = None;
+                // 生效边界已推进：边界内旧轮次的用量不再代表当前上下文。
+                target.lx.chat.recompute_context_tokens(&target.lx.compact);
+            }
+            crate::app::update::mark_pane_layout_dirty(state, target_pane);
+        }
+    }
+    let dismiss_ids: Vec<String> = newly_cleared.iter().map(|a| a.call_id.clone()).collect();
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.chat.follow_bottom = true;
-        target.lx.chat.suppressed_prompt_header = None;
-        // 生效边界已推进：边界内旧轮次的用量不再代表当前上下文。
-        target.lx.chat.recompute_context_tokens(&target.lx.compact);
+        let mut combined = std::mem::take(&mut target.lx.compact_pending_cleared_asks);
+        for ask in newly_cleared {
+            if !combined
+                .iter()
+                .any(|existing| existing.call_id == ask.call_id)
+            {
+                combined.push(ask);
+            }
+        }
+        if !combined.is_empty()
+            && has_checkpoints
+            && let Some(cp_id) = active.as_ref().map(|cp| cp.id.clone())
+            && prev_active_id.as_deref() != Some(cp_id.as_str())
+        {
+            target
+                .lx
+                .compact_cleared_asks_by_checkpoint
+                .insert(cp_id, combined);
+        }
+    }
+    for call_id in dismiss_ids {
+        state.effects.push(Effect::DismissAsyncAsk {
+            pane,
+            session_id: Some(session_id.to_string()),
+            call_id,
+        });
     }
     refresh_lx_status(state, pane);
     true
 }
 
-/// 压缩没有可压缩的增量（成功后无写入）：只清执行态并提示。
+/// 压缩没有可压缩的增量（成功后无写入）：只清执行态、还原压缩前暂存的异步提问并提示。
 pub fn on_compact_empty(state: &mut AppState, pane: PaneId, session_id: &str) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
@@ -177,16 +252,27 @@ pub fn on_compact_empty(state: &mut AppState, pane: PaneId, session_id: &str) ->
         return false;
     }
     target.lx.compact.finish();
+    let stashed = std::mem::take(&mut target.lx.compact_pending_cleared_asks);
+    if !stashed.is_empty() {
+        crate::event::chat::ask_async::restore_asks_to_session(state, pane, session_id, stashed);
+    }
     show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_COMPACT_EMPTY);
     true
 }
 
-/// 压缩失败：清执行态、保留全部历史与折叠状态、不写检查点。
+/// 压缩失败：清执行态、还原压缩前暂存的异步提问、保留全部历史与折叠状态、不写检查点。
 pub fn on_compact_failed(state: &mut AppState, pane: PaneId, message: &str) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
     target.lx.compact.finish();
+    let session_id = target.lx.chat.session_id.clone();
+    let stashed = std::mem::take(&mut target.lx.compact_pending_cleared_asks);
+    if let Some(sid) = session_id
+        && !stashed.is_empty()
+    {
+        crate::event::chat::ask_async::restore_asks_to_session(state, pane, &sid, stashed);
+    }
     show_lx_hint(
         state,
         pane,
@@ -235,6 +321,17 @@ pub fn on_compact_reverted(
     if target.lx.chat.session_id.as_deref() != Some(session_id) {
         return false;
     }
+    let resolved_reverted_id = reverted_checkpoint
+        .map(str::to_string)
+        .or_else(|| {
+            target
+                .lx
+                .rewind
+                .executing
+                .as_ref()
+                .map(|exec| exec.target.user_message_id.clone())
+        })
+        .or_else(|| target.lx.compact.active().map(|cp| cp.id.clone()));
     match checkpoints {
         Some(checkpoints) => {
             let views: Vec<CompactNoticeView> = checkpoints
@@ -267,6 +364,20 @@ pub fn on_compact_reverted(
     );
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.chat.follow_bottom = true;
+    }
+    // 撤销压缩检查点时，恢复该次压缩清空的未答异步提问（同步本端与 Daemon）。
+    let restored_asks = resolved_reverted_id.as_deref().and_then(|cp_id| {
+        state.all_pane_ids().into_iter().find_map(|p| {
+            state
+                .pane_mut_anywhere(p)
+                .filter(|t| t.lx.chat.session_id.as_deref() == Some(session_id))
+                .and_then(|t| t.lx.compact_cleared_asks_by_checkpoint.remove(cp_id))
+        })
+    });
+    if let Some(asks) = restored_asks
+        && !asks.is_empty()
+    {
+        crate::event::chat::ask_async::restore_asks_to_session(state, pane, session_id, asks);
     }
     // 同会话其它窗格的检查点选中态随删除失效；已选中的 rewind 目标同样作废。
     for other in state.all_pane_ids() {

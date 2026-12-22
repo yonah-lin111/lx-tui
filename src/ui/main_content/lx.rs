@@ -786,23 +786,33 @@ fn build_chat(
     (grid, cursor, sticky)
 }
 
-/// 绘制待答异步提问通知条：`● N pending question(s) · Enter to answer`（单行，尾部截断）。
+/// 绘制待答异步提问通知条（固定单行）：`? N question(s) · shift + →`。
 fn draw_async_notice(grid: &mut Grid, rect: Rect, lx: &Lx) {
-    if rect.width == 0 || rect.height == 0 {
+    use unicode_width::UnicodeWidthStr;
+
+    if rect.width <= 1 || rect.height == 0 {
         return;
     }
     let count = lx.async_asks.len();
     if count == 0 {
         return;
     }
-    let text = text::agent::ask_async_notice(count);
-    grid.put_clipped(
-        rect.x.saturating_add(1),
-        rect.y,
-        &format!("{} {text}", text::agent::STEP_MARK_DOT_FILLED),
-        style::accent(),
-        rect.width.saturating_sub(1),
-    );
+    let x = rect.x.saturating_add(1);
+    let max_w = rect.width.saturating_sub(1);
+    let head = format!("? {}", text::agent::ask_async_notice_title(count));
+    grid.put_clipped(x, rect.y, &head, style::accent(), max_w);
+    let head_w = u16::try_from(head.width()).unwrap_or(u16::MAX);
+    let rest_w = max_w.saturating_sub(head_w);
+    if rest_w > 0 {
+        let hint = format!(" · {}", text::agent::ASK_ASYNC_NOTICE_HINT);
+        grid.put_clipped(
+            x.saturating_add(head_w),
+            rect.y,
+            &hint,
+            style::muted(),
+            rest_w,
+        );
+    }
 }
 
 /// 本地会话输入框顶边标签：右侧绘制沙箱权限模式，独立终端回退时左侧附带当前工作目录。

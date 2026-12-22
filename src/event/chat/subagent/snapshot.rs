@@ -171,7 +171,9 @@ pub(crate) fn is_synthetic_report_turn(messages: &[crate::app::state::ChatMessag
         .iter()
         .rev()
         .find(|message| message.role == "user" && !message.is_user_shell())
-        .is_some_and(|message| !message.reports.is_empty() || message.is_build_approved())
+        .is_some_and(|message| {
+            !message.reports.is_empty() || message.is_build_approved() || message.is_async_answer()
+        })
 }
 
 /// 从用户当轮草稿中提取 `@[refer-subagent](...)` 引用，生成英文自身规格与调度提示块

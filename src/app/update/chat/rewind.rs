@@ -400,7 +400,15 @@ fn open_panel(state: &mut AppState, pane: PaneId) -> bool {
         return false;
     };
     let panel = match selected.kind {
-        crate::app::state::RewindTargetKind::Turn => RewindPanel::new(target.lx.rewind.snapshot),
+        crate::app::state::RewindTargetKind::Turn => {
+            if crate::ui::main_content::lx::history::async_answer::is_async_answer_envelope(
+                &selected.user_text,
+            ) {
+                RewindPanel::for_async_answer(target.lx.rewind.snapshot)
+            } else {
+                RewindPanel::new(target.lx.rewind.snapshot)
+            }
+        }
         crate::app::state::RewindTargetKind::Compact => RewindPanel::for_compact(),
         crate::app::state::RewindTargetKind::ModelSwitch => RewindPanel::for_model_switch(),
         crate::app::state::RewindTargetKind::Recap => RewindPanel::for_recap(),
@@ -731,7 +739,9 @@ pub fn on_succeeded(
     if matches!(target.lx.slash, Some(SlashPanel::Rewind(_))) {
         target.lx.slash = None;
     }
-    if action.fills_draft() && unchanged && bound {
+    let is_async_answer =
+        crate::ui::main_content::lx::history::async_answer::is_async_answer_envelope(user_text);
+    if action.fills_draft() && unchanged && bound && !is_async_answer {
         target.lx.replace_input(user_text);
         target.lx.slash = None;
         target.lx.rewind.clear();

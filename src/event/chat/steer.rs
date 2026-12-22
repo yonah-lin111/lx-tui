@@ -220,6 +220,199 @@ fn deliver_background_report_steer(
     true
 }
 
+/// 将忙期入队的异步提问答案按独立轮段落库并注入当前轮（与后台汇报 steer 同源）：
+/// 封口旧 assistant 片段、落库 `<user_answer ...>` + 新 assistant 占位并切 `request.assistant_id`，
+/// 让本端时间线、DB 持久化与 Daemon SSE `TurnSegmentStarted` 都能完整呈现每一条 `◆ Async answer`。
+#[allow(clippy::too_many_arguments)]
+fn deliver_async_answer_steer(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: crate::app::state::RequestKey,
+    assistant_id: String,
+    seal: &crate::db::chat::SteerSealStats,
+    reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
+) -> bool {
+    let Some(workspace) = streams.db_workspaces.get(&key).cloned() else {
+        let _ = reply.send(Err(HostError::Failed {
+            code: format!("{STEER_TURN_BEGIN_FAILED_CODE} · workspace missing"),
+        }));
+        return false;
+    };
+    let Some(frozen) = streams.frozen.get(&key.session).cloned() else {
+        let _ = reply.send(Err(HostError::Failed {
+            code: format!("{STEER_TURN_BEGIN_FAILED_CODE} · model missing"),
+        }));
+        return false;
+    };
+    let pending = state
+        .pane_mut_anywhere(key.pane)
+        .map(|target| std::mem::take(&mut target.lx.chat.pending_async_answers))
+        .unwrap_or_default();
+    if pending.is_empty() {
+        let _ = reply.send(Ok(Vec::new()));
+        return false;
+    }
+    let combined = pending
+        .iter()
+        .map(|item| item.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let parts = {
+        let Some(target) = state.pane_mut_anywhere(key.pane) else {
+            let _ = reply.send(Err(HostError::Cancelled));
+            return false;
+        };
+        target.lx.chat.close_stream(&StopReason::Complete);
+        target
+            .lx
+            .chat
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.id == assistant_id)
+            .map(chat_message_part_views)
+            .unwrap_or_default()
+    };
+    let model = crate::db::chat::ModelSnapshot {
+        provider: frozen.provider.clone(),
+        model: frozen.model.clone(),
+        variant: frozen.variant.clone(),
+    };
+    let committed = match persistence.begin_steer_report_turn_with_stats(
+        &workspace,
+        &key.session,
+        &assistant_id,
+        &parts,
+        &combined,
+        "[]",
+        &[],
+        &model,
+        seal,
+    ) {
+        Ok(committed) => committed,
+        Err(error) => {
+            if let Some(target) = state.pane_mut_anywhere(key.pane) {
+                for item in pending.into_iter().rev() {
+                    target.lx.chat.pending_async_answers.push_front(item);
+                }
+            }
+            let _ = reply.send(Err(HostError::Failed {
+                code: format!("{STEER_TURN_BEGIN_FAILED_CODE} · {}", error.code()),
+            }));
+            return false;
+        }
+    };
+    let _ = crate::app::update::recap::cancel_pending_recap(state, key.pane);
+    if let Some(current) = streams.mutation_users.get(&key)
+        && let Ok(mut id) = current.write()
+    {
+        *id = committed.user_message_id.clone();
+    }
+    let model_label = state
+        .models
+        .model_display_name(&frozen.provider, &frozen.model);
+    let Some(target) = state.pane_mut_anywhere(key.pane) else {
+        let _ = reply.send(Err(HostError::Cancelled));
+        return false;
+    };
+    if let Some(message) = target
+        .lx
+        .chat
+        .messages
+        .iter_mut()
+        .find(|message| message.id == assistant_id)
+    {
+        message.status = "complete".into();
+        message.error_code = None;
+        apply_seal_stats_to_message(message, seal);
+    }
+    target.lx.chat.session_id = Some(committed.session_id.clone());
+    target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
+    target.lx.chat.messages.push(ChatMessageView {
+        sequence: committed.user_sequence,
+        id: committed.user_message_id.clone(),
+        kind: "chat".into(),
+        role: "user".into(),
+        status: "complete".into(),
+        turn_index: committed.turn_index,
+        shell: None,
+        steps: vec![AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: PartKind::Text,
+                content: combined.clone(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    target.lx.chat.messages.push(ChatMessageView {
+        sequence: committed.assistant_sequence,
+        id: committed.assistant_message_id.clone(),
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "streaming".into(),
+        turn_index: committed.turn_index,
+        shell: None,
+        steps: Vec::new(),
+        model_label: Some(model_label),
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    target
+        .lx
+        .chat
+        .set_message_time(&committed.user_message_id, committed.created_at_ms);
+    target
+        .lx
+        .chat
+        .set_message_time(&committed.assistant_message_id, committed.created_at_ms);
+    target.lx.chat.turn_started_at_ms = Some(committed.created_at_ms);
+    target.lx.chat.turn_elapsed_ms = Some(0);
+    target.lx.chat.reset_loading_display();
+    target.lx.chat.stop_armed_at = None;
+    target.lx.chat.snap_follow_bottom();
+    target.lx.chat.reset_step_usage();
+    let pane = key.pane;
+    target.lx.chat.request = RequestState::Streaming {
+        key,
+        assistant_id: committed.assistant_message_id,
+    };
+    for item in &pending {
+        super::ask_async::apply_resolved_to_pane(target, &item.call_id, Some(&item.answers));
+    }
+    crate::app::update::mark_pane_layout_dirty(state, pane);
+    crate::app::update::refresh_lx_status(state, pane);
+    let _ = reply.send(Ok(vec![SteerInput {
+        text: combined,
+        images: Vec::new(),
+        skill_blocks: Vec::new(),
+    }]));
+    true
+}
+
 /// 把当前 pending steer 批次注入当前轮。
 ///
 /// 返回是否需要重绘；pending 在 DB 成功前不消费。
@@ -272,13 +465,17 @@ pub(crate) fn deliver_with_stats(
     let Some(batch) = state.pane_anywhere(key.pane).and_then(|pane| {
         crate::app::state::lx::chat::steer::build_batch(&pane.lx.chat.pending_steers)
     }) else {
-        // 没有用户 pending steer 时，先检查异步提问答案（独立队列，不污染输入历史）。
+        // 没有用户 pending steer 时，先检查异步提问答案（独立轮段落库与消息列表呈现，不污染输入历史）。
         if super::ask_async::has_pending(state, &key) {
-            let inputs = super::ask_async::take_pending_for_loop(state, key.pane);
-            if !inputs.is_empty() {
-                let _ = reply.send(Ok(inputs));
-                return true;
-            }
+            return deliver_async_answer_steer(
+                state,
+                streams,
+                persistence,
+                key,
+                assistant_id,
+                &seal,
+                reply,
+            );
         }
         // 再检查是否有满足分批屏障的待投后台汇报（subagent / external / shell），
         // 在当前轮 step 边界以 synthetic steer 批量注入（与空闲唤醒共用同一分批屏障）。
