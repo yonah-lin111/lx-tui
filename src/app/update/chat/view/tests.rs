@@ -351,6 +351,8 @@ fn file_read_result(
         total_lines,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     }
 }
 
@@ -369,6 +371,8 @@ fn directory_read_result(path: &str, entries: usize) -> crate::chat::tools::Tool
         total_lines: entries,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     }
 }
 

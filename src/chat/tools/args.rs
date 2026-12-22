@@ -117,6 +117,29 @@ impl Args {
         }
     }
 
+    /// 可选非负整数（≥0）字段（用于 `read` 的 `offset`，0 会被归一化为 1）。
+    pub(crate) fn optional_non_negative(&self, key: &str) -> ToolResult<Option<usize>> {
+        match self.object.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Number(number)) => {
+                let Some(value) = number.as_u64() else {
+                    return Err(ToolFailure::invalid(format!(
+                        "'{key}' must be a non-negative integer"
+                    )));
+                };
+                usize::try_from(value).map(Some).map_err(|_| {
+                    ToolFailure::new(
+                        ToolErrorCode::TooLarge,
+                        format!("'{key}' is too large for this platform"),
+                    )
+                })
+            }
+            Some(_) => Err(ToolFailure::invalid(format!(
+                "'{key}' must be a non-negative integer"
+            ))),
+        }
+    }
+
     /// 可选正整数（≥1）字段；0、负数、浮点与小数字符串一律拒绝。
     pub(crate) fn optional_positive(&self, key: &str) -> ToolResult<Option<usize>> {
         match self.object.get(key) {

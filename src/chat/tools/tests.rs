@@ -298,6 +298,8 @@ fn result_json_is_normalized_and_flags_truncation() {
         total_lines: 10,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let json = to_result_json(&result).expect("json");
     assert!(

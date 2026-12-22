@@ -33,6 +33,8 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
             version,
             line_truncated,
             entries_truncated,
+            offset_past_eof,
+            large_file_slice,
             ..
         } => format_read(ReadReport {
             path,
@@ -45,6 +47,8 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
             version: version.as_deref(),
             line_truncated: *line_truncated,
             entries_truncated: *entries_truncated,
+            offset_past_eof: *offset_past_eof,
+            large_file_slice: *large_file_slice,
         }),
         ToolExecutionResult::Search {
             matches,
@@ -337,6 +341,8 @@ struct ReadReport<'a> {
     version: Option<&'a str>,
     line_truncated: bool,
     entries_truncated: bool,
+    offset_past_eof: Option<usize>,
+    large_file_slice: bool,
 }
 
 /// `read` 的文本表示：首行给出范围与文件总行数，末行给出截断续读信息。
@@ -355,6 +361,8 @@ fn format_read(report: ReadReport<'_>) -> String {
         version,
         line_truncated,
         entries_truncated,
+        offset_past_eof,
+        large_file_slice,
     } = report;
 
     let mut text = String::new();
@@ -367,6 +375,14 @@ fn format_read(report: ReadReport<'_>) -> String {
             return text;
         }
         ReadKind::Directory => {
+            if let Some(requested) = offset_past_eof {
+                text.push_str(&format!(
+                    "Listed directory {}: requested offset {requested} exceeds directory size ({total_lines} total entries). Call read with offset <= {} (or omit offset).\n",
+                    path.display(),
+                    total_lines.max(1),
+                ));
+                return text;
+            }
             text.push_str(&format!(
                 "Listed {} entries in directory {}\n",
                 total_lines,
@@ -388,6 +404,25 @@ fn format_read(report: ReadReport<'_>) -> String {
             push_truncation(&mut text, cuts);
         }
         ReadKind::File => {
+            if let Some(requested) = offset_past_eof {
+                if total_lines == 0 {
+                    text.push_str(&format!(
+                        "Read {} (empty file; requested offset {requested} exceeds 0 lines)\n",
+                        path.display()
+                    ));
+                } else {
+                    text.push_str(&format!(
+                        "Read {}: requested offset {requested} exceeds end of file ({total_lines} total lines). Call read with offset <= {total_lines} (or omit offset).\n",
+                        path.display()
+                    ));
+                }
+                if let Some(version) = version {
+                    text.push_str(&format!(
+                        "file_version: {version} (optional read_version; session tracks read/written files automatically)\n"
+                    ));
+                }
+                return text;
+            }
             if start_line == 0 {
                 text.push_str(&format!("Read {} (empty file)\n", path.display()));
                 if let Some(version) = version {
@@ -395,13 +430,22 @@ fn format_read(report: ReadReport<'_>) -> String {
                 }
                 return text;
             }
-            text.push_str(&format!(
-                "Read {} lines {}-{} of {} total lines\n",
-                path.display(),
-                start_line,
-                end_line,
-                total_lines
-            ));
+            if large_file_slice {
+                text.push_str(&format!(
+                    "Read {} lines {}-{} (streaming slice of large file; total line count omitted)\n",
+                    path.display(),
+                    start_line,
+                    end_line,
+                ));
+            } else {
+                text.push_str(&format!(
+                    "Read {} lines {}-{} of {} total lines\n",
+                    path.display(),
+                    start_line,
+                    end_line,
+                    total_lines
+                ));
+            }
             if let Some(version) = version {
                 text.push_str(&format!(
                     "file_version: {version} (optional read_version; session tracks read/written files automatically)\n"
@@ -409,11 +453,15 @@ fn format_read(report: ReadReport<'_>) -> String {
             }
             let mut cuts = Vec::new();
             if let Some(next) = next_offset {
-                let remaining = total_lines.saturating_sub(end_line);
-                let unit = if remaining == 1 { "line" } else { "lines" };
-                cuts.push(format!(
-                    "{remaining} more {unit} available with offset={next}"
-                ));
+                if large_file_slice {
+                    cuts.push(format!("more lines available with offset={next}"));
+                } else {
+                    let remaining = total_lines.saturating_sub(end_line);
+                    let unit = if remaining == 1 { "line" } else { "lines" };
+                    cuts.push(format!(
+                        "{remaining} more {unit} available with offset={next}"
+                    ));
+                }
             }
             if line_truncated {
                 cuts.push(format!(
@@ -708,6 +756,7 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             entries_truncated,
             total_lines,
             version,
+            ..
         } => json!({
             "tool": "read",
             "path": path.display().to_string(),

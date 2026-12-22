@@ -45,6 +45,8 @@ pub(super) fn read_result() -> ToolExecutionResult {
         total_lines: 57,
         version: Some("v1".to_string()),
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     }
 }
 

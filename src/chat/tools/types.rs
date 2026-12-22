@@ -343,6 +343,10 @@ pub enum ToolExecutionResult {
         version: Option<String>,
         /// 图片读取的归档元数据（仅 `ReadKind::Image`；归档失败为 None）。
         image: Option<ArchivedImage>,
+        /// 当请求的 1-based `offset` 超出文件/目录总行数时记录该偏移（软提示，不再作为工具失败）。
+        offset_past_eof: Option<usize>,
+        /// 是否走超 16 MiB 大文件流式切片读取（不扫描全文件行数，无 `file_version`）。
+        large_file_slice: bool,
     },
     /// 搜索成功。
     Search {

@@ -35,9 +35,9 @@ static TOOLS: [ToolSpec; 22] = [
          the number of returned lines. Output is capped at 2000 lines or 50 KiB per call, \
          whichever comes first; individual lines are clipped at 2000 characters, and \
          directory listings share the same 50 KiB cap. Truncation \
-         is explicit and reports `next_offset` when more lines are available. A single text \
-         file larger than 16 MiB (or image larger than 20 MiB) is \
-         rejected with a `too_large` error; use `search` to locate text content first.",
+         is explicit and reports `next_offset` when more lines are available. A whole-file read \
+         larger than 16 MiB (or image larger than 20 MiB) is rejected with `too_large`; pass \
+         explicit `offset` and `limit` to stream a slice of a large text file, or use `search` first.",
         read_parameters,
     ),
     ToolSpec::new(
