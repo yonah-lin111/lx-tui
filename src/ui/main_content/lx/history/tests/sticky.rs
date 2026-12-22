@@ -554,6 +554,46 @@ fn sticky_prompt_cjk_wide_chars_mark_continuation_cell_skip() {
 }
 
 #[test]
+fn sticky_prompt_highlights_tokens_and_keeps_bg() {
+    let msg = message(
+        "user",
+        "complete",
+        vec![text_part("check **bold** @ref/a/b plain")],
+    );
+    let row = StickyRow {
+        rect: Rect::new(0, 0, 50, 1),
+        message: 0,
+    };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 50, 1));
+    render_sticky_prompt(&mut buf, row, &msg);
+    let bg = style::chat_user_bg().bg.expect("user bg");
+    let token_style = crate::ui::right_panel::prompt::token_style;
+    let marker_fg = token_style(crate::ui::markdown::TokenKind::Marker)
+        .fg
+        .unwrap_or(Color::Reset);
+    let strong_fg = token_style(crate::ui::markdown::TokenKind::Strong).fg;
+    let short_ref_fg = token_style(crate::ui::markdown::TokenKind::ShortRef).fg;
+
+    // prefix `> ` (2) + "check " (6) = 8 -> `**bold**`
+    assert_eq!(buf[(8, 0)].symbol(), "*");
+    assert_eq!(buf[(8, 0)].fg, marker_fg);
+    assert_eq!(buf[(8, 0)].bg, bg);
+    assert_eq!(buf[(10, 0)].symbol(), "b");
+    assert_eq!(Some(buf[(10, 0)].fg), strong_fg);
+    assert_eq!(buf[(10, 0)].bg, bg);
+
+    // prefix 2 + "check **bold** " 15 = 17 -> `@ref/a/b`
+    assert_eq!(buf[(17, 0)].symbol(), "@");
+    assert_eq!(Some(buf[(17, 0)].fg), short_ref_fg);
+    assert_eq!(buf[(17, 0)].bg, bg);
+
+    // 末尾普通文本保持正文色 + 底色。
+    assert_eq!(buf[(26, 0)].symbol(), "p");
+    assert_eq!(Some(buf[(26, 0)].fg), style::md_read_body().fg);
+    assert_eq!(buf[(26, 0)].bg, bg);
+}
+
+#[test]
 fn sticky_prompt_plain_text_uses_crisp_slate_body_fg() {
     let msg = message("user", "complete", vec![text_part("hello sticky")]);
     let row = StickyRow {

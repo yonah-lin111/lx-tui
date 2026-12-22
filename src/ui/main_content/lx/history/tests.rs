@@ -37,6 +37,7 @@ mod turn_tail;
 mod usage;
 mod user_bg;
 mod user_folding;
+mod user_highlight;
 
 /// 滚动性能回归（`#[ignore]`）。
 mod perf;
