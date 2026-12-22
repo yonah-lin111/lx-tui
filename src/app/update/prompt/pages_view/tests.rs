@@ -581,6 +581,78 @@ fn rename_page_scrolls_to_top_and_selects_title_value_or_handles_missing_title()
 }
 
 #[test]
+fn fork_page_does_not_inherit_todo_binding() {
+    let mut state = AppState::demo();
+    state
+        .prompt
+        .set_text("&&& addTemplate --start\n{title: My Task}\nbody line\n&&& addTemplate --end");
+    let temp_id = match state.workspaces[0].prompt_panel.editing {
+        Some(PromptEditing::Temp(id)) => id,
+        other => panic!("expected temp editing, got {other:?}"),
+    };
+    let source_binding = crate::db::PromptTodoBinding::Item("todo-fork".into());
+    state.workspaces[0]
+        .prompt_panel
+        .temp_mut(temp_id)
+        .and_then(|temp| temp.active_page_mut())
+        .expect("source temp page")
+        .todo_binding = Some(source_binding.clone());
+
+    open_prompt_editor_menu(&mut state, (10, 10));
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = 4; // ForkPage
+    }
+    activate_menu(&mut state);
+
+    let temp = &state.workspaces[0].prompt_panel.temps()[0];
+    assert_eq!(temp.pages.len(), 2);
+    assert_eq!(
+        temp.pages[0].todo_binding,
+        Some(source_binding),
+        "源页绑定保持不变"
+    );
+    assert_eq!(temp.pages[1].todo_binding, None, "Fork 新页不继承绑定");
+}
+
+#[test]
+fn fork_saved_page_emits_create_page_without_todo_binding() {
+    let mut state = state_with_three_pages();
+    let source_binding = crate::db::PromptTodoBinding::Item("todo-fork-saved".into());
+    state.workspaces[0]
+        .prompt_panel
+        .tree
+        .item_mut(10)
+        .and_then(|item| item.page_mut(PromptPageId::Saved(10)))
+        .expect("saved page")
+        .todo_binding = Some(source_binding.clone());
+    state.effects.clear();
+
+    assert!(crate::app::update::fork_prompt_page(
+        &mut state,
+        0,
+        PromptEditing::Item(10),
+        PromptPageId::Saved(10)
+    ));
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::CreatePage {
+            todo_binding: None,
+            ..
+        }
+    )));
+    assert_eq!(
+        state.workspaces[0]
+            .prompt_panel
+            .tree
+            .item(10)
+            .and_then(|item| item.page(PromptPageId::Saved(10)))
+            .and_then(|page| page.todo_binding.clone()),
+        Some(source_binding),
+        "源页绑定保持不变"
+    );
+}
+
+#[test]
 fn fork_page_clones_content_appends_fork_to_title_and_switches_to_new_page() {
     let mut state = AppState::demo();
     state
