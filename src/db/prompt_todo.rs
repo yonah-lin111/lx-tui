@@ -130,6 +130,16 @@ fn clear_conflicting_pages(
     Ok(cleared)
 }
 
+/// 收敛扫描读取的原始绑定行。
+struct RawPromptTodoBindingRow {
+    workspace_path: String,
+    prompt_id: i64,
+    page_id: i64,
+    kind: Option<String>,
+    id: Option<String>,
+    updated_at: i64,
+}
+
 /// 将工作区路径规范化为绑定快照口径（远程逻辑键原样保留）。
 fn canonical_prompt_workspace_path(raw: PathBuf) -> PathBuf {
     if crate::app::state::is_remote_workspace_key(&raw) {
@@ -371,7 +381,7 @@ impl Database {
     /// 其余页置空 `todo_binding_*` 并落库；返回保留下来的绑定列表。
     pub fn converge_prompt_todo_bindings(&self) -> Result<Vec<PromptTodoPageBinding>> {
         let transaction = self.write_transaction()?;
-        let rows: Vec<(String, i64, i64, Option<String>, Option<String>, i64)> = {
+        let rows: Vec<RawPromptTodoBindingRow> = {
             let mut statement = transaction.prepare(
                 r#"SELECT w.path, p.id, pg.id, pg.todo_binding_kind, pg.todo_binding_id,
                           COALESCE(CAST(strftime('%s', pg.updated_at) AS INTEGER), 0)
@@ -384,14 +394,14 @@ impl Database {
                    ORDER BY 6 DESC, pg.id DESC"#,
             )?;
             let mapped = statement.query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                ))
+                Ok(RawPromptTodoBindingRow {
+                    workspace_path: row.get(0)?,
+                    prompt_id: row.get(1)?,
+                    page_id: row.get(2)?,
+                    kind: row.get(3)?,
+                    id: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
             })?;
             let mut rows = Vec::new();
             for row in mapped {
@@ -402,7 +412,15 @@ impl Database {
         let mut claimed = HashSet::new();
         let mut duplicates = Vec::new();
         let mut bindings = Vec::new();
-        for (workspace_path, prompt_id, page_id, kind, id, updated_at) in rows {
+        for RawPromptTodoBindingRow {
+            workspace_path,
+            prompt_id,
+            page_id,
+            kind,
+            id,
+            updated_at,
+        } in rows
+        {
             let Some(binding) = decode_prompt_todo_binding(kind, id) else {
                 continue;
             };
