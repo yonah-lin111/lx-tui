@@ -25,7 +25,8 @@ use super::super::types::{
     ToolResult,
 };
 use super::diagnostics::{
-    format_closest_mismatch, format_multi_match_preview, normalize_unicode, normalize_unicode_char,
+    detect_already_applied, detect_line_number_prefix, format_closest_mismatch,
+    format_multi_match_preview, normalize_unicode, normalize_unicode_char,
 };
 use super::locate::format_candidate_lines;
 
@@ -283,7 +284,7 @@ fn run_locked(
             ));
         }
 
-        let hits = find_tiered_matches(&lf_working, &lf_old);
+        let (hits, used_indent_tier) = find_tiered_matches(&lf_working, &lf_old);
         if hits.is_empty() {
             let expected_lines = split_lines(&lf_old);
             let current_lines = split_lines(&lf_working);
@@ -301,6 +302,17 @@ fn run_locked(
                     format!("{prefix}old_string not found in {}", path::display(target)),
                 )
             };
+            if detect_line_number_prefix(&lf_old) {
+                message.push_str(
+                    "\nHint: old_string appears to include line-number prefixes (e.g. \"12: \") from read output. Strip the line-number prefixes and pass verbatim file text.",
+                );
+            }
+            if let Some(applied_line) = detect_already_applied(&lf_working, &lf_new) {
+                message.push_str(&format!(
+                    "\nHint: new_string is already present in {} (around line {applied_line}); this edit may already have been applied.",
+                    path::display(target)
+                ));
+            }
             if let Some(closest) = format_closest_mismatch(&current_lines, &expected_lines, target)
             {
                 message.push_str("\n\n");
@@ -308,17 +320,22 @@ fn run_locked(
             }
             return Err(ToolFailure::new(code, message));
         }
-        if hits.len() > 1 && !op.replace_all {
+        if hits.len() > 1 && (!op.replace_all || used_indent_tier) {
             let current_lines = split_lines(&lf_working);
             let hit_lines: Vec<usize> = hits
                 .iter()
                 .map(|(start, _)| byte_offset_to_line(&lf_working, *start))
                 .collect();
             let preview = format_multi_match_preview(&current_lines, &hit_lines);
+            let hint = if used_indent_tier {
+                "indentation-tolerant matching requires a unique match; provide exact indentation or more surrounding context"
+            } else {
+                "provide more surrounding context or set replace_all to true"
+            };
             return Err(ToolFailure::new(
                 ToolErrorCode::PatchContextMismatch,
                 format!(
-                    "{prefix}old_string matches {} places in {} ({}); provide more surrounding context or set replace_all to true:\n{preview}",
+                    "{prefix}old_string matches {} places in {} ({}); {hint}:\n{preview}",
                     hits.len(),
                     path::display(target),
                     format_candidate_lines(&hit_lines),
@@ -326,8 +343,15 @@ fn run_locked(
             ));
         }
 
+        let replacement = if used_indent_tier {
+            let (start, end) = hits[0];
+            reindent_replacement(&lf_working[start..end], &lf_old, &lf_new)
+        } else {
+            lf_new
+        };
+
         for &(start, end) in hits.iter().rev() {
-            lf_working.replace_range(start..end, &lf_new);
+            lf_working.replace_range(start..end, &replacement);
         }
     }
 
@@ -402,17 +426,221 @@ fn build_lf_view(source: &SourceText) -> String {
     out
 }
 
-/// 三级递进匹配：Exact → Unicode 归一化 → 行级（忽略行尾空白 + Unicode 归一化）。
-fn find_tiered_matches(lf_content: &str, lf_old: &str) -> Vec<(usize, usize)> {
+/// 四级递进匹配：Exact → Unicode 归一化 → 行级去行尾空白 → 块级公共前导缩进容错（保持相对缩进）。
+///
+/// 返回 `(命中区间列表, 是否命中第 4 级缩进容错)`。
+fn find_tiered_matches(lf_content: &str, lf_old: &str) -> (Vec<(usize, usize)>, bool) {
     let exact = find_exact_occurrences(lf_content, lf_old);
     if !exact.is_empty() {
-        return exact;
+        return (exact, false);
     }
     let unicode = find_unicode_occurrences(lf_content, lf_old);
     if !unicode.is_empty() {
-        return unicode;
+        return (unicode, false);
     }
-    find_line_occurrences(lf_content, lf_old)
+    let line = find_line_occurrences(lf_content, lf_old);
+    if !line.is_empty() {
+        return (line, false);
+    }
+    let indented = find_indented_block_occurrences(lf_content, lf_old);
+    if !indented.is_empty() {
+        return (indented, true);
+    }
+    (Vec::new(), false)
+}
+
+/// 计算单行前导缩进视觉列宽（`\t` 计 4 列，空格计 1 列）。
+fn leading_indent_cols(line: &str) -> usize {
+    let mut cols = 0usize;
+    for b in line.bytes() {
+        match b {
+            b' ' => cols += 1,
+            b'\t' => cols += 4,
+            _ => break,
+        }
+    }
+    cols
+}
+
+/// 提取单行的前导空白切片（仅空格与制表符）。
+fn leading_indent_slice(line: &str) -> &str {
+    let len = line
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
+    &line[..len]
+}
+
+/// Tier 4：块级公共前导缩进容错匹配。
+///
+/// 严格要求块内每一行的相对缩进列差一致且非空行归一化内容一致，绝不拍平嵌套层级。
+fn find_indented_block_occurrences(lf_content: &str, lf_old: &str) -> Vec<(usize, usize)> {
+    let search_has_trailing_nl = lf_old.ends_with('\n');
+    let search_lines = split_line_spans(lf_old);
+    if search_lines.is_empty() {
+        return Vec::new();
+    }
+    let content_lines = split_line_spans(lf_content);
+    let m = search_lines.len();
+    if m > content_lines.len() {
+        return Vec::new();
+    }
+
+    let old_parsed: Vec<(bool, usize, String)> = search_lines
+        .iter()
+        .map(|s| {
+            let trimmed = s.text.trim();
+            if trimmed.is_empty() {
+                (true, 0, String::new())
+            } else {
+                (
+                    false,
+                    leading_indent_cols(s.text),
+                    normalize_unicode(trimmed),
+                )
+            }
+        })
+        .collect();
+    let Some(min_old_indent) = old_parsed
+        .iter()
+        .filter(|(empty, _, _)| !*empty)
+        .map(|(_, cols, _)| *cols)
+        .min()
+    else {
+        return Vec::new();
+    };
+
+    let content_parsed: Vec<(bool, usize, String)> = content_lines
+        .iter()
+        .map(|s| {
+            let trimmed = s.text.trim();
+            if trimmed.is_empty() {
+                (true, 0, String::new())
+            } else {
+                (
+                    false,
+                    leading_indent_cols(s.text),
+                    normalize_unicode(trimmed),
+                )
+            }
+        })
+        .collect();
+
+    let mut hits = Vec::new();
+    let mut i = 0usize;
+    while i + m <= content_lines.len() {
+        let mut min_file_indent: Option<usize> = None;
+        let mut text_ok = true;
+        for k in 0..m {
+            let (old_empty, _, ref old_norm) = old_parsed[k];
+            let (file_empty, file_cols, ref file_norm) = content_parsed[i + k];
+            if old_empty != file_empty {
+                text_ok = false;
+                break;
+            }
+            if !old_empty {
+                if old_norm != file_norm {
+                    text_ok = false;
+                    break;
+                }
+                min_file_indent = Some(min_file_indent.map_or(file_cols, |cur| cur.min(file_cols)));
+            }
+        }
+        if text_ok && let Some(base_file_indent) = min_file_indent {
+            let indent_ok = (0..m).all(|k| {
+                let (old_empty, old_cols, _) = old_parsed[k];
+                if old_empty {
+                    true
+                } else {
+                    let file_cols = content_parsed[i + k].1;
+                    file_cols - base_file_indent == old_cols - min_old_indent
+                }
+            });
+            if indent_ok {
+                let last = &content_lines[i + m - 1];
+                if !search_has_trailing_nl || last.has_newline {
+                    let start = content_lines[i].start;
+                    let end = if search_has_trailing_nl {
+                        last.end
+                    } else {
+                        last.content_end
+                    };
+                    hits.push((start, end));
+                    i += m;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    hits
+}
+
+/// 按目标文件实际命中的块缩进风格重排 `lf_new`，保持 `lf_new` 内部相对缩进不变。
+fn reindent_replacement(matched_slice: &str, lf_old: &str, lf_new: &str) -> String {
+    if lf_new.is_empty() {
+        return String::new();
+    }
+    let matched_lines = split_line_spans(matched_slice);
+    let old_lines = split_line_spans(lf_old);
+    let new_lines = split_line_spans(lf_new);
+
+    let target_base = matched_lines
+        .iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .min_by_key(|l| leading_indent_cols(l.text))
+        .map(|l| leading_indent_slice(l.text))
+        .unwrap_or("");
+    let target_uses_tabs = target_base.contains('\t')
+        || matched_lines
+            .iter()
+            .any(|l| leading_indent_slice(l.text).contains('\t'));
+    let old_min_cols = old_lines
+        .iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .map(|l| leading_indent_cols(l.text))
+        .min()
+        .unwrap_or(0);
+    let new_min_cols = new_lines
+        .iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .map(|l| leading_indent_cols(l.text))
+        .min()
+        .unwrap_or(old_min_cols);
+    let base_ref_cols = old_min_cols.min(new_min_cols);
+
+    let mut out = String::with_capacity(lf_new.len() + 32);
+    for span in &new_lines {
+        if span.text.trim().is_empty() {
+            out.push_str(span.text);
+        } else {
+            let cols = leading_indent_cols(span.text);
+            let rel_cols = cols.saturating_sub(base_ref_cols);
+            out.push_str(target_base);
+            if rel_cols > 0 {
+                if target_uses_tabs {
+                    let tabs = rel_cols / 4;
+                    let rem = rel_cols % 4;
+                    for _ in 0..tabs {
+                        out.push('\t');
+                    }
+                    for _ in 0..rem {
+                        out.push(' ');
+                    }
+                } else {
+                    for _ in 0..rel_cols {
+                        out.push(' ');
+                    }
+                }
+            }
+            let body = &span.text[leading_indent_slice(span.text).len()..];
+            out.push_str(body);
+        }
+        if span.has_newline {
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Tier 1：精确非重叠子串匹配，返回 `lf_content` 的字节区间。
@@ -470,6 +698,32 @@ struct LineSpan<'a> {
     has_newline: bool,
 }
 
+/// 将 LF 文本拆分为精确字节边界的 [`LineSpan`] 列表（不含尾随空幽灵行）。
+fn split_line_spans(text: &str) -> Vec<LineSpan<'_>> {
+    let mut spans = Vec::new();
+    let mut offset = 0usize;
+    for raw_seg in text.split_inclusive('\n') {
+        let has_newline = raw_seg.ends_with('\n');
+        let content_len = if has_newline {
+            raw_seg.len().saturating_sub(1)
+        } else {
+            raw_seg.len()
+        };
+        let start = offset;
+        let content_end = offset + content_len;
+        let end = offset + raw_seg.len();
+        spans.push(LineSpan {
+            start,
+            end,
+            content_end,
+            text: &text[start..content_end],
+            has_newline,
+        });
+        offset = end;
+    }
+    spans
+}
+
 /// Tier 3：按行匹配（忽略行尾空白 + Unicode 归一化），精确保留行边界与尾随 `\n` 语义。
 fn find_line_occurrences(lf_content: &str, lf_old: &str) -> Vec<(usize, usize)> {
     if lf_content.is_empty() || lf_old.is_empty() {
@@ -485,27 +739,7 @@ fn find_line_occurrences(lf_content: &str, lf_old: &str) -> Vec<(usize, usize)> 
         return Vec::new();
     }
 
-    let mut spans = Vec::new();
-    let mut offset = 0usize;
-    for raw_seg in lf_content.split_inclusive('\n') {
-        let has_newline = raw_seg.ends_with('\n');
-        let content_len = if has_newline {
-            raw_seg.len().saturating_sub(1)
-        } else {
-            raw_seg.len()
-        };
-        let start = offset;
-        let content_end = offset + content_len;
-        let end = offset + raw_seg.len();
-        spans.push(LineSpan {
-            start,
-            end,
-            content_end,
-            text: &lf_content[start..content_end],
-            has_newline,
-        });
-        offset = end;
-    }
+    let spans = split_line_spans(lf_content);
 
     let mut hits: Vec<(usize, usize)> = Vec::new();
     let mut last_end = 0usize;

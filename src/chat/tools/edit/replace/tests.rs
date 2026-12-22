@@ -354,3 +354,91 @@ fn batch_edits_skip_partial_noops_and_reject_all_noops_or_mixed_args() {
     );
     assert_eq!(fixture.read("a.txt"), "ONE\ntwo\nTHREE\n");
 }
+
+#[test]
+fn tier4_indented_block_matching_preserves_target_indent_and_rejects_ambiguity() {
+    let fixture = Fixture::new("replace-tier4-indent");
+    // 1. 空格缩进偏移 + 保留内部相对缩进。
+    fixture.write(
+        "nested.rs",
+        "fn outer() {\n    if ready {\n        run_step(1);\n    }\n}\n",
+    );
+    let shifted = replace_args(
+        "nested.rs",
+        "if ready {\n    run_step(1);\n}",
+        "if ready {\n    run_step(2);\n    finish();\n}",
+    );
+    expect_changes(&execute(&fixture.ctx(), "edit", &shifted));
+    assert_eq!(
+        fixture.read("nested.rs"),
+        "fn outer() {\n    if ready {\n        run_step(2);\n        finish();\n    }\n}\n"
+    );
+
+    // 2. Tab 缩进文件，模型以 4 空格传入时自动按目标 Tab 风格重排。
+    fixture.write(
+        "tabbed.go",
+        "func main() {\n\tif ok {\n\t\twork()\n\t}\n}\n",
+    );
+    let spaces_to_tabs = replace_args(
+        "tabbed.go",
+        "if ok {\n    work()\n}",
+        "if ok {\n    work()\n    done()\n}",
+    );
+    expect_changes(&execute(&fixture.ctx(), "edit", &spaces_to_tabs));
+    assert_eq!(
+        fixture.read("tabbed.go"),
+        "func main() {\n\tif ok {\n\t\twork()\n\t\tdone()\n\t}\n}\n"
+    );
+
+    // 3. 多处命中时即使 replace_all=true，第 4 级也不允许跨缩进盲改。
+    fixture.write(
+        "dup.py",
+        "    if a:\n        x = 1\n        if a:\n            x = 1\n",
+    );
+    let multi_tier4 = serde_json::json!({
+        "path": "dup.py",
+        "old_string": "  if a:\n      x = 1",
+        "new_string": "  if a:\n      x = 2",
+        "replace_all": true
+    })
+    .to_string();
+    let res = execute(&fixture.ctx(), "edit", &multi_tier4);
+    let ToolExecutionResult::Failed { code, message, .. } = &res else {
+        panic!("expected failure, got {res:?}");
+    };
+    assert_eq!(*code, ToolErrorCode::PatchContextMismatch);
+    assert!(
+        message.contains("indentation-tolerant matching requires a unique match"),
+        "{message}"
+    );
+}
+
+#[test]
+fn mismatch_diagnostics_detect_line_number_prefix_and_already_applied() {
+    let fixture = Fixture::new("replace-diag-hints");
+    fixture.write("a.rs", "fn main() {\n    let value = 42;\n}\n");
+
+    // 1. 误带 read 行号前缀。
+    let prefixed = replace_args("a.rs", "2:     let value = 42;", "    let value = 99;");
+    let res1 = execute(&fixture.ctx(), "edit", &prefixed);
+    let ToolExecutionResult::Failed { code, message, .. } = &res1 else {
+        panic!("expected failure, got {res1:?}");
+    };
+    assert_eq!(*code, ToolErrorCode::PatchContextMismatch);
+    assert!(
+        message.contains("line-number prefixes"),
+        "应提示剥离行号前缀：{message}"
+    );
+
+    // 2. new_string 已存在于文件中（疑似已被前序 edit 应用）。
+    let already = replace_args("a.rs", "    let value = 10;", "    let value = 42;");
+    let res2 = execute(&fixture.ctx(), "edit", &already);
+    let ToolExecutionResult::Failed { code, message, .. } = &res2 else {
+        panic!("expected failure, got {res2:?}");
+    };
+    assert_eq!(*code, ToolErrorCode::PatchContextMismatch);
+    assert!(
+        message.contains("already present") && message.contains("line 2"),
+        "应提示 new_string 已存在于第 2 行：{message}"
+    );
+}

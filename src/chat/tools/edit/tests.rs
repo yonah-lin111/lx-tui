@@ -992,6 +992,13 @@ fn forward_order_chained_and_repeated_line_edits_keep_working() {
     expect_changes(&result);
     assert_eq!(fixture.read("a.txt"), "Y\na\nZ\nb\n");
 
+    // 末尾多余空行重试（对齐 Codex file_update.rs）：当文件无尾随空行但补丁带了一个空上下文行时应重试命中。
+    fixture.write("eof_trim.txt", "alpha\nbeta\n");
+    let eof_patch = wrapped("*** Update File: eof_trim.txt\n@@\n-beta\n+BETA\n ");
+    let eof_res = execute(&fixture.ctx(), "edit", &edit_args(&eof_patch));
+    expect_changes(&eof_res);
+    assert_eq!(fixture.read("eof_trim.txt"), "alpha\nBETA\n");
+
     // 正序连续改多段，以及不允许后块匹配前块新插入的行（与 Codex 一致：均基于原文件匹配）。
     fixture.write("b.txt", "alpha\nbeta\n");
     let forward = wrapped("*** Update File: b.txt\n@@\n-alpha\n+ALPHA\n@@\n-beta\n+BETA");
