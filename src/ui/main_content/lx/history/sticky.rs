@@ -365,14 +365,7 @@ pub(crate) fn render_sticky_prompt_with_style(
     let remaining = usize::from(content.right().saturating_sub(x));
     if remaining > 0 {
         let text = truncate_with_ellipsis(&text, remaining);
-        x = put_buffer_line(
-            buf,
-            x,
-            row.rect.y,
-            &text,
-            style::chat_user_text_with(bg),
-            content.right(),
-        );
+        x = draw_sticky_highlighted(buf, x, row.rect.y, &text, bg, content.right());
     }
     // 尾部留白仍铺底（整宽一致）。
     for tail in x..content.right() {
@@ -382,6 +375,64 @@ pub(crate) fn render_sticky_prompt_with_style(
             cell.set_style(bg);
         }
     }
+}
+
+/// 绘制置顶摘要单行文本：复用编辑器同款 token 着色并叠回整行底色 `bg`，
+/// 未命中 token 的间隙保持普通正文样式。
+fn draw_sticky_highlighted(
+    buf: &mut Buffer,
+    mut x: u16,
+    y: u16,
+    text: &str,
+    bg: Style,
+    limit: u16,
+) -> u16 {
+    let tokens = crate::ui::markdown::scan_plain(text)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let mut cursor = 0usize;
+    for token in tokens {
+        let start = token.range.start.min(text.len());
+        let end = token.range.end.min(text.len());
+        if start < cursor
+            || start > end
+            || !text.is_char_boundary(start)
+            || !text.is_char_boundary(end)
+        {
+            continue;
+        }
+        if cursor < start {
+            x = put_buffer_line(
+                buf,
+                x,
+                y,
+                &text[cursor..start],
+                style::chat_user_text_with(bg),
+                limit,
+            );
+        }
+        x = put_buffer_line(
+            buf,
+            x,
+            y,
+            &text[start..end],
+            crate::ui::right_panel::prompt::token_style(token.kind).patch(bg),
+            limit,
+        );
+        cursor = end;
+    }
+    if cursor < text.len() {
+        x = put_buffer_line(
+            buf,
+            x,
+            y,
+            &text[cursor..],
+            style::chat_user_text_with(bg),
+            limit,
+        );
+    }
+    x
 }
 
 /// 逐字符写 `Buffer`（宽字符占两列、不跨 `limit` 半写）；返回写入后的列。
