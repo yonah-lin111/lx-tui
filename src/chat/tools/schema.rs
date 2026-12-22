@@ -660,7 +660,7 @@ fn enter_plan_parameters() -> Value {
                     "type": "string",
                     "maxLength": crate::chat::work_mode::MAX_BOUND_DOC_PATH_CHARS
                 },
-                "description": "Optional workspace-relative .md/.txt plan document paths explicitly requested by the user."
+                "description": "Optional workspace-relative .md/.txt plan document paths ONLY (e.g. 'docs/feature/<slug>/design.md'); absolute paths and '..' are not allowed."
             }
         },
         "required": [],

@@ -94,6 +94,7 @@ pub const STEP_BREATH_TICKS: usize = 4;
 /// 不另写一份字符串。
 pub const VERB_TOOL_READ: &str = VERB_READ;
 pub const VERB_TOOL_SEARCH: &str = "Search";
+pub const VERB_TOOL_GLOB: &str = "Glob";
 pub const VERB_TOOL_EDIT: &str = "Edit";
 pub const VERB_TOOL_WRITE: &str = "Write";
 /// `web_search` 卡片动词。

@@ -365,7 +365,9 @@ pub fn normalize_plan_doc_relative(raw: &str) -> Result<String, String> {
     }
     let path = Path::new(&trimmed);
     if path.is_absolute() {
-        return Err("plan document path must be relative to workspace root".to_string());
+        return Err(format!(
+            "plan document path '{trimmed}' must be relative to the current workspace root (e.g. 'docs/feature/<slug>/design.md'). Do not use '..' or symlinks to reach external directories; either bind workspace-relative docs or ask the user to switch the session workspace first."
+        ));
     }
     let mut parts = Vec::new();
     for comp in path.components() {
@@ -378,7 +380,9 @@ pub fn normalize_plan_doc_relative(raw: &str) -> Result<String, String> {
                 parts.push(s);
             }
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(format!("disallowed path component in '{trimmed}'"));
+                return Err(format!(
+                    "disallowed path component in '{trimmed}': plan documents must stay inside the current workspace root (e.g. 'docs/feature/<slug>/design.md'); do not use '..' or symlinks."
+                ));
             }
         }
     }

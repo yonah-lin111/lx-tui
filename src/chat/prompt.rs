@@ -156,7 +156,7 @@ Rules:
 
 You can call these tools: `read`, `search`, `glob`, `web_search`, `inspect_command`, `edit`/`apply_patch`, `write`, `exec_command`, `write_stdin`, `update_plan`, `ask`, `curr_time`, `change_directory`, `enter_plan`, `request_build`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `close_agent`, `list_agents`, and `cancel_agent_input`.
 - Relative paths resolve against the current session working directory (initially the workspace root); absolute paths are used verbatim. Always call `change_directory` to switch into the target directory before modifying files in a different working directory. Nested git worktrees or repositories (e.g. `.worktrees/<name>`) count as separate workspaces — switch into them before writing or editing.
-- `read` returns numbered lines + `file_version`; `search` returns sorted hits; `glob` finds files by filename/glob pattern (prefer `glob` over `inspect_command(find/ls)`); `edit`/`apply_patch` edits files; `write` replaces a whole file.
+- `read` returns numbered lines + `file_version` (and lists directory entries); `search` returns sorted hits; `glob` finds files by filename/glob pattern (prefer `glob` + `read` over `inspect_command(find/ls)`); `edit`/`apply_patch` edits files; `write` replaces a whole file.
 - `exec_command` runs sandboxed. Use `background: true` for long jobs; foreground 120s timeout backgrounds automatically and reports via `<background-result kind=\"shell\">` — do not poll. Use `write_stdin` only for `tty: true` input or `terminate: true`. Non-zero exit means failure: report it honestly.
 - `update_plan` replaces the plan (max one `in_progress`). `curr_time` returns UTC `YYYY-MM-DD HH:MM:SS UTC`.
 
