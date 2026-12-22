@@ -154,7 +154,7 @@ impl Persistence {
             Ok(items) => update::apply_todo_list(state, items),
             Err(error) => tracing::warn!(%error, "loading todo list failed"),
         }
-        match db.list_all_prompt_todo_bindings() {
+        match db.converge_prompt_todo_bindings() {
             Ok(bindings) => state.todo.replace_saved_prompt_bindings(bindings),
             Err(error) => tracing::warn!(%error, "loading prompt todo bindings failed"),
         }
@@ -565,11 +565,15 @@ impl Persistence {
                 page_id,
                 binding,
             } => {
-                if self
-                    .with_db(|db| db.set_prompt_page_todo_binding(page_id, binding.as_ref()))
-                    .is_none()
-                {
+                let Some(cleared) =
+                    self.with_db(|db| db.set_prompt_page_todo_binding(page_id, binding.as_ref()))
+                else {
                     return false;
+                };
+                let mut changed = state.clear_saved_prompt_bindings_for_pages(&cleared);
+                if !cleared.is_empty() {
+                    state.todo.remove_saved_prompt_pages(&cleared);
+                    changed = true;
                 }
                 let key = prompt_key_for(state, &workspace);
                 state.todo.set_saved_prompt_binding(
@@ -579,7 +583,6 @@ impl Persistence {
                     binding.clone(),
                     crate::platform::current_unix_secs(),
                 );
-                let mut changed = false;
                 for ws in &mut state.workspaces {
                     if ws.repo_key() != Some(key.as_path()) {
                         continue;

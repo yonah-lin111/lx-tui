@@ -303,6 +303,38 @@ impl AppState {
         (changed, cleared_saved)
     }
 
+    /// 按已保存页 id 清除所有工作区内存树里的绑定（DB 侧已被事务清除后的同步）。
+    pub(crate) fn clear_saved_prompt_bindings_for_pages(&mut self, page_ids: &[i64]) -> bool {
+        if page_ids.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for workspace in &mut self.workspaces {
+            let item_ids: Vec<i64> = workspace
+                .prompt_panel
+                .tree
+                .items()
+                .iter()
+                .map(|item| item.id)
+                .collect();
+            for item_id in item_ids {
+                let Some(item) = workspace.prompt_panel.tree.item_mut(item_id) else {
+                    continue;
+                };
+                for page in &mut item.pages {
+                    let PromptPageId::Saved(page_id) = page.id else {
+                        continue;
+                    };
+                    if page_ids.contains(&page_id) && page.todo_binding.is_some() {
+                        page.todo_binding = None;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     /// 判定给定单个 `binding` 是否命中该 `/addTodo` 候选（单条或聚合组任一成员）。
     pub(crate) fn binding_matches_candidate(
         &self,

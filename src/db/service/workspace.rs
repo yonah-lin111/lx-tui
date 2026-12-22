@@ -461,7 +461,7 @@ impl Persistence {
         let Some(db) = self.db.as_ref() else {
             return false;
         };
-        match db.list_all_prompt_todo_bindings() {
+        match db.converge_prompt_todo_bindings() {
             Ok(bindings) => {
                 let before = state.todo.saved_prompt_bindings().to_vec();
                 state.todo.replace_saved_prompt_bindings(bindings);

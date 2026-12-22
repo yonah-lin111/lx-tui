@@ -878,3 +878,160 @@ fn unavailable_remote_workspace_from_history_can_edit_and_persist_prompts() {
     drop(reopened);
     drop(service);
 }
+
+#[test]
+fn load_todos_converges_duplicate_bindings_to_newest() {
+    let (service, mut state, cwd, db_path) = trusted_service("load-converge");
+    let database = service.db.as_ref().expect("db");
+    let prompt_a = database
+        .create_prompt(&cwd, None, "A", &[("Page 1".into(), "a".into())])
+        .expect("create a");
+    let prompt_b = database
+        .create_prompt(&cwd, None, "B", &[("Page 1".into(), "b".into())])
+        .expect("create b");
+    let prompts = database.list_prompts(&cwd).expect("list");
+    let page_of = |id: i64| -> i64 {
+        prompts
+            .iter()
+            .find(|prompt| prompt.id == id)
+            .expect("prompt")
+            .pages[0]
+            .id
+    };
+    let page_a = page_of(prompt_a);
+    let page_b = page_of(prompt_b);
+    let set_raw = |page_id: i64, age: &str| {
+        database
+            .conn
+            .execute(
+                "UPDATE workspace_prompt_page
+                 SET todo_binding_kind = 'item', todo_binding_id = 'todo-dup',
+                     updated_at = datetime('now', ?1)
+                 WHERE id = ?2",
+                rusqlite::params![age, page_id],
+            )
+            .expect("raw binding");
+    };
+    set_raw(page_a, "-100 seconds");
+    set_raw(page_b, "-5 seconds");
+
+    service.load_todos(&mut state);
+    let snapshot = state.todo.saved_prompt_bindings();
+    assert_eq!(snapshot.len(), 1, "启动加载收敛为单绑定");
+    assert_eq!(snapshot[0].page_id, page_b, "保留最新页");
+    let db_bindings = database
+        .list_all_prompt_todo_bindings()
+        .expect("list bindings");
+    assert_eq!(db_bindings.len(), 1);
+    let a = database
+        .list_prompts(&cwd)
+        .expect("list")
+        .into_iter()
+        .find(|prompt| prompt.id == prompt_a)
+        .expect("a");
+    assert_eq!(a.pages[0].todo_binding, None, "旧页写空");
+    drop(service);
+    drop(Database::open(&db_path).expect("reopen"));
+}
+
+#[test]
+fn set_prompt_page_todo_binding_effect_steals_conflicting_page_everywhere() {
+    let (mut service, mut state, cwd, db_path) = trusted_service("effect-steal");
+    let database = service.db.as_ref().expect("db");
+    let prompt_a = database
+        .create_prompt_with_bindings(
+            &cwd,
+            None,
+            "A",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "a".into(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-x".into())),
+            }],
+        )
+        .expect("create a");
+    let prompt_b = database
+        .create_prompt_with_bindings(
+            &cwd,
+            None,
+            "B",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "b".into(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-y".into())),
+            }],
+        )
+        .expect("create b");
+    let prompts = database.list_prompts(&cwd).expect("list");
+    let page_a = prompts
+        .iter()
+        .find(|prompt| prompt.id == prompt_a)
+        .expect("a")
+        .pages[0]
+        .id;
+    let page_b = prompts
+        .iter()
+        .find(|prompt| prompt.id == prompt_b)
+        .expect("b")
+        .pages[0]
+        .id;
+    service.load_todos(&mut state);
+    service.pump(&mut state);
+    assert!(crate::app::update::edit_prompt_item(
+        &mut state, 0, prompt_b
+    ));
+    state.effects.clear();
+
+    state.effects.push(Effect::SetPromptPageTodoBinding {
+        workspace: cwd.clone(),
+        prompt_id: prompt_b,
+        page_id: page_b,
+        binding: Some(PromptTodoBinding::Item("todo-x".into())),
+    });
+    assert!(service.pump(&mut state));
+
+    // 内存树两页状态同步，旧页静默清空、正文不变。
+    let item_a = state.workspaces[0]
+        .prompt_panel
+        .tree
+        .item(prompt_a)
+        .expect("item a");
+    let page_a_state = item_a.page(PromptPageId::Saved(page_a)).expect("page a");
+    assert_eq!(page_a_state.todo_binding, None);
+    assert_eq!(page_a_state.content, "a");
+    let page_b_state = state.workspaces[0]
+        .prompt_panel
+        .tree
+        .item(prompt_b)
+        .expect("item b")
+        .page(PromptPageId::Saved(page_b))
+        .expect("page b");
+    assert_eq!(
+        page_b_state.todo_binding,
+        Some(PromptTodoBinding::Item("todo-x".into()))
+    );
+    let snapshot: Vec<i64> = state
+        .todo
+        .saved_prompt_bindings()
+        .iter()
+        .map(|entry| entry.page_id)
+        .collect();
+    assert_eq!(snapshot, vec![page_b], "快照索引只保留新页");
+
+    drop(service);
+    let reader = Database::open(&db_path).expect("reopen");
+    let records = reader.list_prompts(&cwd).expect("list prompts");
+    let a = records
+        .iter()
+        .find(|prompt| prompt.id == prompt_a)
+        .expect("a");
+    assert_eq!(a.pages[0].todo_binding, None);
+    let b = records
+        .iter()
+        .find(|prompt| prompt.id == prompt_b)
+        .expect("b");
+    assert_eq!(
+        b.pages[0].todo_binding,
+        Some(PromptTodoBinding::Item("todo-x".into()))
+    );
+}
