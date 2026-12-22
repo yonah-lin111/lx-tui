@@ -2,7 +2,35 @@
 
 use std::path::Path;
 
+use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 use crate::db::{Database, PromptPageInput, PromptTodoBinding, SCHEMA_VERSION};
+
+fn grouped_todo(id: &str, text: &str, position: i64, group: Option<&str>) -> TodoRecord {
+    let mut record = TodoRecord::new_on(
+        "2026-11-18",
+        text,
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        position,
+    )
+    .with_group_id(group.map(str::to_string));
+    record.id = id.to_string();
+    record
+}
+
+/// 先入库两条记录再批量同步组归属（`sync_date_todos` 只更新已存在行）。
+fn save_grouped_todos(database: &Database, group_id: &str) {
+    let records = [
+        grouped_todo("member-a", "A", 0, Some(group_id)),
+        grouped_todo("member-b", "B", 1, Some(group_id)),
+    ];
+    for record in &records {
+        database.save_todo(record).expect("insert todo");
+    }
+    database
+        .sync_date_todos("", "2026-11-18", &records)
+        .expect("sync grouped todos");
+}
 
 fn temp_db_path(label: &str) -> std::path::PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -281,7 +309,10 @@ fn unbind_all_prompt_pages_for_todo_clears_item_and_group_across_workspaces() {
             PromptTodoBinding::Group("grp-1".into()),
         ])
         .expect("bulk unbind");
-    assert_eq!(cleared, 5, "两个工作区、Item 与 Group 全部清除");
+    assert_eq!(
+        cleared, 3,
+        "建页排他已清理 A 工作区重复页，批量解绑清除 B 工作区剩余 3 页"
+    );
 
     let remaining = database
         .list_all_prompt_todo_bindings()
@@ -312,6 +343,312 @@ fn unbind_all_prompt_pages_for_todo_clears_item_and_group_across_workspaces() {
             .expect("empty targets")
             == 0
     );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap_or(Path::new(".")));
+}
+
+#[test]
+fn set_prompt_page_todo_binding_is_exclusive_across_workspaces() {
+    let path = temp_db_path("set-exclusive");
+    let workspace_a = Path::new("/tmp/ws-exclusive-a");
+    let workspace_b = Path::new("/tmp/ws-exclusive-b");
+    let database = Database::open(&path).expect("open");
+    let prompt_a = database
+        .create_prompt_with_bindings(
+            workspace_a,
+            None,
+            "A",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "a".into(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-x".into())),
+            }],
+        )
+        .expect("create a");
+    let prompt_b = database
+        .create_prompt_with_bindings(
+            workspace_b,
+            None,
+            "B",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "b".into(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-y".into())),
+            }],
+        )
+        .expect("create b");
+    let page_a = database.list_prompts(workspace_a).expect("list a")[0].pages[0].id;
+    let page_b = database.list_prompts(workspace_b).expect("list b")[0].pages[0].id;
+
+    let cleared = database
+        .set_prompt_page_todo_binding(page_b, Some(&PromptTodoBinding::Item("todo-x".into())))
+        .expect("exclusive set");
+    assert_eq!(cleared, vec![page_a], "旧工作区冲突页被静默解绑");
+    let a_after = database.list_prompts(workspace_a).expect("list a")[0].pages[0]
+        .todo_binding
+        .clone();
+    assert_eq!(a_after, None);
+    let b_after = database.list_prompts(workspace_b).expect("list b")[0].pages[0]
+        .todo_binding
+        .clone();
+    assert_eq!(b_after, Some(PromptTodoBinding::Item("todo-x".into())));
+    let bindings = database.list_all_prompt_todo_bindings().expect("list all");
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].page_id, page_b);
+    assert_eq!(bindings[0].prompt_id, prompt_b);
+    assert_eq!(
+        database.list_prompts(workspace_a).expect("list a")[0].id,
+        prompt_a
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap_or(Path::new(".")));
+}
+
+#[test]
+fn group_and_member_item_bindings_conflict_in_db() {
+    let path = temp_db_path("group-conflict");
+    let workspace = Path::new("/tmp/ws-group-conflict");
+    let database = Database::open(&path).expect("open");
+    save_grouped_todos(&database, "grp-1");
+    let prompt_a = database
+        .create_prompt_with_bindings(
+            workspace,
+            None,
+            "A",
+            &[PromptPageInput {
+                name: "Group".into(),
+                content: String::new(),
+                todo_binding: Some(PromptTodoBinding::Group("grp-1".into())),
+            }],
+        )
+        .expect("create a");
+    let prompt_b = database
+        .create_prompt_with_bindings(
+            workspace,
+            None,
+            "B",
+            &[PromptPageInput {
+                name: "Item".into(),
+                content: String::new(),
+                todo_binding: None,
+            }],
+        )
+        .expect("create b");
+    let page_a = database.list_prompts(workspace).expect("list")[0].pages[0].id;
+    let pages = database.list_prompts(workspace).expect("list b");
+    let page_b = pages
+        .iter()
+        .find(|prompt| prompt.id == prompt_b)
+        .expect("prompt b")
+        .pages[0]
+        .id;
+
+    // 成员 Item 抢占 Group。
+    let cleared = database
+        .set_prompt_page_todo_binding(page_b, Some(&PromptTodoBinding::Item("member-a".into())))
+        .expect("set item");
+    assert_eq!(cleared, vec![page_a]);
+    let bindings = database.list_all_prompt_todo_bindings().expect("list");
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].page_id, page_b);
+    assert_eq!(
+        bindings[0].binding,
+        PromptTodoBinding::Item("member-a".into())
+    );
+
+    // 当前页在同等价类内从成员换绑到 Group：不清理自身。
+    let cleared = database
+        .set_prompt_page_todo_binding(page_b, Some(&PromptTodoBinding::Group("grp-1".into())))
+        .expect("rebind group");
+    assert!(cleared.is_empty());
+    let bindings = database.list_all_prompt_todo_bindings().expect("list");
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(
+        bindings[0].binding,
+        PromptTodoBinding::Group("grp-1".into())
+    );
+
+    // 另一端页再绑 Group 抢占 page_b。
+    let cleared = database
+        .set_prompt_page_todo_binding(page_a, Some(&PromptTodoBinding::Group("grp-1".into())))
+        .expect("steal back");
+    assert_eq!(cleared, vec![page_b]);
+    let bindings = database.list_all_prompt_todo_bindings().expect("list");
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].page_id, page_a);
+    assert_eq!(bindings[0].prompt_id, prompt_a);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap_or(Path::new(".")));
+}
+
+#[test]
+fn create_prompt_with_bindings_and_page_enforce_single_binding() {
+    let path = temp_db_path("create-exclusive");
+    let workspace = Path::new("/tmp/ws-create-exclusive");
+    let database = Database::open(&path).expect("open");
+    let prompt_a = database
+        .create_prompt_with_bindings(
+            workspace,
+            None,
+            "A",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "a".into(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-same".into())),
+            }],
+        )
+        .expect("create a");
+    let prompt_b = database
+        .create_prompt_with_bindings(
+            workspace,
+            None,
+            "B",
+            &[
+                PromptPageInput {
+                    name: "Page 1".into(),
+                    content: "b1".into(),
+                    todo_binding: Some(PromptTodoBinding::Item("todo-same".into())),
+                },
+                PromptPageInput {
+                    name: "Page 2".into(),
+                    content: "b2".into(),
+                    todo_binding: Some(PromptTodoBinding::Item("todo-other".into())),
+                },
+            ],
+        )
+        .expect("create b");
+    let prompts = database.list_prompts(workspace).expect("list");
+    let a = prompts
+        .iter()
+        .find(|prompt| prompt.id == prompt_a)
+        .expect("a");
+    assert_eq!(a.pages[0].todo_binding, None, "批量建页同样排他");
+    let b = prompts
+        .iter()
+        .find(|prompt| prompt.id == prompt_b)
+        .expect("b");
+    assert_eq!(
+        b.pages[0].todo_binding,
+        Some(PromptTodoBinding::Item("todo-same".into()))
+    );
+    assert_eq!(
+        b.pages[1].todo_binding,
+        Some(PromptTodoBinding::Item("todo-other".into()))
+    );
+
+    let new_page = database
+        .create_prompt_page_with_binding(
+            prompt_b,
+            "Page 3",
+            "b3",
+            Some(&PromptTodoBinding::Item("todo-same".into())),
+        )
+        .expect("append page");
+    let prompts = database.list_prompts(workspace).expect("list after append");
+    let b = prompts
+        .iter()
+        .find(|prompt| prompt.id == prompt_b)
+        .expect("b");
+    assert_eq!(
+        b.pages[0].todo_binding, None,
+        "追加带绑定新页排他清掉同条目的旧页"
+    );
+    let page = b
+        .pages
+        .iter()
+        .find(|page| page.id == new_page)
+        .expect("new page");
+    assert_eq!(
+        page.todo_binding,
+        Some(PromptTodoBinding::Item("todo-same".into()))
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap_or(Path::new(".")));
+}
+
+#[test]
+fn converge_prompt_todo_bindings_keeps_newest_and_clears_duplicates() {
+    let path = temp_db_path("converge");
+    let workspace = Path::new("/tmp/ws-converge");
+    let database = Database::open(&path).expect("open");
+    save_grouped_todos(&database, "grp-c");
+    let prompt_a = database
+        .create_prompt(
+            workspace,
+            None,
+            "A",
+            &[
+                ("Page 1".into(), "a1".into()),
+                ("Page 2".into(), "a2".into()),
+            ],
+        )
+        .expect("create a");
+    let prompt_b = database
+        .create_prompt(workspace, None, "B", &[("Page 1".into(), "b".into())])
+        .expect("create b");
+    let prompt_c = database
+        .create_prompt(workspace, None, "C", &[("Page 1".into(), "c".into())])
+        .expect("create c");
+    let prompts = database.list_prompts(workspace).expect("list");
+    let page_of = |id: i64, index: usize| -> i64 {
+        prompts
+            .iter()
+            .find(|prompt| prompt.id == id)
+            .expect("prompt")
+            .pages[index]
+            .id
+    };
+    let a1 = page_of(prompt_a, 0);
+    let a2 = page_of(prompt_a, 1);
+    let b1 = page_of(prompt_b, 0);
+    let c1 = page_of(prompt_c, 0);
+
+    // 造历史重复：a1(Group 旧) vs b1(组内成员 Item 新)；a2(Item 旧) vs c1(Item 新)。
+    let set_raw = |page_id: i64, kind: &str, target: &str, age: &str| {
+        database
+            .conn
+            .execute(
+                "UPDATE workspace_prompt_page
+                 SET todo_binding_kind = ?1, todo_binding_id = ?2,
+                     updated_at = datetime('now', ?3)
+                 WHERE id = ?4",
+                rusqlite::params![kind, target, age, page_id],
+            )
+            .expect("raw binding");
+    };
+    set_raw(a1, "group", "grp-c", "-100 seconds");
+    set_raw(b1, "item", "member-a", "-5 seconds");
+    set_raw(a2, "item", "todo-dup", "-50 seconds");
+    set_raw(c1, "item", "todo-dup", "-1 seconds");
+
+    let kept = database.converge_prompt_todo_bindings().expect("converge");
+    let kept_pages: Vec<i64> = kept.iter().map(|entry| entry.page_id).collect();
+    assert_eq!(kept_pages, vec![c1, b1], "按最新保留，组与成员视为等价冲突");
+    assert_eq!(
+        database
+            .list_all_prompt_todo_bindings()
+            .expect("list")
+            .len(),
+        2
+    );
+    let prompts = database.list_prompts(workspace).expect("list after");
+    let a = prompts
+        .iter()
+        .find(|prompt| prompt.id == prompt_a)
+        .expect("a");
+    assert_eq!(a.pages[0].todo_binding, None);
+    assert_eq!(a.pages[1].todo_binding, None);
+    let b = prompts
+        .iter()
+        .find(|prompt| prompt.id == prompt_b)
+        .expect("b");
+    assert_eq!(
+        b.pages[0].todo_binding,
+        Some(PromptTodoBinding::Item("member-a".into()))
+    );
+
+    // 二次收敛幂等。
+    let again = database
+        .converge_prompt_todo_bindings()
+        .expect("converge again");
+    let again_pages: Vec<i64> = again.iter().map(|entry| entry.page_id).collect();
+    assert_eq!(again_pages, vec![c1, b1]);
     let _ = std::fs::remove_dir_all(path.parent().unwrap_or(Path::new(".")));
 }
 
