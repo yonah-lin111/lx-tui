@@ -148,8 +148,9 @@ static TOOLS: [ToolSpec; 22] = [
     ToolSpec::new(
         super::inspect_command::INSPECT_COMMAND_TOOL,
         "Run a restricted read-only repository inspection command without a shell. \
-         Supports structured argv for `rg` (file/line/match counting and listing), \
-         `git` (`status`, `diff`, `log` only), and `wc` (explicit workspace files). \
+         Supports structured argv for `rg`, read-only `git` (`status`, `diff`, `log`, `show`, \
+         `rev-parse`, `ls-files`, `blame`, query-only `branch`, `worktree list`), `wc`, `ls`, \
+         `stat`, `file`, `diff`, and read-only `find` (no `-exec`/`-delete`/`-ok`). \
          No pipes, redirects, interpreters, config overrides, or writes are permitted.",
         inspect_command_parameters,
     ),
@@ -470,18 +471,24 @@ pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types
     decls
 }
 
-/// 按当前工作模式（Build / Plan）与绑定文档集合裁剪工具声明面。
-///
-/// - Build：隐藏 `request_build`，保留 `enter_plan` 与既有全部 Build 工具；
-/// - Plan：隐藏 `update_plan`、`exec_command`、`write_stdin`、`change_directory`、
-///   `hybrid_agent`、`send_input`、`resume_agent`；保留 `enter_plan`（允许在 Plan 内补充绑定
-///   `.md`/`.txt` 计划文档）；无绑定文档时隐藏 `edit`/`write`/`apply_patch`；
-///   MCP 仅保留只读工具与只读资源工具。
+/// 按当前工作模式（Build / Plan）与默认 Plan 配置裁剪工具声明面。
 pub fn filter_tools_for_work_mode(
+    decls: Vec<super::types::ToolDecl>,
+    mode: crate::chat::work_mode::WorkMode,
+    has_bound_docs: bool,
+    mcp: &crate::mcp::McpToolSnapshot,
+) -> Vec<super::types::ToolDecl> {
+    let default_cfg = crate::config::plan_mode::PlanModeConfig::default();
+    filter_tools_for_work_mode_with_config(decls, mode, has_bound_docs, mcp, &default_cfg)
+}
+
+/// 按当前工作模式（Build / Plan）、绑定文档集合与用户 [`PlanModeConfig`] 裁剪工具声明面。
+pub fn filter_tools_for_work_mode_with_config(
     mut decls: Vec<super::types::ToolDecl>,
     mode: crate::chat::work_mode::WorkMode,
     has_bound_docs: bool,
     mcp: &crate::mcp::McpToolSnapshot,
+    plan_config: &crate::config::plan_mode::PlanModeConfig,
 ) -> Vec<super::types::ToolDecl> {
     match mode {
         crate::chat::work_mode::WorkMode::Build => {
@@ -489,40 +496,59 @@ pub fn filter_tools_for_work_mode(
             decls
         }
         crate::chat::work_mode::WorkMode::Plan => {
+            let allow_subagent = plan_config.is_builtin_enabled("spawn_agent");
+            let allow_resources = plan_config.is_builtin_enabled("mcp_resources");
+            let allow_inspect = plan_config.is_builtin_enabled("inspect_command")
+                && !plan_config.inspect_programs.is_empty();
             decls.retain(|d| {
                 let name = d.name.as_str();
+                if matches!(name, "read" | "search")
+                    || name == crate::chat::work_mode::ENTER_PLAN_TOOL
+                    || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+                {
+                    return true;
+                }
+                if name == super::inspect_command::INSPECT_COMMAND_TOOL {
+                    return allow_inspect;
+                }
                 if matches!(
                     name,
-                    "read"
-                        | "search"
-                        | "web_search"
-                        | "inspect_command"
-                        | "curr_time"
-                        | "ask"
-                        | "spawn_agent"
+                    "web_search" | "curr_time" | "ask" | "change_directory"
+                ) {
+                    return plan_config.is_builtin_enabled(name);
+                }
+                if matches!(
+                    name,
+                    "spawn_agent"
                         | "interrupt_agent"
                         | "close_agent"
                         | "list_agents"
                         | "cancel_agent_input"
-                        | "list_resources"
-                        | "list_resource_templates"
-                        | "read_resource"
-                ) || name == crate::chat::work_mode::ENTER_PLAN_TOOL
-                    || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
-                {
-                    return true;
+                ) {
+                    return allow_subagent;
+                }
+                if matches!(
+                    name,
+                    "list_resources" | "list_resource_templates" | "read_resource"
+                ) {
+                    return allow_resources;
                 }
                 if has_bound_docs && matches!(name, "edit" | "write" | "apply_patch") {
                     return true;
                 }
                 if name.starts_with("mcp__") {
-                    return mcp
-                        .tools()
-                        .iter()
-                        .any(|t| t.qualified == name && super::is_mcp_tool_read_only(t));
+                    return mcp.tools().iter().any(|t| {
+                        t.qualified == name && super::is_mcp_tool_allowed_in_plan(t, plan_config)
+                    });
                 }
                 false
             });
+            // 动态收窄 `inspect_command` 的 program 枚举，与 Settings -> Plan Mode 配置一致。
+            for decl in &mut decls {
+                if decl.name == super::inspect_command::INSPECT_COMMAND_TOOL {
+                    decl.parameters = inspect_command_parameters_for(&plan_config.inspect_programs);
+                }
+            }
             // 从 Build 轮中通过 `enter_plan` 切入 Plan 时，`request_build` 此前在 Build 装配阶段已被裁剪，
             // 这里必须补回 `request_build` 声明，确保模型在同一轮内可以正常提交审批提案。
             if !decls
@@ -564,12 +590,26 @@ pub fn ensure_plan_bound_write_tools(
 }
 
 fn inspect_command_parameters() -> Value {
+    let all: std::collections::BTreeSet<String> =
+        crate::config::plan_mode::INSPECT_PROGRAMS_CATALOG
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .collect();
+    inspect_command_parameters_for(&all)
+}
+
+fn inspect_command_parameters_for(allowed: &std::collections::BTreeSet<String>) -> Value {
+    let programs: Vec<Value> = crate::config::plan_mode::INSPECT_PROGRAMS_CATALOG
+        .iter()
+        .filter(|(name, _)| allowed.contains(*name))
+        .map(|(name, _)| Value::String((*name).to_string()))
+        .collect();
     json!({
         "type": "object",
         "properties": {
             "program": {
                 "type": "string",
-                "enum": ["rg", "git", "wc"],
+                "enum": programs,
                 "description": "Restricted read-only binary to run directly without a shell."
             },
             "args": {
@@ -579,7 +619,7 @@ fn inspect_command_parameters() -> Value {
                     "type": "string",
                     "maxLength": super::inspect_command::MAX_INSPECT_ARG_CHARS
                 },
-                "description": "Structured argv list (for git, first arg must be status, diff, or log)."
+                "description": "Structured argv list (for git: status, diff, log, show, rev-parse, ls-files, blame, query-only branch, worktree list; for find: no -exec/-delete/-ok)."
             },
             "cwd": {
                 "type": "string",

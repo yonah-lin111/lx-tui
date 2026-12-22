@@ -1087,12 +1087,14 @@ where
                                         )),
                                     );
                                 }
-                                let filtered = crate::chat::tools::filter_tools_for_work_mode(
-                                    next_tools,
-                                    snapshot.mode,
-                                    has_bound,
-                                    live_mcp,
-                                );
+                                let filtered =
+                                    crate::chat::tools::filter_tools_for_work_mode_with_config(
+                                        next_tools,
+                                        snapshot.mode,
+                                        has_bound,
+                                        live_mcp,
+                                        context.plan_mode_config(),
+                                    );
                                 context.request.tools = std::sync::Arc::new(filtered);
                                 work_mode_cancel_rest = true;
                                 let summary = if bound_docs.is_empty() {

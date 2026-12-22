@@ -53,6 +53,8 @@ pub struct ModelContext {
     pub(super) work_mode_epoch: u64,
     /// Plan 模式下允许写入的绑定文档相对路径列表。
     pub(super) plan_bound_docs: Vec<String>,
+    /// 当前生效的 Plan 模式工具与 MCP 开放策略（来自 `config/plan_mode.json`）。
+    pub(super) plan_mode_config: std::sync::Arc<crate::config::plan_mode::PlanModeConfig>,
     /// 是否显式禁用所有工具（如 Explorer 触顶无工具总结阶段，禁止空工具表回退默认面）。
     pub(super) tools_explicitly_disabled: bool,
     /// 最近一次同模型完整实测上下文锚点（压缩或模型变更后清空）。
@@ -83,6 +85,9 @@ impl ModelContext {
             work_mode: crate::chat::work_mode::WorkMode::Build,
             work_mode_epoch: 0,
             plan_bound_docs: Vec::new(),
+            plan_mode_config: std::sync::Arc::new(
+                crate::config::plan_mode::PlanModeConfig::default(),
+            ),
             tools_explicitly_disabled: false,
             measured_anchor: None,
             output_reserve_tokens: 0,
@@ -134,6 +139,20 @@ impl ModelContext {
         self.work_mode_epoch = epoch;
         self.plan_bound_docs = bound_docs;
         self
+    }
+
+    /// 注入本轮生效的 Plan 模式工具与 MCP 策略配置。
+    pub fn with_plan_mode_config(
+        mut self,
+        config: std::sync::Arc<crate::config::plan_mode::PlanModeConfig>,
+    ) -> Self {
+        self.plan_mode_config = config;
+        self
+    }
+
+    /// 当前生效的 Plan 模式策略配置。
+    pub fn plan_mode_config(&self) -> &crate::config::plan_mode::PlanModeConfig {
+        &self.plan_mode_config
     }
 
     /// 显式清空并禁用工具面（用于无工具收尾阶段，绝不回退角色默认面）。

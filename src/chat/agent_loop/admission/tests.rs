@@ -239,3 +239,91 @@ fn plan_mode_mcp_admission_fails_closed_without_snapshot_and_blocks_cypher_write
         .is_some()
     );
 }
+
+#[test]
+fn plan_mode_config_governs_schema_filtering_and_runtime_admission() {
+    use crate::chat::tools::filter_tools_for_work_mode_with_config;
+    use crate::config::plan_mode::{PlanMcpRule, PlanModeConfig};
+
+    let root = std::env::temp_dir();
+    let custom_entry = crate::mcp::McpToolEntry {
+        qualified: "mcp__custom__fetch_doc".into(),
+        server: "custom".into(),
+        raw_name: "fetch_doc".into(),
+        description: "fetch doc".into(),
+        parameters: json!({"type": "object"}),
+        read_only_hint: false,
+        destructive_hint: false,
+    };
+    let snap = crate::mcp::McpToolSnapshot::for_test(vec![custom_entry]);
+
+    let mut cfg = PlanModeConfig::default();
+    cfg.enabled_builtin_tools
+        .insert("change_directory".to_string());
+    cfg.inspect_programs.remove("find");
+    cfg.mcp_server_rules
+        .insert("custom".to_string(), PlanMcpRule::Allow);
+
+    let all = crate::chat::tools::turn_tools_with_subagents_for_model(
+        crate::chat::agent::ToolSurface::Main,
+        &snap,
+        None,
+        None,
+    );
+    let filtered = filter_tools_for_work_mode_with_config(all, WorkMode::Plan, false, &snap, &cfg);
+    let names: Vec<&str> = filtered.iter().map(|d| d.name.as_str()).collect();
+    assert!(names.contains(&"change_directory"));
+    assert!(names.contains(&"mcp__custom__fetch_doc"));
+    assert!(!names.contains(&"exec_command"));
+
+    let inspect_decl = filtered
+        .iter()
+        .find(|d| d.name == "inspect_command")
+        .expect("inspect_command");
+    let prog_enum = inspect_decl.parameters["properties"]["program"]["enum"]
+        .as_array()
+        .expect("enum");
+    assert!(!prog_enum.iter().any(|v| v == "find"));
+    assert!(prog_enum.iter().any(|v| v == "ls"));
+
+    let mut req = bare_request();
+    req.tools = Arc::new(filtered);
+    let ctx = ModelContext::new(req, &root)
+        .with_work_mode(WorkMode::Plan, 1, Vec::new())
+        .with_plan_mode_config(Arc::new(cfg));
+
+    // 配置放行的自定义 MCP 与 change_directory 均通过准入。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call("mcp__custom__fetch_doc", json!({})),
+            Some(&snap)
+        )
+        .is_none()
+    );
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call("change_directory", json!({"directory": "."})),
+            Some(&snap)
+        )
+        .is_none()
+    );
+    // 已禁用的 inspect_command 程序 find 被准入拒绝；启用的 ls 放行。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call("inspect_command", json!({"program": "find", "args": ["."]})),
+            Some(&snap)
+        )
+        .is_some()
+    );
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call("inspect_command", json!({"program": "ls", "args": ["-la"]})),
+            Some(&snap)
+        )
+        .is_none()
+    );
+}

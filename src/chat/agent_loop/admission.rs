@@ -13,8 +13,9 @@ use std::path::Path;
 use crate::chat::agent::{AgentRole, BaseRole};
 use crate::chat::events::RequestPurpose;
 use crate::chat::tools::{
-    APPLY_PATCH_TOOL, ToolErrorCode, ToolExecutionResult, ToolFailure, is_mcp_tool_read_only,
-    is_read_only_mcp_arguments,
+    APPLY_PATCH_TOOL, INSPECT_COMMAND_TOOL, ToolErrorCode, ToolExecutionResult, ToolFailure,
+    is_mcp_tool_allowed_in_plan, is_mcp_tool_read_only, is_read_only_mcp_arguments,
+    parse_inspect_args_with_allowed,
 };
 use crate::chat::work_mode::{WorkMode, is_path_allowed_in_plan};
 
@@ -66,7 +67,12 @@ pub(super) fn check_tool_admission(
                 call.name
             )));
         };
-        if !is_mcp_tool_read_only(entry) {
+        let mcp_allowed = if context.work_mode == WorkMode::Plan && !is_explorer && !is_btw {
+            is_mcp_tool_allowed_in_plan(entry, context.plan_mode_config())
+        } else {
+            is_mcp_tool_read_only(entry)
+        };
+        if !mcp_allowed {
             return Some(deny(format!(
                 "MCP tool '{}' is not permitted in read-only mode.",
                 call.name
@@ -111,12 +117,36 @@ fn check_plan_mode_admission(
     context: &ModelContext,
     call: &ReadyToolCall,
 ) -> Option<ToolExecutionResult> {
+    let plan_cfg = context.plan_mode_config();
     match call.name.as_str() {
-        "exec_command" | "write_stdin" | "update_plan" | "change_directory" | "hybrid_agent"
-        | "send_input" | "resume_agent" => Some(deny(format!(
+        "exec_command" | "write_stdin" | "update_plan" | "hybrid_agent" | "send_input"
+        | "resume_agent" => Some(deny(format!(
             "Tool '{}' is disabled in Plan mode; submit a proposal via request_build and wait for user approval to enter Build mode.",
             call.name
         ))),
+        "change_directory" => {
+            if plan_cfg.is_builtin_enabled("change_directory") {
+                None
+            } else {
+                Some(deny(
+                    "Tool 'change_directory' is disabled in Plan mode; enable it in Settings -> Plan Mode or submit a proposal via request_build.",
+                ))
+            }
+        }
+        name if name == INSPECT_COMMAND_TOOL => {
+            if !plan_cfg.is_builtin_enabled(INSPECT_COMMAND_TOOL) {
+                return Some(deny(
+                    "Tool 'inspect_command' is disabled in Plan mode settings.",
+                ));
+            }
+            if let Err(msg) = parse_inspect_args_with_allowed(
+                &call.arguments_json,
+                Some(&plan_cfg.inspect_programs),
+            ) {
+                return Some(deny(msg));
+            }
+            None
+        }
         "write" | "edit" => {
             if context.is_subagent() {
                 return Some(deny("Subagents cannot write plan documents in Plan mode."));

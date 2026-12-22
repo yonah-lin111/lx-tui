@@ -344,11 +344,12 @@ pub(super) fn start_stream(
                 Some((&frozen.provider, &frozen.model)),
             )
         };
-        let tool_decls = crate::chat::tools::filter_tools_for_work_mode(
+        let tool_decls = crate::chat::tools::filter_tools_for_work_mode_with_config(
             tool_decls,
             work_mode,
             !plan_bound_docs.is_empty(),
             &mcp_snapshot,
+            &state.plan_mode_config,
         );
         assembled.request.tools = std::sync::Arc::new(tool_decls);
         let policy = state.models.settings.prompt_cache_policy(
@@ -428,11 +429,14 @@ pub(super) fn start_stream(
         .with_context_limit(frozen.context_limit)
         .with_output_reserve(frozen.output_limit);
     if let Some(pane) = state.pane_anywhere(key.pane) {
-        prepared.context = prepared.context.with_work_mode(
-            pane.lx.work_mode,
-            pane.lx.work_mode_epoch,
-            pane.lx.plan_bound_docs.clone(),
-        );
+        prepared.context = prepared
+            .context
+            .with_work_mode(
+                pane.lx.work_mode,
+                pane.lx.work_mode_epoch,
+                pane.lx.plan_bound_docs.clone(),
+            )
+            .with_plan_mode_config(std::sync::Arc::new(state.plan_mode_config.clone()));
     }
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。
