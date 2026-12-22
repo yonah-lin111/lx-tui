@@ -226,12 +226,12 @@ fn put_plan_mode(request: &Request, state: &ServiceState) -> Response {
         return config_error_response(&error);
     }
     let path = state.plan_mode_path();
-    let save_res = (|| -> Result<(), ConfigError> {
+    let save_res = {
         let _io_guard = plan_mode_config_io_lock()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         save_plan_mode_to(&path, &next)
-    })();
+    };
     if let Err(error) = save_res {
         return config_error_response(&error);
     }
