@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension, params};
 use super::{Database, DbError, FIRST_PAGE_NAME, Result, new_external_id};
 
 /// Prompt 页绑定的 Todo 目标：独立条目或聚合组。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PromptTodoBinding {
     Item(String),
     Group(String),
