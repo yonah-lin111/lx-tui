@@ -1,21 +1,28 @@
-//! `inspect_command` 只读查询参数校验与实际执行单测。
+//! `inspect_command` 只读查询参数校验与实际执行单测（D1 黑名单 + OS 只读沙箱 + D3 绝对路径）。
 
 use super::*;
 
 #[test]
-fn inspect_args_allow_safe_rg_git_wc_and_reject_unsafe_flags_or_traversal() {
-    // 合法 rg 计数与列文件。
+fn inspect_args_allow_readonly_flags_and_reject_write_or_exec_flags() {
+    // 合法 rg 查询（含 --hidden / --no-ignore 等常见只读选项）。
     assert!(parse_inspect_args(r#"{"program":"rg","args":["--count","fn ","src"]}"#).is_ok());
-    assert!(parse_inspect_args(r#"{"program":"rg","args":["--files","src"]}"#).is_ok());
-    // 拒绝 rg 预处理器与路径逃逸。
+    assert!(parse_inspect_args(r#"{"program":"rg","args":["--files","--hidden","src"]}"#).is_ok());
+    // 拒绝 rg 外部预处理器。
     assert!(parse_inspect_args(r#"{"program":"rg","args":["--pre","sh","foo"]}"#).is_err());
-    assert!(parse_inspect_args(r#"{"program":"rg","args":["foo","../etc"]}"#).is_err());
-    assert!(parse_inspect_args(r#"{"program":"rg","args":["foo","/etc/passwd"]}"#).is_err());
+    assert!(parse_inspect_args(r#"{"program":"rg","args":["--pre=sh","foo"]}"#).is_err());
 
-    // 合法 git 只读子命令。
-    assert!(parse_inspect_args(r#"{"program":"git","args":["status","--short"]}"#).is_ok());
+    // 合法 git 只读子命令及任意只读旗标（含 --ignored / --first-parent 等）。
+    assert!(
+        parse_inspect_args(r#"{"program":"git","args":["status","--short","--ignored"]}"#).is_ok()
+    );
     assert!(parse_inspect_args(r#"{"program":"git","args":["diff","--stat","--","src"]}"#).is_ok());
-    assert!(parse_inspect_args(r#"{"program":"git","args":["log","--oneline","-n","5"]}"#).is_ok());
+    assert!(
+        parse_inspect_args(
+            r#"{"program":"git","args":["log","--oneline","--first-parent","-n","5"]}"#
+        )
+        .is_ok()
+    );
+    assert!(parse_inspect_args(r#"{"program":"git","args":["diff","main...HEAD"]}"#).is_ok());
     // 拒绝写/配置注入/输出文件 git 命令。
     assert!(parse_inspect_args(r#"{"program":"git","args":["commit","-m","x"]}"#).is_err());
     assert!(
@@ -30,13 +37,11 @@ fn inspect_args_allow_safe_rg_git_wc_and_reject_unsafe_flags_or_traversal() {
     assert!(parse_inspect_args(r#"{"program":"sh","args":["-c","echo hi"]}"#).is_err());
     assert!(parse_inspect_args(r#"{"program":"python3","args":["-c","print(1)"]}"#).is_err());
 
-    // 拒绝 rg --sort=<invalid> 绕过与 git 含 `...` 的路径穿越绕过。
-    assert!(parse_inspect_args(r#"{"program":"rg","args":["--sort=path","--files"]}"#).is_ok());
-    assert!(parse_inspect_args(r#"{"program":"rg","args":["--sort=bogus","--files"]}"#).is_err());
+    // 拒绝 file -C（写魔数文件）与 diff --output。
+    assert!(parse_inspect_args(r#"{"program":"file","args":["-C","Cargo.toml"]}"#).is_err());
     assert!(
-        parse_inspect_args(r#"{"program":"git","args":["diff","HEAD.../../etc/passwd"]}"#).is_err()
+        parse_inspect_args(r#"{"program":"diff","args":["--output=out.diff","a","b"]}"#).is_err()
     );
-    assert!(parse_inspect_args(r#"{"program":"git","args":["diff","main...HEAD"]}"#).is_ok());
 
     // 验证 Git 参数注入了 fsmonitor/hooksPath/--no-ext-diff/--no-textconv 安全加固。
     let git_parsed =
@@ -49,32 +54,6 @@ fn inspect_args_allow_safe_rg_git_wc_and_reject_unsafe_flags_or_traversal() {
     assert!(argv.contains(&"core.hooksPath=/dev/null".to_string()));
     assert!(argv.contains(&"--no-ext-diff".to_string()));
     assert!(argv.contains(&"--no-textconv".to_string()));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn inspect_command_blocks_symlink_escape_outside_workspace() {
-    let root = std::env::temp_dir().join(format!("lx-inspect-sym-{}", std::process::id()));
-    let outside = std::env::temp_dir().join(format!("lx-inspect-outside-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&outside);
-    std::fs::create_dir_all(&root).expect("mkdir root");
-    std::fs::create_dir_all(&outside).expect("mkdir outside");
-    let secret = outside.join("secret.txt");
-    std::fs::write(&secret, "top-secret\n").expect("write secret");
-    std::os::unix::fs::symlink(&secret, root.join("leak.txt")).expect("symlink");
-
-    let res = execute_inspect_command(&root, r#"{"program":"wc","args":["-l","leak.txt"]}"#).await;
-    match res {
-        ToolExecutionResult::Failed { code, message, .. } => {
-            assert_eq!(code, ToolErrorCode::PermissionDenied);
-            assert!(message.contains("outside workspace"), "message: {message}");
-        }
-        other => panic!("expected PermissionDenied for symlink escape, got {other:?}"),
-    }
-
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 #[tokio::test]
@@ -100,7 +79,7 @@ async fn inspect_command_executes_wc_and_counts_lines_accurately() {
 
 #[test]
 fn inspect_command_extended_readonly_programs_and_safety_guards() {
-    // 1. 新增只读 git 子命令放行与高危写选项拒绝。
+    // 1. 只读 git 子命令放行与高危写选项拒绝。
     assert!(parse_inspect_args(r#"{"program":"git","args":["show","--stat","HEAD"]}"#).is_ok());
     assert!(
         parse_inspect_args(r#"{"program":"git","args":["rev-parse","--abbrev-ref","HEAD"]}"#)
@@ -123,21 +102,25 @@ fn inspect_command_extended_readonly_programs_and_safety_guards() {
             .is_err()
     );
 
-    // 2. 新增只读查看程序 ls / stat / file / diff / find。
+    // 2. 只读查看程序 ls / stat / file / diff / find。
     assert!(parse_inspect_args(r#"{"program":"ls","args":["-la","src"]}"#).is_ok());
     assert!(parse_inspect_args(r#"{"program":"stat","args":["Cargo.toml"]}"#).is_ok());
     assert!(parse_inspect_args(r#"{"program":"file","args":["-b","Cargo.toml"]}"#).is_ok());
     assert!(parse_inspect_args(r#"{"program":"diff","args":["-u","a.rs","b.rs"]}"#).is_ok());
     assert!(
-        parse_inspect_args(r#"{"program":"find","args":["src","-maxdepth","2","-name","*.rs"]}"#)
-            .is_ok()
+        parse_inspect_args(
+            r#"{"program":"find","args":["-L","src","-maxdepth","2","-name","*.rs","-ls"]}"#
+        )
+        .is_ok()
     );
     // find 严禁任何执行/删除/写文件谓词。
     assert!(parse_inspect_args(r#"{"program":"find","args":["src","-delete"]}"#).is_err());
     assert!(
         parse_inspect_args(r#"{"program":"find","args":["src","-exec","rm","{}","+"]}"#).is_err()
     );
-    assert!(parse_inspect_args(r#"{"program":"find","args":["..","-name","*.rs"]}"#).is_err());
+    assert!(
+        parse_inspect_args(r#"{"program":"find","args":["src","-fprint","out.txt"]}"#).is_err()
+    );
 
     // 3. PlanModeConfig allowed_programs 过滤生效。
     let allowed: std::collections::BTreeSet<String> =
@@ -153,7 +136,7 @@ fn inspect_command_extended_readonly_programs_and_safety_guards() {
 }
 
 #[tokio::test]
-async fn inspect_command_normalizes_in_workspace_abs_paths_and_handles_bsd_find_and_ls_flags() {
+async fn inspect_command_allows_readable_abs_paths_and_handles_bsd_find_and_hints() {
     let dir = std::env::temp_dir().join(format!(
         "lx-inspect-plan-fix-{}-{}",
         std::process::id(),
@@ -162,41 +145,39 @@ async fn inspect_command_normalizes_in_workspace_abs_paths_and_handles_bsd_find_
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
+    let other = std::env::temp_dir().join(format!(
+        "lx-inspect-other-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
     std::fs::create_dir_all(dir.join("sub")).expect("mkdir sub");
     std::fs::write(dir.join("sub/demo.txt"), "ok\n").expect("write demo");
+    std::fs::create_dir_all(&other).expect("mkdir other");
+    std::fs::write(other.join("ext.txt"), "ext\n").expect("write ext");
 
-    // 1. 工作区内绝对路径 cwd 与 args 应自动归一化并成功执行。
-    let raw_in_ws = serde_json::json!({
+    // 1. 支持跨工作区的可读绝对路径与 cwd（OS 只读沙箱内执行）。
+    let raw_abs = serde_json::json!({
         "program": "ls",
-        "args": ["-la", dir.join("sub").to_string_lossy()],
-        "cwd": dir.to_string_lossy()
+        "args": ["-la", other.to_string_lossy()],
+        "cwd": other.to_string_lossy()
     })
     .to_string();
-    let parsed = parse_inspect_args_in_workspace(&raw_in_ws, None, Some(&dir)).expect("in-ws ok");
-    assert_eq!(parsed.subdir, None);
-    assert_eq!(parsed.args, vec!["-la", "sub"]);
-    let exec_ls = execute_inspect_command_with_allowed(&dir, &raw_in_ws, None).await;
-    assert!(
-        matches!(exec_ls, crate::chat::tools::ToolExecutionResult::InspectCommand(ref r) if r.exit_code == 0),
-        "in-workspace abs path ls should exit 0: {exec_ls:?}"
-    );
+    let exec_ls = execute_inspect_command_with_allowed(&dir, &raw_abs, None).await;
+    match exec_ls {
+        ToolExecutionResult::InspectCommand(ref r) => {
+            assert_eq!(r.exit_code, 0);
+            assert!(r.output.contains("ext.txt"), "output: {}", r.output);
+        }
+        other => panic!("abs path ls should exit 0: {other:?}"),
+    }
 
-    // 2. 工作区外绝对路径仍拒绝，但提示改用 read / search。
-    let raw_outside = serde_json::json!({
-        "program": "ls",
-        "args": ["/etc"]
-    })
-    .to_string();
-    let outside_err =
-        parse_inspect_args_in_workspace(&raw_outside, None, Some(&dir)).expect_err("outside");
-    assert!(
-        outside_err.contains("workspace-confined") && outside_err.contains("read"),
-        "{outside_err}"
-    );
-
-    // 3. find 省略起始路径（如 -maxdepth 2 -type f）、支持 -ls 与 -- 在 macOS BSD find 下均应 exit 0。
+    // 2. find 省略起始路径（如 -maxdepth 2 -type f）、-L、-ls 与 -- 在 macOS BSD find 下均应 exit 0。
     for raw in [
         r#"{"program":"find","args":["-maxdepth","2","-type","f"]}"#,
+        r#"{"program":"find","args":["-L","-maxdepth","2","-type","f"]}"#,
         r#"{"program":"find","args":[".","-type","f","-ls"]}"#,
         r#"{"program":"find","args":["--","sub","-type","f"]}"#,
     ] {
@@ -207,10 +188,14 @@ async fn inspect_command_normalizes_in_workspace_abs_paths_and_handles_bsd_find_
         );
     }
 
-    // 4. ls -maxdepth 提示改用 find。
+    // 3. ls -maxdepth 提示改用 find；stat -ld 提示改用 ls。
     let ls_hint = parse_inspect_args(r#"{"program":"ls","args":[".","-maxdepth","2"]}"#)
         .expect_err("ls -maxdepth");
     assert!(ls_hint.contains("find"), "{ls_hint}");
+    let stat_hint =
+        parse_inspect_args(r#"{"program":"stat","args":["-ld","."]}"#).expect_err("stat -ld");
+    assert!(stat_hint.contains("ls"), "{stat_hint}");
 
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&other);
 }

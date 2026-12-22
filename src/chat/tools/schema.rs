@@ -147,13 +147,12 @@ static TOOLS: [ToolSpec; 22] = [
     ),
     ToolSpec::new(
         super::inspect_command::INSPECT_COMMAND_TOOL,
-        "Run a restricted read-only repository inspection command without a shell. \
-         Supports structured argv for `rg`, read-only `git` (`status`, `diff`, `log`, `show`, \
-         `rev-parse`, `ls-files`, `blame`, query-only `branch`, `worktree list`), `wc`, `ls`, \
-         `stat`, `file`, `diff`, and read-only `find` (no `-exec`/`-delete`/`-ok`). \
-         All paths and `cwd` are confined to the current workspace (use `read` or `search` for \
-         paths outside the workspace). No pipes, redirects, interpreters, config overrides, or \
-         writes are permitted.",
+        "Run a restricted read-only inspection command without a shell inside an OS read-only \
+         sandbox (no writes, no network). Supports structured argv for `rg`, read-only `git` \
+         (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, query-only `branch`, \
+         `worktree list`), `wc`, `ls`, `stat`, `file`, `diff`, and read-only `find` (no \
+         `-exec`/`-delete`/`-ok`/`-fprint*`). Accepts relative or readable absolute paths and \
+         `cwd`. Prefer built-in `read`, `glob`, and `search` for ordinary file/directory lookup.",
         inspect_command_parameters,
     ),
     super::subagent::spawn_agent_spec(),
@@ -628,7 +627,7 @@ fn inspect_command_parameters_for(allowed: &std::collections::BTreeSet<String>) 
             },
             "cwd": {
                 "type": "string",
-                "description": "Optional workspace-relative subdirectory."
+                "description": "Optional working directory (relative to session cwd or readable absolute path)."
             }
         },
         "required": ["program", "args"],
