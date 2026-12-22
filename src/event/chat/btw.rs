@@ -816,6 +816,10 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             let _ = reply.send(Err(HostError::Cancelled));
             true
         }
+        AgentHostEvent::AskUserAsync { reply, .. } => {
+            let _ = reply.send(Err(HostError::Cancelled));
+            true
+        }
         AgentHostEvent::EnterPlan { reply, .. } => {
             let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
                 reason: "btw cannot change work mode".into(),

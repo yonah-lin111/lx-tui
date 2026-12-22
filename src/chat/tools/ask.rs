@@ -16,6 +16,9 @@ use super::types::{ToolExecutionResult, ToolFailure, ToolResult};
 /// 稳定工具名。
 pub const ASK_TOOL: &str = "ask";
 
+/// 异步提问工具名：立即返回 `{"accepted":true}`，不阻塞当前轮。
+pub const ASK_ASYNC_TOOL: &str = "ask_async";
+
 /// 单次 `ask` 允许的最大题目数（对齐主流 Agent `1..=4`）。
 pub const MAX_ASK_QUESTIONS: usize = 4;
 /// 每题最多选项数（0 合法：纯自由输入题）。
@@ -89,7 +92,7 @@ const QUESTION_FIELDS: [&str; 5] = ["id", "header", "question", "multi_select", 
 /// 选项字段白名单。
 const OPTION_FIELDS: [&str; 3] = ["label", "description", "preview"];
 
-/// 校验 `ask` 参数并构造题目列表。
+/// 校验 `ask` / `ask_async` 参数并构造题目列表。
 ///
 /// 失败返回 [`ToolFailure`]（`invalid_arguments`），不产生任何部分结果。
 pub fn parse_arguments(arguments_json: &str) -> ToolResult<Vec<AskQuestion>> {
@@ -144,6 +147,20 @@ pub fn parse_arguments(arguments_json: &str) -> ToolResult<Vec<AskQuestion>> {
                 .collect(),
         })
         .collect())
+}
+
+/// 校验 `ask_async` 参数并构造题目列表（与 `ask` 共用全部结构与上限校验）。
+pub fn parse_async_arguments(arguments_json: &str) -> ToolResult<Vec<AskQuestion>> {
+    let questions = parse_arguments(arguments_json)?;
+    Ok(questions)
+}
+
+/// `ask_async` 的立即回执：模型只见 `{"accepted":true}`，落库 JSON 自包含待答题目。
+pub fn async_accepted_result(questions: &[AskQuestion], call_id: &str) -> ToolExecutionResult {
+    ToolExecutionResult::AskAsyncAccepted {
+        call_id: call_id.to_string(),
+        questions: questions.to_vec(),
+    }
 }
 
 /// 结构阶段：对象形状、字段白名单、必填字段与类型、选项数量。

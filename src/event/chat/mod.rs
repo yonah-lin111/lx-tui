@@ -4,6 +4,7 @@
 
 pub mod approval;
 pub mod ask;
+pub(crate) mod ask_async;
 pub(crate) mod background_reports;
 pub mod btw;
 pub mod compact;
@@ -610,6 +611,9 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::CancelChatStream { .. }
                 | Effect::BackgroundRunningShell { .. }
                 | Effect::AnswerAsk { .. }
+                | Effect::AnswerAsyncAsk { .. }
+                | Effect::DismissAsyncAsk { .. }
+                | Effect::RequeueAsyncAsk { .. }
                 | Effect::AnswerApproval { .. }
                 | Effect::PersistWorkMode { .. }
                 | Effect::ResolveBuildReview { .. }
@@ -760,6 +764,51 @@ pub fn pump_chat_streams(
                     changed |= ask::answer(state, streams, &key, &call_id, answers);
                 }
             }
+            Effect::AnswerAsyncAsk {
+                pane,
+                call_id,
+                questions,
+                answers,
+            } => {
+                if ask_async::answer(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                    &call_id,
+                    &questions,
+                    &answers,
+                ) {
+                    changed = true;
+                    // 空闲态投递会同步推入 `Effect::StartChatStream`：同拍立刻启动，避免悬空等待下一事件。
+                    let mut start_effects = Vec::new();
+                    let mut rest = Vec::with_capacity(state.effects.len());
+                    for eff in std::mem::take(&mut state.effects) {
+                        if matches!(eff, Effect::StartChatStream { .. }) {
+                            start_effects.push(eff);
+                        } else {
+                            rest.push(eff);
+                        }
+                    }
+                    state.effects = rest;
+                    for eff in start_effects {
+                        if let Effect::StartChatStream { key, assistant_id } = eff {
+                            changed |= start_stream(
+                                state,
+                                streams,
+                                sender,
+                                persistence,
+                                key,
+                                assistant_id,
+                            );
+                        }
+                    }
+                }
+            }
+            Effect::DismissAsyncAsk { pane, call_id, .. } => {
+                changed |= ask_async::dismiss(state, pane, &call_id);
+            }
+            Effect::RequeueAsyncAsk { .. } => {}
             Effect::AnswerApproval {
                 key,
                 call_id,
@@ -1249,6 +1298,11 @@ pub fn handle_net_event(
                 &key.session,
             )
             .is_some()
+            {
+                settled = true;
+            }
+            if matches!(reason, crate::chat::events::StopReason::Complete)
+                && ask_async::drain_if_idle(state, persistence, key.pane)
             {
                 settled = true;
             }

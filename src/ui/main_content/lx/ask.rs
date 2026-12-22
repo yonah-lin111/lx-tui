@@ -5,15 +5,15 @@
 //!
 //! ```text
 //! ─ Ask · Q1/4 ──────────────────────────────────────────────────────────────────────
-//!   ✓ 1 Layout   ○ 2 Theme   Submit
+//!   ✓ Layout   ○ Theme   Submit
 //!
 //!   Choose the preferred layout?
 //!
-//! ❯ 1. (•) Two columns (Recommended)
-//!          Left list, right preview.
+//! ❯ (•) Two columns (Recommended)
+//!       Left list, right preview.
 //!
-//!   2. ( ) Stacked
-//!          Top down flow.
+//!   ( ) Stacked
+//!       Top down flow.
 //! ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
 //!   ( ) Other...
 //! ─ Preview ─────────────────────────────────────────────────────────────────────────
@@ -49,10 +49,12 @@ const HEIGHT_PERCENT: u16 = crate::tiling::LX_ASK_HEIGHT_PERCENT;
 const MAX_QUESTION_ROWS: u16 = 4;
 /// 题干左缩进列数（与列表区视觉对齐）。
 const QUESTION_INDENT: u16 = 2;
-/// 预设选项行前缀列数：`❯ 1. (•) ` = 游标 2 + 编号 3 + 标记 3 + 空格 1。
-const ROW_PREFIX_OPTION: u16 = 9;
+/// 预设选项行前缀列数：`❯ (•) ` = 游标 2 + 标记 3 + 空格 1（与 `LX_ASK_EDITOR_INSET` 同源）。
+const ROW_PREFIX_OPTION: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
 /// `Other...` 行前缀列数：`❯ ( ) ` = 游标 2 + 标记 3 + 空格 1（与 `LX_ASK_EDITOR_INSET` 同源）。
 const ROW_PREFIX_OTHER: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
+/// `Submit` 汇总页题干与答案行的左缩进列数（与行前缀常量同源）。
+const REVIEW_INDENT: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
 /// Tab 短标签最大显示列数（超出截断并补 `…`）。
 const MAX_TAB_HEADER_COLS: usize = 18;
 /// 面板最小可用行数：顶线 + 一行可选行 + 底栏（题目 tab 另算）。
@@ -72,9 +74,9 @@ pub(super) enum PreviewMode {
 /// 列表区视觉行类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowKind {
-    /// 选项标题第 `line` 行（0 基）；`line == 0` 绘制游标 + 编号 + 单/多选标记 + 标题。
+    /// 选项标题第 `line` 行（0 基）；`line == 0` 绘制游标 + 单/多选标记 + 标题。
     OptionLabel { index: usize, line: usize },
-    /// 选项描述折行第 `line` 行（0 基；缩进对齐列 9，无机械前缀）。
+    /// 选项描述折行第 `line` 行（0 基；缩进对齐 `ROW_PREFIX_OPTION`，无机械前缀）。
     OptionDesc { index: usize, line: usize },
     /// 相邻选项块之间的 1 行呼吸留白。
     OptionGap,
@@ -82,7 +84,7 @@ enum RowKind {
     OtherDivider,
     /// 原地 `Other...` 行（或 0 选项纯自由文本编辑框）第 `line` 行。
     Other { line: usize },
-    /// `Submit` 汇总页：题目头（状态图标 + 序号 + header）。
+    /// `Submit` 汇总页：题目头（状态图标 + header）。
     ReviewHeader { index: usize },
     /// `Submit` 汇总页：题干单行摘要。
     ReviewQuestion { index: usize },
@@ -103,16 +105,32 @@ struct VisualRow {
 #[derive(Clone, Copy, Default)]
 pub(super) struct AskChrome<'a> {
     pub(super) source: Option<&'a str>,
+    pub(super) index: usize,
     pub(super) total: usize,
+    pub(super) async_mode: bool,
 }
 
 impl<'a> AskChrome<'a> {
     pub(super) fn of(lx: &'a Lx) -> Self {
+        let async_mode = lx.ask.as_ref().is_some_and(|ask| ask.async_mode);
+        let (index, total) = if async_mode {
+            lx.async_ask_position()
+        } else {
+            let total = lx.ask_total_count();
+            (usize::from(total > 0), total)
+        };
         Self {
             source: lx.ask.as_ref().and_then(|ask| ask.source.as_deref()),
-            total: lx.ask_total_count(),
+            index,
+            total,
+            async_mode,
         }
     }
+}
+
+/// 顶栏多异步提问切换器几何（` ‹ cur/total › `）。
+pub(super) fn async_switcher_label(index: usize, total: usize) -> String {
+    format!(" ‹ {index}/{total} › ")
 }
 
 /// Tab 栏滑窗落位结果。
@@ -126,6 +144,10 @@ struct TabPlacement {
 pub(super) struct AskLayout {
     /// 顶线区域（内嵌 `Ask · Q{cur}/{total}`、外部来源与排队计数）。
     pub(super) top_rule: Rect,
+    /// 多异步提问时顶线右侧 `‹` 命中区（上一条）。
+    pub(super) prev_async_hit: Option<Rect>,
+    /// 多异步提问时顶线右侧 `›` 命中区（下一条）。
+    pub(super) next_async_hit: Option<Rect>,
     /// Tab 行整体矩形（无 Tab 时高度为 0）。
     pub(super) tabs_row: Rect,
     /// 顶部可选中的题目 tab：`(题目下标, 矩形)`；`questions.len()` 是 `Submit` 汇总。
@@ -166,8 +188,34 @@ pub(super) struct AskLayout {
 
 impl AskLayout {
     /// 按面板外框、状态与顶线来源信息计算内部几何。
-    pub(super) fn compute(rect: Rect, ask: &AskState, _chrome: AskChrome<'_>) -> Self {
+    pub(super) fn compute(rect: Rect, ask: &AskState, chrome: AskChrome<'_>) -> Self {
         let top_rule = Rect::new(rect.x, rect.y, rect.width, u16::from(rect.height > 0));
+        let (prev_async_hit, next_async_hit) = if chrome.async_mode
+            && chrome.total > 1
+            && top_rule.height > 0
+            && top_rule.width >= 6
+        {
+            let counter = async_switcher_label(chrome.index.max(1), chrome.total);
+            let cw = u16::try_from(counter.width()).unwrap_or(u16::MAX);
+            if cw.saturating_add(4) < top_rule.width {
+                let cx = top_rule.right().saturating_sub(cw).saturating_sub(1);
+                let prev_w = 3u16.min(cw);
+                let next_w = 3u16.min(cw.saturating_sub(prev_w));
+                (
+                    Some(Rect::new(cx, top_rule.y, prev_w, 1)),
+                    Some(Rect::new(
+                        cx.saturating_add(cw.saturating_sub(next_w)),
+                        top_rule.y,
+                        next_w,
+                        1,
+                    )),
+                )
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
         let inner = Rect::new(
             rect.x,
             rect.y.saturating_add(1),
@@ -176,6 +224,8 @@ impl AskLayout {
         );
         let mut lay = Self {
             top_rule,
+            prev_async_hit,
+            next_async_hit,
             tabs_row: Rect::new(inner.x, inner.y, inner.width, 0),
             tabs: Vec::new(),
             tabs_overflow_left: false,
@@ -347,6 +397,12 @@ pub(super) fn hit(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<AskHit> 
     let rect = rect(area, lx)?;
     let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
     let point = (column, row).into();
+    if lay.prev_async_hit.is_some_and(|r| r.contains(point)) {
+        return Some(AskHit::PrevAsyncAsk);
+    }
+    if lay.next_async_hit.is_some_and(|r| r.contains(point)) {
+        return Some(AskHit::NextAsyncAsk);
+    }
     lay.rows
         .iter()
         .find_map(|line| line.hit.filter(|_| line.rect.contains(point)))
@@ -602,7 +658,7 @@ pub(super) fn truncate_to_width(text: &str, max_cols: usize) -> String {
     out
 }
 
-/// Tab 完整文案：` ✓ 1 header ` / ` ○ 1 header `；最后一格是 ` Submit `。
+/// Tab 完整文案：` ✓ header ` / ` ○ header `；最后一格是 ` Submit `。
 fn tab_label(ask: &AskState, index: usize) -> String {
     match ask.questions.get(index) {
         Some(question) => {
@@ -612,7 +668,7 @@ fn tab_label(ask: &AskState, index: usize) -> String {
                 a::ASK_TAB_TODO
             };
             let short = truncate_to_width(question.header.trim(), MAX_TAB_HEADER_COLS);
-            format!(" {icon} {} {short} ", index + 1)
+            format!(" {icon} {short} ")
         }
         None => a::ASK_TAB_SUBMIT.to_string(),
     }
@@ -715,7 +771,7 @@ fn place_tabs(ask: &AskState, x: u16, y: u16, width: u16) -> TabPlacement {
 fn rows_model(ask: &AskState, width: u16) -> Vec<RowKind> {
     if ask.is_confirm() {
         let mut out = Vec::new();
-        let ans_w = usize::from(width.saturating_sub(5)).max(1);
+        let ans_w = usize::from(width.saturating_sub(REVIEW_INDENT)).max(1);
         for index in 0..ask.questions.len() {
             if index > 0 {
                 out.push(RowKind::ReviewGap);
@@ -776,12 +832,12 @@ fn review_answer_lines(ask: &AskState, index: usize, width: usize) -> Vec<String
     wrap(&text, width)
 }
 
-/// 预设选项正文的可用宽度（缩进 9 列后占满剩余宽度）。
+/// 预设选项正文的可用宽度（缩进 `ROW_PREFIX_OPTION` 列后占满剩余宽度）。
 fn option_text_width(width: u16) -> usize {
     usize::from(width.saturating_sub(ROW_PREFIX_OPTION)).max(1)
 }
 
-/// `Other` 行内输入框正文的可用宽度（缩进 6 列后占满剩余宽度）。
+/// `Other` 行内输入框正文的可用宽度（缩进 `ROW_PREFIX_OTHER` 列后占满剩余宽度）。
 fn other_text_width(width: u16) -> usize {
     usize::from(width.saturating_sub(ROW_PREFIX_OTHER)).max(1)
 }

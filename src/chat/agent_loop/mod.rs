@@ -193,6 +193,12 @@ pub enum AgentHostRequest {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
+    /// 异步提问登记：把题目挂入窗格 pending 队列后立即回执；不等待用户作答。
+    AskUserAsync {
+        call_id: String,
+        questions: Vec<AskQuestion>,
+        reply: oneshot::Sender<Result<(), HostError>>,
+    },
     /// 模型在安全边界申请进入 Plan 模式。
     EnterPlan {
         call_id: String,
@@ -316,6 +322,26 @@ pub trait AgentHost: Send {
         async move {
             let (reply, receiver) = oneshot::channel();
             self.send(AgentHostRequest::AskUser {
+                call_id,
+                questions,
+                reply,
+            });
+            recv_or_cancel(receiver).await
+        }
+    }
+
+    /// 把异步提问登记给 UI；只等待登记结果，不等待用户作答。
+    fn ask_user_async(
+        &mut self,
+        call_id: String,
+        questions: Vec<AskQuestion>,
+    ) -> impl Future<Output = Result<(), HostError>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::AskUserAsync {
                 call_id,
                 questions,
                 reply,
@@ -1056,6 +1082,31 @@ where
                                     .finish_tool(ticket, ToolOutcome::Executed(failure), None)
                                     .await;
                                 return failed_turn(code, usage, billing, throughput);
+                            }
+                        }
+                    }
+                }
+            } else if call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL {
+                match crate::chat::tools::ask::parse_async_arguments(&call.arguments_json) {
+                    Err(failure) => failure.into_result(Vec::new()),
+                    Ok(questions) => {
+                        match host
+                            .ask_user_async(call.call_id.clone(), questions.clone())
+                            .await
+                        {
+                            Ok(()) => crate::chat::tools::ask::async_accepted_result(
+                                &questions,
+                                &call.call_id,
+                            ),
+                            Err(HostError::Cancelled) => {
+                                let _ =
+                                    host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                                return interrupted_turn(usage, billing, throughput);
+                            }
+                            // 上限 / 窗格冲突：工具级失败回给模型，本轮继续。
+                            Err(HostError::Failed { code }) => {
+                                ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
                             }
                         }
                     }

@@ -116,6 +116,90 @@ pub(super) fn project_attention_to_pane(
     }
 }
 
+/// 将一条 Daemon 推送/快照中的异步提问投影到指定窗格（幂等去重，不抢占当前面板）。
+pub(super) fn project_async_ask_to_pane(
+    target: &mut Pane,
+    pane: PaneId,
+    session_id: &str,
+    generation: u64,
+    call_id: &str,
+    questions: &[crate::chat::tools::ask::AskQuestion],
+) -> bool {
+    let already = target
+        .lx
+        .ask
+        .as_ref()
+        .is_some_and(|a| a.async_mode && a.call_id == call_id)
+        || target.lx.async_asks.iter().any(|a| a.call_id == call_id);
+    if already {
+        return false;
+    }
+    let key = RequestKey {
+        pane,
+        session: session_id.to_string(),
+        generation,
+    };
+    let mut ask =
+        crate::app::state::AskState::new_async(key, call_id.to_string(), questions.to_vec());
+    let editor_width = target
+        .lx
+        .input_width()
+        .saturating_add(crate::tiling::LX_INPUT_PREFIX)
+        .saturating_add(crate::tiling::LX_INPUT_SCROLLBAR)
+        .saturating_sub(crate::tiling::LX_ASK_EDITOR_INSET)
+        .max(1);
+    ask.resize_editor(editor_width, crate::tiling::LX_ASK_EDITOR_ROWS);
+    target.lx.push_async_ask(ask).is_ok()
+}
+
+/// 按 Daemon `/snapshot` 返回的 `pending_async_asks` 全量对账指定窗格的异步待答队列：
+/// 移除快照中已不存在的过期项，并补齐缺失项。
+pub(super) fn sync_pending_async_asks_to_pane(
+    state: &mut AppState,
+    pane: PaneId,
+    session_id: &str,
+    pending: &[crate::daemon::protocol::PendingAsyncAskSnapshot],
+) -> bool {
+    let mut changed = false;
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        if target.lx.chat.session_id.as_deref() != Some(session_id) {
+            return false;
+        }
+        let mut stale_ids = Vec::new();
+        if let Some(active) = target.lx.ask.as_ref()
+            && active.async_mode
+            && !pending.iter().any(|item| item.call_id == active.call_id)
+        {
+            stale_ids.push(active.call_id.clone());
+        }
+        for queued in &target.lx.async_asks {
+            if !pending.iter().any(|item| item.call_id == queued.call_id)
+                && !stale_ids.iter().any(|id| id == &queued.call_id)
+            {
+                stale_ids.push(queued.call_id.clone());
+            }
+        }
+        for cid in stale_ids {
+            changed |= crate::event::chat::ask_async::apply_resolved_to_pane(target, &cid, None);
+        }
+        for item in pending {
+            changed |= project_async_ask_to_pane(
+                target,
+                pane,
+                session_id,
+                item.generation,
+                &item.call_id,
+                &item.questions,
+            );
+        }
+    }
+    if changed {
+        crate::app::update::mark_pane_layout_dirty(state, pane);
+        super::super::refresh_lx_status(state, pane);
+    }
+    changed
+}
+
 /// 确保本轮 `user` 与 `assistant` 消息严格按时间线顺序排列（`user` 恒在 `assistant` 之前），
 /// 防止 `TurnSubmitted` / `PartDelta` 先于快照到达时把用户消息追加到助手消息下方。
 #[allow(clippy::too_many_arguments)]

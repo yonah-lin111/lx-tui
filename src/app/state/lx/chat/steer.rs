@@ -24,6 +24,19 @@ pub struct PendingSteer {
     pub model: ModelSnapshot,
 }
 
+/// 一条已作答、等待注入模型的异步提问答案。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAsyncAnswer {
+    /// 对应 `ask_async` 工具调用的 `call_id`（用于消解与卡片更新）。
+    pub call_id: String,
+    /// 结构化用户答案注入文本（`<user_answer ...>`）。
+    pub text: String,
+    /// 用户答案（用于回填历史卡片 `Qn/An`）。
+    pub answers: crate::chat::tools::AskAnswers,
+    /// 提交时冻结的模型快照。
+    pub model: ModelSnapshot,
+}
+
 impl PendingSteer {
     /// 准备给模型的去重图片数量。
     pub fn image_count(&self) -> usize {

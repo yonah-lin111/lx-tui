@@ -166,6 +166,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                     plan_bound_docs: Vec::new(),
                     pending_build_review: None,
                 }),
+                pending_async_asks: Vec::new(),
             }),
         },
     ));

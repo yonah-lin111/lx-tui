@@ -167,7 +167,8 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             let is_user = msg.role == "user"
                 && msg.shell.is_none()
                 && msg.reports.is_empty()
-                && !msg.is_build_approved();
+                && !msg.is_build_approved()
+                && !msg.is_async_answer();
             if is_user && super::context_injection::has_unannounced_sections(msg, &announced_events)
             {
                 out.push(TimelineEntry::ContextInjection(message));

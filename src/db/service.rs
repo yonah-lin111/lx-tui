@@ -679,6 +679,9 @@ impl Persistence {
             | Effect::RevealInFileManager { .. }
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
+            | Effect::AnswerAsyncAsk { .. }
+            | Effect::DismissAsyncAsk { .. }
+            | Effect::RequeueAsyncAsk { .. }
             | Effect::AnswerApproval { .. } => {
                 tracing::warn!("chat network effect reached persistence pump");
                 false
@@ -764,6 +767,9 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::RevealInFileManager { .. }
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
+            | Effect::AnswerAsyncAsk { .. }
+            | Effect::DismissAsyncAsk { .. }
+            | Effect::RequeueAsyncAsk { .. }
             | Effect::AnswerApproval { .. }
             | Effect::PersistWorkMode { .. }
             | Effect::ResolveBuildReview { .. }

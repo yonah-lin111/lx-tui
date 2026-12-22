@@ -72,7 +72,8 @@ pub use approval::{
     select_approval as select_lx_approval,
 };
 pub use ask::{
-    apply_ask_click, apply_ask_paste, apply_ask_wheel, apply_input as apply_ask_input, submit_all,
+    apply_ask_click, apply_ask_paste, apply_ask_wheel, apply_input as apply_ask_input,
+    collapse_async_ask, expand_async_ask, submit_all,
 };
 pub use btw::{
     AcceptedBtw, BtwToolSettlement, BtwToolUpdate, apply_btw_buffer_deltas,
@@ -186,9 +187,9 @@ pub use steer::on_finish_ack;
 pub use sticky::{collapse_sticky_summary, jump_sticky_prompt};
 pub use stop::{STOP_ARM_WINDOW, escape_stop, stop_stream};
 pub use subagent::{
-    apply_deltas as apply_subagent_deltas, flush_subagent_cards, on_report_batch_committed,
-    on_subagent_auto_compact, on_subagent_delta, on_subagent_finished, on_subagent_loaded,
-    on_subagent_started, on_subagent_tool_pending, on_subagent_tool_running,
+    apply_deltas as apply_subagent_deltas, flush_subagent_cards, on_async_answer_committed,
+    on_report_batch_committed, on_subagent_auto_compact, on_subagent_delta, on_subagent_finished,
+    on_subagent_loaded, on_subagent_started, on_subagent_tool_pending, on_subagent_tool_running,
     on_subagent_tool_settled, open_agent_page, refresh_subagent_cards,
     request_subagent_cards_refresh, restore_selected_task_agent, scroll_agents_detail,
     select_task_agent, set_subagent_list, set_task_agents_scroll, stop_selected_subagent,

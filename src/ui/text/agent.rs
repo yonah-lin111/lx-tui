@@ -717,6 +717,37 @@ pub const ASK_FOOTER_CANCEL_ARMED: &str = "esc again to cancel";
 pub const ASK_TOAST_ANSWER_REQUIRED: &str = "select an answer first";
 /// 卡片状态文字：等待作答（运行中）。
 pub const ASK_WAITING: &str = "waiting for you";
+/// 异步提问卡片待答状态（使用 `async` 区分异步提问，不再使用 `pending`）。
+pub const ASK_ASYNC_PENDING: &str = "async";
+/// 异步提问面板标题标签（`Ask · async`）。
+pub const ASK_ASYNC_TITLE_TAG: &str = "async";
+/// 异步提问答案回注系统卡片标题（`◆ Async answer`）。
+pub const ASK_ASYNC_ANSWER_TITLE: &str = "Async answer";
+/// 异步提问通知条快捷键提示（单行 `? n question · shift + →`）。
+pub const ASK_ASYNC_NOTICE_HINT: &str = "shift + →";
+/// 异步提问展开态底栏右侧快捷键提示（单条：收起 / 取消）。
+pub const ASK_ASYNC_FOOTER_HIDE: &str = "shift+←/esc hide · ^d dismiss";
+/// 异步提问展开态底栏右侧快捷键提示（多条：左右切换 / 收起 / 取消）。
+pub const ASK_ASYNC_FOOTER_MULTI: &str = "shift+←/→ switch · esc hide · ^d dismiss";
+pub fn ask_async_notice_title(count: usize) -> String {
+    let noun = if count == 1 { "question" } else { "questions" };
+    format!("{count} {noun}")
+}
+pub fn ask_async_notice(count: usize) -> String {
+    format!(
+        "? {} · {ASK_ASYNC_NOTICE_HINT}",
+        ask_async_notice_title(count)
+    )
+}
+/// 异步提问答案投递失败（无绑定会话 / 落库失败）时的窗格内提示。
+pub const ASK_ASYNC_DELIVERY_FAILED: &str = "async answer could not be delivered";
+/// 步边界给模型的英文提醒（不重复堆叠）。
+pub fn ask_async_pending_reminder(count: usize) -> String {
+    let noun = if count == 1 { "question" } else { "questions" };
+    format!(
+        "Pending async {noun}: {count} (user will answer later). Continue working; do not repeat them."
+    )
+}
 /// 历史里的空答案（异常数据兜底，不画成空行）。
 pub const ASK_NO_ANSWER: &str = "(no answer)";
 

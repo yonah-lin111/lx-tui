@@ -443,6 +443,11 @@ pub(crate) fn detail_of(
         ToolExecutionResult::Ask { questions } => Some(crate::app::state::ToolDetailView::Ask(
             crate::app::state::AskDetailView::from_answered(questions),
         )),
+        ToolExecutionResult::AskAsyncAccepted { questions, .. } => {
+            Some(crate::app::state::ToolDetailView::Ask(
+                crate::app::state::AskDetailView::from_async_questions(questions),
+            ))
+        }
         ToolExecutionResult::Edit { .. }
         | ToolExecutionResult::Write { .. }
         | ToolExecutionResult::Failed { .. } => {

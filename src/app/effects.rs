@@ -301,10 +301,32 @@ pub enum Effect {
         call_id: String,
         decision: crate::app::state::lx::ExternalUrlDecision,
     },
-    /// 用户按 `Esc` 取消当前外部 ACP 提问（只取消该外部 elicitation，不打断主 Agent 轮次）。
+    /// 外部实例的提问：只取消该外部 elicitation 并弹出下一条；不打断主 Agent 轮次。
     CancelExternalAsk {
         key: crate::app::state::lx::RequestKey,
         call_id: String,
+    },
+    /// 提交一条异步提问答案；事件层负责注入后续上下文（忙: step 边界 / 闲: 新 turn）。
+    AnswerAsyncAsk {
+        pane: crate::tiling::PaneId,
+        call_id: String,
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
+        answers: crate::chat::tools::AskAnswers,
+    },
+    /// 显式取消一条异步提问（标记 dismissed，不打断主 Agent 轮次）。
+    ///
+    /// 可选携带 `session_id`，避免删空会话重置窗格 `session_id` 后 Daemon 桥丢弃取消同步。
+    DismissAsyncAsk {
+        pane: crate::tiling::PaneId,
+        session_id: Option<String>,
+        call_id: String,
+    },
+    /// `/rewind` 撤销 `◆ Async answer` 后，通知 Daemon 将对应异步提问重新登记回待答队列。
+    RequeueAsyncAsk {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        call_id: String,
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
     },
     /// Committing 阶段取消：等 DB ack 后直接落 interrupted、不发 HTTP。
     CancelChatCommit {

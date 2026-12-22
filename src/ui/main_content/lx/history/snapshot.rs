@@ -429,15 +429,20 @@ impl Builder<'_> {
             // Plan 批准切 Build 的系统注入：画 `◆ Build approved` 系统事件卡，不画普通用户气泡。
             self.build_approved(source, message_index, message, &mut blocks);
             self.usage_card_tail(source, message_index, message, &mut blocks);
+        } else if message.is_async_answer() {
+            // 异步提问答案回注：画 `◆ Async answer` 系统事件卡，不画普通用户气泡。
+            self.async_answer(source, message_index, message, &mut blocks);
+            self.usage_card_tail(source, message_index, message, &mut blocks);
         } else {
             self.steps(source, message_index, message, &mut blocks);
             self.tail(source, message_index, message, &mut blocks);
         }
-        // 汇报行与 `◆ Build approved` 系统卡片不是用户气泡：置顶行与用户底色据此跳过它。
+        // 汇报行、`◆ Build approved` 与 `◆ Async answer` 系统卡片不是用户气泡：置顶行与用户底色据此跳过它。
         let is_user = message.role == "user"
             && message.shell.is_none()
             && message.reports.is_empty()
-            && !message.is_build_approved();
+            && !message.is_build_approved()
+            && !message.is_async_answer();
         Arc::make_mut(&mut self.snapshot.messages)[message_index] = MessageRows {
             start,
             end: self.rows,
@@ -696,6 +701,35 @@ impl Builder<'_> {
                 clickable: true,
             });
         }
+        blocks.push(block);
+    }
+
+    /// 异步提问答案回注的系统事件卡片（`◆ Async answer`）。
+    fn async_answer(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
+        let created_at_ms = source.chat.message_time(&message.id);
+        let start = self.rows;
+        let width = self.width;
+        let key = BlockKey {
+            message_index,
+            step_index: super::cache::ASYNC_ANSWER_SLOT_BLOCK,
+            width,
+            sig: super::async_answer::block_signature(message, created_at_ms),
+        };
+        let block = self.block(
+            key,
+            BlockSource::AsyncAnswer { message_index },
+            start,
+            || BlockPaint::SystemEvent {
+                card: Arc::new(super::async_answer::build(message, created_at_ms, width)),
+            },
+        );
+        self.rows += block.rows;
         blocks.push(block);
     }
 

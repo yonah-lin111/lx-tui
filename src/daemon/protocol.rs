@@ -252,6 +252,30 @@ pub struct SessionSnapshotResponse {
     pub snapshot_seq: u64,
     pub session_id: String,
     pub live: Option<LiveTurnSnapshot>,
+    /// 该会话在 Daemon 中仍未作答/未取消的异步提问队列（跨轮保留，供重连/切会话水合）。
+    #[serde(default)]
+    pub pending_async_asks: Vec<PendingAsyncAskSnapshot>,
+}
+
+/// 单条挂起中的异步提问快照（供 SSE 推送与 `/snapshot` 水合）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingAsyncAskSnapshot {
+    pub call_id: String,
+    pub generation: u64,
+    pub questions: Vec<crate::chat::tools::ask::AskQuestion>,
+}
+
+/// `POST /api/sessions/:id/ask-async/:call_id/answer` 请求体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsyncAskAnswerRequest {
+    pub questions: Vec<crate::chat::tools::ask::AskQuestion>,
+    pub answers: crate::chat::tools::ask::AskAnswers,
+}
+
+/// `POST /api/sessions/:id/ask-async/:call_id/requeue` 请求体（`/rewind` 撤销回答注入后恢复待答）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsyncAskRequeueRequest {
+    pub questions: Vec<crate::chat::tools::ask::AskQuestion>,
 }
 
 /// `POST /api/sessions/:id/turns` 请求体。
@@ -487,6 +511,21 @@ pub enum DaemonEvent {
     AttentionResolved {
         session_id: String,
         request_id: String,
+    },
+    /// `ask_async` 新登记一条待答异步提问（非阻塞，不改写会话活跃阻塞状态，跨终端广播）。
+    AsyncAskAdded {
+        session_id: String,
+        generation: u64,
+        call_id: String,
+        questions: Vec<crate::chat::tools::ask::AskQuestion>,
+    },
+    /// 一条异步提问已被作答投递或用户显式取消（跨终端同步消解并回填历史卡片）。
+    AsyncAskResolved {
+        session_id: String,
+        call_id: String,
+        /// `Some(answers)` 表示已作答，`None` 表示已显式取消（dismissed）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<crate::chat::tools::ask::AskAnswers>,
     },
     SteerAccepted {
         session_id: String,

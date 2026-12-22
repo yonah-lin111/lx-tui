@@ -263,6 +263,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
                     plan_bound_docs: Vec::new(),
                     pending_build_review: None,
                 }),
+                pending_async_asks: Vec::new(),
             }),
         }
     ));
@@ -435,6 +436,7 @@ fn late_user_message_in_snapshot_always_orders_before_assistant_and_closes_think
                     plan_bound_docs: Vec::new(),
                     pending_build_review: None,
                 }),
+                pending_async_asks: Vec::new(),
             }),
         },
     );
@@ -1006,4 +1008,151 @@ fn steer_submit_failed_while_streaming_downgrades_slot_and_cancel_failed_warns()
         .as_ref()
         .expect("warning toast");
     assert!(toast.message.contains("connection reset"));
+}
+
+#[test]
+fn daemon_async_ask_survives_turn_settle_and_resolves_across_events_and_snapshot() {
+    use crate::chat::tools::ask::{AskOption, AskQuestion};
+    use crate::daemon::protocol::PendingAsyncAskSnapshot;
+
+    let mut state = ready_state("async-daemon");
+    let pane = focus_pane(&state);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-async".into());
+        target.lx.chat.request = RequestState::Streaming {
+            key: crate::app::state::RequestKey {
+                pane,
+                session: "sess-async".into(),
+                generation: 1,
+            },
+            assistant_id: "a-1".into(),
+        };
+    }
+
+    let questions = vec![AskQuestion {
+        id: "q1".into(),
+        header: "Layout".into(),
+        question: "Which layout?".into(),
+        multi_select: false,
+        options: vec![AskOption {
+            label: "Split".into(),
+            description: String::new(),
+            preview: None,
+        }],
+    }];
+
+    // 1. Daemon SSE AsyncAskAdded 推送到窗格。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::AsyncAskAdded {
+                session_id: "sess-async".into(),
+                generation: 1,
+                call_id: "call-a1".into(),
+                questions: questions.clone(),
+            },
+        }]),
+    ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.async_asks.len(),
+        1
+    );
+
+    // 2. 本轮正常结算 SessionExecutionSettled 不得清空未答异步题。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 2,
+            timestamp_ms: 2_000,
+            event: DaemonEvent::SessionExecutionSettled {
+                session_id: "sess-async".into(),
+                generation: 1,
+                assistant_message_id: "a-1".into(),
+                status: "complete".into(),
+                stop_reason: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                cost_usd: None,
+                revision: 1,
+            },
+        }]),
+    ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.async_asks.len(),
+        1,
+        "轮次结算后未答异步题必须保留"
+    );
+
+    // 3. AsyncAskResolved 消解待答题。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 3,
+            timestamp_ms: 3_000,
+            event: DaemonEvent::AsyncAskResolved {
+                session_id: "sess-async".into(),
+                call_id: "call-a1".into(),
+                answers: None,
+            },
+        }]),
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .async_asks
+            .is_empty()
+    );
+
+    // 4. 空闲会话重连快照（live: None）仍可水合 pending_async_asks。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::SessionSnapshot {
+            pane: Some(pane),
+            snapshot: Box::new(SessionSnapshotResponse {
+                snapshot_seq: 4,
+                session_id: "sess-async".into(),
+                live: None,
+                pending_async_asks: vec![PendingAsyncAskSnapshot {
+                    call_id: "call-a2".into(),
+                    generation: 2,
+                    questions: questions.clone(),
+                }],
+            }),
+        },
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .async_asks
+            .front()
+            .map(|a| a.call_id.as_str()),
+        Some("call-a2")
+    );
+
+    // 5. AsyncAskAnswerFailed 放回队首并弹窗格内提示。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::AsyncAskAnswerFailed {
+            pane,
+            session_id: "sess-async".into(),
+            call_id: "call-a3".into(),
+            questions,
+        },
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.async_asks.front().map(|a| a.call_id.as_str()),
+        Some("call-a3")
+    );
+    assert!(target.lx.toast.is_some());
 }

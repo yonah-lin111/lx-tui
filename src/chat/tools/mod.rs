@@ -47,8 +47,9 @@ mod test_support;
 mod tests;
 
 pub use ask::{
-    ASK_TOOL, AnsweredQuestion, AskAnswers, AskOption, AskQuestion, answered_result,
-    parse_arguments as parse_ask_arguments,
+    ASK_ASYNC_TOOL, ASK_TOOL, AnsweredQuestion, AskAnswers, AskOption, AskQuestion,
+    answered_result, async_accepted_result, parse_arguments as parse_ask_arguments,
+    parse_async_arguments,
 };
 pub use diff::{
     DiffCounts, DiffHunk, DiffLine, DiffLineKind, DiffUnavailableReason, FileDiff, MAX_DIFF_LINES,
@@ -190,6 +191,7 @@ pub fn execute_with(
         | "write_stdin"
         | "update_plan"
         | ASK_TOOL
+        | ask::ASK_ASYNC_TOOL
         | web_search::WEB_SEARCH_TOOL
         | "change_directory"
         | crate::chat::hybrid::HYBRID_TOOL_NAME => ToolFailure::new(

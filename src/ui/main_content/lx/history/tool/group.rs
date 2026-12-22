@@ -59,6 +59,7 @@ pub(crate) fn is_groupable(call: &ToolCallView) -> bool {
     !(matches!(
         call.name.as_str(),
         "ask"
+            | "ask_async"
             | "preview"
             | "wait_agent"
             | "change_directory"
@@ -401,7 +402,11 @@ pub(crate) fn draw_body_animated(
                 last,
             );
         }
-        None if call.name == crate::chat::tools::ask::ASK_TOOL => {
+        None if matches!(
+            call.name.as_str(),
+            crate::chat::tools::ask::ASK_TOOL | crate::chat::tools::ask::ASK_ASYNC_TOOL
+        ) =>
+        {
             super::ask::draw_body(
                 grid,
                 rect,

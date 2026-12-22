@@ -560,6 +560,20 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         LxInput::BackgroundShell => {
             let _ = super::chat::background::background_running_shell(state, pane_id);
         }
+        // Shift+→：存在待答异步提问且当前未在做输入文本选区、无浮层时直接打开队首问题面板
+        // （对齐 Codex 快捷键行为，保留输入框草稿不变）。
+        LxInput::SelectRight
+            if !lx.has_text_selection()
+                && !lx.async_asks.is_empty()
+                && lx.ask.is_none()
+                && lx.task.is_none()
+                && !panel_open
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none() =>
+        {
+            super::chat::expand_async_ask(state, pane_id);
+        }
         command if is_select_command(command) => {
             if command == LxInput::SelectAll || !lx.has_text_selection() {
                 clear_selection(state);
@@ -603,8 +617,16 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             after_editor_edit(state, pane_id, command);
         }
         // 无面板且 Native 空闲时 Enter 发送；流中不重复发送。
+        // 存在待答异步题且输入为空时，Enter 改为展开队首异步题（不触碰草稿）。
         LxInput::Enter => {
-            super::chat::try_send(state, pane_id);
+            let expand_async = state.pane_anywhere(pane_id).is_some_and(|target| {
+                target.lx.input.trim().is_empty() && !target.lx.async_asks.is_empty()
+            });
+            if expand_async {
+                super::chat::expand_async_ask(state, pane_id);
+            } else {
+                super::chat::try_send(state, pane_id);
+            }
         }
         // 无面板：先清理展开芯片选区或收起全部展开芯片；再退回 Web 一级态；再判空 Shell 退出或停止待命。
         LxInput::Escape => {
@@ -886,6 +908,9 @@ pub fn resize_standalone_lx(state: &mut AppState, area: Rect) {
         for queued in &mut pane.lx.ask_queue {
             queued.resize_editor(ask_width, ask_rows);
         }
+        for queued in &mut pane.lx.async_asks {
+            queued.resize_editor(ask_width, ask_rows);
+        }
         (old_size.cols, old_size.rows) != (cols, rows)
     };
     if changed {
@@ -961,6 +986,9 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
             }
             for queued in &mut pane.lx.ask_queue {
                 queued.resize_editor(ask_width, ask_rows);
+            }
+            for pending in &mut pane.lx.async_asks {
+                pending.resize_editor(ask_width, ask_rows);
             }
             if (old_size.cols, old_size.rows) != (cols, rows) {
                 for run in &mut pane.lx.agents.runs {

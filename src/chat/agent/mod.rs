@@ -55,9 +55,9 @@ mod tests;
 /// 工具面：决定一次请求声明哪些工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSurface {
-    /// 主 agent：内置工具 + 7 个子代理控制工具（21 项）。
+    /// 主 agent：内置工具 + 7 个子代理控制工具（22 项）。
     Main,
-    /// Hybrid 主 agent：21 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（22 项）。
+    /// Hybrid 主 agent：22 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（23 项）。
     HybridMain,
     /// 只读调查。
     Explorer,
@@ -67,14 +67,14 @@ pub enum ToolSurface {
     ExecutorCoordinator,
     /// 专职监控子 agent：4 项工具（`read`, `search`, `exec_command`, `write_stdin`），任何深度均不含写文件与控制工具。
     Monitor,
-    /// CLI exec 无头主 agent：剔除交互式 ask 后的全部主工具（18 项）。
+    /// CLI exec 无头主 agent：剔除交互式 ask/ask_async + 计划审批后的全部主工具（18 项）。
     ExecMain,
     /// 旁路问答（`/btw`）：只读文件检索与时间，不暴露进程、写入或控制工具。
     Btw,
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 21] = [
+const MAIN_TOOLS: [&str; 22] = [
     "read",
     "search",
     "web_search",
@@ -85,6 +85,7 @@ const MAIN_TOOLS: [&str; 21] = [
     "write_stdin",
     "update_plan",
     "ask",
+    crate::chat::tools::ASK_ASYNC_TOOL,
     "curr_time",
     "change_directory",
     "spawn_agent",
@@ -98,8 +99,8 @@ const MAIN_TOOLS: [&str; 21] = [
     crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 21 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 22] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 22 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 23] = [
     "read",
     "search",
     "web_search",
@@ -110,6 +111,7 @@ const HYBRID_MAIN_TOOLS: [&str; 22] = [
     "write_stdin",
     "update_plan",
     "ask",
+    crate::chat::tools::ASK_ASYNC_TOOL,
     "curr_time",
     "change_directory",
     "spawn_agent",
@@ -124,7 +126,8 @@ const HYBRID_MAIN_TOOLS: [&str; 22] = [
     crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask` 与 `enter_plan`/`request_build`，顺序保持一致。
+/// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`/`ask_async` 与 `enter_plan`/`request_build`，
+/// 保持 18 项（顺序与 `MAIN_TOOLS` 一致）。
 const EXEC_MAIN_TOOLS: [&str; 18] = [
     "read",
     "search",

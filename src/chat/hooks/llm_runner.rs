@@ -426,6 +426,9 @@ impl AgentHost for NoopHookAgentHost {
             AgentHostRequest::AskUser { reply, .. } => {
                 let _ = reply.send(Err(HostError::Cancelled));
             }
+            AgentHostRequest::AskUserAsync { reply, .. } => {
+                let _ = reply.send(Err(HostError::Cancelled));
+            }
             AgentHostRequest::EnterPlan { reply, .. } => {
                 let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
                     reason: "hooks cannot change work mode".into(),

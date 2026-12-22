@@ -69,7 +69,85 @@ fn answers() -> crate::chat::tools::AskAnswers {
 }
 
 #[test]
-fn ask_request_lands_in_pane_state_and_streams() {
+fn ask_async_registers_pending_queue_and_returns_immediately() {
+    let (mut state, key) = streaming_state();
+    let mut streams = ChatStreams::default();
+    let (reply, mut receiver) = oneshot::channel();
+    let changed = handle_agent_host_event(
+        &mut state,
+        &mut streams,
+        &Persistence::without_database(),
+        AgentHostEvent::AskUserAsync {
+            key: key.clone(),
+            call_id: "async-1".into(),
+            questions: vec![question("layout")],
+            reply,
+        },
+    );
+    assert!(changed);
+    assert!(
+        matches!(receiver.try_recv(), Ok(Ok(()))),
+        "立即回执登记成功"
+    );
+    let pane = state.pane_anywhere(key.pane).expect("pane");
+    assert!(pane.lx.ask.is_none(), "异步题不占同步活动面板");
+    assert_eq!(pane.lx.async_asks.len(), 1);
+    assert!(pane.lx.async_asks[0].async_mode);
+    assert_eq!(pane.lx.async_asks[0].call_id, "async-1");
+    assert!(streams.asks.is_empty(), "不写入同步 pending 通道");
+}
+
+#[test]
+fn ask_async_rejects_the_fifth_pending_question() {
+    let (mut state, key) = streaming_state();
+    let mut streams = ChatStreams::default();
+    for index in 0..4 {
+        let (reply, _receiver) = oneshot::channel();
+        handle_agent_host_event(
+            &mut state,
+            &mut streams,
+            &Persistence::without_database(),
+            AgentHostEvent::AskUserAsync {
+                key: key.clone(),
+                call_id: format!("async-{index}"),
+                questions: vec![question("layout")],
+                reply,
+            },
+        );
+    }
+    let (reply, mut receiver) = oneshot::channel();
+    let changed = handle_agent_host_event(
+        &mut state,
+        &mut streams,
+        &Persistence::without_database(),
+        AgentHostEvent::AskUserAsync {
+            key: key.clone(),
+            call_id: "async-5".into(),
+            questions: vec![question("layout")],
+            reply,
+        },
+    );
+    assert!(!changed);
+    match receiver.try_recv() {
+        Ok(Err(HostError::Failed { code })) => {
+            assert_eq!(code, crate::event::chat::ask::ASK_ASYNC_LIMIT_CODE);
+        }
+        other => panic!("第 5 道异步题必须失败，实际 {other:?}"),
+    }
+    assert_eq!(
+        state
+            .pane_anywhere(key.pane)
+            .expect("pane")
+            .lx
+            .async_asks
+            .len(),
+        4,
+        "上限后不丢弃旧题"
+    );
+}
+
+#[test]
+fn ask_async_request_lands_in_pane_state_and_streams() {
     let (mut state, key) = streaming_state();
     let mut streams = ChatStreams::default();
     let _reply = request(&mut state, &mut streams, key.clone(), "call-1");
@@ -251,6 +329,36 @@ fn matching_answer_wakes_the_loop_and_clears_state() {
             .lx
             .ask
             .is_none()
+    );
+}
+
+#[test]
+fn cancel_does_not_touch_async_questions() {
+    let (mut state, key) = streaming_state();
+    let mut streams = ChatStreams::default();
+    let (cancel_sender, _cancel) = watch::channel(false);
+    streams.cancels.insert(key.clone(), cancel_sender);
+    let (reply, _receiver) = oneshot::channel();
+    handle_agent_host_event(
+        &mut state,
+        &mut streams,
+        &Persistence::without_database(),
+        AgentHostEvent::AskUserAsync {
+            key: key.clone(),
+            call_id: "async-keep".into(),
+            questions: vec![question("layout")],
+            reply,
+        },
+    );
+    assert!(streams.cancel(&key));
+    assert!(
+        !state
+            .pane_anywhere(key.pane)
+            .expect("pane")
+            .lx
+            .async_asks
+            .is_empty(),
+        "主轮取消不得清除待答异步题"
     );
 }
 

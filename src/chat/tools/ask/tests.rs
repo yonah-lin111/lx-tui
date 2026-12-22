@@ -557,3 +557,31 @@ fn answered_result_missing_id_is_empty_not_fabricated() {
     };
     assert!(questions[0].answers.is_empty());
 }
+
+// ===== ask_async =====
+
+#[test]
+fn parse_async_arguments_shares_ask_validation() {
+    let questions = parse_async_arguments(&valid_json()).expect("async arguments parse");
+    assert_eq!(questions.len(), 1);
+    assert!(parse_async_arguments(r#"{"questions":[]}"#).is_err());
+    assert!(parse_async_arguments("not json").is_err());
+    assert!(parse_async_arguments(r#"{"questions":[{"header":"h"}]}"#).is_err());
+}
+
+#[test]
+fn async_accepted_result_formats_accepted_and_keeps_questions_in_storage() {
+    let questions = parse_async_arguments(&valid_json()).expect("parse");
+    let result = async_accepted_result(&questions, "call-async-1");
+    assert_eq!(
+        crate::chat::tools::format_for_model(&result),
+        "{\"accepted\":true}"
+    );
+    let json = crate::chat::tools::to_result_json(&result).expect("result json");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("json");
+    assert_eq!(value["tool"], "ask_async");
+    assert_eq!(value["accepted"], true);
+    assert_eq!(value["call_id"], "call-async-1");
+    assert_eq!(value["questions"][0]["id"], "layout");
+    assert_eq!(value["questions"][0]["answers"], serde_json::json!([]));
+}

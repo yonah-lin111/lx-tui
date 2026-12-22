@@ -796,11 +796,19 @@ pub fn handle_compact_reverted(
                     None,
                 );
             };
+            let reverted_id = state.pane_anywhere(pane).and_then(|target| {
+                target
+                    .lx
+                    .rewind
+                    .executing
+                    .as_ref()
+                    .map(|execution| execution.target.user_message_id.clone())
+            });
             let changed = crate::app::update::on_compact_reverted(
                 state,
                 pane,
                 session_id,
-                None,
+                reverted_id.as_deref(),
                 Some(checkpoints.clone()),
             );
             sync_revision(state, pane, session_id, revision);

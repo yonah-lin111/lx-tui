@@ -17,8 +17,10 @@ fn tool_order_and_names_are_fixed() {
             "write_stdin",
             "update_plan",
             "ask",
+            "ask_async",
             "curr_time",
             "change_directory",
+            "inspect_command",
             "spawn_agent",
             "send_input",
             "interrupt_agent",
@@ -27,7 +29,8 @@ fn tool_order_and_names_are_fixed() {
             "list_agents",
             "cancel_agent_input",
             "hybrid_agent",
-            "preview",
+            "enter_plan",
+            "request_build",
         ]
     );
 }
@@ -37,19 +40,36 @@ fn tool_order_and_names_are_fixed() {
 fn tools_for_filters_by_surface() {
     use crate::chat::agent::ToolSurface;
     use crate::chat::hybrid::HYBRID_TOOL_NAME;
-    use crate::chat::tools::{SUBAGENT_TOOL_NAMES, TOOL_NAMES};
     let main: Vec<&str> = tools_for(ToolSurface::Main)
         .iter()
         .map(|s| s.name)
         .collect();
-    let mut expected_main: Vec<&str> = TOOL_NAMES
-        .iter()
-        .chain(SUBAGENT_TOOL_NAMES.iter())
-        .copied()
-        .collect();
-    expected_main.push("preview");
+    let expected_main: Vec<&str> = vec![
+        "read",
+        "search",
+        "web_search",
+        "edit",
+        "write",
+        "exec_command",
+        "write_stdin",
+        "update_plan",
+        "ask",
+        "ask_async",
+        "curr_time",
+        "change_directory",
+        "inspect_command",
+        "spawn_agent",
+        "send_input",
+        "interrupt_agent",
+        "resume_agent",
+        "close_agent",
+        "list_agents",
+        "cancel_agent_input",
+        "enter_plan",
+        "request_build",
+    ];
     assert_eq!(main, expected_main);
-    assert_eq!(main.len(), 19);
+    assert_eq!(main.len(), 22);
     assert!(!main.contains(&HYBRID_TOOL_NAME));
     assert!(main.contains(&"change_directory"));
 
@@ -58,14 +78,17 @@ fn tools_for_filters_by_surface() {
         .map(|s| s.name)
         .collect();
     let mut expected_hybrid = expected_main.clone();
-    expected_hybrid.insert(expected_hybrid.len() - 1, HYBRID_TOOL_NAME);
+    expected_hybrid.insert(expected_hybrid.len() - 2, HYBRID_TOOL_NAME);
     assert_eq!(hybrid_main, expected_hybrid);
-    assert_eq!(hybrid_main.len(), 20);
+    assert_eq!(hybrid_main.len(), 23);
     let explorer: Vec<&str> = tools_for(ToolSurface::Explorer)
         .iter()
         .map(|s| s.name)
         .collect();
-    assert_eq!(explorer, vec!["read", "search", "web_search"]);
+    assert_eq!(
+        explorer,
+        vec!["read", "search", "web_search", "inspect_command"]
+    );
     let executor: Vec<&str> = tools_for(ToolSurface::Executor)
         .iter()
         .map(|s| s.name)
@@ -82,7 +105,13 @@ fn tools_for_filters_by_surface() {
             "write_stdin"
         ]
     );
-    for absent in ["ask", "update_plan", "spawn_agent", "change_directory"] {
+    for absent in [
+        "ask",
+        "ask_async",
+        "update_plan",
+        "spawn_agent",
+        "change_directory",
+    ] {
         assert!(!executor.contains(&absent), "{absent}");
     }
 }
@@ -485,6 +514,7 @@ fn btw_tool_surface_is_read_only() {
         "write_stdin",
         "update_plan",
         "ask",
+        "ask_async",
         "spawn_agent",
         "send_input",
         "resume_agent",
@@ -510,11 +540,15 @@ fn spawn_agent_spec_explains_subagent_sandbox_escalation() {
         .iter()
         .find(|spec| spec.name == "spawn_agent")
         .expect("spawn_agent");
-    assert!(spawn.description.contains("shares the session sandbox"));
     assert!(
         spawn
             .description
-            .contains("can request `exec_command` approval")
+            .contains("Delegate one independent question")
+    );
+    assert!(
+        spawn
+            .description
+            .contains("built-in `explorer` is strictly read-only")
     );
 }
 
@@ -548,7 +582,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     }];
     let snapshot = crate::mcp::McpToolSnapshot::default();
     let hybrid_decls = turn_tools_with_hybrid(ToolSurface::HybridMain, &snapshot, None, &catalog);
-    assert_eq!(hybrid_decls.len(), 20);
+    assert_eq!(hybrid_decls.len(), 23);
     let hybrid_decl = hybrid_decls
         .iter()
         .find(|decl| decl.name == HYBRID_TOOL_NAME)
@@ -560,7 +594,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     );
 
     let native_decls = turn_tools_with_hybrid(ToolSurface::Main, &snapshot, None, &catalog);
-    assert_eq!(native_decls.len(), 19);
+    assert_eq!(native_decls.len(), 22);
     assert!(
         !native_decls
             .iter()

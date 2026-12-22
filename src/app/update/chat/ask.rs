@@ -83,16 +83,39 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool
         // 翻页统一滚动整块列表（选项 + 角色画预览）。
         LxInput::PageUp => ask.scroll_page(-1),
         LxInput::PageDown => ask.scroll_page(1),
-        // Esc：外部提问直接取消本次 elicitation（不打断主 Agent）；主提问沿用双击确认。
+        // Shift+←：多条异步题时切到上一条，单条异步题时收起回输入框；同步题忽略。
+        LxInput::SelectLeft if ask.async_mode => {
+            let has_multiple = state
+                .pane_anywhere(pane)
+                .is_some_and(|target| target.lx.async_ask_count() > 1);
+            if has_multiple {
+                rotate_prev_async_ask(state, pane)
+            } else {
+                collapse_async_ask(state, pane)
+            }
+        }
+        // Shift+→：多条待答异步题时切到下一条（保留当前题草稿放回队尾）；单条或同步题忽略。
+        LxInput::SelectRight if ask.async_mode => rotate_next_async_ask(state, pane),
+        // Esc：异步题收起回队列（编辑态仍只退出编辑）；外部提问取消该 elicitation；
+        // 主 Agent 同步提问沿用双击取消整轮。
         LxInput::Escape => cancel_or_escape(state, pane),
+        // Ctrl+D：显式取消当前展开的异步题（不打断主轮）。
+        LxInput::StopProcess => dismiss_active_async_ask(state, pane),
         // 其余键吞掉：绝不让它们漏进被隐藏的草稿。
         _ => false,
     }
 }
 
-/// `Esc` 动作：外部提问（`source.is_some()`）仅取消该外部 elicitation 并弹出下一条；
-/// 主 Agent 提问仍沿用双击取消整轮。
+/// `Esc` 动作：异步提问只收起回队列；外部提问仅取消该外部 elicitation 并弹出下一条；
+/// 主 Agent 同步提问仍沿用双击取消整轮。
 fn cancel_or_escape(state: &mut AppState, pane: PaneId) -> bool {
+    let is_async = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.ask.as_ref())
+        .is_some_and(|ask| ask.async_mode);
+    if is_async {
+        return collapse_async_ask(state, pane);
+    }
     let is_external = state
         .pane_anywhere(pane)
         .and_then(|target| target.lx.ask.as_ref())
@@ -102,6 +125,102 @@ fn cancel_or_escape(state: &mut AppState, pane: PaneId) -> bool {
     } else {
         escape_stop(state, pane)
     }
+}
+
+/// 展开队首异步题（空输入 Enter / 点击通知条）；返回是否产生状态变化。
+pub fn expand_async_ask(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    if target.lx.ask.is_some() {
+        return false;
+    }
+    let promoted = target.lx.promote_next_async_ask();
+    if promoted {
+        let width = target
+            .lx
+            .input_width()
+            .saturating_add(crate::tiling::LX_INPUT_PREFIX)
+            .saturating_add(crate::tiling::LX_INPUT_SCROLLBAR)
+            .saturating_sub(crate::tiling::LX_ASK_EDITOR_INSET)
+            .max(1);
+        if let Some(ask) = target.lx.ask.as_mut() {
+            ask.resize_editor(width, crate::tiling::LX_ASK_EDITOR_ROWS);
+        }
+    }
+    promoted
+}
+
+/// 收起当前展开的异步题并放回队首（不丢草稿、不产生答案）。
+pub fn collapse_async_ask(state: &mut AppState, pane: PaneId) -> bool {
+    state
+        .pane_mut_anywhere(pane)
+        .is_some_and(|target| target.lx.collapse_active_async_ask())
+}
+
+/// 在多条待答异步题间循环切换（把当前题放回队尾，弹出下一条），保留所有草稿。
+fn rotate_next_async_ask(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let rotated = target.lx.rotate_next_async_ask();
+    if rotated {
+        let width = target
+            .lx
+            .input_width()
+            .saturating_add(crate::tiling::LX_INPUT_PREFIX)
+            .saturating_add(crate::tiling::LX_INPUT_SCROLLBAR)
+            .saturating_sub(crate::tiling::LX_ASK_EDITOR_INSET)
+            .max(1);
+        if let Some(ask) = target.lx.ask.as_mut() {
+            ask.resize_editor(width, crate::tiling::LX_ASK_EDITOR_ROWS);
+        }
+    }
+    rotated
+}
+
+/// 在多条待答异步题间反向切换（把当前题放回队首，弹出上一条），保留所有草稿。
+fn rotate_prev_async_ask(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let rotated = target.lx.rotate_prev_async_ask();
+    if rotated {
+        let width = target
+            .lx
+            .input_width()
+            .saturating_add(crate::tiling::LX_INPUT_PREFIX)
+            .saturating_add(crate::tiling::LX_INPUT_SCROLLBAR)
+            .saturating_sub(crate::tiling::LX_ASK_EDITOR_INSET)
+            .max(1);
+        if let Some(ask) = target.lx.ask.as_mut() {
+            ask.resize_editor(width, crate::tiling::LX_ASK_EDITOR_ROWS);
+        }
+    }
+    rotated
+}
+
+/// 显式取消当前展开的异步题（不发答案、不打断主轮），优先提升排队的同步提问，否则提升下一条异步题。
+fn dismiss_active_async_ask(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let Some(ask) = target.lx.ask.take_if(|ask| ask.async_mode) else {
+        return false;
+    };
+    let session_id = target.lx.chat.session_id.clone();
+    let total = target.lx.async_ask_count();
+    if total == 0 || target.lx.async_ask_cursor >= total {
+        target.lx.async_ask_cursor = 0;
+    }
+    let _ = target.lx.promote_next_ask();
+    state.effects.push(Effect::DismissAsyncAsk {
+        pane,
+        session_id,
+        call_id: ask.call_id.clone(),
+    });
+    let _ = expand_async_ask(state, pane);
+    true
 }
 
 /// 弹出当前外部提问并推入 `Effect::CancelExternalAsk`。
@@ -348,13 +467,18 @@ fn apply_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) -> boo
                 editor.move_down();
                 true
             }),
-        // Esc：单题自由文本走取消/停止路由（外部取消 elicitation，原生沿用双击停止）；其余退出编辑保留文本。
+        // Esc：异步题/普通题只退出编辑（异步题不取消也不打断主轮）；单题自由文本
+        // 走取消/停止路由（外部取消 elicitation，原生沿用双击停止）。
         LxInput::Escape => {
+            let async_mode = state
+                .pane_anywhere(pane)
+                .and_then(|target| target.lx.ask.as_ref())
+                .is_some_and(|ask| ask.async_mode);
             let single_free_text = state
                 .pane_anywhere(pane)
                 .and_then(|target| target.lx.ask.as_ref())
                 .is_some_and(AskState::is_single_free_text);
-            if single_free_text {
+            if single_free_text && !async_mode {
                 cancel_or_escape(state, pane)
             } else {
                 state
@@ -520,6 +644,14 @@ pub fn apply_ask_click(state: &mut AppState, pane: PaneId, hit: AskHit) -> bool 
             let editing = ask.begin_edit();
             moved | editing
         }
+        AskHit::PrevAsyncAsk => {
+            let left = leave_edit(state, pane);
+            left | rotate_prev_async_ask(state, pane)
+        }
+        AskHit::NextAsyncAsk => {
+            let left = leave_edit(state, pane);
+            left | rotate_next_async_ask(state, pane)
+        }
     }
 }
 
@@ -601,8 +733,24 @@ pub fn submit_all(state: &mut AppState, pane: PaneId) -> bool {
     for (index, question) in ask.questions.iter().enumerate() {
         answers.insert(question.id.clone(), ask.answers_at(index));
     }
+    let async_mode = ask.async_mode;
     let key = ask.key.clone();
     let call_id = ask.call_id.clone();
+    if async_mode {
+        let Some(ask) = target.lx.pop_active_ask() else {
+            return false;
+        };
+        let questions = ask.questions;
+        // 异步等待不计入主轮耗时，也不触碰外部 OpenClaw / 主轮取消。
+        state.effects.push(Effect::AnswerAsyncAsk {
+            pane,
+            call_id,
+            questions,
+            answers,
+        });
+        let _ = expand_async_ask(state, pane);
+        return true;
+    }
     let openclaw_id = if target.lx.openclaw.pending_question_id.as_deref() == Some(call_id.as_str())
     {
         target.lx.openclaw.pending_question_id.take()

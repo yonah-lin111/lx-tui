@@ -545,10 +545,20 @@ pub fn handle_rewind_finished(
                         target.lx.cwd_switch.reset();
                         target.lx.recap.reset();
                         target.lx.usage_cards.reset();
+                        let cleared_asks = target.lx.clear_async_asks();
+                        target.lx.compact_pending_cleared_asks.clear();
+                        target.lx.compact_cleared_asks_by_checkpoint.clear();
                         target.lx.clear_rewind();
                         target.lx.reset_session_sandbox_state();
                         crate::app::update::sync_lx_mention_root(state, target_pane);
                         crate::app::update::refresh_lx_status(state, target_pane);
+                        for call_id in cleared_asks {
+                            state.effects.push(Effect::DismissAsyncAsk {
+                                pane: target_pane,
+                                session_id: Some(session_id.to_string()),
+                                call_id,
+                            });
+                        }
                     }
                 }
                 return true;
@@ -647,6 +657,9 @@ pub fn handle_rewind_finished(
                         );
                     }
                     if deleted {
+                        reconcile_async_asks_after_rewind(
+                            state, pane, session_id, &user_text, &view,
+                        );
                         let persisted_mention_cwd =
                             crate::app::state::LxCwdSwitch::persisted_mention_cwd(
                                 &view.cwd_switches,
@@ -672,6 +685,195 @@ pub fn handle_rewind_finished(
                 }
             }
             true
+        }
+    }
+}
+
+/// 撤销删对话后对账异步提问队列：
+/// 1. 撤销异步等待：被删轮次里尚未作答的 `ask_async` 从本地队列/展开面板与 Daemon 同步移除；
+/// 2. 撤销回答注入：若被删的是 `◆ Async answer`（`<user_answer ...>`），且原 `ask_async` 仍在
+///    当前生效上下文（未被更晚的生效 `/compact` 覆盖），从 `arguments_json` 重建原题放回待答队列并通知 Daemon。
+fn reconcile_async_asks_after_rewind(
+    state: &mut AppState,
+    origin_pane: PaneId,
+    session_id: &str,
+    rewound_user_text: &str,
+    view: &crate::db::service::RewindView,
+) {
+    let active_compact_end_seq = view
+        .checkpoints
+        .iter()
+        .filter(|cp| {
+            cp.state == crate::db::chat::COMPACT_ACTIVE
+                && cp.kind == crate::db::chat::CompactKind::Compact
+        })
+        .map(|cp| cp.end_sequence)
+        .max();
+
+    let mut surviving_calls: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for msg in &view.messages {
+        if active_compact_end_seq.is_some_and(|end| msg.sequence <= end) {
+            continue;
+        }
+        for call in &msg.tools {
+            if call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL && call.status == "completed" {
+                surviving_calls.insert(call.call_id.clone(), call.arguments_json.clone());
+            }
+        }
+    }
+
+    // 1. 移除已不在剩余有效上下文中的待答异步提问（撤销异步等待）。
+    let mut dismissed_ids: Vec<String> = Vec::new();
+    for target_pane in state.all_pane_ids() {
+        let Some(target) = state.pane_mut_anywhere(target_pane) else {
+            continue;
+        };
+        if target.lx.chat.session_id.as_deref() != Some(session_id) {
+            continue;
+        }
+        let mut stale_ids = Vec::new();
+        if let Some(active) = target.lx.ask.as_ref()
+            && active.async_mode
+            && !surviving_calls.contains_key(&active.call_id)
+        {
+            stale_ids.push(active.call_id.clone());
+        }
+        for queued in &target.lx.async_asks {
+            if !surviving_calls.contains_key(&queued.call_id)
+                && !stale_ids.iter().any(|id| id == &queued.call_id)
+            {
+                stale_ids.push(queued.call_id.clone());
+            }
+        }
+        for cid in stale_ids {
+            let _ = target.lx.remove_async_ask(&cid);
+            if !dismissed_ids.iter().any(|id| id == &cid) {
+                dismissed_ids.push(cid);
+            }
+        }
+        crate::app::update::mark_pane_layout_dirty(state, target_pane);
+    }
+    for call_id in dismissed_ids {
+        state.effects.push(Effect::DismissAsyncAsk {
+            pane: origin_pane,
+            session_id: Some(session_id.to_string()),
+            call_id,
+        });
+    }
+
+    // 2. 若撤销的是 `◆ Async answer`，将仍在有效上下文中的原 `ask_async` 重建并放回待答队列。
+    if crate::ui::main_content::lx::history::async_answer::is_async_answer_envelope(
+        rewound_user_text,
+    ) {
+        let call_ids =
+            crate::ui::main_content::lx::history::async_answer::extract_call_ids(rewound_user_text);
+        for call_id in call_ids {
+            let Some(args_json) = surviving_calls.get(&call_id) else {
+                continue;
+            };
+            let Ok(questions) = crate::chat::tools::ask::parse_async_arguments(args_json) else {
+                continue;
+            };
+            let mut requeued_any = false;
+            for target_pane in state.all_pane_ids() {
+                let Some(target) = state.pane_mut_anywhere(target_pane) else {
+                    continue;
+                };
+                if target.lx.chat.session_id.as_deref() != Some(session_id) {
+                    continue;
+                }
+                let already_present = target
+                    .lx
+                    .ask
+                    .as_ref()
+                    .is_some_and(|a| a.async_mode && a.call_id == call_id)
+                    || target.lx.async_asks.iter().any(|a| a.call_id == call_id);
+                let mut should_mark_pending = already_present;
+                if !already_present {
+                    let mut ask = crate::app::state::AskState::new_async(
+                        crate::app::state::RequestKey {
+                            pane: target_pane,
+                            session: session_id.to_string(),
+                            generation: 0,
+                        },
+                        call_id.clone(),
+                        questions.clone(),
+                    );
+                    let width = target
+                        .lx
+                        .input_width()
+                        .saturating_add(crate::tiling::LX_INPUT_PREFIX)
+                        .saturating_add(crate::tiling::LX_INPUT_SCROLLBAR)
+                        .saturating_sub(crate::tiling::LX_ASK_EDITOR_INSET)
+                        .max(1);
+                    ask.resize_editor(width, crate::tiling::LX_ASK_EDITOR_ROWS);
+                    if target.lx.push_async_ask(ask).is_ok() {
+                        requeued_any = true;
+                        should_mark_pending = true;
+                    }
+                }
+                // 仅在确实入队或已在队列时，才将对应历史 `■ Ask` 卡片置为 `async` 待答态。
+                if should_mark_pending {
+                    for message in &mut target.lx.chat.messages {
+                        for step in &mut message.steps {
+                            if let crate::app::state::AssistantStepView::Tool { call, .. } = step
+                                && call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL
+                                && call.call_id == call_id
+                                && let Some(detail) = call.detail.as_deref_mut()
+                                && let crate::app::state::ToolDetailView::Ask(view) = detail
+                            {
+                                view.pending = true;
+                            }
+                        }
+                    }
+                }
+                crate::app::update::mark_pane_layout_dirty(state, target_pane);
+                crate::app::update::refresh_lx_status(state, target_pane);
+            }
+            if requeued_any {
+                state.effects.push(Effect::RequeueAsyncAsk {
+                    pane: origin_pane,
+                    session_id: session_id.to_string(),
+                    call_id,
+                    questions,
+                });
+            }
+        }
+    }
+
+    // 3. 对账历史 `ask_async` 卡片：重载 DB 后 `from_value` 默认把 `ask_async` 置为 `pending = true`，
+    //    把不在当前待答队列中的历史卡片（已答、已取消或被生效压缩覆盖）统一置回 `pending = false`。
+    for target_pane in state.all_pane_ids() {
+        let Some(target) = state.pane_mut_anywhere(target_pane) else {
+            continue;
+        };
+        if target.lx.chat.session_id.as_deref() != Some(session_id) {
+            continue;
+        }
+        let mut active_ids: std::collections::HashSet<String> = target
+            .lx
+            .async_asks
+            .iter()
+            .map(|a| a.call_id.clone())
+            .collect();
+        if let Some(active) = target.lx.ask.as_ref()
+            && active.async_mode
+        {
+            active_ids.insert(active.call_id.clone());
+        }
+        for message in &mut target.lx.chat.messages {
+            for step in &mut message.steps {
+                if let crate::app::state::AssistantStepView::Tool { call, .. } = step
+                    && call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL
+                    && !active_ids.contains(&call.call_id)
+                    && let Some(detail) = call.detail.as_deref_mut()
+                    && let crate::app::state::ToolDetailView::Ask(view) = detail
+                    && view.pending
+                {
+                    view.pending = false;
+                }
+            }
         }
     }
 }

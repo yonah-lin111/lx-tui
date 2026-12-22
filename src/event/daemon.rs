@@ -210,6 +210,26 @@ impl DaemonBridge {
                 | Effect::CancelExternalAsk { key, .. } => {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
+                Effect::AnswerAsyncAsk { pane, .. } => {
+                    has_client
+                        && state.daemon.connected
+                        && state.pane_anywhere(*pane).is_some_and(|p| {
+                            matches!(p.lx.entry, LxEntry::Native | LxEntry::Hybrid)
+                                && p.lx.chat.session_id.is_some()
+                        })
+                }
+                Effect::DismissAsyncAsk {
+                    pane, session_id, ..
+                } => {
+                    has_client
+                        && state.daemon.connected
+                        && (session_id.is_some()
+                            || state.pane_anywhere(*pane).is_some_and(|p| {
+                                matches!(p.lx.entry, LxEntry::Native | LxEntry::Hybrid)
+                                    && p.lx.chat.session_id.is_some()
+                            }))
+                }
+                Effect::RequeueAsyncAsk { .. } => has_client && state.daemon.connected,
                 Effect::SubmitDaemonSteer { .. } | Effect::CancelDaemonSteer { .. } => has_client,
                 Effect::StopExternalAgents { .. }
                 | Effect::CancelExternalAgents { .. }
@@ -562,6 +582,79 @@ impl DaemonBridge {
                     tokio::spawn(async move {
                         if let Err(err) = client.reply_attention(&sid, &call_id, &reply).await {
                             tracing::warn!(%err, session = %sid, "daemon cancel external ask failed");
+                        }
+                    });
+                }
+                Effect::AnswerAsyncAsk {
+                    pane,
+                    call_id,
+                    questions,
+                    answers,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let Some(sid) = state
+                        .pane_anywhere(pane)
+                        .and_then(|p| p.lx.chat.session_id.clone())
+                    else {
+                        continue;
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        let req = crate::daemon::protocol::AsyncAskAnswerRequest {
+                            questions: questions.clone(),
+                            answers,
+                        };
+                        if let Err(err) = client.answer_async_ask(&sid, &call_id, &req).await {
+                            tracing::warn!(%err, session = %sid, call_id = %call_id, "daemon answer_async_ask failed");
+                            let _ = tx.send(AppEvent::Daemon(
+                                DaemonClientEvent::AsyncAskAnswerFailed {
+                                    pane,
+                                    session_id: sid,
+                                    call_id,
+                                    questions,
+                                },
+                            ));
+                        }
+                    });
+                }
+                Effect::DismissAsyncAsk {
+                    pane,
+                    session_id,
+                    call_id,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let Some(sid) = session_id.or_else(|| {
+                        state
+                            .pane_anywhere(pane)
+                            .and_then(|p| p.lx.chat.session_id.clone())
+                    }) else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.dismiss_async_ask(&sid, &call_id).await {
+                            tracing::warn!(%err, session = %sid, call_id = %call_id, "daemon dismiss_async_ask failed");
+                        }
+                    });
+                }
+                Effect::RequeueAsyncAsk {
+                    session_id,
+                    call_id,
+                    questions,
+                    ..
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client
+                            .requeue_async_ask(&session_id, &call_id, &questions)
+                            .await
+                        {
+                            tracing::warn!(%err, session = %session_id, call_id = %call_id, "daemon requeue_async_ask failed");
                         }
                     });
                 }

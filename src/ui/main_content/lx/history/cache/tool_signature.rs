@@ -187,8 +187,9 @@ pub(super) fn tool_signature(
             }
         }
         Some(ToolDetailView::Ask(view)) => {
-            // `ask` 的行数取决于题干/答案的折行，文本必须全进指纹（题干限 500 字）。
+            // `ask` 的行数取决于题干/答案的折行，文本与 `pending` 待答态必须全进指纹（题干限 500 字）。
             hash.write_u8(5);
+            hash.write_u8(u8::from(view.pending));
             hash.write_usize(view.questions.len());
             for question in &view.questions {
                 hash.write_str(&question.header);

@@ -513,6 +513,7 @@ pub(crate) fn handle_subagent_auto_compact(
                 && target.lx.chat.session_id.as_deref() == Some(key.session.as_str())
             {
                 target.lx.chat.context_tokens = None;
+                let _ = crate::event::chat::ask_async::clear_for_compact_in_pane(target);
                 if let Some(rev) = updated_revision
                     && let Ok(rev_u64) = u64::try_from(rev)
                 {
@@ -531,6 +532,7 @@ pub(crate) fn handle_subagent_auto_compact(
             }
         }
         for pane_id in &refreshed_panes {
+            update::mark_pane_layout_dirty(state, *pane_id);
             update::refresh_lx_status(state, *pane_id);
         }
         !refreshed_panes.is_empty()

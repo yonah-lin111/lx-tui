@@ -1271,3 +1271,251 @@ fn zero_option_up_stays_in_edit_mode_and_native_esc_arms_then_cancels() {
         "第二次 Esc 取消主轮流"
     );
 }
+
+use crate::app::effects::Effect;
+
+#[test]
+fn async_submit_emits_answer_async_effect_without_clock_compensation() {
+    let mut state = ready_state("草稿 abc");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms() - 10_000);
+        target.lx.ask = Some(AskState::new_async(
+            key.clone(),
+            "call-async".into(),
+            vec![question("q", false, &["A", "B"])],
+        ));
+    }
+    let before = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .turn_started_at_ms;
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ask
+            .as_ref()
+            .is_none_or(|ask| ask.call_id != "call-async"),
+        "单题单选回车后异步面板离开活动槽"
+    );
+    let (call_id, answers) = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::AnswerAsyncAsk {
+                call_id, answers, ..
+            } => Some((call_id.clone(), answers.clone())),
+            _ => None,
+        })
+        .expect("AnswerAsyncAsk");
+    assert_eq!(call_id, "call-async");
+    assert_eq!(answers.get("q"), Some(&vec!["A".to_string()]));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .turn_started_at_ms,
+        before,
+        "异步等待不补偿主轮计时"
+    );
+}
+
+#[test]
+fn esc_collapses_async_question_back_to_queue_keeping_draft() {
+    let mut state = ready_state("草稿 abc");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target.lx.ask = Some(AskState::new_async(
+            key.clone(),
+            "call-async".into(),
+            vec![question("q", false, &["A"])],
+        ));
+    }
+    let input_before = state.pane_anywhere(pane).expect("pane").lx.input.clone();
+    press(&mut state, LxInput::Escape);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.ask.is_none(), "Esc 收起异步面板");
+    assert_eq!(
+        target.lx.async_asks.front().map(|ask| ask.call_id.as_str()),
+        Some("call-async"),
+        "异步题回到队列队首"
+    );
+    assert_eq!(target.lx.input, input_before, "草稿全程不动");
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::CancelChatStream { .. })),
+        "Esc 收起异步题不得取消主轮"
+    );
+}
+
+#[test]
+fn empty_enter_expands_pending_async_question() {
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target
+            .lx
+            .push_async_ask(AskState::new_async(
+                key.clone(),
+                "call-async".into(),
+                vec![question("q", false, &["A"])],
+            ))
+            .expect("push");
+    }
+    press(&mut state, LxInput::Enter);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.ask.is_some(), "空输入 Enter 展开异步题");
+    assert!(target.lx.async_asks.is_empty());
+}
+
+#[test]
+fn ctrl_d_dismisses_active_async_question_without_cancelling_turn() {
+    let mut state = ready_state("draft");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target.lx.ask = Some(AskState::new_async(
+            key.clone(),
+            "call-async".into(),
+            vec![question("q", false, &["A"])],
+        ));
+    }
+    press(&mut state, LxInput::StopProcess);
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::DismissAsyncAsk { call_id, .. } if call_id == "call-async")),
+        "Ctrl+D 发出 DismissAsyncAsk"
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::CancelChatStream { .. })),
+        "显式取消异步题不打断主轮"
+    );
+}
+
+#[test]
+fn shift_right_opens_async_question_preserving_draft_and_shift_left_collapses() {
+    let mut state = ready_state("keep my draft");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target
+            .lx
+            .push_async_ask(AskState::new_async(
+                key.clone(),
+                "async-1".into(),
+                vec![question("q1", false, &["A", "B"])],
+            ))
+            .expect("push 1");
+        target
+            .lx
+            .push_async_ask(AskState::new_async(
+                key.clone(),
+                "async-2".into(),
+                vec![question("q2", false, &["X", "Y"])],
+            ))
+            .expect("push 2");
+    }
+    // 输入框有草稿但无文本选区时，Shift+Right 直接打开队首异步题且不改草稿。
+    press(&mut state, LxInput::SelectRight);
+    {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(
+            target.lx.ask.as_ref().map(|a| a.call_id.as_str()),
+            Some("async-1"),
+            "Shift+Right 打开队首异步题"
+        );
+        assert_eq!(target.lx.input, "keep my draft", "草稿完整保留");
+    }
+    // 面板展开态按 Shift+Right 切到下一条待答异步题。
+    press(&mut state, LxInput::SelectRight);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.lx.ask.as_ref())
+            .map(|a| a.call_id.as_str()),
+        Some("async-2"),
+        "Shift+Right 轮转到下一条异步题"
+    );
+    // 面板展开态存在多条异步题时，Shift+Left 反向切回上一条异步题，Esc 收起回输入框。
+    press(&mut state, LxInput::SelectLeft);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.lx.ask.as_ref())
+            .map(|a| a.call_id.as_str()),
+        Some("async-1"),
+        "多条异步题时 Shift+Left 切回上一条"
+    );
+    press(&mut state, LxInput::Escape);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.ask.is_none(), "Esc 收起异步面板");
+    assert_eq!(
+        target.lx.async_asks.front().map(|a| a.call_id.as_str()),
+        Some("async-1"),
+        "收起的异步题回到队列队首"
+    );
+    assert_eq!(target.lx.input, "keep my draft");
+}
+
+#[test]
+fn shift_right_preserves_active_text_selection_instead_of_opening_async_question() {
+    let mut state = ready_state("hello");
+    let pane = focus_pane(&state);
+    let key = key_for(pane);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(key.session.clone());
+        target.lx.cursor = 1;
+        target
+            .lx
+            .push_async_ask(AskState::new_async(
+                key.clone(),
+                "async-sel".into(),
+                vec![question("q", false, &["A"])],
+            ))
+            .expect("push");
+    }
+    // 先用 Shift+Left 建立输入框选区，随后 Shift+Right 应继续调整选区而不是突然打开异步题。
+    press(&mut state, LxInput::SelectLeft);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .has_text_selection()
+    );
+    press(&mut state, LxInput::SelectRight);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(
+        target.lx.ask.is_none(),
+        "有激活文本选区时不抢占 Shift+Right"
+    );
+    assert_eq!(target.lx.async_asks.len(), 1);
+}

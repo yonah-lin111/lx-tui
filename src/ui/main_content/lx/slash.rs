@@ -189,6 +189,16 @@ fn items_with_extra<'a>(
                         && *action == crate::app::state::RewindAction::RestoreCompact
                     {
                         text::LX_REPORT_REWIND_ACTION
+                    } else if panel.async_answer {
+                        match *action {
+                            crate::app::state::RewindAction::RevertAndDelete => {
+                                text::LX_REWIND_ACTION_ASYNC_ANSWER_REVERT_AND_DELETE
+                            }
+                            crate::app::state::RewindAction::DeleteOnly => {
+                                text::LX_REWIND_ACTION_ASYNC_ANSWER_DELETE_ONLY
+                            }
+                            other => action_label(other),
+                        }
                     } else {
                         action_label(*action)
                     },
@@ -748,6 +758,7 @@ fn view<'a>(
         SlashPanel::Rewind(panel) => {
             use crate::app::state::{DetailRewindKind, RewindAction, RewindScope};
             Some(match panel.scope() {
+                RewindScope::Turn if panel.async_answer => text::LX_REWIND_ASYNC_ANSWER_SCOPE,
                 RewindScope::Turn => text::LX_REWIND_SCOPE,
                 RewindScope::Compact => text::LX_COMPACT_SCOPE,
                 RewindScope::ModelSwitch => text::LX_MODEL_SWITCH_SCOPE,

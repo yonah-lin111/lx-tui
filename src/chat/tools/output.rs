@@ -68,6 +68,8 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
         ToolExecutionResult::Process(result) => format_process(result),
         ToolExecutionResult::Plan(snapshot) => format_plan(snapshot),
         ToolExecutionResult::Ask { questions } => format_ask(questions),
+        // 异步提问立即返回 approved 形状；答案随后以结构化用户消息注入。
+        ToolExecutionResult::AskAsyncAccepted { .. } => "{\"accepted\":true}".to_string(),
         ToolExecutionResult::Subagent(outcome) => format_subagent(outcome),
         ToolExecutionResult::Hybrid(outcome) => outcome.format_for_model(),
         ToolExecutionResult::Mcp(result) => {
@@ -615,6 +617,7 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
         ToolExecutionResult::Process(_)
         | ToolExecutionResult::Plan(_)
         | ToolExecutionResult::Ask { .. }
+        | ToolExecutionResult::AskAsyncAccepted { .. }
         | ToolExecutionResult::WorkMode { .. }
         | ToolExecutionResult::Subagent(_) => ToolSummary::default(),
         ToolExecutionResult::InspectCommand(res) => ToolSummary {
@@ -848,6 +851,21 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
                     "header": question.header,
                     "question": question.question,
                     "answers": question.answers,
+                }))
+                .collect::<Vec<_>>(),
+        }),
+        ToolExecutionResult::AskAsyncAccepted { call_id, questions } => json!({
+            "tool": "ask_async",
+            "accepted": true,
+            "call_id": call_id,
+            "questions": questions
+                .iter()
+                .map(|question| json!({
+                    "id": question.id,
+                    "header": question.header,
+                    "question": question.question,
+                    "multi_select": question.multi_select,
+                    "answers": [],
                 }))
                 .collect::<Vec<_>>(),
         }),

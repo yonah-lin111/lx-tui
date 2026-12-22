@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use super::discovery::{EnsureOutcome, base_url, ensure_daemon};
 use super::protocol::{
-    ActiveSessionsResponse, AttentionReply, BackgroundControlRequest, FavoriteRequest,
-    FavoriteResponse, RenameRequest, ServiceInfo, SessionSnapshotResponse, StartTurnRequest,
-    StartTurnResponse, SteerRequest,
+    ActiveSessionsResponse, AsyncAskAnswerRequest, AttentionReply, BackgroundControlRequest,
+    FavoriteRequest, FavoriteResponse, RenameRequest, ServiceInfo, SessionSnapshotResponse,
+    StartTurnRequest, StartTurnResponse, SteerRequest,
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -254,6 +254,70 @@ impl DaemonClient {
             .send_authed(
                 "sync_work_mode",
                 self.http.post(&url).bearer_auth(&info.token),
+            )
+            .await?;
+        let _: serde_json::Value = parse_json_response(resp).await?;
+        Ok(())
+    }
+
+    /// 提交异步提问答案（忙时步边界注入，闲时起合成轮）。
+    pub async fn answer_async_ask(
+        &self,
+        session_id: &str,
+        call_id: &str,
+        req: &AsyncAskAnswerRequest,
+    ) -> Result<(), String> {
+        let info = self.resolve_service().await?;
+        let url = format!(
+            "{}/api/sessions/{session_id}/ask-async/{call_id}/answer",
+            base_url(&info)
+        );
+        let resp = self
+            .send_authed(
+                "answer_async_ask",
+                self.http.post(&url).bearer_auth(&info.token).json(req),
+            )
+            .await?;
+        let _: serde_json::Value = parse_json_response(resp).await?;
+        Ok(())
+    }
+
+    /// 显式取消一条异步提问（不发答案、不打断主轮）。
+    pub async fn dismiss_async_ask(&self, session_id: &str, call_id: &str) -> Result<(), String> {
+        let info = self.resolve_service().await?;
+        let url = format!(
+            "{}/api/sessions/{session_id}/ask-async/{call_id}/dismiss",
+            base_url(&info)
+        );
+        let resp = self
+            .send_authed(
+                "dismiss_async_ask",
+                self.http.post(&url).bearer_auth(&info.token),
+            )
+            .await?;
+        let _: serde_json::Value = parse_json_response(resp).await?;
+        Ok(())
+    }
+
+    /// `/rewind` 撤销回答注入后，重新把原异步提问登记回 Daemon 待答队列。
+    pub async fn requeue_async_ask(
+        &self,
+        session_id: &str,
+        call_id: &str,
+        questions: &[crate::chat::tools::ask::AskQuestion],
+    ) -> Result<(), String> {
+        let info = self.resolve_service().await?;
+        let url = format!(
+            "{}/api/sessions/{session_id}/ask-async/{call_id}/requeue",
+            base_url(&info)
+        );
+        let body = crate::daemon::protocol::AsyncAskRequeueRequest {
+            questions: questions.to_vec(),
+        };
+        let resp = self
+            .send_authed(
+                "requeue_async_ask",
+                self.http.post(&url).bearer_auth(&info.token).json(&body),
             )
             .await?;
         let _: serde_json::Value = parse_json_response(resp).await?;

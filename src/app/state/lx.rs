@@ -57,7 +57,7 @@ pub use approval::{
     ApprovalAction, ApprovalOption, ApprovalState, ExternalApprovalKind, ExternalApprovalOption,
     ExternalUrlDecision,
 };
-pub use ask::{AskEditor, AskHit, AskState, AskWheelZone};
+pub use ask::{AskAsyncPushError, AskEditor, AskHit, AskState, AskWheelZone};
 pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
 pub use chat::{
@@ -291,6 +291,14 @@ pub struct Lx {
     pub ask: Option<AskState>,
     /// 并发提问的 FIFO 待答队列（主 Agent 与多个外部实例同时提问时排队）。
     pub ask_queue: std::collections::VecDeque<AskState>,
+    /// 异步提问待答队列（不占主 `ask` 槽位、不阻塞输入）；上限见 [`AskState::MAX_PENDING_ASYNC_ASKS`]。
+    pub async_asks: std::collections::VecDeque<AskState>,
+    /// 多条异步提问展开时的 0 基当前序号（随左右轮转更新，用于在顶栏展示 `cur/total`）。
+    pub async_ask_cursor: usize,
+    /// 本次进行中的 `/compact` 提前移除的未答异步提问（压缩失败/空增量时自动还原，成功后挂到检查点 ID）。
+    pub compact_pending_cleared_asks: Vec<AskState>,
+    /// 各 `/compact` 检查点清空的未答异步提问（`/rewind` 撤销对应压缩检查点时恢复回待答队列）。
+    pub compact_cleared_asks_by_checkpoint: std::collections::HashMap<String, Vec<AskState>>,
     /// 待处理的沙箱审批（FIFO，队首展示）。
     pub approvals: std::collections::VecDeque<ApprovalState>,
     /// 本会话的沙箱模式覆盖（None = 跟随全局默认）。
@@ -480,6 +488,10 @@ impl Lx {
             task: None,
             ask: None,
             ask_queue: std::collections::VecDeque::new(),
+            async_asks: std::collections::VecDeque::new(),
+            async_ask_cursor: 0,
+            compact_pending_cleared_asks: Vec::new(),
+            compact_cleared_asks_by_checkpoint: std::collections::HashMap::new(),
             approvals: std::collections::VecDeque::new(),
             sandbox_mode: None,
             sandbox_exact_rules: Vec::new(),

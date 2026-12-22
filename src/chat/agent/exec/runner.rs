@@ -332,6 +332,12 @@ impl ExecRunner<'_> {
                 }));
                 None
             }
+            AgentHostRequest::AskUserAsync { reply, .. } => {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: EXEC_ASK_UNSUPPORTED_CODE.to_string(),
+                }));
+                None
+            }
             AgentHostRequest::EnterPlan { reply, .. } => {
                 let _ = reply.send(Ok(crate::chat::agent_loop::EnterPlanOutcome::Blocked {
                     reason: "enter_plan is unsupported in headless exec mode".into(),
