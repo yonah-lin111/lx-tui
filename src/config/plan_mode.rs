@@ -36,8 +36,8 @@ pub const PLAN_CONFIGURABLE_BUILTIN_TOOLS: &[(&str, bool, &str)] = &[
     ("mcp_resources", true, "List and read MCP resources"),
     (
         "change_directory",
-        false,
-        "Switch session cwd to inspect another worktree or directory",
+        true,
+        "Switch session cwd to inspect another worktree or directory (subject to user approval)",
     ),
 ];
 

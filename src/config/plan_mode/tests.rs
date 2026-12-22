@@ -20,7 +20,7 @@ fn default_config_is_valid_and_has_expected_defaults() {
     assert!(cfg.is_builtin_enabled("ask"));
     assert!(cfg.is_builtin_enabled("spawn_agent"));
     assert!(cfg.is_builtin_enabled("mcp_resources"));
-    assert!(!cfg.is_builtin_enabled("change_directory"));
+    assert!(cfg.is_builtin_enabled("change_directory"));
     for prog in ["rg", "git", "wc", "ls", "stat", "file", "diff", "find"] {
         assert!(cfg.is_inspect_program_allowed(prog), "missing {prog}");
     }
