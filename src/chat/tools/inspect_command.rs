@@ -93,13 +93,24 @@ pub struct InspectCommandResult {
 
 /// 严格解析并正向校验 `inspect_command` 参数（默认允许全部已支持只读程序）。
 pub fn parse_inspect_args(raw: &str) -> Result<InspectCommandArgs, String> {
-    parse_inspect_args_with_allowed(raw, None)
+    parse_inspect_args_in_workspace(raw, None, None)
 }
 
 /// 严格解析并正向校验 `inspect_command` 参数；若指定 `allowed_programs`，额外验证程序已在 Plan 配置中启用。
 pub fn parse_inspect_args_with_allowed(
     raw: &str,
     allowed_programs: Option<&BTreeSet<String>>,
+) -> Result<InspectCommandArgs, String> {
+    parse_inspect_args_in_workspace(raw, allowed_programs, None)
+}
+
+/// 在已知工作区根目录时解析并校验 `inspect_command` 参数：
+/// 若 `cwd` 或路径参数为指向工作区内部的绝对路径，自动归一化为工作区相对路径，
+/// 避免模型传入当前工作区绝对路径时被误拒；工作区外路径仍严格拒绝并指引改用 `read`/`search`。
+pub fn parse_inspect_args_in_workspace(
+    raw: &str,
+    allowed_programs: Option<&BTreeSet<String>>,
+    workspace_cwd: Option<&Path>,
 ) -> Result<InspectCommandArgs, String> {
     let val: Value =
         serde_json::from_str(raw).map_err(|e| format!("invalid inspect_command arguments: {e}"))?;
@@ -134,6 +145,7 @@ pub fn parse_inspect_args_with_allowed(
     if raw_args.len() > MAX_INSPECT_ARGS {
         return Err(format!("args exceeds max {MAX_INSPECT_ARGS} items"));
     }
+    let canon_ws = workspace_cwd.and_then(|root| std::fs::canonicalize(root).ok());
     let mut args = Vec::with_capacity(raw_args.len());
     for item in raw_args {
         let s = item
@@ -145,17 +157,22 @@ pub fn parse_inspect_args_with_allowed(
         if s.contains('\0') || s.chars().any(|c| c.is_control() && c != '\t') {
             return Err("argument contains disallowed control characters".to_string());
         }
-        args.push(s.to_string());
+        let normalized = normalize_in_workspace_abs(s, workspace_cwd, canon_ws.as_deref())
+            .unwrap_or_else(|| s.to_string());
+        args.push(normalized);
     }
     let subdir = match obj.get("cwd") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => {
             let trimmed = s.trim();
-            if trimmed.is_empty() || trimmed == "." {
+            let normalized =
+                normalize_in_workspace_abs(trimmed, workspace_cwd, canon_ws.as_deref())
+                    .unwrap_or_else(|| trimmed.to_string());
+            if normalized.is_empty() || normalized == "." {
                 None
             } else {
-                validate_workspace_relative_path(trimmed)?;
-                Some(trimmed.to_string())
+                validate_workspace_relative_path(&normalized)?;
+                Some(normalized)
             }
         }
         _ => return Err("cwd must be a workspace-relative directory string".to_string()),
@@ -179,6 +196,51 @@ pub fn parse_inspect_args_with_allowed(
     })
 }
 
+/// 若 `raw` 为指向工作区内部的绝对路径且无 `..` 穿越，则归一化为工作区相对路径（根自身返回 `"."`）。
+fn normalize_in_workspace_abs(
+    raw: &str,
+    workspace_cwd: Option<&Path>,
+    canon_ws: Option<&Path>,
+) -> Option<String> {
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return None;
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    let try_strip = |base: &Path| -> Option<String> {
+        let rel = path.strip_prefix(base).ok()?;
+        let rel_str = rel.to_string_lossy();
+        if rel_str.is_empty() {
+            Some(".".to_string())
+        } else {
+            Some(rel_str.into_owned())
+        }
+    };
+    if let Some(root) = workspace_cwd
+        && let Some(rel) = try_strip(root)
+    {
+        return Some(rel);
+    }
+    if let Some(canon) = canon_ws {
+        if let Some(rel) = try_strip(canon) {
+            return Some(rel);
+        }
+        if let Ok(canon_target) = std::fs::canonicalize(path)
+            && let Ok(rel) = canon_target.strip_prefix(canon)
+        {
+            let rel_str = rel.to_string_lossy();
+            return Some(if rel_str.is_empty() {
+                ".".to_string()
+            } else {
+                rel_str.into_owned()
+            });
+        }
+    }
+    None
+}
+
 fn validate_workspace_relative_path(raw: &str) -> Result<(), String> {
     if raw.is_empty() {
         return Err("path must not be empty".to_string());
@@ -186,7 +248,7 @@ fn validate_workspace_relative_path(raw: &str) -> Result<(), String> {
     let path = Path::new(raw);
     if path.is_absolute() {
         return Err(format!(
-            "absolute path '{raw}' is not allowed in inspect_command"
+            "absolute path '{raw}' is not allowed in inspect_command (inspect_command is workspace-confined; use `read` or `search` for paths outside the workspace)"
         ));
     }
     for comp in path.components() {
@@ -195,7 +257,7 @@ fn validate_workspace_relative_path(raw: &str) -> Result<(), String> {
             Component::ParentDir | Component::RootDir | Component::Prefix(_)
         ) {
             return Err(format!(
-                "path traversal '{raw}' is not allowed in inspect_command"
+                "path traversal '{raw}' is not allowed in inspect_command (inspect_command is workspace-confined; use `read` or `search` for paths outside the workspace)"
             ));
         }
     }
@@ -610,6 +672,11 @@ fn validate_ls_args(args: &[String]) -> Result<(), String> {
             }) {
                 continue;
             }
+            if matches!(arg.as_str(), "-maxdepth" | "--max-depth") {
+                return Err(format!(
+                    "disallowed ls option '{arg}' in read-only inspect_command; use program='find' with '-maxdepth' instead"
+                ));
+            }
             return Err(format!(
                 "disallowed ls option '{arg}' in read-only inspect_command"
             ));
@@ -755,7 +822,8 @@ fn validate_diff_args(args: &[String]) -> Result<(), String> {
 
 /// `find` 正向白名单：允许只读遍历与过滤谓词，严格禁止 `-exec`/`-execdir`/`-ok`/`-delete`/`-fprint*`/`-fls`。
 fn validate_find_args(args: &[String]) -> Result<(), String> {
-    const BOOL_PREDICATES: &[&str] = &["-empty", "-not", "!", "-o", "-a", "-print", "(", ")"];
+    const BOOL_PREDICATES: &[&str] =
+        &["-empty", "-not", "!", "-o", "-a", "-print", "-ls", "(", ")"];
     const VALUE_PREDICATES: &[&str] = &[
         "-maxdepth",
         "-mindepth",
@@ -768,8 +836,14 @@ fn validate_find_args(args: &[String]) -> Result<(), String> {
     ];
     let mut i = 0usize;
     let mut in_expr = false;
+    let mut after_double_dash = false;
     while i < args.len() {
         let arg = &args[i];
+        if !in_expr && !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
         if matches!(
             arg.as_str(),
             "-exec"
@@ -1102,6 +1176,27 @@ fn build_program_argv(parsed: &InspectCommandArgs) -> Vec<OsString> {
                 argv.push(OsString::from(arg));
             }
         }
+    } else if parsed.program == InspectProgram::Find {
+        // macOS BSD find 要求起始路径位于谓词之前；若调用方省略起始路径（如 `find -maxdepth 4 -type d`），
+        // 自动补 `"."` 保持与 GNU find 行为一致，避免返回 `illegal option -- m`。
+        let first_non_sep = parsed
+            .args
+            .iter()
+            .find(|a| a.as_str() != "--")
+            .map(String::as_str);
+        let missing_start_path = match first_non_sep {
+            None => true,
+            Some(first) => first.starts_with('-') || matches!(first, "!" | "(" | ")"),
+        };
+        if missing_start_path {
+            argv.push(OsString::from("."));
+        }
+        for arg in &parsed.args {
+            if arg == "--" {
+                continue;
+            }
+            argv.push(OsString::from(arg));
+        }
     } else {
         for arg in &parsed.args {
             argv.push(OsString::from(arg));
@@ -1159,12 +1254,15 @@ pub async fn execute_inspect_command_with_allowed(
     raw_arguments: &str,
     allowed_programs: Option<&BTreeSet<String>>,
 ) -> ToolExecutionResult {
-    let parsed = match parse_inspect_args_with_allowed(raw_arguments, allowed_programs) {
-        Ok(args) => args,
-        Err(msg) => {
-            return ToolFailure::new(ToolErrorCode::InvalidArguments, msg).into_result(Vec::new());
-        }
-    };
+    let parsed =
+        match parse_inspect_args_in_workspace(raw_arguments, allowed_programs, Some(workspace_cwd))
+        {
+            Ok(args) => args,
+            Err(msg) => {
+                return ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
+                    .into_result(Vec::new());
+            }
+        };
     let Ok(canon_root) = std::fs::canonicalize(workspace_cwd) else {
         return ToolFailure::new(
             ToolErrorCode::Io,

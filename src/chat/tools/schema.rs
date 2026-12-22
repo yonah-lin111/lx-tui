@@ -151,7 +151,9 @@ static TOOLS: [ToolSpec; 22] = [
          Supports structured argv for `rg`, read-only `git` (`status`, `diff`, `log`, `show`, \
          `rev-parse`, `ls-files`, `blame`, query-only `branch`, `worktree list`), `wc`, `ls`, \
          `stat`, `file`, `diff`, and read-only `find` (no `-exec`/`-delete`/`-ok`). \
-         No pipes, redirects, interpreters, config overrides, or writes are permitted.",
+         All paths and `cwd` are confined to the current workspace (use `read` or `search` for \
+         paths outside the workspace). No pipes, redirects, interpreters, config overrides, or \
+         writes are permitted.",
         inspect_command_parameters,
     ),
     super::subagent::spawn_agent_spec(),

@@ -15,7 +15,7 @@ use crate::chat::events::RequestPurpose;
 use crate::chat::tools::{
     APPLY_PATCH_TOOL, INSPECT_COMMAND_TOOL, ToolErrorCode, ToolExecutionResult, ToolFailure,
     is_mcp_tool_allowed_in_plan, is_mcp_tool_read_only, is_read_only_mcp_arguments,
-    parse_inspect_args_with_allowed,
+    parse_inspect_args_in_workspace,
 };
 use crate::chat::work_mode::{WorkMode, is_path_allowed_in_plan};
 
@@ -139,9 +139,10 @@ fn check_plan_mode_admission(
                     "Tool 'inspect_command' is disabled in Plan mode settings.",
                 ));
             }
-            if let Err(msg) = parse_inspect_args_with_allowed(
+            if let Err(msg) = parse_inspect_args_in_workspace(
                 &call.arguments_json,
                 Some(&plan_cfg.inspect_programs),
+                Some(&context.cwd),
             ) {
                 return Some(deny(msg));
             }

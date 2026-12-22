@@ -151,3 +151,66 @@ fn inspect_command_extended_readonly_programs_and_safety_guards() {
             .expect_err("find disabled");
     assert!(blocked.contains("Settings -> Plan Mode"), "{blocked}");
 }
+
+#[tokio::test]
+async fn inspect_command_normalizes_in_workspace_abs_paths_and_handles_bsd_find_and_ls_flags() {
+    let dir = std::env::temp_dir().join(format!(
+        "lx-inspect-plan-fix-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(dir.join("sub")).expect("mkdir sub");
+    std::fs::write(dir.join("sub/demo.txt"), "ok\n").expect("write demo");
+
+    // 1. 工作区内绝对路径 cwd 与 args 应自动归一化并成功执行。
+    let raw_in_ws = serde_json::json!({
+        "program": "ls",
+        "args": ["-la", dir.join("sub").to_string_lossy()],
+        "cwd": dir.to_string_lossy()
+    })
+    .to_string();
+    let parsed = parse_inspect_args_in_workspace(&raw_in_ws, None, Some(&dir)).expect("in-ws ok");
+    assert_eq!(parsed.subdir, None);
+    assert_eq!(parsed.args, vec!["-la", "sub"]);
+    let exec_ls = execute_inspect_command_with_allowed(&dir, &raw_in_ws, None).await;
+    assert!(
+        matches!(exec_ls, crate::chat::tools::ToolExecutionResult::InspectCommand(ref r) if r.exit_code == 0),
+        "in-workspace abs path ls should exit 0: {exec_ls:?}"
+    );
+
+    // 2. 工作区外绝对路径仍拒绝，但提示改用 read / search。
+    let raw_outside = serde_json::json!({
+        "program": "ls",
+        "args": ["/etc"]
+    })
+    .to_string();
+    let outside_err =
+        parse_inspect_args_in_workspace(&raw_outside, None, Some(&dir)).expect_err("outside");
+    assert!(
+        outside_err.contains("workspace-confined") && outside_err.contains("read"),
+        "{outside_err}"
+    );
+
+    // 3. find 省略起始路径（如 -maxdepth 2 -type f）、支持 -ls 与 -- 在 macOS BSD find 下均应 exit 0。
+    for raw in [
+        r#"{"program":"find","args":["-maxdepth","2","-type","f"]}"#,
+        r#"{"program":"find","args":[".","-type","f","-ls"]}"#,
+        r#"{"program":"find","args":["--","sub","-type","f"]}"#,
+    ] {
+        let res = execute_inspect_command_with_allowed(&dir, raw, None).await;
+        assert!(
+            matches!(res, crate::chat::tools::ToolExecutionResult::InspectCommand(ref r) if r.exit_code == 0),
+            "find case {raw} should exit 0: {res:?}"
+        );
+    }
+
+    // 4. ls -maxdepth 提示改用 find。
+    let ls_hint = parse_inspect_args(r#"{"program":"ls","args":[".","-maxdepth","2"]}"#)
+        .expect_err("ls -maxdepth");
+    assert!(ls_hint.contains("find"), "{ls_hint}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
