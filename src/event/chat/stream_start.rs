@@ -241,7 +241,11 @@ pub(super) fn start_stream(
         if work_mode == crate::chat::work_mode::WorkMode::Plan {
             append_summary(
                 &mut summary,
-                &crate::chat::work_mode::render_plan_mode_context(&plan_bound_docs),
+                &crate::chat::work_mode::render_plan_mode_context_with_tools(
+                    &plan_bound_docs,
+                    &state.plan_mode_config,
+                    &mcp_snapshot,
+                ),
             );
         } else if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
             effective_subagents.delegation_mode,

@@ -1105,11 +1105,15 @@ where
                                         bound_docs.join(", ")
                                     )
                                 };
-                                // 轮中切入 Plan 或追加绑定文档后向模型注入最新 Plan 规则边界提醒。
+                                // 轮中切入 Plan 或追加绑定文档后向模型注入最新 Plan 规则边界与实际开放的工具/MCP 清单。
                                 context.push_user_context(format!(
                                     "<turn_context><runtime_context>\nWork mode epoch: {}.\n{}\n</runtime_context></turn_context>",
                                     snapshot.epoch,
-                                    crate::chat::work_mode::render_plan_mode_context(&bound_docs)
+                                    crate::chat::work_mode::render_plan_mode_context_with_tools(
+                                        &bound_docs,
+                                        context.plan_mode_config(),
+                                        live_mcp,
+                                    )
                                 ));
                                 ToolExecutionResult::WorkMode {
                                     action: crate::chat::work_mode::ENTER_PLAN_TOOL,

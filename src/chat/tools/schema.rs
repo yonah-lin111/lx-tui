@@ -164,11 +164,14 @@ static TOOLS: [ToolSpec; 22] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
-        "Enter read-only Plan mode before planning or when the user asks to review a plan before \
-         implementation, or call while already in Plan mode to bind additional workspace-relative \
-         .md/.txt plan documents (for example design.md and task.md) that may be written during \
-         Plan mode. Fails if another writable task is running. Call enter_plan alone in its own \
-         step; any sibling tool calls in the same batch will be cancelled.",
+        "Enter read-only Plan mode as your VERY FIRST tool call whenever the user asks to plan, \
+         design, write design/task docs, or review/approve before implementation — BEFORE reading \
+         files, running MCP/subagent exploration, asking clarifying questions, or writing docs. \
+         You may omit `bound_docs` on the initial call and call `enter_plan(bound_docs=[...])` \
+         again later once the exact workspace-relative `.md`/`.txt` plan file paths are decided \
+         (read-only MCP tools, `inspect_command`, `ask`, and `explorer` subagents remain available \
+         in Plan mode). Fails if another writable task is running. Call `enter_plan` alone in its \
+         own step; any sibling tool calls in the same batch will be cancelled.",
         enter_plan_parameters,
     ),
     ToolSpec::new(
