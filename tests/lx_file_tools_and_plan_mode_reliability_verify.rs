@@ -809,19 +809,20 @@ async fn v9_inspect_command_expanded_readonly_programs_and_safety_guards() {
 
     let all_allowed: BTreeSet<String> = PlanModeConfig::default().inspect_programs;
 
-    // 1. 扩展只读程序真机执行均应成功。
+    // 1. 扩展只读程序真机执行均应成功（含 --ignored、-L/-ls、无起始路径 BSD find 及可读绝对路径）。
     let ok_cases = [
+        serde_json::json!({"program": "git", "args": ["status", "--short", "--ignored"]}),
         serde_json::json!({"program": "git", "args": ["rev-parse", "--abbrev-ref", "HEAD"]}),
         serde_json::json!({"program": "git", "args": ["ls-files"]}),
         serde_json::json!({"program": "git", "args": ["show", "--stat", "HEAD"]}),
         serde_json::json!({"program": "git", "args": ["blame", "a.txt"]}),
         serde_json::json!({"program": "git", "args": ["branch", "--list"]}),
         serde_json::json!({"program": "git", "args": ["worktree", "list"]}),
-        serde_json::json!({"program": "ls", "args": ["-la", "."]}),
+        serde_json::json!({"program": "ls", "args": ["-la", ws.to_string_lossy()]}),
         serde_json::json!({"program": "stat", "args": ["a.txt"]}),
         serde_json::json!({"program": "file", "args": ["a.txt"]}),
         serde_json::json!({"program": "diff", "args": ["-u", "a.txt", "b.txt"]}),
-        serde_json::json!({"program": "find", "args": [".", "-maxdepth", "1", "-name", "*.txt"]}),
+        serde_json::json!({"program": "find", "args": ["-maxdepth", "1", "-name", "*.txt", "-ls"]}),
     ];
     for case in ok_cases {
         let raw = case.to_string();
@@ -841,13 +842,13 @@ async fn v9_inspect_command_expanded_readonly_programs_and_safety_guards() {
         }
     }
 
-    // 2. 危险参数与禁用程序必须被硬拒。
+    // 2. 危险写/执行参数与禁用程序必须被硬拒。
     let blocked_cases = [
         serde_json::json!({"program": "git", "args": ["branch", "-D", "main"]}),
         serde_json::json!({"program": "git", "args": ["worktree", "add", "../wt"]}),
         serde_json::json!({"program": "find", "args": [".", "-exec", "rm", "{}", ";"]}),
         serde_json::json!({"program": "find", "args": [".", "-delete"]}),
-        serde_json::json!({"program": "ls", "args": ["../"]}),
+        serde_json::json!({"program": "file", "args": ["-C", "a.txt"]}),
     ];
     for case in blocked_cases {
         assert!(
@@ -925,7 +926,7 @@ fn v10_plan_mode_schema_filtering_aligns_with_plan_mode_config() {
 
 #[test]
 fn v11_prompt_v27_plan_first_contract_and_dynamic_plan_context() {
-    assert_eq!(PROMPT_VERSION, "lx-27");
+    assert_eq!(PROMPT_VERSION, "lx-28");
     assert!(
         LX_SYSTEM_PROMPT.contains("enter_plan"),
         "system prompt must document first-step enter_plan"
@@ -933,6 +934,10 @@ fn v11_prompt_v27_plan_first_contract_and_dynamic_plan_context() {
     assert!(
         LX_SYSTEM_PROMPT.contains("edits"),
         "system prompt must document batch edit(edits=[...])"
+    );
+    assert!(
+        LX_SYSTEM_PROMPT.contains("glob"),
+        "system prompt must document built-in glob tool"
     );
 
     let edit_spec = edit_replace_spec();
@@ -1060,4 +1065,54 @@ async fn v12_settings_http_api_plan_mode_and_web_assets_e2e() {
     );
 
     service.shutdown();
+}
+
+// ============================================================================
+// V13: 内置 glob 工具、Plan 必选工具集成与 exec_command 多余 justification 容错
+// ============================================================================
+
+#[test]
+fn v13_builtin_glob_plan_integration_and_exec_justification_tolerance() {
+    let dir = TempDir::new("v13-glob");
+    let ws = dir.path();
+    fs::create_dir_all(ws.join("src/nested")).expect("mkdir");
+    fs::write(ws.join("src/main.rs"), "fn main() {}\n").expect("write main.rs");
+    fs::write(ws.join("src/nested/mod.rs"), "pub fn m() {}\n").expect("write mod.rs");
+    fs::write(ws.join("README.md"), "# demo\n").expect("write readme");
+
+    let ctx = ToolContext::new(ws.to_path_buf());
+    let res = execute(
+        &ctx,
+        "glob",
+        &serde_json::json!({ "pattern": "**/*.rs" }).to_string(),
+    );
+    match &res {
+        ToolExecutionResult::Glob {
+            paths,
+            total_matched,
+            truncated,
+            ..
+        } => {
+            assert_eq!(*total_matched, 2);
+            assert!(!truncated);
+            assert!(paths.iter().any(|p| p.ends_with("src/main.rs")));
+            assert!(paths.iter().any(|p| p.ends_with("src/nested/mod.rs")));
+        }
+        other => panic!("expected Glob result, got: {other:?}"),
+    }
+    let out = format_for_model(&res);
+    assert!(out.contains("Found 2 file(s) matching `**/*.rs`"));
+
+    // Plan 模式必选工具必须包含 glob。
+    assert!(
+        lx_tui::config::plan_mode::PLAN_REQUIRED_BUILTIN_TOOLS.contains(&"glob"),
+        "glob must be required in Plan mode"
+    );
+
+    // exec_command 未请求提权时附带 justification 不应再报错。
+    let parsed = lx_tui::chat::tools::parse_exec_request(
+        r#"{"cmd":"echo ok","justification":"checking output"}"#,
+    )
+    .expect("harmless justification should be ignored");
+    assert!(parsed.escalation.is_none());
 }

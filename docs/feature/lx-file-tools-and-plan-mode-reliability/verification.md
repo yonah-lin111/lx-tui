@@ -225,3 +225,19 @@
   5. 校验 `PUT /api/plan-mode` 携带 `exec_command` 返回 `400` 且不污染本地配置。
 - **期望结果**：全部 HTTP 状态码、鉴权、JSON 契约与 XSS 安全断言严格通过。
 - **实测结果**：**通过**（`v12_settings_http_api_plan_mode_and_web_assets_e2e`；另 `cargo test --test web_assets` 20/20 全通过）。
+
+### `V13` `sess-18f38f471734cc50-c7` 复盘后补充加固：内置 `glob`、`inspect_command` 黑名单 + 绝对路径与 `exec_command`/`close_agent` 容错
+- **输入内容**：
+  - 临时工作区（含 `src/main.rs`、`src/nested/mod.rs`、`README.md`）；
+  - `glob(pattern="**/*.rs")`；
+  - `PLAN_REQUIRED_BUILTIN_TOOLS`；
+  - `parse_exec_request(r#"{"cmd":"echo ok","justification":"checking output"}"#)`；
+  - `inspect_command` 的 `git status --short --ignored`、无起始路径 `find -maxdepth 1 -name *.txt -ls` 及绝对路径 `ls`。
+- **验证步骤**：
+  1. 执行 `v13_builtin_glob_plan_integration_and_exec_justification_tolerance` 与更新后的 `v9`、`v11`（`PROMPT_VERSION == "lx-28"`）；
+  2. 执行 `cargo test --lib -- chat::tools::glob chat::tools::inspect_command chat::tools::process_args chat::prompt`。
+- **期望结果**：
+  - `glob` 精准匹配 2 个 `.rs` 文件且归入 `PLAN_REQUIRED_BUILTIN_TOOLS`；
+  - `inspect_command` 放行合法只读参数（`--ignored`、`-L`、`-ls`、可读绝对路径）同时硬禁写/执行旗标（`-exec`/`-delete`/`file -C`/`git branch -D`）；
+  - `exec_command` 未请求提权时忽略多余 `justification`；`close_agent` 对已结束子代理幂等返回 `Closed`。
+- **实测结果**：**通过**（`v9`/`v11`/`v13` 及对应模块单测全通过）。
