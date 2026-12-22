@@ -96,3 +96,52 @@ fn glob_matches_patterns_supports_abs_paths_and_respects_limit() {
     let _ = fs::remove_dir_all(&ws);
     let _ = fs::remove_dir_all(&other);
 }
+
+#[test]
+fn glob_honors_gitignore_and_skips_dir_or_broken_symlinks_and_negation() {
+    let ws = temp_dir("gitignore");
+    // 初始化 .git 目录让 ignore crate 启用 .gitignore 规则。
+    fs::create_dir_all(ws.join(".git")).expect("mkdir .git");
+    fs::create_dir_all(ws.join("target")).expect("mkdir target");
+    fs::create_dir_all(ws.join("src")).expect("mkdir src");
+    fs::create_dir_all(ws.join("real_dir")).expect("mkdir real_dir");
+    fs::write(ws.join(".gitignore"), "target/\n*.ignored.rs\n").expect("write gitignore");
+    fs::write(ws.join("target/gen.rs"), "fn gen() {}\n").expect("write gen.rs");
+    fs::write(ws.join("src/skip.ignored.rs"), "fn skip() {}\n").expect("write skip");
+    fs::write(ws.join("src/keep.rs"), "fn keep() {}\n").expect("write keep");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(ws.join("real_dir"), ws.join("dir_link.rs"))
+            .expect("dir symlink");
+        std::os::unix::fs::symlink(ws.join("missing_target"), ws.join("broken_link.rs"))
+            .expect("broken symlink");
+    }
+
+    let ctx = ToolContext::new(ws.clone());
+    let res = execute(&ctx, "glob", r#"{"pattern":"**/*.rs"}"#);
+    match res {
+        ToolExecutionResult::Glob {
+            paths,
+            total_matched,
+            ..
+        } => {
+            assert_eq!(
+                total_matched, 1,
+                "expected only src/keep.rs, got: {paths:?}"
+            );
+            assert!(paths[0].ends_with("src/keep.rs"));
+        }
+        other => panic!("expected Glob, got: {other:?}"),
+    }
+
+    let neg = execute(&ctx, "glob", r#"{"pattern":"!*.rs"}"#);
+    assert!(matches!(
+        neg,
+        ToolExecutionResult::Failed {
+            code: ToolErrorCode::PatternInvalid,
+            ..
+        }
+    ));
+
+    let _ = fs::remove_dir_all(&ws);
+}

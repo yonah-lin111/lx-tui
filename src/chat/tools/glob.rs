@@ -34,6 +34,12 @@ pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExe
     if pattern.is_empty() {
         return Err(ToolFailure::invalid("'pattern' must not be empty"));
     }
+    if pattern.starts_with('!') {
+        return Err(ToolFailure::new(
+            ToolErrorCode::PatternInvalid,
+            format!("negation-only glob pattern '{pattern}' is not supported"),
+        ));
+    }
     let raw_path = args.optional_str("path")?;
     let limit = args
         .optional_positive("limit")?
@@ -80,6 +86,8 @@ pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExe
 
     let deadline = Instant::now() + SEARCH_TIMEOUT;
     let mut walk_builder = WalkBuilder::new(&root);
+    // 注意：不能将 `overrides` 传给 `WalkBuilder::overrides(...)`，否则正向白名单会
+    // 覆盖 `.gitignore`/`.ignore`；改为与 `search.rs` 一致在遍历后按相对路径过滤。
     walk_builder
         .hidden(false)
         .parents(true)
@@ -89,7 +97,6 @@ pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExe
         .ignore(true)
         .require_git(true)
         .max_depth(Some(MAX_DEPTH))
-        .overrides(overrides)
         .filter_entry(|entry| {
             if entry.depth() == 0 {
                 return true;
@@ -115,10 +122,10 @@ pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExe
         if entry.depth() >= MAX_DEPTH && entry.file_type().is_some_and(|ft| ft.is_dir()) {
             truncated = true;
         }
-        let is_file = entry
+        let is_candidate = entry
             .file_type()
             .is_some_and(|ft| ft.is_file() || ft.is_symlink());
-        if !is_file {
+        if !is_candidate {
             continue;
         }
         files_scanned += 1;
@@ -127,9 +134,18 @@ pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExe
             break;
         }
         let p = entry.into_path();
-        let mtime = std::fs::metadata(&p)
-            .and_then(|m| m.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
+        // 仅保留常规文件及指向文件的有效符号链接（跳过目录软链与悬空/循环软链）。
+        let Ok(file_meta) = std::fs::metadata(&p) else {
+            continue;
+        };
+        if !file_meta.is_file() {
+            continue;
+        }
+        let rel = p.strip_prefix(&root).unwrap_or(&p);
+        if !overrides.matched(rel, false).is_whitelist() {
+            continue;
+        }
+        let mtime = file_meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
         matched.push((p, mtime));
     }
 

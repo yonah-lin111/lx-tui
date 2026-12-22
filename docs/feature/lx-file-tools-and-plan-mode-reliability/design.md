@@ -649,3 +649,15 @@ pub struct PlanModeConfig {
    - `cargo clippy --all-targets -- -D warnings`
    - 受影响模块 `cargo test --lib ...` 与提交前全量 `cargo test`
    - TUI/Web 浏览器交互由用户运行 `cargo run` 验证。
+
+---
+
+## 9. 实机复盘演进修订记录（相对初版设计增量）
+
+基于真实会话 `sess-18f38a0711e8ced0-0`、`sess-18f38f471734cc50-c7`、`sess-18f3932e4b738b10-0` 复盘及 Grill-Me 确认，以下 5 项决策在实现阶段演进并已同步落盘：
+
+1. **`inspect_command` 升级为“OS 只读沙箱 + 危险旗标黑名单 + 放开可读绝对路径”**：保留无 shell 执行与强制 OS 只读沙箱（`writable_roots = []`、禁网），取消脆性旗标白名单改为仅拦截写/执行/配置覆写旗标（含捆绑短旗标识别）；路径范围与 `read`/`search`/`glob` 对齐允许任意可读绝对路径与 `cwd`；兼容 macOS BSD `find` 前置选项与默认 `"."`。
+2. **新增一等内置只读工具 `glob(pattern, path?, limit?)`**：全模式常驻（归入 `PLAN_REQUIRED_BUILTIN_TOOLS` 与 `PARALLEL_SAFE_TOOL_NAMES`），尊重 `.gitignore`/`.ignore` 且始终排除 `.git`/`.jj`，仅返回常规文件/指向文件的软链，按 mtime 降序返回；TUI 独立渲染为 `■ Glob`（不显示 `:0: ` 伪行号），并完整接入 DB 重载与 `/resume` 已知路径。
+3. **Plan 模式默认启用 `change_directory`**：`PLAN_CONFIGURABLE_BUILTIN_TOOLS` 中 `change_directory` 默认值由 `false` 改为 `true`（仍受用户审批弹窗保护），切目录时自动清空旧工作区的 `plan_bound_docs`，并在 `enter_plan` 外部路径报错中直接引导先调 `change_directory`。
+4. **跨工具高频误报收口**：`exec_command` 在默认沙箱下静默忽略无害 `justification` 字段；`close_agent` 对无存活后代的已结束子代理幂等返回 `Closed`（且不再对已完成代理输出 `"It produced no report."`）。
+5. **提示词版本递进至 `lx-28`**：`PROMPT_VERSION` 最终为 `"lx-28"`，引导优先使用 `glob` + `read` 替代 `inspect_command(find/ls)`；同时在 `assets/settings.css` 为 `#view-plan` 补齐 `overflow-y: auto` 滚动支持。

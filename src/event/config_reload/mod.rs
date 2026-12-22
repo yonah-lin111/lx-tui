@@ -84,6 +84,7 @@ pub(crate) struct ConfigPaths {
     pub connect: Option<PathBuf>,
     pub subagents: Option<PathBuf>,
     pub sandbox: Option<PathBuf>,
+    pub plan_mode: Option<PathBuf>,
     pub skills: Option<PathBuf>,
     pub user_mcp: Option<PathBuf>,
     pub user_hooks: Option<PathBuf>,
@@ -108,6 +109,7 @@ impl ConfigPaths {
             connect,
             subagents: crate::config::subagents::subagents_config_path().ok(),
             sandbox: crate::config::sandbox::sandbox_config_path().ok(),
+            plan_mode: crate::config::plan_mode::plan_mode_config_path().ok(),
             skills: crate::config::skills::skills_config_path().ok(),
             user_mcp: crate::config::mcp::user_mcp_path().ok(),
             user_hooks: crate::config::hooks::user_hooks_path().ok(),
@@ -128,6 +130,7 @@ pub(crate) struct ReloadReport {
     pub models: bool,
     pub subagents: bool,
     pub sandbox: bool,
+    pub plan_mode: bool,
     pub skills: bool,
     pub mcp: bool,
     pub hooks: bool,
@@ -145,6 +148,7 @@ impl ReloadReport {
             || self.models
             || self.subagents
             || self.sandbox
+            || self.plan_mode
             || self.skills
             || self.mcp
             || self.hooks
@@ -165,6 +169,7 @@ pub(crate) struct DiskConfigWatcher {
     connect: Option<FileStamp>,
     subagents: Option<FileStamp>,
     sandbox: Option<FileStamp>,
+    plan_mode: Option<FileStamp>,
     skills: Option<FileStamp>,
     user_mcp: Option<FileStamp>,
     user_hooks: Option<FileStamp>,
@@ -193,6 +198,7 @@ impl DiskConfigWatcher {
             connect: None,
             subagents: None,
             sandbox: None,
+            plan_mode: None,
             skills: None,
             user_mcp: None,
             user_hooks: None,
@@ -230,6 +236,7 @@ impl DiskConfigWatcher {
         let models = self.reload_models(state, streams);
         let subagents = self.reload_subagents(state, persistence);
         let sandbox = self.reload_sandbox(state);
+        let plan_mode = self.reload_plan_mode(state);
         let skills = self.reload_skills(state, persistence, sender);
         let mcp = self.reload_mcp(state, persistence, &roots, mcp_statuses);
         let hooks = streams.hooks.reload_for_roots(state, &roots);
@@ -248,6 +255,7 @@ impl DiskConfigWatcher {
             models,
             subagents,
             sandbox,
+            plan_mode,
             skills,
             mcp,
             hooks,
@@ -302,6 +310,11 @@ impl DiskConfigWatcher {
         if next_sandbox != self.sandbox {
             self.sandbox = next_sandbox;
             report.sandbox = self.reload_sandbox(state);
+        }
+        let next_plan_mode = stamp_opt(self.paths.plan_mode.as_deref());
+        if next_plan_mode != self.plan_mode {
+            self.plan_mode = next_plan_mode;
+            report.plan_mode = self.reload_plan_mode(state);
         }
 
         let next_skills = stamp_opt(self.paths.skills.as_deref());
@@ -373,6 +386,7 @@ impl DiskConfigWatcher {
         self.connect = stamp_opt(self.paths.connect.as_deref());
         self.subagents = stamp_opt(self.paths.subagents.as_deref());
         self.sandbox = stamp_opt(self.paths.sandbox.as_deref());
+        self.plan_mode = stamp_opt(self.paths.plan_mode.as_deref());
         self.skills = stamp_opt(self.paths.skills.as_deref());
         self.user_mcp = stamp_opt(self.paths.user_mcp.as_deref());
         self.user_hooks = stamp_opt(self.paths.user_hooks.as_deref());
@@ -476,6 +490,23 @@ impl DiskConfigWatcher {
             }
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "sandbox.json reload failed; keeping previous config");
+                false
+            }
+        }
+    }
+
+    fn reload_plan_mode(&self, state: &mut AppState) -> bool {
+        let Some(path) = self.paths.plan_mode.as_deref() else {
+            return false;
+        };
+        match crate::config::plan_mode::load_plan_mode_or_default(path) {
+            Ok(next) => {
+                let changed = state.plan_mode_config != next;
+                state.plan_mode_config = next;
+                changed
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "plan_mode.json reload failed; keeping previous config");
                 false
             }
         }

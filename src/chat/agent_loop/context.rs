@@ -389,26 +389,36 @@ impl ModelContext {
         {
             return;
         }
-        let read_only_only = self.work_mode == crate::chat::work_mode::WorkMode::Plan
-            || matches!(
-                self.request.purpose,
-                crate::chat::events::RequestPurpose::Btw
-            )
-            || matches!(
-                self.request.purpose,
-                crate::chat::events::RequestPurpose::Subagent(role)
-                    if role.base() == crate::chat::agent::BaseRole::Explorer
-            );
+        let is_explorer = matches!(
+            self.request.purpose,
+            crate::chat::events::RequestPurpose::Subagent(role)
+                if role.base() == crate::chat::agent::BaseRole::Explorer
+        );
+        let is_btw = matches!(
+            self.request.purpose,
+            crate::chat::events::RequestPurpose::Btw
+        );
+        let is_main_plan =
+            self.work_mode == crate::chat::work_mode::WorkMode::Plan && !is_explorer && !is_btw;
+        let read_only_only = is_main_plan || is_btw || is_explorer;
         let existing: std::collections::HashSet<String> = self
             .request
             .tools
             .iter()
             .map(|decl| decl.name.clone())
             .collect();
+        let plan_cfg = self.plan_mode_config().clone();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
         for tool in snapshot.tools() {
-            if read_only_only && !crate::chat::tools::is_mcp_tool_read_only(tool) {
-                continue;
+            if read_only_only {
+                let allowed = if is_main_plan {
+                    crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, &plan_cfg)
+                } else {
+                    crate::chat::tools::is_mcp_tool_read_only(tool)
+                };
+                if !allowed {
+                    continue;
+                }
             }
             if !existing.contains(&tool.qualified) {
                 tools.push(crate::chat::tools::ToolDecl {

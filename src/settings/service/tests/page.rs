@@ -1196,8 +1196,8 @@ async fn sandbox_view_assets_support_scroll_capabilities_reason_and_warnings() {
     let sandbox_js = body(&request(port, &get("/settings_sandbox.js")).await).to_string();
 
     assert!(
-        css.contains("#view-general, #view-model, #view-sandbox { overflow-y: auto; }"),
-        "sandbox view must support vertical scrolling"
+        css.contains("#view-general, #view-model, #view-sandbox, #view-plan { overflow-y: auto; }"),
+        "sandbox and plan views must support vertical scrolling"
     );
     assert!(
         html.contains("<code>rules/*.rules</code>") && !html.contains("`rules/*.rules`"),

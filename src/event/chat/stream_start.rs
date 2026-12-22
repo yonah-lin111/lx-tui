@@ -971,7 +971,7 @@ fn seed_known_paths_from_history(
                 {
                     reads.seed_known_path(cwd, p);
                 }
-            } else if call.name == "search"
+            } else if matches!(call.name.as_str(), "search" | "glob")
                 && let Some(ToolDetailView::Search(search_view)) = call.detail.as_deref()
             {
                 for m in &search_view.matches {
