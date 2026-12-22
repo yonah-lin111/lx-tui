@@ -102,6 +102,7 @@ function showTab(name) {
     stopAgentsPolling();
   }
   if (name === 'sandbox' && (typeof sandboxState === 'undefined' || sandboxState === null)) { loadSandbox(); }
+  if (name === 'plan' && (typeof planModeState === 'undefined' || planModeState === null) && typeof loadPlanMode === 'function') { loadPlanMode(); }
   if (name === 'openclaw' && (typeof openclawState === 'undefined' || openclawState === null)) { loadOpenClaw(); }
   if (name === 'remote' && (typeof remoteState === 'undefined' || remoteState === null) && typeof loadRemote === 'function') { loadRemote(false); }
   if ((name === 'deepseek' || name === 'gemini' || name === 'grok')
@@ -125,7 +126,7 @@ function showTab(name) {
 // 每个视图注册一个控制器（isDirty/save/reset），标题行右侧只有这一套按钮；
 // 页面内不再有其它保存入口。状态圆点：绿=已保存，白=未保存，红=保存失败，灰脉冲=保存中。
 const actionBars = {};
-const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'remote', 'deepseek', 'gemini', 'grok', 'prompt', 'docs', 'todo', 'model', 'provider', 'mcp', 'skills', 'agents', 'subagents', 'hooks'];
+const TAB_KEYS = ['general', 'sandbox', 'plan', 'openclaw', 'remote', 'deepseek', 'gemini', 'grok', 'prompt', 'docs', 'todo', 'model', 'provider', 'mcp', 'skills', 'agents', 'subagents', 'hooks'];
 let settingsSaving = false;
 let settingsFailed = false;
 function anySettingsDirty() {

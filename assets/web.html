@@ -200,6 +200,7 @@
       <nav class="side">
         <button id="tab-general" class="active" onclick="showTab('general')" data-i18n>General</button>
         <button id="tab-sandbox" onclick="showTab('sandbox')" data-i18n>Sandbox</button>
+        <button id="tab-plan" onclick="showTab('plan')" data-i18n>Plan Mode</button>
         <button id="tab-openclaw" onclick="showTab('openclaw')" data-i18n>OpenClaw</button>
         <button id="tab-remote" onclick="showTab('remote')" data-i18n>Remote</button>
         <button id="tab-group-ai-web" type="button" class="side-group-toggle" aria-expanded="false" aria-controls="side-group-ai-web-children" onclick="toggleSideGroup('ai-web')">
@@ -368,6 +369,55 @@
             <button type="button" class="ghost" onclick="openSandboxRules()" data-i18n>Open folder</button>
           </fieldset>
           <p class="status" data-i18n>Built-in write tools follow the same mode. User `!` commands, MCP servers, and terminal panes are not sandboxed.</p>
+        </section>
+
+        <section id="view-plan" class="view hidden">
+          <div class="view-head">
+            <h2 data-i18n>Plan Mode</h2>
+            <div id="actions-plan" class="view-actions"></div>
+          </div>
+          <div class="models-toolbar">
+            <button type="button" class="ghost" onclick="loadPlanMode(true)" data-i18n>Reload</button>
+            <button type="button" id="plan-reset-defaults" class="ghost" data-i18n>Reset Defaults</button>
+            <span class="status" id="plan-status" data-i18n>Loading…</span>
+          </div>
+          <fieldset>
+            <legend data-i18n>Built-in Tools</legend>
+            <p class="field-hint" data-i18n>Core planning tools stay enabled. Toggle optional non-writing tools available while Plan mode is active.</p>
+            <div id="plan-required-builtin" class="plan-chip-row"></div>
+            <div id="plan-builtin-list" class="plan-tool-list"></div>
+          </fieldset>
+          <fieldset>
+            <legend data-i18n>Read-only Inspect Commands (inspect_command)</legend>
+            <p class="field-hint" data-i18n>Structured no-shell binaries allowed inside Plan mode (workspace-confined, no pipes or writes).</p>
+            <p id="plan-inspect-disabled-note" class="status hidden" data-i18n>Enable inspect_command above to configure allowed programs.</p>
+            <div id="plan-inspect-programs" class="plan-prog-grid"></div>
+          </fieldset>
+          <fieldset>
+            <legend data-i18n>MCP Tools Policy in Plan Mode</legend>
+            <p class="field-hint" data-i18n>Priority: Tool Deny &gt; Tool Allow &gt; Server Deny &gt; Server Allow &gt; Default Read-only Policy.</p>
+            <div class="plan-mcp-toolbar">
+              <input id="plan-mcp-filter" type="search" autocomplete="off" placeholder="Filter MCP servers or tools…" data-i18n-placeholder>
+            </div>
+            <div id="plan-mcp-list" class="plan-mcp-list"></div>
+            <div class="plan-mcp-custom">
+              <label for="plan-mcp-custom-target" data-i18n>Add custom MCP rule (server or server/tool)</label>
+              <div class="plan-mcp-custom-row">
+                <input id="plan-mcp-custom-target" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. github or github/list_issues" data-i18n-placeholder>
+                <select id="plan-mcp-custom-rule" aria-label="MCP rule" data-i18n-aria>
+                  <option value="allow" data-i18n>Allow</option>
+                  <option value="deny" data-i18n>Deny</option>
+                </select>
+                <button id="plan-mcp-custom-add" type="button" class="ghost" data-i18n>Add</button>
+              </div>
+              <p id="plan-mcp-custom-error" class="status error" role="alert" hidden></p>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend data-i18n>Always Blocked in Plan Mode (Safety Boundary)</legend>
+            <p class="field-hint" data-i18n>These write and shell capabilities are permanently locked off in Plan mode until explicit Build approval.</p>
+            <div id="plan-locked-list" class="plan-locked-list"></div>
+          </fieldset>
         </section>
 
         <section id="view-openclaw" class="view hidden">
@@ -1794,6 +1844,7 @@
 <script src="/settings_subagents.js"></script>
 <script src="/settings_agents.js"></script>
 <script src="/settings_sandbox.js"></script>
+<script src="/settings_plan.js"></script>
 <script src="/settings_hooks_tools.js"></script>
 <script src="/settings_hooks.js"></script>
 <script src="/settings_openclaw.js"></script>

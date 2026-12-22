@@ -39,6 +39,7 @@ const SCRIPTS: &[&str] = &[
     "settings_subagents.js",
     "settings_agents.js",
     "settings_sandbox.js",
+    "settings_plan.js",
     "settings_hooks_tools.js",
     "settings_hooks.js",
     "settings_openclaw.js",
