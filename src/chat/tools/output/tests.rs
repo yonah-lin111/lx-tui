@@ -24,6 +24,8 @@ fn read_text_states_range_and_next_offset() {
         total_lines: 9,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let text = format_for_model(&result);
     assert!(text.contains("lines 1-2 of 9 total lines"), "text: {text}");
@@ -48,6 +50,8 @@ fn read_text_distinguishes_empty_file_and_directory() {
         total_lines: 0,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     assert!(format_for_model(&empty).contains("empty file"));
 
@@ -64,6 +68,8 @@ fn read_text_distinguishes_empty_file_and_directory() {
         total_lines: 1,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let text = format_for_model(&dir);
     assert!(text.contains("Listed 1 entries"));
@@ -86,6 +92,8 @@ fn read_file_paged_reports_remaining_lines_and_offset() {
         total_lines: 5000,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let text = format_for_model(&result);
     assert!(
@@ -112,6 +120,8 @@ fn read_file_line_clamp_reports_unrecoverable_tail() {
         total_lines: 1,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let text = format_for_model(&result);
     assert!(
@@ -141,6 +151,8 @@ fn read_file_reports_paging_and_clamp_together() {
         total_lines: 1000,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let text = format_for_model(&result);
     assert!(
@@ -169,6 +181,8 @@ fn read_directory_paged_reports_remaining_entries() {
         total_lines: 100,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let text = format_for_model(&result);
     assert!(
@@ -194,6 +208,8 @@ fn read_directory_collection_cap_reports_incomplete_listing() {
         total_lines: 50_000,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let text = format_for_model(&result);
     assert!(
@@ -219,6 +235,8 @@ fn read_directory_reports_paging_and_collection_cap_together() {
         total_lines: 50_000,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let text = format_for_model(&result);
     assert!(
@@ -247,6 +265,8 @@ fn read_json_carries_truncation_flags() {
         total_lines: 1,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let value: serde_json::Value =
         serde_json::from_str(&to_result_json(&file).expect("json")).expect("parse");
@@ -267,6 +287,8 @@ fn read_json_carries_truncation_flags() {
         total_lines: 50_000,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let value: serde_json::Value =
         serde_json::from_str(&to_result_json(&directory).expect("json")).expect("parse");
@@ -312,6 +334,7 @@ fn edit_text_lists_each_change() {
                 removed: 1,
                 kind: FileChangeKind::Updated,
                 diff: None,
+                external_change_warning: false,
             },
             FileChange {
                 path: PathBuf::from("/tmp/b.txt"),
@@ -321,9 +344,11 @@ fn edit_text_lists_each_change() {
                     to: PathBuf::from("/tmp/c.txt"),
                 },
                 diff: None,
+                external_change_warning: false,
             },
         ],
         partial: true,
+        skipped_noops: Vec::new(),
     };
     let text = format_for_model(&result);
     assert!(text.contains("updated /tmp/a.txt (+2 -1)"));
@@ -343,6 +368,7 @@ fn failure_text_reports_partial_application() {
             removed: 1,
             kind: FileChangeKind::Updated,
             diff: None,
+            external_change_warning: false,
         }],
     };
     let text = format_for_model(&result);
@@ -411,6 +437,7 @@ fn multi_file_summary_has_no_single_path() {
                 removed: 0,
                 kind: FileChangeKind::Updated,
                 diff: None,
+                external_change_warning: false,
             },
             FileChange {
                 path: PathBuf::from("/tmp/b.txt"),
@@ -418,9 +445,11 @@ fn multi_file_summary_has_no_single_path() {
                 removed: 2,
                 kind: FileChangeKind::Updated,
                 diff: None,
+                external_change_warning: false,
             },
         ],
         partial: false,
+        skipped_noops: Vec::new(),
     };
     let summary = to_summary(&result);
     assert_eq!(summary.path, None);
@@ -438,8 +467,10 @@ fn edit_summary_reports_partial() {
             removed: 0,
             kind: FileChangeKind::Updated,
             diff: None,
+            external_change_warning: false,
         }],
         partial: true,
+        skipped_noops: Vec::new(),
     };
     let summary = to_summary(&result);
     assert!(summary.partial, "partial 必须透传进摘要");
@@ -465,6 +496,8 @@ fn result_json_covers_every_variant() {
         total_lines: 1,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let value: serde_json::Value =
         serde_json::from_str(&to_result_json(&read).expect("json")).expect("parse");
@@ -496,8 +529,10 @@ fn result_json_covers_every_variant() {
                 to: PathBuf::from("/tmp/b.txt"),
             },
             diff: None,
+            external_change_warning: false,
         }],
         partial: false,
+        skipped_noops: Vec::new(),
     };
     let value: serde_json::Value =
         serde_json::from_str(&to_result_json(&edit).expect("json")).expect("parse");
@@ -663,6 +698,8 @@ fn oversized_read_json_preserves_truncation_flags() {
         total_lines: 10,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let json = to_result_json(&result).expect("json");
     assert!(json.len() <= super::MAX_TOOL_RESULT_BYTES);
@@ -771,6 +808,8 @@ fn to_result_json_round_trips_into_summary() {
                 total_lines: 1000,
                 version: None,
                 image: None,
+                offset_past_eof: None,
+                large_file_slice: false,
             },
         },
         RoundTripCase {
@@ -789,6 +828,8 @@ fn to_result_json_round_trips_into_summary() {
                 total_lines: 40,
                 version: None,
                 image: None,
+                offset_past_eof: None,
+                large_file_slice: false,
             },
         },
         RoundTripCase {
@@ -807,6 +848,8 @@ fn to_result_json_round_trips_into_summary() {
                 total_lines: 2,
                 version: None,
                 image: None,
+                offset_past_eof: None,
+                large_file_slice: false,
             },
         },
         RoundTripCase {
@@ -825,6 +868,8 @@ fn to_result_json_round_trips_into_summary() {
                 total_lines: 0,
                 version: None,
                 image: None,
+                offset_past_eof: None,
+                large_file_slice: false,
             },
         },
         RoundTripCase {
@@ -882,8 +927,10 @@ fn to_result_json_round_trips_into_summary() {
                     removed: 1,
                     kind: FileChangeKind::Updated,
                     diff: None,
+                    external_change_warning: false,
                 }],
                 partial: false,
+                skipped_noops: Vec::new(),
             },
         },
         RoundTripCase {
@@ -897,6 +944,7 @@ fn to_result_json_round_trips_into_summary() {
                         removed: 1,
                         kind: FileChangeKind::Updated,
                         diff: None,
+                        external_change_warning: false,
                     },
                     FileChange {
                         path: PathBuf::from("/w/b.rs"),
@@ -906,9 +954,11 @@ fn to_result_json_round_trips_into_summary() {
                             to: PathBuf::from("/w/c.rs"),
                         },
                         diff: None,
+                        external_change_warning: false,
                     },
                 ],
                 partial: true,
+                skipped_noops: Vec::new(),
             },
         },
         RoundTripCase {
@@ -921,8 +971,10 @@ fn to_result_json_round_trips_into_summary() {
                     removed: 0,
                     kind: FileChangeKind::Added,
                     diff: None,
+                    external_change_warning: false,
                 }],
                 partial: true,
+                skipped_noops: Vec::new(),
             },
         },
         RoundTripCase {
@@ -959,6 +1011,7 @@ fn to_result_json_round_trips_into_summary() {
                     removed: 1,
                     kind: FileChangeKind::Updated,
                     diff: None,
+                    external_change_warning: false,
                 }],
             },
         },
@@ -974,6 +1027,7 @@ fn to_result_json_round_trips_into_summary() {
                     removed: 7,
                     kind: FileChangeKind::Deleted,
                     diff: None,
+                    external_change_warning: false,
                 }],
             },
         },

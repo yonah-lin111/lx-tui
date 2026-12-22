@@ -191,11 +191,13 @@ impl ToolSummary {
             }
             _ => {}
         }
-        // `search` 结果体带 matches 数组；命中数就是它的长度。
-        if self.matches.is_none()
-            && let Some(matches) = value.get("matches").and_then(|m| m.as_array())
-        {
-            self.matches = Some(matches.len());
+        // `search` 结果体带 matches 数组；`glob` 带 paths 数组。
+        if self.matches.is_none() {
+            if let Some(matches) = value.get("matches").and_then(|m| m.as_array()) {
+                self.matches = Some(matches.len());
+            } else if let Some(paths) = value.get("paths").and_then(|p| p.as_array()) {
+                self.matches = Some(paths.len());
+            }
         }
         // `edit` 的增删计数在 `changes` 数组里逐文件给，需要汇总；
         // `write` 则直接在顶层。两种形状都要认。

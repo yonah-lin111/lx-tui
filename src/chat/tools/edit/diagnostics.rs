@@ -18,6 +18,46 @@ const MAX_MULTI_PREVIEW_HITS: usize = 5;
 /// 多处命中单行预览最大字符数。
 const MAX_MULTI_PREVIEW_CHARS: usize = 120;
 
+/// 检测 `old_string` 是否疑似误带了 `read` / `grep` 的行号前缀（如 `12: code`、`12\tcode`、`12→code`）。
+///
+/// 至少含 1 个非空行且不少于半数非空行以 `^\s*\d+(: |\t|→)` 开头时返回 `true`。
+pub(super) fn detect_line_number_prefix(old_string: &str) -> bool {
+    let mut non_empty = 0usize;
+    let mut prefixed = 0usize;
+    for line in old_string.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        non_empty += 1;
+        let digits = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits > 0 {
+            let rest = &trimmed[digits..];
+            if rest.starts_with(": ")
+                || rest.starts_with('\t')
+                || rest.starts_with('→')
+                || rest == ":"
+            {
+                prefixed += 1;
+            }
+        }
+    }
+    non_empty > 0 && prefixed * 2 >= non_empty
+}
+
+/// 检测 `new_string` 是否已经存在于当前文件内容中（可能已被前序编辑生效），返回首个 1-based 行号。
+pub(super) fn detect_already_applied(lf_content: &str, lf_new: &str) -> Option<usize> {
+    if lf_new.trim().is_empty() {
+        return None;
+    }
+    let byte_idx = lf_content.find(lf_new)?;
+    let line = 1 + lf_content[..byte_idx]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count();
+    Some(line)
+}
+
 /// 将常见 Unicode 排版标点与空白字符一对一映射为 ASCII 对应字符。
 pub(super) fn normalize_unicode(raw: &str) -> String {
     raw.chars().map(normalize_unicode_char).collect()

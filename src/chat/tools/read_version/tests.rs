@@ -172,31 +172,46 @@ fn edit_allows_unread_but_guards_tracked_external_changes() {
     );
     assert_eq!(fixture.read("a.txt"), "alpha\ngamma\n");
 
-    // 读后外部篡改：即使不传 read_versions 也必须拦截零写入。
+    // 读后外部篡改：
+    // 1. 旧上下文已失配时返回 StaleRead 且零写入；
+    // 2. 若上下文仍唯一匹配当前文件，放行落盘并附带 external_change_warning。
     let read = execute(&ctx, "read", r#"{"path":"a.txt"}"#);
     let token = read_token(&read);
     fixture.write("a.txt", "alpha\nexternal\n");
-    let patch_after =
-        "*** Begin Patch\n*** Update File: a.txt\n@@\n-external\n+delta\n*** End Patch\n";
+    let patch_stale =
+        "*** Begin Patch\n*** Update File: a.txt\n@@\n-gamma\n+delta\n*** End Patch\n";
     let blocked = execute(
         &ctx,
         "edit",
-        &serde_json::json!({ "patch": patch_after }).to_string(),
+        &serde_json::json!({ "patch": patch_stale }).to_string(),
     );
     assert_eq!(expect_code(&blocked), ToolErrorCode::StaleRead);
     assert_eq!(fixture.read("a.txt"), "alpha\nexternal\n", "拒绝必须零写入");
 
-    // 重新读取并带新 token 后成功。
+    let patch_still_matches =
+        "*** Begin Patch\n*** Update File: a.txt\n@@\n-external\n+mid\n*** End Patch\n";
+    let warned = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({ "patch": patch_still_matches }).to_string(),
+    );
+    let warned_changes = crate::chat::tools::test_support::expect_changes(&warned);
+    assert!(warned_changes[0].external_change_warning);
+    assert_eq!(fixture.read("a.txt"), "alpha\nmid\n");
+
+    // 重新读取并带新 token 后成功且无告警。
     let reread = execute(&ctx, "read", r#"{"path":"a.txt"}"#);
     let fresh_token = read_token(&reread);
     assert_ne!(fresh_token, token);
+    let patch_final = "*** Begin Patch\n*** Update File: a.txt\n@@\n-mid\n+delta\n*** End Patch\n";
     let arguments = serde_json::json!({
-        "patch": patch_after,
+        "patch": patch_final,
         "read_versions": { "a.txt": fresh_token },
     })
     .to_string();
     let ok = execute(&ctx, "edit", &arguments);
-    assert!(!ok.is_failure(), "带最新读版本必须允许补丁：{ok:?}");
+    let ok_changes = crate::chat::tools::test_support::expect_changes(&ok);
+    assert!(!ok_changes[0].external_change_warning);
     assert_eq!(fixture.read("a.txt"), "alpha\ndelta\n");
 }
 
@@ -530,4 +545,114 @@ fn move_delete_and_partial_edit_keep_registry_accurate() {
     );
     assert!(!follow_first.is_failure(), "{follow_first:?}");
     assert_eq!(fixture.read("first.txt"), "f3\n");
+}
+
+/// 复现并验证 `stale read` 契约脑裂修复：
+/// 模拟 `db::chat::rewind::prepare_mutations` 的严格 CAS 门槛（非 create/move_dst 必须带
+/// `expected_version` 且与 `before` 镜像重算一致），确认未读 `edit`/`apply_patch`、
+/// 0 字节 `write`、以及 `is_known` `write` 均填充锁内真实 token，不再误报 `stale read`。
+#[test]
+fn strict_db_cas_recorder_accepts_unread_edit_and_eligible_write() {
+    use crate::chat::tools::execute_with;
+    use crate::chat::tools::mutation::{
+        MutationError, MutationRecorder, MutationTicket, ObservedMutation, PreparedMutation,
+    };
+
+    struct StrictCasRecorder;
+    impl MutationRecorder for StrictCasRecorder {
+        fn prepare(&self, mutation: &PreparedMutation) -> Result<MutationTicket, MutationError> {
+            for change in &mutation.paths {
+                let op = change.operation.as_str();
+                if !matches!(op, "create" | "move_dst") && change.expected_version.is_none() {
+                    return Err(MutationError::new("stale_read", "stale read"));
+                }
+                if let Some(expected) = change.expected_version.as_deref() {
+                    let actual = crate::platform::version_token_of(&change.before);
+                    if actual != expected {
+                        return Err(MutationError::new("stale_read", "stale read"));
+                    }
+                }
+            }
+            Ok(MutationTicket {
+                ids: vec![1; mutation.paths.len()],
+            })
+        }
+        fn commit(
+            &self,
+            _ticket: MutationTicket,
+            _observed: &ObservedMutation,
+        ) -> Result<(), MutationError> {
+            Ok(())
+        }
+    }
+
+    let fixture = Fixture::new("rv-strict-cas");
+    fixture.write("unread_replace.txt", "hello\n");
+    fixture.write("unread_patch.txt", "foo\nbar\n");
+    fixture.write("unread_del.txt", "bye\n");
+    fixture.write("empty.txt", "");
+    let known = fixture.write("known.txt", "old\n");
+
+    let reads = Arc::new(ReadRegistry::default());
+    reads.mark_known(&canonical_key(&known));
+    let ctx = fixture.ctx().with_reads(Arc::clone(&reads));
+    let recorder = StrictCasRecorder;
+
+    // 1. 未读文件 edit(replace) 必须通过严格 CAS recorder。
+    let r1 = execute_with(
+        &ctx,
+        "edit",
+        r#"{"path":"unread_replace.txt","old_string":"hello","new_string":"world"}"#,
+        Some(&recorder),
+    );
+    assert!(!r1.is_failure(), "未读 edit 不应报 stale read：{r1:?}");
+    assert_eq!(fixture.read("unread_replace.txt"), "world\n");
+
+    // 2. 未读文件 apply_patch Update 与 Delete 均必须通过严格 CAS recorder。
+    let r2 = execute_with(
+        &ctx,
+        "apply_patch",
+        &serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: unread_patch.txt\n@@\n-bar\n+baz\n*** Delete File: unread_del.txt\n*** End Patch\n"
+        })
+        .to_string(),
+        Some(&recorder),
+    );
+    assert!(
+        !r2.is_failure(),
+        "未读 apply_patch Update/Delete 不应报 stale read：{r2:?}"
+    );
+    assert_eq!(fixture.read("unread_patch.txt"), "foo\nbaz\n");
+    assert!(!fixture.exists("unread_del.txt"));
+
+    // 3. 0 字节空文件与 is_known 文件 write 均必须通过严格 CAS recorder。
+    let r3 = execute_with(
+        &ctx,
+        "write",
+        r#"{"path":"empty.txt","content":"filled\n"}"#,
+        Some(&recorder),
+    );
+    assert!(!r3.is_failure(), "空文件 write 不应报 stale read：{r3:?}");
+    assert_eq!(fixture.read("empty.txt"), "filled\n");
+
+    let r4 = execute_with(
+        &ctx,
+        "write",
+        r#"{"path":"known.txt","content":"updated\n"}"#,
+        Some(&recorder),
+    );
+    assert!(!r4.is_failure(), "is_known write 不应报 stale read：{r4:?}");
+    assert_eq!(fixture.read("known.txt"), "updated\n");
+
+    // 4. 已读且外部修改的文件，write 全量覆盖仍必须硬拒 StaleRead。
+    let _ = execute(&ctx, "read", r#"{"path":"known.txt"}"#);
+    fixture.write("known.txt", "external-change\n");
+    let r5 = execute_with(
+        &ctx,
+        "write",
+        r#"{"path":"known.txt","content":"clobber\n"}"#,
+        Some(&recorder),
+    );
+    assert_eq!(expect_code(&r5), ToolErrorCode::StaleRead);
+    assert_eq!(fixture.read("known.txt"), "external-change\n");
 }

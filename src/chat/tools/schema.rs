@@ -23,7 +23,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 23] = [
+static TOOLS: [ToolSpec; 24] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -36,9 +36,9 @@ static TOOLS: [ToolSpec; 23] = [
          the number of returned lines. Output is capped at 2000 lines or 50 KiB per call, \
          whichever comes first; individual lines are clipped at 2000 characters, and \
          directory listings share the same 50 KiB cap. Truncation \
-         is explicit and reports `next_offset` when more lines are available. A single text \
-         file larger than 16 MiB (or image larger than 20 MiB) is \
-         rejected with a `too_large` error; use `search` to locate text content first.",
+         is explicit and reports `next_offset` when more lines are available. A whole-file read \
+         larger than 16 MiB (or image larger than 20 MiB) is rejected with `too_large`; pass \
+         explicit `offset` and `limit` to stream a slice of a large text file, or use `search` first.",
         read_parameters,
     ),
     ToolSpec::new(
@@ -51,6 +51,15 @@ static TOOLS: [ToolSpec; 23] = [
          by path and line. Truncation (limit, file cap, depth cap or timeout) is reported \
          explicitly via `truncated`.",
         search_parameters,
+    ),
+    ToolSpec::new(
+        "glob",
+        "Fast filename/path pattern matching across a directory (default: current session working \
+         directory; absolute paths may point anywhere readable). Honors `.gitignore`/`.ignore` in \
+         git repos and always skips `.git/` and `.jj/`. Returns matching file paths sorted by \
+         modification time (newest first). Prefer `glob` over `inspect_command(find/ls)` whenever \
+         you want to locate files by name or extension.",
+        glob_parameters,
     ),
     ToolSpec::new(
         "web_search",
@@ -159,10 +168,12 @@ static TOOLS: [ToolSpec; 23] = [
     ),
     ToolSpec::new(
         super::inspect_command::INSPECT_COMMAND_TOOL,
-        "Run a restricted read-only repository inspection command without a shell. \
-         Supports structured argv for `rg` (file/line/match counting and listing), \
-         `git` (`status`, `diff`, `log` only), and `wc` (explicit workspace files). \
-         No pipes, redirects, interpreters, config overrides, or writes are permitted.",
+        "Run a restricted read-only inspection command without a shell inside an OS read-only \
+         sandbox (no writes, no network). Supports structured argv for `rg`, read-only `git` \
+         (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, query-only `branch`, \
+         `worktree list`), `wc`, `ls`, `stat`, `file`, `diff`, and read-only `find` (no \
+         `-exec`/`-delete`/`-ok`/`-fprint*`). Accepts relative or readable absolute paths and \
+         `cwd`. Prefer built-in `read`, `glob`, and `search` for ordinary file/directory lookup.",
         inspect_command_parameters,
     ),
     super::subagent::spawn_agent_spec(),
@@ -175,11 +186,14 @@ static TOOLS: [ToolSpec; 23] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
-        "Enter read-only Plan mode before planning or when the user asks to review a plan before \
-         implementation, or call while already in Plan mode to bind additional workspace-relative \
-         .md/.txt plan documents (for example design.md and task.md) that may be written during \
-         Plan mode. Fails if another writable task is running. Call enter_plan alone in its own \
-         step; any sibling tool calls in the same batch will be cancelled.",
+        "Enter read-only Plan mode as your VERY FIRST tool call whenever the user asks to plan, \
+         design, write design/task docs, or review/approve before implementation — BEFORE reading \
+         files, running MCP/subagent exploration, asking clarifying questions, or writing docs. \
+         You may omit `bound_docs` on the initial call and call `enter_plan(bound_docs=[...])` \
+         again later once the exact workspace-relative `.md`/`.txt` plan file paths are decided \
+         (read-only MCP tools, `inspect_command`, `ask`, and `explorer` subagents remain available \
+         in Plan mode). Fails if another writable task is running. Call `enter_plan` alone in its \
+         own step; any sibling tool calls in the same batch will be cancelled.",
         enter_plan_parameters,
     ),
     ToolSpec::new(
@@ -214,17 +228,19 @@ pub fn uses_patch_edit_surface(provider: Option<&str>, model_id: Option<&str>) -
     if !is_openai_family {
         return false;
     }
-    lower.contains("codex") || lower.contains("gpt-5")
+    lower.contains("codex") || lower.contains("gpt-5") || lower.contains("gpt-6")
 }
 
 /// Exact/tolerant string-replacement `edit` tool specification (default for general models).
 pub const fn edit_replace_spec() -> ToolSpec {
     ToolSpec::new(
         "edit",
-        "Edit an existing UTF-8 text file by replacing `old_string` with `new_string`. \
-         If the file was previously read in this session, edits verify it has not been \
-         modified externally since (`read_version` is optional; the session tracks \
-         read/written versions automatically). \
+        "Edit an existing UTF-8 text file by replacing `old_string` with `new_string`, or \
+         apply multiple sequential edits to the same file atomically in one call via `edits: [...]`. \
+         Prefer batching multiple changes to the same file into a single `edit` call with `edits` \
+         instead of issuing many small sequential calls. \
+         If the file was previously read in this session, edits verify external changes \
+         (`read_version` is optional; the session tracks read/written versions automatically). \
          Copy `old_string` verbatim from the file (preserve indentation and omit line-number \
          prefixes such as `1: ` from `read` output). When `replace_all` is false (default), \
          `old_string` must match uniquely; provide enough surrounding lines to disambiguate, \
@@ -480,18 +496,24 @@ pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types
     decls
 }
 
-/// 按当前工作模式（Build / Plan）与绑定文档集合裁剪工具声明面。
-///
-/// - Build：隐藏 `request_build`，保留 `enter_plan` 与既有全部 Build 工具；
-/// - Plan：隐藏 `update_plan`、`exec_command`、`write_stdin`、`change_directory`、
-///   `hybrid_agent`、`send_input`、`resume_agent`；保留 `enter_plan`（允许在 Plan 内补充绑定
-///   `.md`/`.txt` 计划文档）；无绑定文档时隐藏 `edit`/`write`/`apply_patch`；
-///   MCP 仅保留只读工具与只读资源工具。
+/// 按当前工作模式（Build / Plan）与默认 Plan 配置裁剪工具声明面。
 pub fn filter_tools_for_work_mode(
+    decls: Vec<super::types::ToolDecl>,
+    mode: crate::chat::work_mode::WorkMode,
+    has_bound_docs: bool,
+    mcp: &crate::mcp::McpToolSnapshot,
+) -> Vec<super::types::ToolDecl> {
+    let default_cfg = crate::config::plan_mode::PlanModeConfig::default();
+    filter_tools_for_work_mode_with_config(decls, mode, has_bound_docs, mcp, &default_cfg)
+}
+
+/// 按当前工作模式（Build / Plan）、绑定文档集合与用户 [`PlanModeConfig`] 裁剪工具声明面。
+pub fn filter_tools_for_work_mode_with_config(
     mut decls: Vec<super::types::ToolDecl>,
     mode: crate::chat::work_mode::WorkMode,
     has_bound_docs: bool,
     mcp: &crate::mcp::McpToolSnapshot,
+    plan_config: &crate::config::plan_mode::PlanModeConfig,
 ) -> Vec<super::types::ToolDecl> {
     match mode {
         crate::chat::work_mode::WorkMode::Build => {
@@ -499,41 +521,62 @@ pub fn filter_tools_for_work_mode(
             decls
         }
         crate::chat::work_mode::WorkMode::Plan => {
+            let allow_subagent = plan_config.is_builtin_enabled("spawn_agent");
+            let allow_resources = plan_config.is_builtin_enabled("mcp_resources");
+            let allow_inspect = plan_config.is_builtin_enabled("inspect_command")
+                && !plan_config.inspect_programs.is_empty();
             decls.retain(|d| {
                 let name = d.name.as_str();
+                if matches!(name, "read" | "search" | "glob")
+                    || name == crate::chat::work_mode::ENTER_PLAN_TOOL
+                    || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+                {
+                    return true;
+                }
+                if name == super::inspect_command::INSPECT_COMMAND_TOOL {
+                    return allow_inspect;
+                }
                 if matches!(
                     name,
-                    "read"
-                        | "search"
-                        | "web_search"
-                        | "inspect_command"
-                        | "curr_time"
-                        | ASK_TOOL
-                        | ASK_ASYNC_TOOL
-                        | "spawn_agent"
+                    "web_search" | "curr_time" | ASK_TOOL | "change_directory"
+                ) {
+                    return plan_config.is_builtin_enabled(name);
+                }
+                if name == ASK_ASYNC_TOOL {
+                    return plan_config.is_builtin_enabled("ask");
+                }
+                if matches!(
+                    name,
+                    "spawn_agent"
                         | "interrupt_agent"
                         | "close_agent"
                         | "list_agents"
                         | "cancel_agent_input"
-                        | "list_resources"
-                        | "list_resource_templates"
-                        | "read_resource"
-                ) || name == crate::chat::work_mode::ENTER_PLAN_TOOL
-                    || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
-                {
-                    return true;
+                ) {
+                    return allow_subagent;
+                }
+                if matches!(
+                    name,
+                    "list_resources" | "list_resource_templates" | "read_resource"
+                ) {
+                    return allow_resources;
                 }
                 if has_bound_docs && matches!(name, "edit" | "write" | "apply_patch") {
                     return true;
                 }
                 if name.starts_with("mcp__") {
-                    return mcp
-                        .tools()
-                        .iter()
-                        .any(|t| t.qualified == name && super::is_mcp_tool_read_only(t));
+                    return mcp.tools().iter().any(|t| {
+                        t.qualified == name && super::is_mcp_tool_allowed_in_plan(t, plan_config)
+                    });
                 }
                 false
             });
+            // 动态收窄 `inspect_command` 的 program 枚举，与 Settings -> Plan Mode 配置一致。
+            for decl in &mut decls {
+                if decl.name == super::inspect_command::INSPECT_COMMAND_TOOL {
+                    decl.parameters = inspect_command_parameters_for(&plan_config.inspect_programs);
+                }
+            }
             // 从 Build 轮中通过 `enter_plan` 切入 Plan 时，`request_build` 此前在 Build 装配阶段已被裁剪，
             // 这里必须补回 `request_build` 声明，确保模型在同一轮内可以正常提交审批提案。
             if !decls
@@ -575,12 +618,26 @@ pub fn ensure_plan_bound_write_tools(
 }
 
 fn inspect_command_parameters() -> Value {
+    let all: std::collections::BTreeSet<String> =
+        crate::config::plan_mode::INSPECT_PROGRAMS_CATALOG
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .collect();
+    inspect_command_parameters_for(&all)
+}
+
+fn inspect_command_parameters_for(allowed: &std::collections::BTreeSet<String>) -> Value {
+    let programs: Vec<Value> = crate::config::plan_mode::INSPECT_PROGRAMS_CATALOG
+        .iter()
+        .filter(|(name, _)| allowed.contains(*name))
+        .map(|(name, _)| Value::String((*name).to_string()))
+        .collect();
     json!({
         "type": "object",
         "properties": {
             "program": {
                 "type": "string",
-                "enum": ["rg", "git", "wc"],
+                "enum": programs,
                 "description": "Restricted read-only binary to run directly without a shell."
             },
             "args": {
@@ -590,11 +647,11 @@ fn inspect_command_parameters() -> Value {
                     "type": "string",
                     "maxLength": super::inspect_command::MAX_INSPECT_ARG_CHARS
                 },
-                "description": "Structured argv list (for git, first arg must be status, diff, or log)."
+                "description": "Structured argv list (for git: status, diff, log, show, rev-parse, ls-files, blame, query-only branch, worktree list; for find: no -exec/-delete/-ok)."
             },
             "cwd": {
                 "type": "string",
-                "description": "Optional workspace-relative subdirectory."
+                "description": "Optional working directory (relative to session cwd or readable absolute path)."
             }
         },
         "required": ["program", "args"],
@@ -618,7 +675,7 @@ fn enter_plan_parameters() -> Value {
                     "type": "string",
                     "maxLength": crate::chat::work_mode::MAX_BOUND_DOC_PATH_CHARS
                 },
-                "description": "Optional workspace-relative .md/.txt plan document paths explicitly requested by the user."
+                "description": "Optional workspace-relative .md/.txt plan document paths ONLY (e.g. 'docs/feature/<slug>/design.md'); absolute paths and '..' are not allowed — call `change_directory` first if targeting an external directory."
             }
         },
         "required": [],
@@ -716,6 +773,30 @@ fn search_parameters() -> Value {
     })
 }
 
+fn glob_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "pattern": {
+                "type": "string",
+                "description": "Glob pattern to match file paths, e.g. '**/*.rs', 'src/**/*.ts', or '*.md'."
+            },
+            "path": {
+                "type": "string",
+                "description": "Directory to search (default '.' = current session working directory); absolute paths may point anywhere readable."
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": super::MAX_GLOB_RESULTS_CAP,
+                "description": format!("Maximum number of file paths to return (default {}, cap {}).", super::MAX_GLOB_RESULTS, super::MAX_GLOB_RESULTS_CAP)
+            }
+        },
+        "required": ["pattern"],
+        "additionalProperties": false
+    })
+}
+
 /// `web_search` 参数 schema：`query` / `queries` 均为可选，运行时至少提供一个。
 fn web_search_parameters() -> Value {
     use super::web_search::{
@@ -759,7 +840,7 @@ fn web_search_parameters() -> Value {
     })
 }
 
-/// `edit` 精确/宽容替换参数 schema。
+/// `edit` 精确/宽容替换参数 schema（支持单处 `old_string`/`new_string` 与同文件原子批量 `edits[]`）。
 fn edit_replace_parameters() -> Value {
     json!({
         "type": "object",
@@ -770,22 +851,47 @@ fn edit_replace_parameters() -> Value {
             },
             "old_string": {
                 "type": "string",
-                "description": "Exact text to find and replace. Preserve indentation and omit line-number prefixes such as `1: ` from `read` output."
+                "description": "Exact text to find and replace (single-edit mode; omit when using `edits`). Preserve indentation and omit line-number prefixes such as `1: ` from `read` output."
             },
             "new_string": {
                 "type": "string",
-                "description": "Replacement text (must differ from `old_string`)."
+                "description": "Replacement text (single-edit mode; must differ from `old_string`)."
             },
             "replace_all": {
                 "type": "boolean",
                 "description": "Replace every occurrence of `old_string` when true; when false (default), `old_string` must match uniquely."
+            },
+            "edits": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "description": "Batch multiple sequential replacements in this single file atomically in one call (mutually exclusive with top-level `old_string`/`new_string`). Each item operates on the result of the previous item; if any item fails to match uniquely, zero changes are written.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "old_string": {
+                            "type": "string",
+                            "description": "Exact text to find and replace."
+                        },
+                        "new_string": {
+                            "type": "string",
+                            "description": "Replacement text."
+                        },
+                        "replace_all": {
+                            "type": "boolean",
+                            "description": "Replace every occurrence of `old_string` when true (default false)."
+                        }
+                    },
+                    "required": ["old_string", "new_string"],
+                    "additionalProperties": false
+                }
             },
             "read_version": {
                 "type": "string",
                 "description": "Optional `file_version` token from `read`. The session tracks read/written versions automatically."
             }
         },
-        "required": ["path", "old_string", "new_string"],
+        "required": ["path"],
         "additionalProperties": false
     })
 }

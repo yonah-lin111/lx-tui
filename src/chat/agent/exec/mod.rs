@@ -326,11 +326,13 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         Some(&subagents_config),
         Some((&model.provider, &model.model)),
     );
-    let tool_decls = crate::chat::tools::filter_tools_for_work_mode(
+    let plan_mode_config = Arc::new(crate::config::plan_mode::load_plan_mode().unwrap_or_default());
+    let tool_decls = crate::chat::tools::filter_tools_for_work_mode_with_config(
         all_tools,
         session_work_mode.mode,
         !session_work_mode.bound_docs.is_empty(),
         &mcp_snapshot,
+        &plan_mode_config,
     );
     request.tools = Arc::new(tool_decls);
     let ai_settings = crate::config::ai::ai_config_path()
@@ -360,7 +362,8 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
             session_work_mode.mode,
             session_work_mode.epoch,
             session_work_mode.bound_docs,
-        );
+        )
+        .with_plan_mode_config(plan_mode_config);
 
     Ok(ExecTurnConfig {
         workspace: workspace.to_path_buf(),

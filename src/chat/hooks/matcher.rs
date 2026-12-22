@@ -185,6 +185,7 @@ pub fn tool_matcher_candidates(canonical_name: &str) -> Vec<&str> {
         "write" => names.extend(["Write", "apply_patch"]),
         "read" => names.push("Read"),
         "search" => names.extend(["Grep", "Glob"]),
+        "glob" => names.extend(["Glob"]),
         "web_search" => names.push("WebSearch"),
         "spawn_agent" => names.push("Agent"),
         "update_plan" => names.push("TodoWrite"),

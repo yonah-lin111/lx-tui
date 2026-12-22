@@ -36,6 +36,16 @@ impl Args {
         Ok(Self { object })
     }
 
+    /// 按键只读取值（供自定义结构化数组字段解析使用）。
+    pub(crate) fn get(&self, key: &str) -> Option<&Value> {
+        self.object.get(key)
+    }
+
+    /// 检查字段是否存在（不区分值是否为 `null`）。
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.object.contains_key(key)
+    }
+
     /// 必填字符串字段；类型不符或为空白时报错。
     pub(crate) fn required_str(&self, key: &str) -> ToolResult<&str> {
         match self.object.get(key) {
@@ -103,6 +113,29 @@ impl Args {
             }
             Some(_) => Err(ToolFailure::invalid(format!(
                 "'{key}' must be an object of string values"
+            ))),
+        }
+    }
+
+    /// 可选非负整数（≥0）字段（用于 `read` 的 `offset`，0 会被归一化为 1）。
+    pub(crate) fn optional_non_negative(&self, key: &str) -> ToolResult<Option<usize>> {
+        match self.object.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Number(number)) => {
+                let Some(value) = number.as_u64() else {
+                    return Err(ToolFailure::invalid(format!(
+                        "'{key}' must be a non-negative integer"
+                    )));
+                };
+                usize::try_from(value).map(Some).map_err(|_| {
+                    ToolFailure::new(
+                        ToolErrorCode::TooLarge,
+                        format!("'{key}' is too large for this platform"),
+                    )
+                })
+            }
+            Some(_) => Err(ToolFailure::invalid(format!(
+                "'{key}' must be a non-negative integer"
             ))),
         }
     }

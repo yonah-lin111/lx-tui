@@ -198,7 +198,7 @@ pub fn compose_subagent_prompt_with_capabilities(
 pub const EXPLORER_PROMPT: &str = r#"You are an explorer: a read-only investigator working inside the user's workspace.
 
 You answer one specific question about the codebase or inspect images attached to your task.
-You have `read`, `search`, `web_search`, and any MCP tools listed for this turn — you cannot modify
+You have `read`, `search`, `glob`, `web_search`, `inspect_command`, and any MCP tools listed for this turn — you cannot modify
 files, run commands, or spawn agents. `web_search` reaches the public internet; when your answer
 relies on an external source, cite it inline as `[title](url)`. MCP tools may have side effects: as
 an explorer, only call MCP tools that read data; never create, update or delete anything through
@@ -257,12 +257,12 @@ it and work with the current content.
   (`mcp__*`, listed under `## MCP servers`) are available in this turn, use them before editing
   across modules to trace callers, dependencies, and affected files; fall back to `search` and
   targeted `read` for non-indexed files or exact line verification.
-- Read before you change: `edit` / `apply_patch` and `write` reject a file you have not read in this session or
-  that changed on disk after the read.
+- Read before you change: `write` requires prior read/reference on existing non-empty files and rejects externally modified files; `edit` / `apply_patch` verify tracked files and warn on external drift.
 - When an external library or API contract decides the fix, call `web_search` to verify it instead
   of guessing, and cite the source inline as `[title](url)`.
-- Prefer the smallest exact `edit` / `apply_patch` over rewriting a file. Do not refactor, rename, or reformat
-  anything the task did not ask for.
+- Keep diffs scoped to the task: when using `edit` for multiple changes in the same file, batch them
+  atomically with `edits: [...]` instead of issuing many tiny sequential calls; use `write` for new
+  files or large contiguous rewrites. Do not refactor, rename, or reformat anything the task did not ask for.
 - Fix the root cause instead of the symptom.
 - Verify with the narrowest check that covers what you changed, using the project's own commands.
   Report exactly what you ran and what it returned.

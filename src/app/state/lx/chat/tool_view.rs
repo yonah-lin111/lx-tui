@@ -732,6 +732,31 @@ impl ToolDetailView {
                 HybridToolDetailView::from_outcome_value(&value)?,
             )),
             "search" => Some(Self::Search(SearchDetailView::from_value(&value)?)),
+            "glob" => {
+                let paths = value.get("paths").and_then(Value::as_array)?;
+                let matches = paths
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|p| SearchMatchView {
+                        path: p.to_string(),
+                        line: 0,
+                        text: String::new(),
+                        line_truncated: false,
+                    })
+                    .collect();
+                Some(Self::Search(SearchDetailView {
+                    matches,
+                    truncated: value
+                        .get("truncated")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    files_scanned: value
+                        .get("files_scanned")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| usize::try_from(n).ok())
+                        .unwrap_or(0),
+                }))
+            }
             "web_search" => Some(Self::WebSearch(WebSearchDetailView::from_parts(
                 Some(result_json?),
                 "{}",

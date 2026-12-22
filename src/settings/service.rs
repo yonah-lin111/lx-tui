@@ -15,6 +15,7 @@ mod mcp;
 mod models;
 mod openclaw;
 mod page;
+mod plan_mode;
 mod remote;
 mod sandbox;
 mod skills;
@@ -131,6 +132,8 @@ pub enum SettingsEvent {
     HooksChanged,
     /// AI Web 三站点提示词注入配置已保存（热更新到运行中 `AppState`）。
     AiWebPromptsChanged(Box<crate::config::web::AiWebPromptsConfig>),
+    /// Plan 模式工具与 MCP 开放策略已保存（热更新到运行中 `AppState`）。
+    PlanModeConfigChanged(Box<crate::config::plan_mode::PlanModeConfig>),
     /// 远程 SSH 主机配置已保存（热更新到运行中 `AppState`）。
     RemoteChanged(Box<crate::config::remote::RemoteSettings>),
     /// 外部 Agent CLI 或 ACP 适配器安装/更新完成：热刷新本机已安装目录与 Hybrid 探测。
@@ -378,6 +381,15 @@ impl ServiceState {
             Some(root) => root.join("config").join("web.json"),
             None => crate::config::web::ai_web_config_path()
                 .unwrap_or_else(|_| PathBuf::from("config/web.json")),
+        }
+    }
+
+    /// Plan 模式配置文件（`config/plan_mode.json`）路径：测试注入的用户根优先。
+    pub(super) fn plan_mode_path(&self) -> PathBuf {
+        match self.user_root() {
+            Some(root) => root.join("config").join("plan_mode.json"),
+            None => crate::config::plan_mode::plan_mode_config_path()
+                .unwrap_or_else(|_| PathBuf::from("config/plan_mode.json")),
         }
     }
 

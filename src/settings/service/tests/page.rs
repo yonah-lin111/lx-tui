@@ -713,6 +713,17 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "settings_ai_web.js wires /api/ai-web without innerHTML"
     );
 
+    let plan_js = request(port, &get("/settings_plan.js")).await;
+    assert_eq!(status(&plan_js), 200);
+    assert!(plan_js.contains("javascript"), "plan js content type");
+    let plan_js_body = body(&plan_js);
+    assert!(
+        plan_js_body.contains("/api/plan-mode")
+            && plan_js_body.contains("savePlanMode")
+            && !plan_js_body.contains(".innerHTML"),
+        "settings_plan.js wires /api/plan-mode without innerHTML"
+    );
+
     let remote_js = request(port, &get("/settings_remote.js")).await;
     assert_eq!(status(&remote_js), 200);
     assert!(remote_js.contains("javascript"), "remote js content type");
@@ -1185,8 +1196,8 @@ async fn sandbox_view_assets_support_scroll_capabilities_reason_and_warnings() {
     let sandbox_js = body(&request(port, &get("/settings_sandbox.js")).await).to_string();
 
     assert!(
-        css.contains("#view-general, #view-model, #view-sandbox { overflow-y: auto; }"),
-        "sandbox view must support vertical scrolling"
+        css.contains("#view-general, #view-model, #view-sandbox, #view-plan { overflow-y: auto; }"),
+        "sandbox and plan views must support vertical scrolling"
     );
     assert!(
         html.contains("<code>rules/*.rules</code>") && !html.contains("`rules/*.rules`"),

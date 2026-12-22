@@ -365,7 +365,9 @@ pub fn normalize_plan_doc_relative(raw: &str) -> Result<String, String> {
     }
     let path = Path::new(&trimmed);
     if path.is_absolute() {
-        return Err("plan document path must be relative to workspace root".to_string());
+        return Err(format!(
+            "plan document path '{trimmed}' must be relative to the current workspace root (e.g. 'docs/feature/<slug>/design.md'). Do not use '..' or symlinks; if the target directory is outside the current workspace, call `change_directory` first to request switching the session working directory into it, or bind workspace-relative docs."
+        ));
     }
     let mut parts = Vec::new();
     for comp in path.components() {
@@ -378,7 +380,9 @@ pub fn normalize_plan_doc_relative(raw: &str) -> Result<String, String> {
                 parts.push(s);
             }
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(format!("disallowed path component in '{trimmed}'"));
+                return Err(format!(
+                    "disallowed path component in '{trimmed}': plan documents must stay inside the current workspace root (e.g. 'docs/feature/<slug>/design.md'). Do not use '..' or symlinks; call `change_directory` first to switch into an external directory."
+                ));
             }
         }
     }
@@ -514,11 +518,19 @@ pub fn merge_bound_docs(existing: &[String], incoming: &[String]) -> Result<Vec<
     Ok(merged)
 }
 
-/// 生成注入 `<runtime_context>` 的 Plan 模式英文规则与绑定文档说明。
-///
-/// 对齐 Claude Code Plan 模式引导：明确只读边界、绑定文档写入通道（`enter_plan`）、
-/// `ask` 仅用于澄清而非审定、以及必须以 `request_build` 提交审批并结束本轮。
+/// 生成注入 `<runtime_context>` 的 Plan 模式英文规则与绑定文档说明（使用默认 Plan 配置）。
 pub fn render_plan_mode_context(bound_docs: &[String]) -> String {
+    let default_cfg = crate::config::plan_mode::PlanModeConfig::default();
+    let empty_mcp = crate::mcp::McpToolSnapshot::default();
+    render_plan_mode_context_with_tools(bound_docs, &default_cfg, &empty_mcp)
+}
+
+/// 生成注入 `<runtime_context>` 的 Plan 模式英文规则、绑定文档说明与当前实际开放的工具/MCP 清单。
+pub fn render_plan_mode_context_with_tools(
+    bound_docs: &[String],
+    plan_config: &crate::config::plan_mode::PlanModeConfig,
+    mcp_snapshot: &crate::mcp::McpToolSnapshot,
+) -> String {
     let docs_block = if bound_docs.is_empty() {
         "Bound writable plan documents: none.\n\
          - File write tools (`write`/`edit`/`apply_patch`) are currently hidden because no plan documents are bound.\n\
@@ -537,14 +549,62 @@ pub fn render_plan_mode_context(bound_docs: &[String]) -> String {
              - To bind additional workspace-relative `.md`/`.txt` plan files, call `enter_plan` with `bound_docs` alone in its own step."
         )
     };
+    let inspect_summary = if plan_config.is_builtin_enabled("inspect_command")
+        && !plan_config.inspect_programs.is_empty()
+    {
+        let progs: Vec<&str> = plan_config
+            .inspect_programs
+            .iter()
+            .map(String::as_str)
+            .collect();
+        format!(
+            "Available `inspect_command` programs: {}.",
+            progs.join(", ")
+        )
+    } else {
+        "Available `inspect_command` programs: disabled by Settings -> Plan Mode.".to_string()
+    };
+    let allowed_mcp: Vec<&str> = mcp_snapshot
+        .tools()
+        .iter()
+        .filter(|tool| crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, plan_config))
+        .map(|tool| tool.qualified.as_str())
+        .collect();
+    let mcp_summary = if allowed_mcp.is_empty() {
+        "Available Plan-mode MCP tools: none currently connected.".to_string()
+    } else {
+        const MAX_LISTED: usize = 24;
+        let shown: Vec<&str> = allowed_mcp.iter().copied().take(MAX_LISTED).collect();
+        let extra = allowed_mcp.len().saturating_sub(MAX_LISTED);
+        if extra > 0 {
+            format!(
+                "Available Plan-mode MCP tools ({} total): {}, ... (+{extra} more).",
+                allowed_mcp.len(),
+                shown.join(", ")
+            )
+        } else {
+            format!(
+                "Available Plan-mode MCP tools ({}): {}.",
+                allowed_mcp.len(),
+                shown.join(", ")
+            )
+        }
+    };
+    let cwd_note = if plan_config.is_builtin_enabled("change_directory") {
+        ", switching working directory (`change_directory`, subject to user approval)"
+    } else {
+        ""
+    };
     format!(
         "<plan_mode>\n\
          Plan mode is active. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents.\n\
-         Allowed actions: read-only inspection (`read`, `search`, `inspect_command`, `web_search`, read-only MCP, read-only `explorer` subagents), clarifying user questions (`ask`), binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
+         Allowed actions: read-only inspection (`read`, `search`, `glob`, `inspect_command`, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`, read-only `explorer` subagents), clarifying user questions (`ask`){cwd_note}, binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
+         {inspect_summary}\n\
+         {mcp_summary}\n\
          {docs_block}\n\
          Workflow:\n\
-         1. Explore the codebase before designing; use `ask` only when genuine requirements or approach choices need user input.\n\
-         2. Write/update bound plan documents (if used) or prepare a concise, executable proposal.\n\
+         1. Explore the codebase inside Plan mode before designing; use `ask` only when genuine requirements or approach choices need user input.\n\
+         2. Bind plan documents via `enter_plan(bound_docs=[...])` if writing `.md`/`.txt` files, then write/update them (or prepare a concise proposal).\n\
          3. Once ready for user sign-off, call `request_build` and end your turn. Never ask for plan approval in plain text or via `ask` — only `request_build` opens the host approval panel and transitions to Build mode.\n\
          </plan_mode>"
     )

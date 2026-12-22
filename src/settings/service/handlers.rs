@@ -281,6 +281,9 @@ pub async fn route(request: &Request, state: &Arc<ServiceState>) -> Response {
             super::openclaw::route(request, state).await
         }
         (_, path) if path.starts_with("/api/ai-web") => super::ai_web::route(request, state).await,
+        (_, path) if path.starts_with("/api/plan-mode") => {
+            super::plan_mode::route(request, state).await
+        }
         (_, path) if path == "/api/agents" || path.starts_with("/api/agents/") => {
             super::agents::route(request, state).await
         }

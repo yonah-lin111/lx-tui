@@ -60,17 +60,27 @@ fn offset_and_limit_select_a_window() {
     assert!(!truncated);
 }
 
-/// `offset` 越界报 `OffsetOutOfRange`；空文件只有 offset=1 合法。
+/// `offset` 越界降级为成功态软提示（带 `total_lines` 与 `offset_past_eof`），不再作为工具红错。
 #[test]
 fn offset_out_of_range_is_reported() {
     let fixture = Fixture::new("read-range");
     fixture.write("a.txt", "one\n");
     let result = execute(&fixture.ctx(), "read", r#"{"path":"a.txt","offset":2}"#);
-    assert_eq!(expect_failure(&result), ToolErrorCode::OffsetOutOfRange);
+    assert!(!result.is_failure(), "越界应返回软提示：{result:?}");
+    let text = crate::chat::tools::format_for_model(&result);
+    assert!(
+        text.contains("exceeds end of file (1 total lines)"),
+        "{text}"
+    );
 
     fixture.write("empty.txt", "");
     let result = execute(&fixture.ctx(), "read", r#"{"path":"empty.txt","offset":2}"#);
-    assert_eq!(expect_failure(&result), ToolErrorCode::OffsetOutOfRange);
+    assert!(!result.is_failure(), "空文件越界应返回软提示：{result:?}");
+    let empty_text = crate::chat::tools::format_for_model(&result);
+    assert!(
+        empty_text.contains("empty file; requested offset 2 exceeds 0 lines"),
+        "{empty_text}"
+    );
 }
 
 /// 空文件：结果是空正文且不报错。
@@ -340,7 +350,12 @@ fn directory_listing_supports_window() {
     assert!(!entries_truncated, "分页不等于收集触顶");
 
     let result = execute(&fixture.ctx(), "read", r#"{"path":"dir","offset":9}"#);
-    assert_eq!(expect_failure(&result), ToolErrorCode::OffsetOutOfRange);
+    assert!(!result.is_failure(), "目录越界应返回软提示：{result:?}");
+    let text = crate::chat::tools::format_for_model(&result);
+    assert!(
+        text.contains("exceeds directory size (4 total entries)"),
+        "目录越界必须用 entries 措辞：{text}"
+    );
 }
 
 /// 目录输出同样受 50 KiB 字节上限约束，并给 `next_offset`（不是收集触顶）。
@@ -428,7 +443,8 @@ fn read_rejects_file_larger_than_input_cap() {
     file.set_len(36_574_330).expect("set_len");
     drop(file);
 
-    let result = execute(&fixture.ctx(), "read", r#"{"path":"huge.txt","limit":10}"#);
+    // 不带 offset/limit 整文件读超 16 MiB 必须直接报 TooLarge。
+    let result = execute(&fixture.ctx(), "read", r#"{"path":"huge.txt"}"#);
     let message = match &result {
         ToolExecutionResult::Failed { code, message, .. } => {
             assert_eq!(*code, ToolErrorCode::TooLarge);
@@ -446,21 +462,50 @@ fn read_rejects_file_larger_than_input_cap() {
     assert!(message.len() < 512, "message too long: {message}");
     assert!(result.error_code() == Some(ToolErrorCode::TooLarge));
 
+    // 显式传 offset/limit 读超上限的纯文本大文件应走流式切片成功返回，不再自相矛盾。
+    fixture.write("big_text.txt", "line1\nline2\nline3\nline4\nline5\n");
+    let small_cap = super::InputCaps {
+        file_bytes: 10,
+        ..super::InputCaps::default()
+    };
+    let big_meta = std::fs::metadata(fixture.join("big_text.txt")).expect("stat");
+    let streamed = super::read_file(
+        &fixture.ctx(),
+        &fixture.join("big_text.txt"),
+        &big_meta,
+        false,
+        2,
+        2,
+        true,
+        &small_cap,
+    )
+    .expect("streaming slice should succeed");
+    let (stream_content, s_start, s_end, s_next, s_trunc, _) = expect_read(&streamed);
+    assert_eq!(stream_content, "2: line2\n3: line3\n");
+    assert_eq!((s_start, s_end), (2, 3));
+    assert_eq!(s_next, Some(4));
+    assert!(s_trunc);
+    let stream_text = crate::chat::tools::format_for_model(&streamed);
+    assert!(
+        stream_text.contains("streaming slice of large file"),
+        "{stream_text}"
+    );
+
     // 边界：恰好等于上限的文件仍会被读取（这里注入更小的上限验证 `>` 而非 `>=`）。
     fixture.write("small.txt", "ok\n");
     let caps = super::InputCaps {
         file_bytes: 3,
         ..super::InputCaps::default()
     };
-    let len = std::fs::metadata(fixture.join("small.txt"))
-        .expect("stat")
-        .len();
+    let meta = std::fs::metadata(fixture.join("small.txt")).expect("stat");
     let accepted = super::read_file(
         &fixture.ctx(),
         &fixture.join("small.txt"),
-        len,
+        &meta,
+        false,
         1,
         10,
+        false,
         &caps,
     )
     .expect("3-byte file is at the cap, not over it");
@@ -505,6 +550,88 @@ fn directory_read_caps_entries() {
     assert!(!line_truncated);
     assert!(!entries_truncated);
     assert_eq!(total, 6);
+}
+
+/// `offset: 0` 宽容归一化为 1 且行号严格保持 1-based（规避 0 基编号 bug）。
+#[test]
+fn offset_zero_normalizes_to_one_with_1_based_numbers() {
+    let fixture = Fixture::new("read-offset-zero");
+    fixture.write("a.txt", "first\nsecond\nthird\n");
+    let result = execute(
+        &fixture.ctx(),
+        "read",
+        r#"{"path":"a.txt","offset":0,"limit":2}"#,
+    );
+    let (content, start, end, next, truncated, total) = expect_read(&result);
+    assert_eq!(content, "1: first\n2: second\n");
+    assert_eq!((start, end), (1, 2));
+    assert_eq!(next, Some(3));
+    assert!(truncated);
+    assert_eq!(total, 3);
+}
+
+/// `not_found` 附带相近路径建议：`mod.rs`↔`.rs` 映射、父目录近邻、以及 `path:10-20` 行选择器误用。
+#[test]
+fn not_found_suggests_similar_paths_and_line_selectors() {
+    let fixture = Fixture::new("read-notfound-suggest");
+    fixture.write("src/daemon/server.rs", "fn main() {}\n");
+    fixture.write("src/ui/ask/render.rs", "fn render() {}\n");
+
+    // 1. mod.rs -> .rs
+    let res1 = execute(
+        &fixture.ctx(),
+        "read",
+        r#"{"path":"src/daemon/server/mod.rs"}"#,
+    );
+    let ToolExecutionResult::Failed { code, message, .. } = &res1 else {
+        panic!("expected not found");
+    };
+    assert_eq!(*code, ToolErrorCode::NotFound);
+    assert!(
+        message.contains("Did you mean") && message.contains("server.rs"),
+        "{message}"
+    );
+
+    // 2. 同级近邻文件
+    let res2 = execute(&fixture.ctx(), "read", r#"{"path":"src/ui/ask/draw.rs"}"#);
+    let ToolExecutionResult::Failed { message: msg2, .. } = &res2 else {
+        panic!("expected not found");
+    };
+    assert!(
+        msg2.contains("Did you mean") && msg2.contains("render.rs"),
+        "{msg2}"
+    );
+
+    // 3. 误传 path:10-20 行选择器
+    let res3 = execute(
+        &fixture.ctx(),
+        "read",
+        r#"{"path":"src/daemon/server.rs:1-5"}"#,
+    );
+    let ToolExecutionResult::Failed { message: msg3, .. } = &res3 else {
+        panic!("expected not found");
+    };
+    assert!(
+        msg3.contains("offset/limit") && msg3.contains("src/daemon/server.rs"),
+        "{msg3}"
+    );
+}
+
+/// 目录列表中指向目录的符号链接必须准确标注 `[dir]` 而非 `[file]`。
+#[cfg(unix)]
+#[test]
+fn directory_listing_labels_symlink_to_dir_as_dir() {
+    let fixture = Fixture::new("read-dir-symlink");
+    fixture.write("real_dir/item.txt", "hi\n");
+    let link = fixture.join("top/linked_dir");
+    std::fs::create_dir_all(fixture.join("top")).expect("mkdir");
+    std::os::unix::fs::symlink(fixture.join("real_dir"), &link).expect("symlink");
+    let result = execute(&fixture.ctx(), "read", r#"{"path":"top"}"#);
+    let (content, ..) = expect_read(&result);
+    assert!(
+        content.contains("[dir] linked_dir"),
+        "目录软链应标为 [dir]：{content}"
+    );
 }
 
 /// 条目数恰好等于收集上限时 listing 完整，不能置 `entries_truncated`。

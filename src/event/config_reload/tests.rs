@@ -33,6 +33,7 @@ impl TempConfigDir {
             connect: Some(config_dir.join("connect.json")),
             subagents: Some(config_dir.join("subagents.json")),
             sandbox: Some(config_dir.join("sandbox.json")),
+            plan_mode: Some(config_dir.join("plan_mode.json")),
             skills: Some(config_dir.join("skills.json")),
             user_mcp: Some(config_dir.join("mcp.json")),
             user_hooks: Some(config_dir.join("hooks.json")),

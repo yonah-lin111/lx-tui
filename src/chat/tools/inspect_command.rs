@@ -1,14 +1,19 @@
 //! 受限只读查询命令工具（`inspect_command`）：供 Plan 模式与只读 Explorer 共用。
 //!
-//! 安全契约（design §4.3）：
+//! 安全契约（D1 + D3）：
 //! - 参数为结构化 `{ program, args, cwd? }`，绝不经 shell 拼接；
-//! - 仅支持 `rg`、`git`（限 `status` / `diff` / `log`）、`wc` 三个程序的正向参数子集；
-//! - 禁止管道、重定向、解释器、预处理器（`rg --pre`）、配置注入（`git -c` / `--exec-path` /
-//!   `--ext-diff` / `--output` / `--textconv`）、路径逃逸（`..` 或工作区外绝对路径）；
-//! - 固定关闭 pager / external diff / optional locks / interactive prompt，带硬超时与 64 KiB 输出截断。
+//! - 每次执行均强制套用 OS 级只读沙箱（`writable_roots = []`、禁网），无沙箱时直接拒绝；
+//! - 清除全部危险环境变量，并从 `PATH` 绝对目录解析受控程序（拒绝工作区内同名劫持）；
+//! - 校验策略从“脆性旗标白名单”升级为“只读子命令边界 + 危险写/执行/配置覆写旗标黑名单”：
+//!   放行常见合法只读参数（如 `git status --ignored`、`find -L -ls`、`rg --hidden`），
+//!   同时硬禁写/执行/外部进程/配置覆写参数；
+//! - 路径范围与 `read` / `search` / `glob` 对齐：支持相对路径与任意可读绝对路径（及 `cwd`），
+//!   由 OS 只读沙箱兜底零写入、零网络；
+//! - 固定关闭 git pager / external diff / optional locks / interactive prompt，带硬超时与 64 KiB 输出截断。
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +40,11 @@ pub enum InspectProgram {
     Rg,
     Git,
     Wc,
+    Ls,
+    Stat,
+    File,
+    Diff,
+    Find,
 }
 
 impl InspectProgram {
@@ -43,6 +53,11 @@ impl InspectProgram {
             Self::Rg => "rg",
             Self::Git => "git",
             Self::Wc => "wc",
+            Self::Ls => "ls",
+            Self::Stat => "stat",
+            Self::File => "file",
+            Self::Diff => "diff",
+            Self::Find => "find",
         }
     }
 
@@ -51,6 +66,11 @@ impl InspectProgram {
             "rg" => Some(Self::Rg),
             "git" => Some(Self::Git),
             "wc" => Some(Self::Wc),
+            "ls" => Some(Self::Ls),
+            "stat" => Some(Self::Stat),
+            "file" => Some(Self::File),
+            "diff" => Some(Self::Diff),
+            "find" => Some(Self::Find),
             _ => None,
         }
     }
@@ -75,8 +95,25 @@ pub struct InspectCommandResult {
     pub duration_ms: u64,
 }
 
-/// 严格解析并正向校验 `inspect_command` 参数（白名单，绝不接受 shell 字符串或逃逸路径）。
+/// 严格解析并校验 `inspect_command` 参数（默认允许全部已支持只读程序）。
 pub fn parse_inspect_args(raw: &str) -> Result<InspectCommandArgs, String> {
+    parse_inspect_args_in_workspace(raw, None, None)
+}
+
+/// 严格解析并校验 `inspect_command` 参数；若指定 `allowed_programs`，额外验证程序已在 Plan 配置中启用。
+pub fn parse_inspect_args_with_allowed(
+    raw: &str,
+    allowed_programs: Option<&BTreeSet<String>>,
+) -> Result<InspectCommandArgs, String> {
+    parse_inspect_args_in_workspace(raw, allowed_programs, None)
+}
+
+/// 解析并校验 `inspect_command` 参数（支持相对与绝对可读路径及 `cwd`）。
+pub fn parse_inspect_args_in_workspace(
+    raw: &str,
+    allowed_programs: Option<&BTreeSet<String>>,
+    _workspace_cwd: Option<&Path>,
+) -> Result<InspectCommandArgs, String> {
     let val: Value =
         serde_json::from_str(raw).map_err(|e| format!("invalid inspect_command arguments: {e}"))?;
     let obj = val
@@ -87,13 +124,22 @@ pub fn parse_inspect_args(raw: &str) -> Result<InspectCommandArgs, String> {
             return Err(format!("unknown inspect_command field: {key}"));
         }
     }
-    let prog_raw = obj
-        .get("program")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "program is required (one of: rg, git, wc)".to_string())?;
-    let program = InspectProgram::parse(prog_raw).ok_or_else(|| {
-        format!("unsupported read-only inspect program '{prog_raw}' (allowed: rg, git, wc)")
+    let prog_raw = obj.get("program").and_then(Value::as_str).ok_or_else(|| {
+        "program is required (one of: rg, git, wc, ls, stat, file, diff, find)".to_string()
     })?;
+    let program = InspectProgram::parse(prog_raw).ok_or_else(|| {
+        format!(
+            "unsupported read-only inspect program '{prog_raw}' (allowed: rg, git, wc, ls, stat, file, diff, find)"
+        )
+    })?;
+    if let Some(allowed) = allowed_programs
+        && !allowed.contains(program.as_str())
+    {
+        return Err(format!(
+            "Program '{}' is disabled in Plan mode settings; enable it in Settings -> Plan Mode or use built-in read/glob/search tools.",
+            program.as_str()
+        ));
+    }
     let raw_args = obj
         .get("args")
         .and_then(Value::as_array)
@@ -120,18 +166,24 @@ pub fn parse_inspect_args(raw: &str) -> Result<InspectCommandArgs, String> {
             let trimmed = s.trim();
             if trimmed.is_empty() || trimmed == "." {
                 None
+            } else if trimmed.contains('\0') || trimmed.chars().any(|c| c.is_control()) {
+                return Err("cwd contains disallowed control characters".to_string());
             } else {
-                validate_workspace_relative_path(trimmed)?;
                 Some(trimmed.to_string())
             }
         }
-        _ => return Err("cwd must be a workspace-relative directory string".to_string()),
+        _ => return Err("cwd must be a directory path string".to_string()),
     };
 
     match program {
         InspectProgram::Rg => validate_rg_args(&args)?,
         InspectProgram::Git => validate_git_args(&args)?,
         InspectProgram::Wc => validate_wc_args(&args)?,
+        InspectProgram::Ls => validate_ls_args(&args)?,
+        InspectProgram::Stat => validate_stat_args(&args)?,
+        InspectProgram::File => validate_file_args(&args)?,
+        InspectProgram::Diff => validate_diff_args(&args)?,
+        InspectProgram::Find => validate_find_args(&args)?,
     }
 
     Ok(InspectCommandArgs {
@@ -141,290 +193,15 @@ pub fn parse_inspect_args(raw: &str) -> Result<InspectCommandArgs, String> {
     })
 }
 
-fn validate_workspace_relative_path(raw: &str) -> Result<(), String> {
-    if raw.is_empty() {
-        return Err("path must not be empty".to_string());
-    }
-    let path = Path::new(raw);
-    if path.is_absolute() {
-        return Err(format!(
-            "absolute path '{raw}' is not allowed in inspect_command"
-        ));
-    }
-    for comp in path.components() {
-        if matches!(
-            comp,
-            Component::ParentDir | Component::RootDir | Component::Prefix(_)
-        ) {
-            return Err(format!(
-                "path traversal '{raw}' is not allowed in inspect_command"
-            ));
-        }
-    }
-    Ok(())
+fn flag_name(arg: &str) -> &str {
+    arg.split_once('=').map_or(arg, |(name, _)| name)
 }
 
-/// `rg` 正向白名单：允许文件/行/命中计数与安全检索选项，禁止 `--pre` / 外部进程 / 越界路径。
+/// `rg` 黑名单校验：拦截可触发外部进程执行的 `--pre` / `--pre-glob`，其余只读选项交由 OS 沙箱兜底。
 fn validate_rg_args(args: &[String]) -> Result<(), String> {
     if args.is_empty() {
         return Err("rg requires at least one argument (e.g. --files or a pattern)".to_string());
     }
-    const VALUE_FLAGS: &[&str] = &[
-        "-g",
-        "--glob",
-        "-t",
-        "--type",
-        "-T",
-        "--type-not",
-        "-e",
-        "--regexp",
-        "-m",
-        "--max-count",
-        "--max-depth",
-        "--sort",
-        "-A",
-        "-B",
-        "-C",
-    ];
-    const BOOL_FLAGS: &[&str] = &[
-        "-c",
-        "--count",
-        "--count-matches",
-        "--files",
-        "-l",
-        "--files-with-matches",
-        "--files-without-match",
-        "-i",
-        "--ignore-case",
-        "-s",
-        "--case-sensitive",
-        "-S",
-        "--smart-case",
-        "-F",
-        "--fixed-strings",
-        "-w",
-        "--word-regexp",
-        "-n",
-        "--line-number",
-        "-N",
-        "--no-line-number",
-        "-H",
-        "--with-filename",
-        "-I",
-        "--no-filename",
-        "--hidden",
-        "--no-ignore",
-        "--stats",
-    ];
-    let mut i = 0usize;
-    let mut after_double_dash = false;
-    let mut saw_pattern = false;
-    let mut is_files_only = false;
-    while i < args.len() {
-        let arg = &args[i];
-        if !after_double_dash && arg == "--" {
-            after_double_dash = true;
-            i += 1;
-            continue;
-        }
-        if !after_double_dash && arg.starts_with('-') {
-            if BOOL_FLAGS.contains(&arg.as_str()) {
-                if arg == "--files" {
-                    is_files_only = true;
-                }
-                i += 1;
-                continue;
-            }
-            if VALUE_FLAGS.contains(&arg.as_str()) {
-                let next = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("rg option '{arg}' requires a value"))?;
-                if matches!(arg.as_str(), "-e" | "--regexp") {
-                    saw_pattern = true;
-                }
-                if matches!(
-                    arg.as_str(),
-                    "-m" | "--max-count" | "--max-depth" | "-A" | "-B" | "-C"
-                ) && next.parse::<u32>().is_err()
-                {
-                    return Err(format!("rg option '{arg}' requires an unsigned integer"));
-                }
-                if arg == "--sort"
-                    && !matches!(
-                        next.as_str(),
-                        "none" | "path" | "modified" | "accessed" | "created"
-                    )
-                {
-                    return Err(format!("disallowed rg --sort value '{next}'"));
-                }
-                i += 2;
-                continue;
-            }
-            if let Some((flag, val)) = arg.split_once('=')
-                && VALUE_FLAGS.contains(&flag)
-            {
-                if matches!(flag, "-e" | "--regexp") {
-                    saw_pattern = true;
-                }
-                if matches!(
-                    flag,
-                    "-m" | "--max-count" | "--max-depth" | "-A" | "-B" | "-C"
-                ) && val.parse::<u32>().is_err()
-                {
-                    return Err(format!("rg option '{flag}' requires an unsigned integer"));
-                }
-                if flag == "--sort"
-                    && !matches!(val, "none" | "path" | "modified" | "accessed" | "created")
-                {
-                    return Err(format!("disallowed rg --sort value '{val}'"));
-                }
-                i += 1;
-                continue;
-            }
-            return Err(format!(
-                "disallowed rg option '{arg}' in read-only inspect_command"
-            ));
-        }
-        // 位置参数：若尚未给 pattern 且非 `--files`，第一个位置参数为 pattern，其余为工作区内路径。
-        if !is_files_only && !saw_pattern {
-            saw_pattern = true;
-        } else {
-            validate_workspace_relative_path(arg)?;
-        }
-        i += 1;
-    }
-    Ok(())
-}
-
-/// `git` 正向白名单：仅允许 `status` / `diff` / `log` 子命令，禁止 `-c` / `--output` / `--ext-diff` / `--textconv`。
-fn validate_git_args(args: &[String]) -> Result<(), String> {
-    let sub = args
-        .first()
-        .map(String::as_str)
-        .ok_or_else(|| "git requires a read-only subcommand (status, diff, or log)".to_string())?;
-    if !matches!(sub, "status" | "diff" | "log") {
-        return Err(format!(
-            "disallowed git subcommand '{sub}' in read-only inspect_command (allowed: status, diff, log)"
-        ));
-    }
-    let bool_flags: &[&str] = match sub {
-        "status" => &[
-            "--short",
-            "-s",
-            "--porcelain",
-            "--branch",
-            "-b",
-            "-u",
-            "--untracked-files=no",
-            "--untracked-files=normal",
-            "--untracked-files=all",
-        ],
-        "diff" => &[
-            "--stat",
-            "--numstat",
-            "--shortstat",
-            "--name-only",
-            "--name-status",
-            "--cached",
-            "--staged",
-            "--no-ext-diff",
-            "--no-textconv",
-            "-U0",
-            "-U1",
-            "-U3",
-            "--summary",
-            "--check",
-        ],
-        "log" => &[
-            "--oneline",
-            "--stat",
-            "--numstat",
-            "--shortstat",
-            "--name-only",
-            "--name-status",
-            "--no-merges",
-            "--decorate",
-            "--graph",
-            "--first-parent",
-            "--reverse",
-        ],
-        _ => &[],
-    };
-    let value_flags: &[&str] = match sub {
-        "log" => &[
-            "-n",
-            "--max-count",
-            "--since",
-            "--until",
-            "--author",
-            "--grep",
-            "--format",
-            "--pretty",
-        ],
-        "diff" => &["-U", "--unified"],
-        _ => &[],
-    };
-    let mut i = 1usize;
-    let mut after_double_dash = false;
-    while i < args.len() {
-        let arg = &args[i];
-        if !after_double_dash && arg == "--" {
-            after_double_dash = true;
-            i += 1;
-            continue;
-        }
-        if !after_double_dash && arg.starts_with('-') {
-            // 支持 `git log -5` 简写。
-            if sub == "log" && arg.len() > 1 && arg[1..].chars().all(|c| c.is_ascii_digit()) {
-                i += 1;
-                continue;
-            }
-            if bool_flags.contains(&arg.as_str()) {
-                i += 1;
-                continue;
-            }
-            if value_flags.contains(&arg.as_str()) {
-                if args.get(i + 1).is_none() {
-                    return Err(format!("git {sub} option '{arg}' requires a value"));
-                }
-                i += 2;
-                continue;
-            }
-            if let Some((flag, _)) = arg.split_once('=')
-                && value_flags.contains(&flag)
-            {
-                i += 1;
-                continue;
-            }
-            return Err(format!(
-                "disallowed git {sub} option '{arg}' in read-only inspect_command"
-            ));
-        }
-        if after_double_dash {
-            validate_workspace_relative_path(arg)?;
-        } else if arg.starts_with('/')
-            || arg == ".."
-            || arg.starts_with("../")
-            || arg.ends_with("/..")
-            || arg.contains("/../")
-            || arg.contains("\\..\\")
-            || Path::new(arg)
-                .components()
-                .any(|c| matches!(c, Component::ParentDir))
-        {
-            return Err(format!("disallowed git argument '{arg}'"));
-        }
-        i += 1;
-    }
-    Ok(())
-}
-
-/// `wc` 正向白名单：允许计数旗标 + 至少一个工作区内相对文件路径。
-fn validate_wc_args(args: &[String]) -> Result<(), String> {
-    const BOOL_FLAGS: &[&str] = &[
-        "-l", "-w", "-c", "-m", "--lines", "--words", "--bytes", "--chars",
-    ];
-    let mut files = 0usize;
     let mut after_double_dash = false;
     for arg in args {
         if !after_double_dash && arg == "--" {
@@ -432,18 +209,333 @@ fn validate_wc_args(args: &[String]) -> Result<(), String> {
             continue;
         }
         if !after_double_dash && arg.starts_with('-') {
-            if BOOL_FLAGS.contains(&arg.as_str()) {
-                continue;
+            let name = flag_name(arg);
+            if matches!(name, "--pre" | "--pre-glob") {
+                return Err(format!(
+                    "disallowed rg option '{arg}' in read-only inspect_command"
+                ));
             }
+        }
+    }
+    Ok(())
+}
+
+/// `git` 校验：仅允许只读子命令，拦截配置注入/外部命令/写输出/分支修改旗标；其余只读旗标放行。
+fn validate_git_args(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).ok_or_else(|| {
+        "git requires a read-only subcommand (status, diff, log, show, rev-parse, ls-files, blame, branch, worktree)"
+            .to_string()
+    })?;
+    if !matches!(
+        sub,
+        "status"
+            | "diff"
+            | "log"
+            | "show"
+            | "rev-parse"
+            | "ls-files"
+            | "blame"
+            | "branch"
+            | "worktree"
+    ) {
+        return Err(format!(
+            "disallowed git subcommand '{sub}' in read-only inspect_command (allowed: status, diff, log, show, rev-parse, ls-files, blame, branch, worktree list)"
+        ));
+    }
+    if sub == "worktree" {
+        let Some(action) = args.get(1).map(String::as_str) else {
+            return Err("git worktree only allows 'list' in read-only inspect_command".to_string());
+        };
+        if action != "list" {
             return Err(format!(
-                "disallowed wc option '{arg}' in read-only inspect_command"
+                "disallowed git worktree action '{action}' in read-only inspect_command (only 'list' is allowed)"
             ));
         }
-        validate_workspace_relative_path(arg)?;
+    }
+    let mut after_double_dash = false;
+    let mut branch_list_mode = false;
+    for (idx, arg) in args.iter().enumerate().skip(1) {
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if after_double_dash {
+            continue;
+        }
+        if let Some(short) = arg.strip_prefix('-') {
+            let name = flag_name(arg);
+            let is_short_attached_o = short.starts_with('o') && short.len() > 1;
+            if is_short_attached_o
+                || matches!(
+                    name,
+                    "-c" | "--config-env"
+                        | "--git-dir"
+                        | "--work-tree"
+                        | "--exec-path"
+                        | "--upload-pack"
+                        | "--ext-diff"
+                        | "--textconv"
+                        | "--output"
+                        | "-o"
+                )
+            {
+                return Err(format!(
+                    "disallowed git {sub} option '{arg}' in read-only inspect_command"
+                ));
+            }
+            if sub == "branch" {
+                let bundled_write = !short.starts_with('-')
+                    && short.len() > 1
+                    && short
+                        .chars()
+                        .any(|c| matches!(c, 'd' | 'D' | 'm' | 'M' | 'c' | 'C' | 'f' | 'u'));
+                if bundled_write
+                    || matches!(
+                        name,
+                        "-d" | "-D"
+                            | "--delete"
+                            | "-m"
+                            | "-M"
+                            | "--move"
+                            | "-c"
+                            | "-C"
+                            | "--copy"
+                            | "-f"
+                            | "--force"
+                            | "--edit-description"
+                            | "--set-upstream-to"
+                            | "-u"
+                            | "--unset-upstream"
+                            | "--create-reflog"
+                    )
+                {
+                    return Err(format!(
+                        "disallowed git branch write option '{arg}' in read-only inspect_command"
+                    ));
+                }
+                let bundled_list = !short.starts_with('-')
+                    && short.len() > 1
+                    && short.chars().any(|c| matches!(c, 'l' | 'a' | 'r'));
+                if bundled_list
+                    || matches!(
+                        name,
+                        "-l" | "--list"
+                            | "-a"
+                            | "--all"
+                            | "-r"
+                            | "--remotes"
+                            | "--contains"
+                            | "--no-contains"
+                            | "--merged"
+                            | "--no-merged"
+                            | "--show-current"
+                    )
+                {
+                    branch_list_mode = true;
+                }
+            }
+            continue;
+        }
+        // `git branch <name>` 不带列表旗标会尝试新建分支，在只读模式下拦截。
+        if sub == "branch" && !branch_list_mode {
+            let prev = args.get(idx - 1).map(String::as_str);
+            let is_flag_val = matches!(
+                prev,
+                Some(
+                    "--sort"
+                        | "--format"
+                        | "--points-at"
+                        | "--contains"
+                        | "--merged"
+                        | "--no-merged"
+                )
+            );
+            if !is_flag_val {
+                return Err(format!(
+                    "disallowed git branch positional argument '{arg}' without --list in read-only inspect_command"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `wc` 校验：需至少传入一个路径，且不接受写操作选项。
+fn validate_wc_args(args: &[String]) -> Result<(), String> {
+    let mut after_double_dash = false;
+    let mut files = 0usize;
+    for arg in args {
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if !after_double_dash && arg.starts_with('-') && arg != "-" {
+            continue;
+        }
         files += 1;
     }
     if files == 0 {
-        return Err("wc requires at least one workspace-relative file path".to_string());
+        return Err("wc requires at least one file path".to_string());
+    }
+    Ok(())
+}
+
+/// `ls` 校验：本身纯只读，仅对常见 `find` 混淆选项给出恢复提示。
+fn validate_ls_args(args: &[String]) -> Result<(), String> {
+    let mut after_double_dash = false;
+    for arg in args {
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if !after_double_dash && matches!(flag_name(arg), "-maxdepth" | "--max-depth") {
+            return Err(format!(
+                "disallowed ls option '{arg}'; use program='find' with '-maxdepth' (or built-in 'glob') instead"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `stat` 校验：本身纯只读，需至少一个路径，对误传 `ls -ld` 给出恢复提示。
+fn validate_stat_args(args: &[String]) -> Result<(), String> {
+    let mut after_double_dash = false;
+    let mut i = 0usize;
+    let mut files = 0usize;
+    while i < args.len() {
+        let arg = &args[i];
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && arg.starts_with('-') && arg != "-" {
+            if arg == "-ld" {
+                return Err(
+                    "invalid stat option '-ld'; use program='ls' with '-ld' for directory listing"
+                        .to_string(),
+                );
+            }
+            if matches!(arg.as_str(), "-c" | "-f" | "-t") {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        files += 1;
+        i += 1;
+    }
+    if files == 0 {
+        return Err("stat requires at least one path".to_string());
+    }
+    Ok(())
+}
+
+/// `file` 校验：拦截可编译写盘的 `-C`/`--compile`，需至少一个路径。
+fn validate_file_args(args: &[String]) -> Result<(), String> {
+    let mut after_double_dash = false;
+    let mut i = 0usize;
+    let mut files = 0usize;
+    while i < args.len() {
+        let arg = &args[i];
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && arg.starts_with('-') && arg != "-" {
+            let name = flag_name(arg);
+            let bundled_compile = !arg.starts_with("--") && arg.len() > 2 && arg[1..].contains('C');
+            if bundled_compile || matches!(name, "-C" | "--compile") {
+                return Err(format!(
+                    "disallowed file option '{arg}' in read-only inspect_command"
+                ));
+            }
+            if matches!(name, "-m" | "--magic-file" | "-F" | "--separator") {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        files += 1;
+        i += 1;
+    }
+    if files == 0 {
+        return Err("file requires at least one path".to_string());
+    }
+    Ok(())
+}
+
+/// `diff` 校验：拦截写输出文件选项，需至少两个路径。
+fn validate_diff_args(args: &[String]) -> Result<(), String> {
+    let mut after_double_dash = false;
+    let mut i = 0usize;
+    let mut files = 0usize;
+    while i < args.len() {
+        let arg = &args[i];
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && arg.starts_with('-') && arg != "-" {
+            let name = flag_name(arg);
+            let is_short_o = arg.starts_with("-o") && !arg.starts_with("--") && arg.len() > 2;
+            if is_short_o || matches!(name, "-o" | "--output") {
+                return Err(format!(
+                    "disallowed diff option '{arg}' in read-only inspect_command"
+                ));
+            }
+            if matches!(name, "--from-file" | "--to-file") {
+                files += 1;
+                if arg.contains('=') {
+                    i += 1;
+                } else {
+                    i += 2;
+                }
+                continue;
+            }
+            if matches!(
+                name,
+                "-U" | "--unified" | "-C" | "--context" | "-x" | "--exclude"
+            ) {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        files += 1;
+        i += 1;
+    }
+    if files < 2 {
+        return Err("diff requires two paths to compare".to_string());
+    }
+    Ok(())
+}
+
+/// `find` 黑名单校验：严禁 `-exec`/`-execdir`/`-ok`/`-okdir`/`-delete`/`-fls`/`-fprint*` 等写或执行动作，
+/// 其余只读谓词（含 `-L`/`-ls`/`-maxdepth`/`-name`/`-iname`/`-type`/`-prune`/`-print0` 等）全部放行。
+fn validate_find_args(args: &[String]) -> Result<(), String> {
+    for arg in args {
+        if matches!(
+            arg.as_str(),
+            "-exec"
+                | "-execdir"
+                | "-ok"
+                | "-okdir"
+                | "-delete"
+                | "-fls"
+                | "-fprint"
+                | "-fprint0"
+                | "-fprintf"
+        ) {
+            return Err(format!(
+                "disallowed find action '{arg}' in read-only inspect_command"
+            ));
+        }
     }
     Ok(())
 }
@@ -501,137 +593,11 @@ impl Drop for SandboxArtifactCleanup {
     }
 }
 
-/// 收集参数中所有显式路径参数，用于运行期符号链接/工作区边界核验。
-fn collect_path_args(parsed: &InspectCommandArgs) -> Vec<&str> {
-    let mut paths = Vec::new();
-    match parsed.program {
-        InspectProgram::Rg => {
-            const VALUE_FLAGS: &[&str] = &[
-                "-g",
-                "--glob",
-                "-t",
-                "--type",
-                "-T",
-                "--type-not",
-                "-e",
-                "--regexp",
-                "-m",
-                "--max-count",
-                "--max-depth",
-                "--sort",
-                "-A",
-                "-B",
-                "-C",
-            ];
-            let mut i = 0usize;
-            let mut after_double_dash = false;
-            let mut saw_pattern = false;
-            let mut is_files_only = false;
-            while i < parsed.args.len() {
-                let arg = &parsed.args[i];
-                if !after_double_dash && arg == "--" {
-                    after_double_dash = true;
-                    i += 1;
-                    continue;
-                }
-                if !after_double_dash && arg.starts_with('-') {
-                    if arg == "--files" {
-                        is_files_only = true;
-                        i += 1;
-                        continue;
-                    }
-                    if VALUE_FLAGS.contains(&arg.as_str()) {
-                        if matches!(arg.as_str(), "-e" | "--regexp") {
-                            saw_pattern = true;
-                        }
-                        i += 2;
-                        continue;
-                    }
-                    if let Some((flag, _)) = arg.split_once('=')
-                        && matches!(flag, "-e" | "--regexp")
-                    {
-                        saw_pattern = true;
-                    }
-                    i += 1;
-                    continue;
-                }
-                if !is_files_only && !saw_pattern {
-                    saw_pattern = true;
-                } else {
-                    paths.push(arg.as_str());
-                }
-                i += 1;
-            }
-        }
-        InspectProgram::Git => {
-            let mut after_double_dash = false;
-            for arg in parsed.args.iter().skip(1) {
-                if !after_double_dash && arg == "--" {
-                    after_double_dash = true;
-                    continue;
-                }
-                if after_double_dash {
-                    paths.push(arg.as_str());
-                }
-            }
-        }
-        InspectProgram::Wc => {
-            let mut after_double_dash = false;
-            for arg in &parsed.args {
-                if !after_double_dash && arg == "--" {
-                    after_double_dash = true;
-                    continue;
-                }
-                if !after_double_dash && arg.starts_with('-') {
-                    continue;
-                }
-                paths.push(arg.as_str());
-            }
-        }
-    }
-    paths
-}
-
-/// 核验所有显式路径参数及其祖先不通过符号链接逃逸工作区根目录。
-fn verify_paths_within_workspace(
-    effective_cwd: &Path,
-    canon_root: &Path,
-    parsed: &InspectCommandArgs,
-) -> Result<(), String> {
-    for raw in collect_path_args(parsed) {
-        let joined = effective_cwd.join(raw);
-        let mut cursor = effective_cwd.to_path_buf();
-        for comp in Path::new(raw).components() {
-            if let Component::Normal(part) = comp {
-                cursor.push(part);
-                if std::fs::symlink_metadata(&cursor).is_ok() {
-                    let canon = std::fs::canonicalize(&cursor).map_err(|_| {
-                        format!("inspect_command path '{raw}' cannot be resolved inside workspace")
-                    })?;
-                    if !canon.starts_with(canon_root) {
-                        return Err(format!(
-                            "inspect_command path '{raw}' resolves outside workspace root"
-                        ));
-                    }
-                }
-            }
-        }
-        if std::fs::symlink_metadata(&joined).is_ok() {
-            let canon = std::fs::canonicalize(&joined).map_err(|_| {
-                format!("inspect_command path '{raw}' cannot be resolved inside workspace")
-            })?;
-            if !canon.starts_with(canon_root) {
-                return Err(format!(
-                    "inspect_command path '{raw}' resolves outside workspace root"
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// 从 `PATH` 的绝对目录中解析受控程序，拒绝工作区内或相对路径下的同名二进制劫持。
-fn resolve_trusted_program(program: InspectProgram, canon_root: &Path) -> Result<PathBuf, String> {
+/// 从 `PATH` 的绝对目录中解析受控程序，拒绝工作区及当前执行目录下的同名二进制劫持。
+fn resolve_trusted_program(
+    program: InspectProgram,
+    excluded_roots: &[&Path],
+) -> Result<PathBuf, String> {
     let bin = program.as_str();
     let candidates = [
         #[cfg(target_os = "windows")]
@@ -644,7 +610,9 @@ fn resolve_trusted_program(program: InspectProgram, canon_root: &Path) -> Result
                 continue;
             }
             if let Ok(canon_dir) = std::fs::canonicalize(&dir)
-                && canon_dir.starts_with(canon_root)
+                && excluded_roots
+                    .iter()
+                    .any(|root| canon_dir.starts_with(root))
             {
                 continue;
             }
@@ -657,12 +625,12 @@ fn resolve_trusted_program(program: InspectProgram, canon_root: &Path) -> Result
         }
     }
     Err(format!(
-        "trusted binary for '{}' not found on PATH; use built-in read/search tools instead",
+        "trusted binary for '{}' not found on PATH; use built-in read/glob/search tools instead",
         bin
     ))
 }
 
-/// 组装实际传给目标程序的受控参数（Git 自动注入安全配置与 `--no-ext-diff --no-textconv`）。
+/// 组装实际传给目标程序的受控参数（Git 自动注入安全配置；BSD `find` 自动补默认起始路径 `"."`）。
 fn build_program_argv(parsed: &InspectCommandArgs) -> Vec<OsString> {
     let mut argv = Vec::new();
     if parsed.program == InspectProgram::Git {
@@ -683,13 +651,47 @@ fn build_program_argv(parsed: &InspectCommandArgs) -> Vec<OsString> {
         }
         if let Some((sub, rest)) = parsed.args.split_first() {
             argv.push(OsString::from(sub));
-            if matches!(sub.as_str(), "diff" | "log") {
+            if matches!(sub.as_str(), "diff" | "log" | "show") {
                 argv.push(OsString::from("--no-ext-diff"));
                 argv.push(OsString::from("--no-textconv"));
             }
             for arg in rest {
                 argv.push(OsString::from(arg));
             }
+        }
+    } else if parsed.program == InspectProgram::Find {
+        // macOS BSD find 要求起始路径位于谓词之前（前置全局选项 `-H`/`-L`/`-P`/`-E`/`-X`/`-d`/`-s`/`-x` 除外）；
+        // 若调用方省略起始路径（如 `find -maxdepth 4 -type d`），自动补 `"."` 保持与 GNU find 一致。
+        let mut leading_opts = Vec::new();
+        let mut rest_idx = 0usize;
+        while rest_idx < parsed.args.len() {
+            let a = parsed.args[rest_idx].as_str();
+            if matches!(a, "-H" | "-L" | "-P" | "-E" | "-X" | "-d" | "-s" | "-x") {
+                leading_opts.push(a);
+                rest_idx += 1;
+            } else {
+                break;
+            }
+        }
+        let rest = &parsed.args[rest_idx..];
+        let starts_with_double_dash = rest.first().is_some_and(|a| a == "--");
+        let first_non_sep = rest.iter().find(|a| a.as_str() != "--").map(String::as_str);
+        let missing_start_path = if starts_with_double_dash {
+            first_non_sep.is_none()
+        } else {
+            match first_non_sep {
+                None => true,
+                Some(first) => first.starts_with('-') || matches!(first, "!" | "(" | ")"),
+            }
+        };
+        for opt in leading_opts {
+            argv.push(OsString::from(opt));
+        }
+        if missing_start_path {
+            argv.push(OsString::from("."));
+        }
+        for arg in rest {
+            argv.push(OsString::from(arg));
         }
     } else {
         for arg in &parsed.args {
@@ -723,7 +725,6 @@ where
         }
         out.extend_from_slice(&chunk[..n]);
         if out.len() >= cap {
-            // 再探测 1 字节确认是否确实还有更多输出。
             let mut probe = [0u8; 1];
             if reader.read(&mut probe).await? > 0 {
                 truncated = true;
@@ -739,12 +740,24 @@ pub async fn execute_inspect_command(
     workspace_cwd: &Path,
     raw_arguments: &str,
 ) -> ToolExecutionResult {
-    let parsed = match parse_inspect_args(raw_arguments) {
-        Ok(args) => args,
-        Err(msg) => {
-            return ToolFailure::new(ToolErrorCode::InvalidArguments, msg).into_result(Vec::new());
-        }
-    };
+    execute_inspect_command_with_allowed(workspace_cwd, raw_arguments, None).await
+}
+
+/// 执行已校验的只读查询命令，可选按 `allowed_programs` 过滤 Plan 模式开放程序子集。
+pub async fn execute_inspect_command_with_allowed(
+    workspace_cwd: &Path,
+    raw_arguments: &str,
+    allowed_programs: Option<&BTreeSet<String>>,
+) -> ToolExecutionResult {
+    let parsed =
+        match parse_inspect_args_in_workspace(raw_arguments, allowed_programs, Some(workspace_cwd))
+        {
+            Ok(args) => args,
+            Err(msg) => {
+                return ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
+                    .into_result(Vec::new());
+            }
+        };
     let Ok(canon_root) = std::fs::canonicalize(workspace_cwd) else {
         return ToolFailure::new(
             ToolErrorCode::Io,
@@ -754,15 +767,18 @@ pub async fn execute_inspect_command(
     };
     let effective_cwd = match &parsed.subdir {
         Some(sub) => {
-            let joined = workspace_cwd.join(sub);
+            let raw_path = Path::new(sub);
+            let joined = if raw_path.is_absolute() {
+                raw_path.to_path_buf()
+            } else {
+                workspace_cwd.join(raw_path)
+            };
             match std::fs::canonicalize(&joined) {
-                Ok(canon) if canon.starts_with(&canon_root) && canon.is_dir() => canon,
+                Ok(canon) if canon.is_dir() => canon,
                 _ => {
                     return ToolFailure::new(
-                        ToolErrorCode::PermissionDenied,
-                        format!(
-                            "inspect_command cwd '{sub}' is outside workspace or not a directory"
-                        ),
+                        ToolErrorCode::NotFound,
+                        format!("inspect_command cwd '{sub}' does not exist or is not a directory"),
                     )
                     .into_result(Vec::new());
                 }
@@ -770,10 +786,10 @@ pub async fn execute_inspect_command(
         }
         None => canon_root.clone(),
     };
-    if let Err(msg) = verify_paths_within_workspace(&effective_cwd, &canon_root, &parsed) {
-        return ToolFailure::new(ToolErrorCode::PermissionDenied, msg).into_result(Vec::new());
-    }
-    let trusted_program = match resolve_trusted_program(parsed.program, &canon_root) {
+    let trusted_program = match resolve_trusted_program(
+        parsed.program,
+        &[canon_root.as_path(), effective_cwd.as_path()],
+    ) {
         Ok(path) => path,
         Err(msg) => {
             return ToolFailure::new(ToolErrorCode::Io, msg).into_result(Vec::new());
@@ -802,7 +818,7 @@ pub async fn execute_inspect_command(
             return ToolFailure::new(
                 ToolErrorCode::PermissionDenied,
                 format!(
-                    "read-only sandbox unavailable for inspect_command ({err}); use built-in read/search tools instead"
+                    "read-only sandbox unavailable for inspect_command ({err}); use built-in read/glob/search tools instead"
                 ),
             )
             .into_result(Vec::new());
@@ -838,7 +854,7 @@ pub async fn execute_inspect_command(
             return ToolFailure::new(
                 ToolErrorCode::Io,
                 format!(
-                    "failed to spawn '{}' ({err}); use built-in read/search tools instead",
+                    "failed to spawn '{}' ({err}); use built-in read/glob/search tools instead",
                     parsed.program.as_str()
                 ),
             )

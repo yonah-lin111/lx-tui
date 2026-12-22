@@ -58,7 +58,7 @@ impl Kind {
     pub(in crate::ui::main_content::lx::history) fn of(name: &str) -> Self {
         match name {
             "read" => Self::Read,
-            "search" => Self::Search,
+            "search" | "glob" => Self::Search,
             "edit" | "apply_patch" => Self::Edit,
             "write" => Self::Write,
             _ => Self::Other,
@@ -76,7 +76,13 @@ pub(in crate::ui::main_content::lx::history) fn verb_label(call: &ToolCallView) 
     use text::agent as a;
     match Kind::of(&call.name) {
         Kind::Read => a::VERB_TOOL_READ.to_string(),
-        Kind::Search => a::VERB_TOOL_SEARCH.to_string(),
+        Kind::Search => {
+            if call.name == "glob" {
+                a::VERB_TOOL_GLOB.to_string()
+            } else {
+                a::VERB_TOOL_SEARCH.to_string()
+            }
+        }
         Kind::Edit => a::VERB_TOOL_EDIT.to_string(),
         Kind::Write => a::VERB_TOOL_WRITE.to_string(),
         Kind::Other => match call.name.as_str() {

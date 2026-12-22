@@ -7,6 +7,7 @@
 //! 而不读入内存；目录最多收集 [`MAX_READ_DIR_ENTRIES`]（50 000）条，还有后续条目时置
 //! `entries_truncated`。输出侧上限（行数/字节/单行宽度）与它们相互独立。
 
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -23,6 +24,12 @@ use super::{
 
 /// `read` 允许的参数集合。
 const ALLOWED: [&str; 3] = ["path", "offset", "limit"];
+/// 流式大文件单行原始字节缓冲上限（1 MiB），防止无换行压缩/混淆文件爆内存。
+const MAX_STREAM_RAW_LINE_BYTES: usize = 1024 * 1024;
+/// `not_found` 路径建议扫描父目录的条目上限。
+const MAX_SUGGEST_DIR_SCAN: usize = 512;
+/// `not_found` 最多返回的建议路径条数。
+const MAX_SUGGEST_RESULTS: usize = 5;
 
 /// 图片解码闸门：并行批次最多 4 个 `read`，单张大图解码峰值可达上百 MiB。
 ///
@@ -52,22 +59,27 @@ impl Default for InputCaps {
 pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExecutionResult> {
     let args = Args::parse(arguments_json, &ALLOWED)?;
     let raw_path = args.required_str("path")?;
-    let offset = args.optional_positive("offset")?.unwrap_or(1);
-    let limit = clamp_limit(args.optional_positive("limit")?, MAX_READ_LINES);
+    let raw_offset = args.optional_non_negative("offset")?;
+    let raw_limit = args.optional_positive("limit")?;
+    let explicit_slice = raw_offset.is_some() || raw_limit.is_some();
+    // 宽容把 offset=0 归一化为 1（严格保持 1-based 输出行号）。
+    let offset = raw_offset.unwrap_or(1).max(1);
+    let limit = clamp_limit(raw_limit, MAX_READ_LINES);
     let target = path::resolve(ctx, raw_path)?;
 
-    let metadata = std::fs::symlink_metadata(&target).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => ToolFailure::new(
-            ToolErrorCode::NotFound,
-            format!("{} does not exist", path::display(&target)),
-        ),
+    let symlink_meta = std::fs::symlink_metadata(&target).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => not_found_with_suggestions(ctx, raw_path, &target),
         _ => path::map_io_error(&error, "stat", &target),
     })?;
+    let is_symlink = symlink_meta.file_type().is_symlink();
     // 符号链接按目标类型处理（允许链接指向任意位置）。
-    let metadata = if metadata.file_type().is_symlink() {
-        std::fs::metadata(&target).map_err(|error| path::map_io_error(&error, "stat", &target))?
+    let metadata = if is_symlink {
+        std::fs::metadata(&target).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => not_found_with_suggestions(ctx, raw_path, &target),
+            _ => path::map_io_error(&error, "stat", &target),
+        })?
     } else {
-        metadata
+        symlink_meta
     };
     if metadata.is_dir() {
         return read_directory(&target, offset, limit, &InputCaps::default());
@@ -93,9 +105,11 @@ pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExe
     read_file(
         ctx,
         &target,
-        metadata.len(),
+        &metadata,
+        is_symlink,
         offset,
         limit,
+        explicit_slice,
         &InputCaps::default(),
     )
 }
@@ -163,27 +177,36 @@ fn read_image(ctx: &ToolContext, target: &Path, len: u64) -> ToolResult<ToolExec
         total_lines: 0,
         version: None,
         image,
+        offset_past_eof: None,
+        large_file_slice: false,
     })
 }
 
 /// 读取文本文件的一段。
 ///
-/// `len` 是调用方已 `stat` 得到的文件字节数：先判输入上限再 `fs::read`，避免把巨型文件
-/// 整个读进内存（`limit` 只限制**输出**行数，不能替代输入上限）。
+/// 未显式传入 `offset`/`limit` 且超过 [`InputCaps::file_bytes`]（16 MiB）时拒读整文件；
+/// 显式传了 `offset` 或 `limit` 时走流式窗口读取（[`read_large_file_slice`]），避免把巨型文件整份读进内存。
+#[allow(clippy::too_many_arguments)]
 fn read_file(
     ctx: &ToolContext,
     target: &Path,
-    len: u64,
+    metadata: &std::fs::Metadata,
+    is_symlink: bool,
     offset: usize,
     limit: usize,
+    explicit_slice: bool,
     caps: &InputCaps,
 ) -> ToolResult<ToolExecutionResult> {
+    let len = metadata.len();
     if len > caps.file_bytes {
+        if explicit_slice {
+            return read_large_file_slice(target, offset, limit);
+        }
         // 消息只含路径与大小，绝不含文件内容。
         return Err(ToolFailure::new(
             ToolErrorCode::TooLarge,
             format!(
-                "{} is {}, larger than the {} read limit; use offset/limit on a smaller range or search for the content instead",
+                "{} is {}, larger than the {} whole-file read limit; pass offset and limit to read a slice, or use search first",
                 path::display(target),
                 human_size(len),
                 human_size(caps.file_bytes),
@@ -194,24 +217,28 @@ fn read_file(
         std::fs::read(target).map_err(|error| path::map_io_error(&error, "read", target))?;
     let source = SourceText::parse(&bytes)?;
     let total_lines = source.lines.len();
-    // 读后版本 token：同时登记跟随链接后的内容（写入对象）与目录项自身（删除/移动对象）。
-    let followed = crate::platform::read_raw(target, true)
-        .map_err(|error| path::map_io_error(&error, "read", target))?;
-    let entry = crate::platform::read_raw(target, false)
-        .map_err(|error| path::map_io_error(&error, "read", target))?;
-    let version = ctx.reads.as_ref().map(|reads| {
-        reads.record(
+    // 常规非软链文件直接复用已读字节构造 RawImage（避免重复读盘 3 次）；
+    // 仅符号链接需额外读取目录项自身的链接目标元数据。
+    let version = if let Some(reads) = ctx.reads.as_ref() {
+        let followed = crate::platform::raw_regular_from_bytes(bytes, metadata);
+        let entry = if is_symlink {
+            crate::platform::read_raw(target, false)
+                .map_err(|error| path::map_io_error(&error, "read", target))?
+        } else {
+            followed.clone()
+        };
+        Some(reads.record(
             &super::read_version::canonical_key(target),
             &path::display(target),
             &followed,
             &entry,
-        )
-    });
+        ))
+    } else {
+        None
+    };
     if total_lines == 0 {
-        // 空文件：offset 只允许 1（从首行开始读，读到 0 行）。
-        if offset > 1 {
-            return Err(offset_error(offset, total_lines));
-        }
+        // 空文件：offset > 1 降级为软提示（带有效 file_version），不报工具红错。
+        let offset_past_eof = (offset > 1).then_some(offset);
         return Ok(ToolExecutionResult::Read {
             path: target.to_path_buf(),
             kind: ReadKind::File,
@@ -225,10 +252,27 @@ fn read_file(
             total_lines: 0,
             version,
             image: None,
+            offset_past_eof,
+            large_file_slice: false,
         });
     }
     if offset > total_lines {
-        return Err(offset_error(offset, total_lines));
+        return Ok(ToolExecutionResult::Read {
+            path: target.to_path_buf(),
+            kind: ReadKind::File,
+            content: String::new(),
+            start_line: 0,
+            end_line: 0,
+            next_offset: None,
+            truncated: false,
+            line_truncated: false,
+            entries_truncated: false,
+            total_lines,
+            version,
+            image: None,
+            offset_past_eof: Some(offset),
+            large_file_slice: false,
+        });
     }
 
     let start_index = offset - 1;
@@ -268,7 +312,165 @@ fn read_file(
         total_lines,
         version,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     })
+}
+
+/// 超 16 MiB 大文件显式分页流式读取：仅扫描到目标窗口结束即停止，不把整文件读入内存。
+fn read_large_file_slice(
+    target: &Path,
+    offset: usize,
+    limit: usize,
+) -> ToolResult<ToolExecutionResult> {
+    let file =
+        std::fs::File::open(target).map_err(|error| path::map_io_error(&error, "read", target))?;
+    let mut reader = BufReader::new(file);
+    let mut content = String::new();
+    let mut used_bytes = 0usize;
+    let mut emitted = 0usize;
+    let mut line_truncated = false;
+    let mut has_more = false;
+    let mut seen_lines = 0usize;
+    let mut raw_buf = Vec::new();
+    let budget = content_budget(target);
+
+    loop {
+        raw_buf.clear();
+        let n = read_line_bounded(&mut reader, &mut raw_buf, MAX_STREAM_RAW_LINE_BYTES)
+            .map_err(|error| path::map_io_error(&error, "read", target))?;
+        if n == 0 {
+            break;
+        }
+        if raw_buf.contains(&0) {
+            return Err(ToolFailure::new(
+                ToolErrorCode::Binary,
+                "file looks binary (contains NUL bytes); use a text editor instead",
+            ));
+        }
+        // 仅跳过文件首部可选 UTF-8 BOM。
+        let slice = if seen_lines == 0 && raw_buf.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            &raw_buf[3..]
+        } else {
+            raw_buf.as_slice()
+        };
+        let mut line_bytes = slice;
+        if line_bytes.ends_with(b"\n") {
+            line_bytes = &line_bytes[..line_bytes.len() - 1];
+            if line_bytes.ends_with(b"\r") {
+                line_bytes = &line_bytes[..line_bytes.len() - 1];
+            }
+        }
+        seen_lines += 1;
+        if seen_lines < offset {
+            continue;
+        }
+        if emitted >= limit {
+            has_more = true;
+            break;
+        }
+        let line_str = std::str::from_utf8(line_bytes).map_err(|err| {
+            ToolFailure::new(
+                ToolErrorCode::NotUtf8,
+                format!(
+                    "file is not valid UTF-8 (invalid byte at offset {})",
+                    err.valid_up_to()
+                ),
+            )
+        })?;
+        let (rendered, truncated) = render_line(seen_lines, line_str);
+        let cost = json_escaped_len(&rendered) + 2;
+        if emitted > 0 && used_bytes + cost > budget {
+            has_more = true;
+            break;
+        }
+        line_truncated |= truncated;
+        content.push_str(&rendered);
+        content.push('\n');
+        used_bytes += cost;
+        emitted += 1;
+    }
+
+    if emitted == 0 {
+        return Ok(ToolExecutionResult::Read {
+            path: target.to_path_buf(),
+            kind: ReadKind::File,
+            content: String::new(),
+            start_line: 0,
+            end_line: 0,
+            next_offset: None,
+            truncated: false,
+            line_truncated: false,
+            entries_truncated: false,
+            total_lines: seen_lines,
+            version: None,
+            image: None,
+            offset_past_eof: (offset > seen_lines && (seen_lines > 0 || offset > 1))
+                .then_some(offset),
+            large_file_slice: false,
+        });
+    }
+
+    let start_line = offset;
+    let end_line = offset + emitted - 1;
+    let next_offset = has_more.then_some(end_line + 1);
+    Ok(ToolExecutionResult::Read {
+        path: target.to_path_buf(),
+        kind: ReadKind::File,
+        content,
+        start_line,
+        end_line,
+        next_offset,
+        truncated: next_offset.is_some() || line_truncated,
+        line_truncated,
+        entries_truncated: false,
+        total_lines: 0,
+        version: None,
+        image: None,
+        offset_past_eof: None,
+        large_file_slice: true,
+    })
+}
+
+/// 有界按行读取：最多读 `max_bytes` 字节防止无换行大文件耗尽内存，超出部分丢弃直至下一个 `\n`。
+fn read_line_bounded<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    let mut total = 0usize;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            break;
+        }
+        let newline_pos = available.iter().position(|&b| b == b'\n');
+        let consume = newline_pos.map_or(available.len(), |pos| pos + 1);
+        let remaining_cap = max_bytes.saturating_sub(buf.len());
+        if remaining_cap > 0 {
+            let take = consume.min(remaining_cap);
+            buf.extend_from_slice(&available[..take]);
+        }
+        reader.consume(consume);
+        total += consume;
+        if newline_pos.is_some() {
+            break;
+        }
+    }
+    // 若在 max_bytes 处按字节硬截断，回退末尾最多 3 字节以避免劈断合法多字节 UTF-8 字符。
+    if total > buf.len() && !buf.is_empty() {
+        trim_incomplete_utf8_tail(buf);
+    }
+    Ok(total)
+}
+
+fn trim_incomplete_utf8_tail(buf: &mut Vec<u8>) {
+    let tail_start = buf.len().saturating_sub(4);
+    if let Err(err) = std::str::from_utf8(&buf[tail_start..])
+        && err.error_len().is_none()
+    {
+        buf.truncate(tail_start + err.valid_up_to());
+    }
 }
 
 /// 单行输出：`{n}: {text}`，超长按字符截断并标记。
@@ -325,12 +527,148 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// `offset` 越界错误（消息含允许范围，不含文件内容）。
-fn offset_error(offset: usize, total_lines: usize) -> ToolFailure {
-    ToolFailure::new(
-        ToolErrorCode::OffsetOutOfRange,
-        format!("offset {offset} is out of range: file has {total_lines} lines"),
-    )
+/// 文件不存在时附带近邻路径建议（行选择器误用、Rust/JS 模块双形映射、父目录相近文件名）。
+fn not_found_with_suggestions(ctx: &ToolContext, raw_path: &str, target: &Path) -> ToolFailure {
+    let mut message = format!("{} does not exist", path::display(target));
+    if let Some((prefix, _selector)) = split_line_selector(raw_path)
+        && let Ok(candidate) = path::resolve(ctx, prefix)
+        && candidate.exists()
+    {
+        message.push_str(&format!(
+            ". Did you mean '{}' (use offset/limit parameters instead of :line suffix)?",
+            prefix
+        ));
+        return ToolFailure::new(ToolErrorCode::NotFound, message);
+    }
+    let suggestions = suggest_similar_paths(target);
+    if !suggestions.is_empty() {
+        message.push_str(&format!(". Did you mean: {}?", suggestions.join(", ")));
+    }
+    ToolFailure::new(ToolErrorCode::NotFound, message)
+}
+
+/// 识别 `foo.rs:10` 或 `foo.rs:10-20` 形式的行选择器误用（排除 Windows 单字母盘符如 `C:`）。
+fn split_line_selector(raw_path: &str) -> Option<(&str, &str)> {
+    let trimmed = raw_path.trim();
+    let (prefix, suffix) = trimmed.rsplit_once(':')?;
+    if prefix.is_empty()
+        || (prefix.len() == 1 && prefix.bytes().all(|b| b.is_ascii_alphabetic()))
+        || suffix.is_empty()
+        || suffix.contains('/')
+        || suffix.contains('\\')
+    {
+        return None;
+    }
+    let valid = if let Some((start, end)) = suffix.split_once('-') {
+        !start.is_empty()
+            && !end.is_empty()
+            && start.bytes().all(|b| b.is_ascii_digit())
+            && end.bytes().all(|b| b.is_ascii_digit())
+    } else {
+        suffix.bytes().all(|b| b.is_ascii_digit())
+    };
+    valid.then_some((prefix, suffix))
+}
+
+/// 为不存在的路径生成最多 [`MAX_SUGGEST_RESULTS`] 条近邻候选建议。
+fn suggest_similar_paths(target: &Path) -> Vec<String> {
+    let mut suggestions: Vec<String> = Vec::new();
+    let mut push_unique = |cand: String| {
+        if !suggestions.contains(&cand) && suggestions.len() < MAX_SUGGEST_RESULTS {
+            suggestions.push(cand);
+        }
+    };
+
+    // 1. 常见模块双形映射：`<dir>/mod.rs` ↔ `<dir>.rs`、`<dir>/index.{ts,tsx,js}` ↔ `<dir>.{ts,tsx,js}`。
+    if let Some(file_name) = target.file_name().and_then(|n| n.to_str()) {
+        if file_name == "mod.rs"
+            && let Some(parent) = target.parent()
+            && let Some(stem) = parent.file_name().and_then(|n| n.to_str())
+        {
+            let flat = parent.with_file_name(format!("{stem}.rs"));
+            if flat.exists() {
+                push_unique(path::display(&flat));
+            }
+        } else if let Some(stem) = file_name.strip_suffix(".rs") {
+            let nested = target.with_file_name(stem).join("mod.rs");
+            if nested.exists() {
+                push_unique(path::display(&nested));
+            }
+        }
+        for ext in ["ts", "tsx", "js", "jsx"] {
+            if file_name == format!("index.{ext}")
+                && let Some(parent) = target.parent()
+                && let Some(stem) = parent.file_name().and_then(|n| n.to_str())
+            {
+                let flat = parent.with_file_name(format!("{stem}.{ext}"));
+                if flat.exists() {
+                    push_unique(path::display(&flat));
+                }
+            } else if let Some(stem) = file_name.strip_suffix(&format!(".{ext}")) {
+                let nested = target.with_file_name(stem).join(format!("index.{ext}"));
+                if nested.exists() {
+                    push_unique(path::display(&nested));
+                }
+            }
+        }
+    }
+
+    // 2. 扫描父目录（上限 512 条），按子串/前缀/编辑距离排序取最接近的同级项。
+    if let Some(parent) = target.parent()
+        && let Some(needle) = target.file_name().and_then(|n| n.to_str())
+        && let Ok(read_dir) = std::fs::read_dir(parent)
+    {
+        let needle_lower = needle.to_ascii_lowercase();
+        let needle_ext = Path::new(needle)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        let mut scored: Vec<(u8, usize, String)> = Vec::new();
+        for entry in read_dir.take(MAX_SUGGEST_DIR_SCAN).flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let lower = name.to_ascii_lowercase();
+            let dist = levenshtein(&needle_lower, &lower);
+            let max_dist = (needle_lower.len() / 2).max(3);
+            let same_ext = needle_ext.as_deref().is_some_and(|ext| {
+                Path::new(&name)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+            });
+            let rank = if lower.contains(&needle_lower) || needle_lower.contains(&lower) {
+                0
+            } else if dist <= max_dist {
+                1
+            } else if same_ext {
+                2
+            } else {
+                continue;
+            };
+            scored.push((rank, dist, name));
+        }
+        scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        for (_, _, name) in scored {
+            push_unique(name);
+        }
+    }
+    suggestions
+}
+
+/// 轻量 Levenshtein 编辑距离（仅用于短文件名近邻匹配）。
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b_chars.len()).collect();
+    let mut curr = vec![0usize; b_chars.len() + 1];
+    for (i, &ca) in a_chars.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b_chars.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b_chars.len()]
 }
 
 /// 列目录条目：按名称排序，`[dir]` / `[file]` 前缀，每行一个。
@@ -359,16 +697,19 @@ fn read_directory(
             // 单个条目读取失败按跳过处理（父目录仍可列）。
             Err(_) => continue,
         };
-        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        let is_dir = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => true,
+            Ok(kind) if kind.is_symlink() => std::fs::metadata(entry.path())
+                .map(|meta| meta.is_dir())
+                .unwrap_or(false),
+            _ => false,
+        };
         let name = entry.file_name().to_string_lossy().into_owned();
         names.push((name, is_dir));
     }
     names.sort_by(|left, right| left.0.cmp(&right.0));
     let total_lines = names.len();
     if total_lines == 0 {
-        if offset > 1 {
-            return Err(offset_error(offset, 0));
-        }
         return Ok(ToolExecutionResult::Read {
             path: target.to_path_buf(),
             kind: ReadKind::Directory,
@@ -382,10 +723,27 @@ fn read_directory(
             total_lines: 0,
             version: None,
             image: None,
+            offset_past_eof: (offset > 1).then_some(offset),
+            large_file_slice: false,
         });
     }
     if offset > total_lines {
-        return Err(offset_error(offset, total_lines));
+        return Ok(ToolExecutionResult::Read {
+            path: target.to_path_buf(),
+            kind: ReadKind::Directory,
+            content: String::new(),
+            start_line: 0,
+            end_line: 0,
+            next_offset: None,
+            truncated: false,
+            line_truncated: false,
+            entries_truncated,
+            total_lines,
+            version: None,
+            image: None,
+            offset_past_eof: Some(offset),
+            large_file_slice: false,
+        });
     }
     let start_index = offset - 1;
     let mut content = String::new();
@@ -423,6 +781,8 @@ fn read_directory(
         // 目录不是写入目标，不产生版本 token。
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     })
 }
 

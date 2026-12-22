@@ -300,9 +300,12 @@ fn additional_permissions_accept_network_and_absolute_write_roots() {
 
 #[test]
 fn fields_must_match_the_declared_permission_kind() {
+    let default_with_note = parse_exec_request(r#"{"cmd":"x","justification":"j"}"#)
+        .expect("use_default ignores harmless justification");
+    assert!(default_with_note.escalation.is_none());
     assert!(
-        parse_exec_request(r#"{"cmd":"x","justification":"j"}"#).is_err(),
-        "use_default cannot carry justification"
+        parse_exec_request(r#"{"cmd":"x","prefix_rule":["cargo"]}"#).is_err(),
+        "use_default cannot carry prefix_rule"
     );
     assert!(
         parse_exec_request(

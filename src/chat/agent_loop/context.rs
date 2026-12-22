@@ -53,6 +53,8 @@ pub struct ModelContext {
     pub(super) work_mode_epoch: u64,
     /// Plan 模式下允许写入的绑定文档相对路径列表。
     pub(super) plan_bound_docs: Vec<String>,
+    /// 当前生效的 Plan 模式工具与 MCP 开放策略（来自 `config/plan_mode.json`）。
+    pub(super) plan_mode_config: std::sync::Arc<crate::config::plan_mode::PlanModeConfig>,
     /// 是否显式禁用所有工具（如 Explorer 触顶无工具总结阶段，禁止空工具表回退默认面）。
     pub(super) tools_explicitly_disabled: bool,
     /// 最近一次同模型完整实测上下文锚点（压缩或模型变更后清空）。
@@ -83,6 +85,9 @@ impl ModelContext {
             work_mode: crate::chat::work_mode::WorkMode::Build,
             work_mode_epoch: 0,
             plan_bound_docs: Vec::new(),
+            plan_mode_config: std::sync::Arc::new(
+                crate::config::plan_mode::PlanModeConfig::default(),
+            ),
             tools_explicitly_disabled: false,
             measured_anchor: None,
             output_reserve_tokens: 0,
@@ -134,6 +139,20 @@ impl ModelContext {
         self.work_mode_epoch = epoch;
         self.plan_bound_docs = bound_docs;
         self
+    }
+
+    /// 注入本轮生效的 Plan 模式工具与 MCP 策略配置。
+    pub fn with_plan_mode_config(
+        mut self,
+        config: std::sync::Arc<crate::config::plan_mode::PlanModeConfig>,
+    ) -> Self {
+        self.plan_mode_config = config;
+        self
+    }
+
+    /// 当前生效的 Plan 模式策略配置。
+    pub fn plan_mode_config(&self) -> &crate::config::plan_mode::PlanModeConfig {
+        &self.plan_mode_config
     }
 
     /// 显式清空并禁用工具面（用于无工具收尾阶段，绝不回退角色默认面）。
@@ -370,26 +389,36 @@ impl ModelContext {
         {
             return;
         }
-        let read_only_only = self.work_mode == crate::chat::work_mode::WorkMode::Plan
-            || matches!(
-                self.request.purpose,
-                crate::chat::events::RequestPurpose::Btw
-            )
-            || matches!(
-                self.request.purpose,
-                crate::chat::events::RequestPurpose::Subagent(role)
-                    if role.base() == crate::chat::agent::BaseRole::Explorer
-            );
+        let is_explorer = matches!(
+            self.request.purpose,
+            crate::chat::events::RequestPurpose::Subagent(role)
+                if role.base() == crate::chat::agent::BaseRole::Explorer
+        );
+        let is_btw = matches!(
+            self.request.purpose,
+            crate::chat::events::RequestPurpose::Btw
+        );
+        let is_main_plan =
+            self.work_mode == crate::chat::work_mode::WorkMode::Plan && !is_explorer && !is_btw;
+        let read_only_only = is_main_plan || is_btw || is_explorer;
         let existing: std::collections::HashSet<String> = self
             .request
             .tools
             .iter()
             .map(|decl| decl.name.clone())
             .collect();
+        let plan_cfg = self.plan_mode_config().clone();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
         for tool in snapshot.tools() {
-            if read_only_only && !crate::chat::tools::is_mcp_tool_read_only(tool) {
-                continue;
+            if read_only_only {
+                let allowed = if is_main_plan {
+                    crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, &plan_cfg)
+                } else {
+                    crate::chat::tools::is_mcp_tool_read_only(tool)
+                };
+                if !allowed {
+                    continue;
+                }
             }
             if !existing.contains(&tool.qualified) {
                 tools.push(crate::chat::tools::ToolDecl {

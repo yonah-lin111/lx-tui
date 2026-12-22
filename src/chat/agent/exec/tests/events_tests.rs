@@ -99,8 +99,10 @@ fn file_changes_are_mapped_for_edit_and_write() {
             removed: 1,
             kind: FileChangeKind::Updated,
             diff: None,
+            external_change_warning: false,
         }],
         partial: false,
+        skipped_noops: Vec::new(),
     });
     match item_details_for_finish(&edit, &executed) {
         ThreadItemDetails::FileChange { changes, status } => {

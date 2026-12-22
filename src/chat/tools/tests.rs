@@ -70,6 +70,7 @@ fn schemas_are_strict_objects() {
     assert_eq!(
         keys,
         vec![
+            "edits",
             "new_string",
             "old_string",
             "path",
@@ -146,7 +147,6 @@ fn argument_types_are_validated() {
     for arguments in [
         "[]",
         r#"{"path":42}"#,
-        r#"{"path":"a.txt","offset":0}"#,
         r#"{"path":"a.txt","offset":-1}"#,
         r#"{"path":"a.txt","offset":"2"}"#,
         r#"{"path":"a.txt","limit":1.5}"#,
@@ -298,6 +298,8 @@ fn result_json_is_normalized_and_flags_truncation() {
         total_lines: 10,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     };
     let json = to_result_json(&result).expect("json");
     assert!(
@@ -422,10 +424,11 @@ fn executor_coordinator_surface_contains_control_tools() {
         .iter()
         .map(|spec| spec.name)
         .collect();
-    assert_eq!(names.len(), 14);
+    assert_eq!(names.len(), 15);
     for expected in [
         "read",
         "search",
+        "glob",
         "web_search",
         "edit",
         "write",
@@ -445,7 +448,7 @@ fn executor_coordinator_surface_contains_control_tools() {
         assert!(!names.contains(&absent), "unexpected {absent}");
     }
     let declarations = builtin_tools(ToolSurface::ExecutorCoordinator);
-    assert_eq!(declarations.len(), 14);
+    assert_eq!(declarations.len(), 15);
 }
 
 /// 跨工具校验：schema 声明的属性与执行层白名单校验严格一致。
@@ -521,6 +524,7 @@ fn parallel_safe_tools_are_exactly_the_read_only_builtins() {
         [
             "read",
             "search",
+            "glob",
             "web_search",
             "curr_time",
             "inspect_command"

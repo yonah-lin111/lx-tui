@@ -121,6 +121,13 @@ async fn run_loop(
             crate::config::web::AiWebPromptsConfig::default()
         }
     };
+    state.plan_mode_config = match crate::config::plan_mode::load_plan_mode() {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            tracing::warn!(%error, "loading plan_mode.json failed; using defaults");
+            crate::config::plan_mode::PlanModeConfig::default()
+        }
+    };
     if let Ok(latest) = crate::config::remote::load_remote()
         && latest != state.remote_config
     {

@@ -378,6 +378,8 @@ pub struct AppState {
     pub remote_config: crate::config::remote::RemoteSettings,
     /// AI Web 三站点提示词注入配置快照（`config/web.json`）：启动加载、TUI `Shift+Tab` 与设置页保存后热更新。
     pub ai_web_prompts: crate::config::web::AiWebPromptsConfig,
+    /// Plan 模式工具与 MCP 开放策略配置（持久化至 `config/plan_mode.json`，设置页热更新）。
+    pub plan_mode_config: crate::config::plan_mode::PlanModeConfig,
     /// OpenClaw 全局运行态快照（连接状态、Agents/Models/Commands/Tasks/Cron）。
     pub openclaw: OpenClawRuntimeState,
     /// 本地共享 Daemon 实时会话状态与多终端同步视图。
@@ -643,6 +645,7 @@ impl AppState {
             openclaw_config: crate::config::openclaw::OpenClawSettings::default(),
             remote_config: crate::config::remote::RemoteSettings::default(),
             ai_web_prompts: crate::config::web::AiWebPromptsConfig::default(),
+            plan_mode_config: crate::config::plan_mode::PlanModeConfig::default(),
             openclaw: OpenClawRuntimeState::default(),
             daemon: DaemonUiState::default(),
             openclaw_notices: Vec::new(),

@@ -33,6 +33,8 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
             version,
             line_truncated,
             entries_truncated,
+            offset_past_eof,
+            large_file_slice,
             ..
         } => format_read(ReadReport {
             path,
@@ -45,13 +47,34 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
             version: version.as_deref(),
             line_truncated: *line_truncated,
             entries_truncated: *entries_truncated,
+            offset_past_eof: *offset_past_eof,
+            large_file_slice: *large_file_slice,
         }),
         ToolExecutionResult::Search {
             matches,
             truncated,
             files_scanned,
         } => format_search(matches, *truncated, *files_scanned),
-        ToolExecutionResult::Edit { changes, partial } => format_edit(changes, *partial),
+        ToolExecutionResult::Glob {
+            root,
+            pattern,
+            paths,
+            total_matched,
+            truncated,
+            files_scanned,
+        } => format_glob(
+            root,
+            pattern,
+            paths,
+            *total_matched,
+            *truncated,
+            *files_scanned,
+        ),
+        ToolExecutionResult::Edit {
+            changes,
+            partial,
+            skipped_noops,
+        } => format_edit(changes, *partial, skipped_noops),
         ToolExecutionResult::Write {
             path,
             created,
@@ -335,6 +358,8 @@ struct ReadReport<'a> {
     version: Option<&'a str>,
     line_truncated: bool,
     entries_truncated: bool,
+    offset_past_eof: Option<usize>,
+    large_file_slice: bool,
 }
 
 /// `read` 的文本表示：首行给出范围与文件总行数，末行给出截断续读信息。
@@ -353,6 +378,8 @@ fn format_read(report: ReadReport<'_>) -> String {
         version,
         line_truncated,
         entries_truncated,
+        offset_past_eof,
+        large_file_slice,
     } = report;
 
     let mut text = String::new();
@@ -365,6 +392,14 @@ fn format_read(report: ReadReport<'_>) -> String {
             return text;
         }
         ReadKind::Directory => {
+            if let Some(requested) = offset_past_eof {
+                text.push_str(&format!(
+                    "Listed directory {}: requested offset {requested} exceeds directory size ({total_lines} total entries). Call read with offset <= {} (or omit offset).\n",
+                    path.display(),
+                    total_lines.max(1),
+                ));
+                return text;
+            }
             text.push_str(&format!(
                 "Listed {} entries in directory {}\n",
                 total_lines,
@@ -386,6 +421,25 @@ fn format_read(report: ReadReport<'_>) -> String {
             push_truncation(&mut text, cuts);
         }
         ReadKind::File => {
+            if let Some(requested) = offset_past_eof {
+                if total_lines == 0 {
+                    text.push_str(&format!(
+                        "Read {} (empty file; requested offset {requested} exceeds 0 lines)\n",
+                        path.display()
+                    ));
+                } else {
+                    text.push_str(&format!(
+                        "Read {}: requested offset {requested} exceeds end of file ({total_lines} total lines). Call read with offset <= {total_lines} (or omit offset).\n",
+                        path.display()
+                    ));
+                }
+                if let Some(version) = version {
+                    text.push_str(&format!(
+                        "file_version: {version} (optional read_version; session tracks read/written files automatically)\n"
+                    ));
+                }
+                return text;
+            }
             if start_line == 0 {
                 text.push_str(&format!("Read {} (empty file)\n", path.display()));
                 if let Some(version) = version {
@@ -393,13 +447,22 @@ fn format_read(report: ReadReport<'_>) -> String {
                 }
                 return text;
             }
-            text.push_str(&format!(
-                "Read {} lines {}-{} of {} total lines\n",
-                path.display(),
-                start_line,
-                end_line,
-                total_lines
-            ));
+            if large_file_slice {
+                text.push_str(&format!(
+                    "Read {} lines {}-{} (streaming slice of large file; total line count omitted)\n",
+                    path.display(),
+                    start_line,
+                    end_line,
+                ));
+            } else {
+                text.push_str(&format!(
+                    "Read {} lines {}-{} of {} total lines\n",
+                    path.display(),
+                    start_line,
+                    end_line,
+                    total_lines
+                ));
+            }
             if let Some(version) = version {
                 text.push_str(&format!(
                     "file_version: {version} (optional read_version; session tracks read/written files automatically)\n"
@@ -407,11 +470,15 @@ fn format_read(report: ReadReport<'_>) -> String {
             }
             let mut cuts = Vec::new();
             if let Some(next) = next_offset {
-                let remaining = total_lines.saturating_sub(end_line);
-                let unit = if remaining == 1 { "line" } else { "lines" };
-                cuts.push(format!(
-                    "{remaining} more {unit} available with offset={next}"
-                ));
+                if large_file_slice {
+                    cuts.push(format!("more lines available with offset={next}"));
+                } else {
+                    let remaining = total_lines.saturating_sub(end_line);
+                    let unit = if remaining == 1 { "line" } else { "lines" };
+                    cuts.push(format!(
+                        "{remaining} more {unit} available with offset={next}"
+                    ));
+                }
             }
             if line_truncated {
                 cuts.push(format!(
@@ -443,6 +510,36 @@ fn push_truncation(text: &mut String, cuts: Vec<String>) {
 }
 
 /// `search` 的文本表示：每行 `path:line: text`，行截断在末尾显式标注。
+fn format_glob(
+    root: &std::path::Path,
+    pattern: &str,
+    paths: &[std::path::PathBuf],
+    total_matched: usize,
+    truncated: bool,
+    files_scanned: usize,
+) -> String {
+    let mut text = if paths.is_empty() {
+        format!(
+            "No files matched `{pattern}` under {} (scanned {files_scanned} file(s))\n",
+            root.display()
+        )
+    } else {
+        format!(
+            "Found {} file(s) matching `{pattern}` under {} (showing {}):\n",
+            total_matched,
+            root.display(),
+            paths.len()
+        )
+    };
+    for p in paths {
+        text.push_str(&format!("{}\n", p.display()));
+    }
+    if truncated {
+        text.push_str("[results truncated; narrow `pattern` or `path`, or increase `limit`]\n");
+    }
+    text
+}
+
 fn format_search(matches: &[SearchMatch], truncated: bool, files_scanned: usize) -> String {
     let mut text = String::new();
     text.push_str(&format!(
@@ -466,15 +563,28 @@ fn format_search(matches: &[SearchMatch], truncated: bool, files_scanned: usize)
     text
 }
 
-/// `edit` 的文本表示：逐文件列出动作与增删行数。
-fn format_edit(changes: &[FileChange], partial: bool) -> String {
+/// `edit` 的文本表示：逐文件列出动作与增删行数，必要时附跳过空项与外部变更告警。
+fn format_edit(changes: &[FileChange], partial: bool, skipped_noops: &[usize]) -> String {
     let mut text = String::new();
     text.push_str(&format!("Applied patch to {} file(s)\n", changes.len()));
     if partial {
         text.push_str("partial: true (some hunks produced no content change)\n");
     }
+    if !skipped_noops.is_empty() {
+        let items: Vec<String> = skipped_noops.iter().map(|i| format!("#{i}")).collect();
+        text.push_str(&format!(
+            "Note: skipped no-op edit item(s): {}\n",
+            items.join(", ")
+        ));
+    }
     for change in changes {
         text.push_str(&format!("{}\n", describe_change(change)));
+        if change.external_change_warning {
+            text.push_str(&format!(
+                "Warning: {} was modified externally since your last read; the edit still matched unambiguously and was applied. Re-read if surrounding code matters.\n",
+                change.path.display()
+            ));
+        }
     }
     text
 }
@@ -564,7 +674,16 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
             truncated: *truncated,
             ..ToolSummary::default()
         },
-        ToolExecutionResult::Edit { changes, partial } => {
+        ToolExecutionResult::Glob {
+            paths, truncated, ..
+        } => ToolSummary {
+            matches: Some(paths.len()),
+            truncated: *truncated,
+            ..ToolSummary::default()
+        },
+        ToolExecutionResult::Edit {
+            changes, partial, ..
+        } => {
             let path = single_path(changes);
             let (added, removed) = sum_counts(changes);
             let counts_known = changes
@@ -692,6 +811,8 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             entries_truncated,
             total_lines,
             version,
+            offset_past_eof,
+            large_file_slice,
         } => json!({
             "tool": "read",
             "path": path.display().to_string(),
@@ -710,6 +831,8 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             "total_lines": total_lines,
             "file_version": version,
             "image": image,
+            "offset_past_eof": offset_past_eof,
+            "large_file_slice": large_file_slice,
         }),
         ToolExecutionResult::Search {
             matches,
@@ -729,7 +852,25 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             "truncated": truncated,
             "files_scanned": files_scanned,
         }),
-        ToolExecutionResult::Edit { changes, partial } => file::edit_json(changes, *partial),
+        ToolExecutionResult::Glob {
+            root,
+            pattern,
+            paths,
+            total_matched,
+            truncated,
+            files_scanned,
+        } => json!({
+            "tool": "glob",
+            "root": root.display().to_string(),
+            "pattern": pattern,
+            "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            "total_matched": total_matched,
+            "truncated": truncated,
+            "files_scanned": files_scanned,
+        }),
+        ToolExecutionResult::Edit {
+            changes, partial, ..
+        } => file::edit_json(changes, *partial),
         ToolExecutionResult::Write {
             path,
             created,

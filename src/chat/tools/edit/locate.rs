@@ -68,7 +68,7 @@ fn try_apply_sequential(
         let adjusted_hint = block
             .line_hint
             .map(|hint| hint.saturating_add_signed(line_delta));
-        let position = locate_block_with_hint(
+        let (position, old_lines, new_lines) = locate_and_prepare_block(
             &current,
             block,
             search_start,
@@ -76,8 +76,6 @@ fn try_apply_sequential(
             idx + 1,
             adjusted_hint,
         )?;
-        let old_lines = block_old_lines(block);
-        let new_lines = block_new_lines(block);
         let inserted = new_lines.len();
         // 追加到文件末尾的纯插入不移动搜索游标（与 codex 一致：空 `old_lines` 时保持
         // `line_index` 不变），否则排在它之后的块会从文件末尾之外开始搜索。
@@ -93,6 +91,49 @@ fn try_apply_sequential(
         }
     }
     Ok(current)
+}
+
+/// 定位单个 hunk；若匹配失败且 `old_lines` 以表示末尾换行的单个空行结尾，
+/// 参考 Codex `file_update.rs` 剥离该尾随空行后重试一次。
+fn locate_and_prepare_block(
+    lines: &[String],
+    block: &Block,
+    search_start: usize,
+    target: &Path,
+    hunk_num: usize,
+    line_hint: Option<usize>,
+) -> ToolResult<(usize, Vec<String>, Vec<String>)> {
+    let old_lines = block_old_lines(block);
+    let new_lines = block_new_lines(block);
+    match locate_block_with_hint(lines, block, search_start, target, hunk_num, line_hint) {
+        Ok(pos) => Ok((pos, old_lines, new_lines)),
+        Err(first_err) => {
+            if old_lines.len() > 1 && old_lines.last().is_some_and(String::is_empty) {
+                let mut trimmed_block = block.clone();
+                if let Some(last_op) = trimmed_block.lines.last()
+                    && matches!(last_op.kind, BodyLineKind::Context | BodyLineKind::Remove)
+                    && last_op.text.is_empty()
+                {
+                    trimmed_block.lines.pop();
+                    if let Ok(pos) = locate_block_with_hint(
+                        lines,
+                        &trimmed_block,
+                        search_start,
+                        target,
+                        hunk_num,
+                        line_hint,
+                    ) {
+                        let trimmed_old = block_old_lines(&trimmed_block);
+                        if pos + trimmed_old.len() == lines.len() {
+                            let trimmed_new = block_new_lines(&trimmed_block);
+                            return Ok((pos, trimmed_old, trimmed_new));
+                        }
+                    }
+                }
+            }
+            Err(first_err)
+        }
+    }
 }
 
 struct PlannedReplacement {

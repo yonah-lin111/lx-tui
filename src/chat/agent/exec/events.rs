@@ -341,6 +341,13 @@ pub fn format_tool_header(call: &ReadyToolCall) -> String {
                 None => format!("search `{pattern}`"),
             }
         }
+        "glob" => {
+            let pattern = arg_str(&arguments, "pattern").unwrap_or_default();
+            match arg_str(&arguments, "path") {
+                Some(path) => format!("glob `{pattern}` in {path}"),
+                None => format!("glob `{pattern}`"),
+            }
+        }
         "write" => format!("write {}", arg_str(&arguments, "path").unwrap_or_default()),
         "edit" | "apply_patch" => {
             let paths: Vec<String> = file_changes_from_arguments(&call.name, &arguments)
@@ -455,7 +462,15 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
             let suffix = if *truncated { " (truncated)" } else { "" };
             format!("{} matches{suffix}", matches.len())
         }
-        ToolExecutionResult::Edit { changes, partial } => {
+        ToolExecutionResult::Glob {
+            paths, truncated, ..
+        } => {
+            let suffix = if *truncated { " (truncated)" } else { "" };
+            format!("{} files{suffix}", paths.len())
+        }
+        ToolExecutionResult::Edit {
+            changes, partial, ..
+        } => {
             let suffix = if *partial { " · partial" } else { "" };
             format!("{} changed{suffix}", changes.len())
         }

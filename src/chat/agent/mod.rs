@@ -74,9 +74,10 @@ pub enum ToolSurface {
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 22] = [
+const MAIN_TOOLS: [&str; 23] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "inspect_command",
     "edit",
@@ -99,10 +100,11 @@ const MAIN_TOOLS: [&str; 22] = [
     crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 22 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 23] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 23 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 24] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "inspect_command",
     "edit",
@@ -127,10 +129,11 @@ const HYBRID_MAIN_TOOLS: [&str; 23] = [
 ];
 
 /// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`/`ask_async` 与 `enter_plan`/`request_build`，
-/// 保持 18 项（顺序与 `MAIN_TOOLS` 一致）。
-const EXEC_MAIN_TOOLS: [&str; 18] = [
+/// 保持 19 项（顺序与 `MAIN_TOOLS` 一致）。
+const EXEC_MAIN_TOOLS: [&str; 19] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "inspect_command",
     "edit",
@@ -150,12 +153,13 @@ const EXEC_MAIN_TOOLS: [&str; 18] = [
 ];
 
 /// explorer 工具名。
-const EXPLORER_TOOLS: [&str; 4] = ["read", "search", "web_search", "inspect_command"];
+const EXPLORER_TOOLS: [&str; 5] = ["read", "search", "glob", "web_search", "inspect_command"];
 
 /// executor 工具名。
-const EXECUTOR_TOOLS: [&str; 7] = [
+const EXECUTOR_TOOLS: [&str; 8] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "edit",
     "write",
@@ -164,9 +168,10 @@ const EXECUTOR_TOOLS: [&str; 7] = [
 ];
 
 /// 协调型 executor 工具名：`EXECUTOR_TOOLS` + 7 个控制工具。
-const EXECUTOR_COORDINATOR_TOOLS: [&str; 14] = [
+const EXECUTOR_COORDINATOR_TOOLS: [&str; 15] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "edit",
     "write",
@@ -181,11 +186,11 @@ const EXECUTOR_COORDINATOR_TOOLS: [&str; 14] = [
     "cancel_agent_input",
 ];
 
-/// monitor 工具名白名单（4 项：只读文件检索 + 命令执行/轮询，严禁 edit/write 与控制工具）。
-pub const MONITOR_TOOLS: [&str; 4] = ["read", "search", "exec_command", "write_stdin"];
+/// monitor 工具名白名单（5 项：只读文件检索 + 命令执行/轮询，严禁 edit/write 与控制工具）。
+pub const MONITOR_TOOLS: [&str; 5] = ["read", "search", "glob", "exec_command", "write_stdin"];
 
-/// 旁路问答工具名（3 项：只读检索 + 时间；不含进程、写入、提问与控制工具）。
-pub const BTW_TOOLS: [&str; 3] = ["read", "search", "curr_time"];
+/// 旁路问答工具名（4 项：只读检索 + 时间；不含进程、写入、提问与控制工具）。
+pub const BTW_TOOLS: [&str; 4] = ["read", "search", "glob", "curr_time"];
 
 impl ToolSurface {
     /// 该工具面的工具名（逐字稳定，测试锁死）。

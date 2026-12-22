@@ -259,7 +259,9 @@ pub fn parse_exec_request(arguments_json: &str) -> ToolResultPublic<ExecRequest>
     };
     match permissions {
         "use_default" => {
-            for key in ["justification", "prefix_rule", "additional_permissions"] {
+            // 模型常在常规命令中也顺带填写 `justification` 说明意图；仅在未请求提权时静默忽略，
+            // 避免无意义的 `InvalidArguments` 报错；`prefix_rule` / `additional_permissions` 仍需显式提权。
+            for key in ["prefix_rule", "additional_permissions"] {
                 if value.get(key).is_some_and(|field| !field.is_null()) {
                     return Err(ToolFailure::invalid(format!(
                         "'{key}' is only valid with an explicit sandbox permission request"

@@ -154,6 +154,13 @@ async fn run_loop(
             crate::config::web::AiWebPromptsConfig::default()
         }
     };
+    state.plan_mode_config = match crate::config::plan_mode::load_plan_mode() {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            tracing::warn!(%error, "loading plan_mode.json failed; using defaults");
+            crate::config::plan_mode::PlanModeConfig::default()
+        }
+    };
     // `main.rs` 已在恢复工作区之前加载 `remote.json`；这里仅静默检测启动信任页期间磁盘是否变化，
     // 避免坏配置重复打告警，并在确有变更时同步已恢复的远程工作区与历史条目。
     if let Ok(latest) = crate::config::remote::load_remote()

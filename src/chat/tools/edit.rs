@@ -241,7 +241,11 @@ fn commit(
         )
         .into_result(Vec::new());
     }
-    ToolExecutionResult::Edit { changes, partial }
+    ToolExecutionResult::Edit {
+        changes,
+        partial,
+        skipped_noops: Vec::new(),
+    }
 }
 
 /// 模型声明的 `read_versions`：路径文本 → 规范化键 → token。
@@ -285,34 +289,36 @@ fn precheck_versions(
     declared: &std::collections::HashMap<String, String>,
 ) -> Option<ToolFailure> {
     for plan in resolved {
-        let target = match plan {
+        let (target, is_delete) = match plan {
             Resolved::Add { target, .. } => {
                 if let Err(failure) = read_version::require_missing(target) {
                     return Some(failure);
                 }
                 continue;
             }
-            Resolved::Delete { target } => target,
-            Resolved::Update { target, .. } => target,
+            Resolved::Delete { target } => (target, true),
+            Resolved::Update { target, .. } => (target, false),
         };
         // 没有登记表（只读调用/单元测试）时不做 token 核对；生产执行器一律注入。
         let Some(registry) = ctx.reads.as_ref() else {
             continue;
         };
         let key = read_version::canonical_key(target);
-        // 提交前复核：本会话必须读/写过该路径，且当前磁盘版本仍一致。
-        let resolved_target = path::write_target(target);
-        let current = match mutation::read_write_target(&resolved_target) {
-            Ok(image) => image,
-            Err(error) => return Some(path::map_io_error(&error, "read", target)),
-        };
-        if let Err(failure) = read_version::require_read_version_if_tracked(
-            registry,
-            &key,
-            &path::display(target),
-            &current,
-        ) {
-            return Some(failure);
+        // 破坏性 Delete 在预检阶段即严格拦截外部变更；Update 延后到锁内结合 hunk 是否仍唯一匹配分级裁决。
+        if is_delete {
+            let resolved_target = path::write_target(target);
+            let current = match mutation::read_write_target(&resolved_target) {
+                Ok(image) => image,
+                Err(error) => return Some(path::map_io_error(&error, "read", target)),
+            };
+            if let Err(failure) = read_version::require_read_version_if_tracked(
+                registry,
+                &key,
+                &path::display(target),
+                &current,
+            ) {
+                return Some(failure);
+            }
         }
         // 模型显式提供了 read_versions[path] 时同步核对（拒绝伪造/过期 token）；省略则直接放行。
         if let Some(declared_token) = declared.get(&key)
@@ -418,6 +424,7 @@ fn commit_one(
                     removed: counts.removed,
                     kind: FileChangeKind::Added,
                     diff: Some(diff),
+                    external_change_warning: false,
                 }))
             })
         }
@@ -441,7 +448,7 @@ fn commit_one(
                 mutation::ensure_single_link(target)?;
                 let before = mutation::read_entry(target)
                     .map_err(|error| path::map_io_error(&error, "stat", target))?;
-                // 锁内复核读版本：目录项内容/身份必须与读取时一致。
+                // 锁内复核读版本：目录项内容/身份必须与读取时一致；未读文件以锁内真实镜像填充 CAS token。
                 let token = match ctx.reads.as_ref() {
                     Some(registry) => {
                         let key = read_version::canonical_key(target);
@@ -453,7 +460,6 @@ fn commit_one(
                                 declared,
                             )?;
                         }
-                        // 若本会话已读过，返回与当前目录项一致的视图 token（持久层据此重算核对）。
                         read_version::require_read_version_if_tracked(
                             registry,
                             &key,
@@ -461,7 +467,7 @@ fn commit_one(
                             &before,
                         )?
                     }
-                    None => None,
+                    None => Some(crate::platform::version_token_of(&before)),
                 };
                 let is_symlink = before.kind == crate::platform::RawKind::Symlink;
                 let delete_key = read_version::canonical_key(target);
@@ -487,6 +493,7 @@ fn commit_one(
                     removed,
                     kind: FileChangeKind::Deleted,
                     diff: Some(diff),
+                    external_change_warning: false,
                 }))
             })
         }
@@ -511,8 +518,8 @@ fn commit_one(
             lock::with_path_locks(&paths, || {
                 let before_image = mutation::read_write_target(&resolved)
                     .map_err(|error| path::map_io_error(&error, "read", target))?;
-                // 锁内复核读版本：内容必须与模型读到时一致（外部修改即零写入）。
-                let token = match ctx.reads.as_ref() {
+                // 锁内复核读版本：外部变更后若 hunk 仍唯一匹配则放行并附告警，失配返回 StaleRead。
+                let version_check = match ctx.reads.as_ref() {
                     Some(registry) => {
                         let key = read_version::canonical_key(&resolved);
                         if let Some(declared) = expected {
@@ -523,20 +530,31 @@ fn commit_one(
                                 declared,
                             )?;
                         }
-                        // 若本会话已读过，返回与当前内容一致的视图 token（持久层据此重算核对）。
-                        read_version::require_read_version_if_tracked(
-                            registry,
-                            &key,
-                            &path::display(target),
-                            &before_image,
-                        )?
+                        read_version::check_edit_version(registry, &key, &before_image)
                     }
-                    None => None,
+                    None => read_version::EditVersionCheck {
+                        expected_version: crate::platform::version_token_of(&before_image),
+                        modified_externally: false,
+                    },
                 };
                 let bytes = before_image.bytes.clone();
                 let source = SourceText::parse(&bytes)?;
                 let before = source.lines.clone();
-                let after = locate::apply_blocks(&before, blocks, target)?;
+                let after = match locate::apply_blocks(&before, blocks, target) {
+                    Ok(after) => after,
+                    Err(failure) if version_check.modified_externally => {
+                        return Err(ToolFailure::new(
+                            ToolErrorCode::StaleRead,
+                            format!(
+                                "{} changed on disk since it was read and patch context no longer matches ({}); read it again before editing",
+                                path::display(target),
+                                failure.message
+                            ),
+                        )
+                        .into());
+                    }
+                    Err(failure) => return Err(failure.into()),
+                };
                 let encoded = source.encode(&after);
                 // 差异与计数同源：都来自本次真实 before/after，不按输入 patch 统计。
                 let (diff, counts) = diff_lines(
@@ -562,7 +580,7 @@ fn commit_one(
                             target: resolved.clone(),
                             before: before_image,
                             planned_after: planned,
-                            expected_version: token.clone(),
+                            expected_version: Some(version_check.expected_version.clone()),
                         };
                         mutation::capture(recorder, vec![change], || {
                             write_bytes(&resolved, &encoded)
@@ -579,6 +597,7 @@ fn commit_one(
                             removed: counts.removed,
                             kind: FileChangeKind::Updated,
                             diff: Some(diff),
+                            external_change_warning: version_check.modified_externally,
                         }))
                     }
                     Some(destination) => {
@@ -603,7 +622,7 @@ fn commit_one(
                                         &before_image,
                                         encoded.clone(),
                                     ),
-                                    expected_version: token.clone(),
+                                    expected_version: Some(version_check.expected_version.clone()),
                                 });
                             }
                         }
@@ -640,6 +659,7 @@ fn commit_one(
                             removed: counts.removed,
                             kind: FileChangeKind::Updated,
                             diff: Some(diff.clone()),
+                            external_change_warning: version_check.modified_externally,
                         };
                         let src_key = read_version::canonical_key(target);
                         mutation::capture(recorder, changes, || {
@@ -673,6 +693,7 @@ fn commit_one(
                                 to: destination.clone(),
                             },
                             diff: Some(diff),
+                            external_change_warning: version_check.modified_externally,
                         }))
                     }
                 }

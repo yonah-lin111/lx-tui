@@ -39,6 +39,9 @@ struct SearchLayout {
 
 fn hit_line(hit: &crate::app::state::SearchMatchView, expanded: bool) -> Vec<Segment> {
     let path = single_line(&hit.path, TEXT_SAMPLE_CHARS);
+    if hit.line == 0 && hit.text.is_empty() {
+        return vec![Segment::new(path, style::agent_step_detail())];
+    }
     let raw = single_line(&hit.text, TEXT_SAMPLE_CHARS);
     let body = raw
         .strip_suffix("…[truncated]")
@@ -141,13 +144,21 @@ pub(super) fn rows_with_group(
         .len()
 }
 
+fn search_or_glob_verb(call: &ToolCallView) -> &'static str {
+    if call.name == "glob" {
+        text::agent::VERB_TOOL_GLOB
+    } else {
+        text::agent::VERB_TOOL_SEARCH
+    }
+}
+
 /// 标题行的文字列区间（与 [`draw`] 同文案；帧不影响宽度，固定传 0/true）。
 pub(super) fn header_cols(
     call: &ToolCallView,
     _view: &SearchDetailView,
     width: u16,
 ) -> Option<(u16, u16)> {
-    let segments = header_with_verb(call, width, 0, true, text::agent::VERB_TOOL_SEARCH, None);
+    let segments = header_with_verb(call, width, 0, true, search_or_glob_verb(call), None);
     super::super::text_cols::segment_cols(&segments)
 }
 
@@ -211,7 +222,7 @@ pub(super) fn draw(
             rect.width,
             loading_frame,
             animating,
-            text::agent::VERB_TOOL_SEARCH,
+            search_or_glob_verb(call),
             None,
         );
         put_segments(grid, rect.x, y, rect.width, &segments);

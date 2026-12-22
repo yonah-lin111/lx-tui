@@ -527,6 +527,11 @@ async fn reload_engine_configs(state: &mut AppState) {
     state.connect_env = crate::config::ai::collect_preset_env_snapshot();
     state.subagents_config = crate::config::subagents::load_subagents_or_default();
     state.sandbox = crate::config::sandbox::load_sandbox_or_default();
+    if let Ok(path) = crate::config::plan_mode::plan_mode_config_path()
+        && let Ok(cfg) = crate::config::plan_mode::load_plan_mode_or_default(&path)
+    {
+        state.plan_mode_config = cfg;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

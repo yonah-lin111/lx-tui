@@ -351,6 +351,8 @@ fn file_read_result(
         total_lines,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     }
 }
 
@@ -369,6 +371,8 @@ fn directory_read_result(path: &str, entries: usize) -> crate::chat::tools::Tool
         total_lines: entries,
         version: None,
         image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
     }
 }
 
@@ -432,8 +436,10 @@ fn live_and_reloaded_summaries_are_identical() {
                     removed: 4,
                     kind: FileChangeKind::Updated,
                     diff: None,
+                    external_change_warning: false,
                 }],
                 partial: false,
+                skipped_noops: Vec::new(),
             },
         ),
         (
@@ -447,6 +453,7 @@ fn live_and_reloaded_summaries_are_identical() {
                         removed: 1,
                         kind: FileChangeKind::Updated,
                         diff: None,
+                        external_change_warning: false,
                     },
                     FileChange {
                         path: std::path::PathBuf::from("b.rs"),
@@ -454,9 +461,11 @@ fn live_and_reloaded_summaries_are_identical() {
                         removed: 2,
                         kind: FileChangeKind::Updated,
                         diff: None,
+                        external_change_warning: false,
                     },
                 ],
                 partial: false,
+                skipped_noops: Vec::new(),
             },
         ),
         (
@@ -469,8 +478,10 @@ fn live_and_reloaded_summaries_are_identical() {
                     removed: 0,
                     kind: FileChangeKind::Updated,
                     diff: None,
+                    external_change_warning: false,
                 }],
                 partial: true,
+                skipped_noops: Vec::new(),
             },
         ),
         (

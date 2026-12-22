@@ -74,6 +74,11 @@ impl RawImage {
     }
 }
 
+/// 由已读字节与元数据直接构造普通文件镜像（避免同一文件重复读盘）。
+pub fn regular_from_bytes(bytes: Vec<u8>, metadata: &std::fs::Metadata) -> RawImage {
+    RawImage::regular(bytes, mode_of(metadata))
+}
+
 /// 读取镜像。
 ///
 /// `follow` 为真时符号链接读取其物理目标（`write`/`update` 的真实写入对象）；

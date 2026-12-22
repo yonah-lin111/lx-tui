@@ -87,7 +87,13 @@ pub(crate) fn display_verb(call: &ToolCallView) -> String {
         }
         Some(ToolDetailView::Plan(_)) => text::agent::VERB_UPDATE_PLAN.to_string(),
         Some(ToolDetailView::Ask(_)) => text::agent::VERB_TOOL_ASK.to_string(),
-        Some(ToolDetailView::Search(_)) => text::agent::VERB_TOOL_SEARCH.to_string(),
+        Some(ToolDetailView::Search(_)) => {
+            if call.name == "glob" {
+                text::agent::VERB_TOOL_GLOB.to_string()
+            } else {
+                text::agent::VERB_TOOL_SEARCH.to_string()
+            }
+        }
         Some(ToolDetailView::Subagent(_)) => super::subagent::verb(&call.name).to_string(),
         Some(ToolDetailView::Hybrid(_)) => super::hybrid::verb_for_call(call).to_string(),
         Some(ToolDetailView::External(_)) => text::VERB_EXTERNAL_TOOL.to_string(),
@@ -513,7 +519,10 @@ fn aggregate_metric(calls: &[&ToolCallView]) -> Option<String> {
     {
         return edit_write_metric(calls);
     }
-    if calls.iter().all(|call| call.name == "search") {
+    if calls
+        .iter()
+        .all(|call| matches!(call.name.as_str(), "search" | "glob"))
+    {
         return search_metric(calls);
     }
     if calls.iter().all(|call| call.name == "update_plan") {

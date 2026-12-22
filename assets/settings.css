@@ -16,7 +16,7 @@ nav.side .side-group-children { padding: 2px 0 4px; }
 nav.side .side-sub-tab { padding-left: 28px; font-size: 13px; }
 .view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
 .view.hidden { display: none; }
-#view-general, #view-model, #view-sandbox { overflow-y: auto; }
+#view-general, #view-model, #view-sandbox, #view-plan { overflow-y: auto; }
 #view-agents { overflow-y: auto; }
 #view-openclaw { overflow-y: auto; }
 #view-todo { overflow-y: auto; }
@@ -505,5 +505,38 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
   .agent-component-row { flex-direction: column; align-items: stretch; }
   .agent-component-actions { justify-content: flex-end; }
 }
+
+/* ===== Plan Mode settings ===== */
+.plan-chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.plan-chip { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--border); background: var(--field); font-size: 12px; color: var(--muted); }
+.plan-tool-list { display: flex; flex-direction: column; gap: 8px; }
+.plan-tool-row { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.plan-tool-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.plan-tool-desc { font-size: 12px; color: var(--muted); }
+.plan-prog-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-prog-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); background: var(--field); cursor: pointer; font-size: 12px; }
+.plan-prog-chip.disabled { opacity: .5; cursor: default; }
+.plan-mcp-toolbar { margin-bottom: 10px; }
+.plan-mcp-toolbar input { width: 100%; max-width: 360px; }
+.plan-mcp-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.plan-mcp-card { border: 1px solid var(--border); padding: 10px; background: var(--field); display: flex; flex-direction: column; gap: 8px; }
+.plan-mcp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.plan-mcp-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.plan-mcp-tools { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
+.plan-mcp-tool-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.plan-mcp-tool-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.plan-badge { font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); color: var(--muted); }
+.plan-badge.ok { color: var(--ok); border-color: var(--ok); }
+.plan-rule-group { display: inline-flex; gap: 4px; }
+.plan-rule-btn { font-size: 11px; padding: 2px 8px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.plan-rule-btn.active { color: var(--text); border-color: var(--accent); }
+.plan-rule-btn.active.rule-allow { color: var(--ok); border-color: var(--ok); }
+.plan-rule-btn.active.rule-deny { color: var(--err); border-color: var(--err); }
+.plan-mcp-custom { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; }
+.plan-mcp-custom-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.plan-mcp-custom-row input { flex: 1 1 220px; }
+.plan-locked-list { display: flex; flex-direction: column; gap: 6px; }
+.plan-locked-row { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--border); background: var(--field); opacity: .85; }
+
 
 

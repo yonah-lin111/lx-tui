@@ -52,6 +52,7 @@ fn tool_surfaces_are_exact() {
         &[
             "read",
             "search",
+            "glob",
             "web_search",
             "inspect_command",
             "edit",
@@ -74,7 +75,7 @@ fn tool_surfaces_are_exact() {
             "request_build",
         ]
     );
-    assert_eq!(ToolSurface::HybridMain.names().len(), 23);
+    assert_eq!(ToolSurface::HybridMain.names().len(), 24);
     assert!(!ToolSurface::Main.names().contains(&"preview"));
     assert!(!ToolSurface::HybridMain.names().contains(&"preview"));
     assert!(
@@ -84,13 +85,14 @@ fn tool_surfaces_are_exact() {
     );
     assert_eq!(
         ToolSurface::Explorer.names(),
-        &["read", "search", "web_search", "inspect_command"]
+        &["read", "search", "glob", "web_search", "inspect_command"]
     );
     assert_eq!(
         ToolSurface::Executor.names(),
         &[
             "read",
             "search",
+            "glob",
             "web_search",
             "edit",
             "write",
@@ -108,13 +110,16 @@ fn tool_surfaces_are_exact() {
     );
     assert_eq!(
         ToolSurface::Monitor.names(),
-        &["read", "search", "exec_command", "write_stdin"]
+        &["read", "search", "glob", "exec_command", "write_stdin"]
     );
     assert_eq!(
         ToolSurface::from_role(AgentRole::Monitor),
         ToolSurface::Monitor
     );
-    assert_eq!(ToolSurface::Btw.names(), &["read", "search", "curr_time"]);
+    assert_eq!(
+        ToolSurface::Btw.names(),
+        &["read", "search", "glob", "curr_time"]
+    );
     for surface in [
         ToolSurface::Explorer,
         ToolSurface::Executor,

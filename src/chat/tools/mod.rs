@@ -21,6 +21,7 @@ pub mod ask;
 pub mod cwd;
 mod diff;
 mod edit;
+mod glob;
 pub mod inspect_command;
 mod lock;
 pub mod mcp_policy;
@@ -57,9 +58,12 @@ pub use diff::{
 };
 pub use inspect_command::{
     INSPECT_COMMAND_TOOL, InspectCommandArgs, InspectCommandResult, InspectProgram,
-    execute_inspect_command, format_inspect_for_model, parse_inspect_args,
+    execute_inspect_command, execute_inspect_command_with_allowed, format_inspect_for_model,
+    parse_inspect_args, parse_inspect_args_in_workspace, parse_inspect_args_with_allowed,
 };
-pub use mcp_policy::{is_mcp_tool_read_only, is_read_only_mcp_arguments};
+pub use mcp_policy::{
+    is_mcp_tool_allowed_in_plan, is_mcp_tool_read_only, is_read_only_mcp_arguments,
+};
 pub use mutation::{
     MutationError, MutationOperation, MutationRecorder, MutationRecorderFactory, MutationTicket,
     ObservedMutation, ObservedPath, PathMutation, PreparedMutation,
@@ -79,9 +83,9 @@ pub use read_version::{
 pub use schema::{
     apply_patch_spec, available_tools, builtin_tools, builtin_tools_for_model,
     builtin_tools_with_subagents, edit_replace_spec, ensure_plan_bound_write_tools,
-    filter_tools_for_work_mode, resource_tools, tools_for, turn_tools, turn_tools_for_btw,
-    turn_tools_for_subagent, turn_tools_for_subagent_model, turn_tools_with_hybrid,
-    turn_tools_with_hybrid_for_model, turn_tools_with_subagents,
+    filter_tools_for_work_mode, filter_tools_for_work_mode_with_config, resource_tools, tools_for,
+    turn_tools, turn_tools_for_btw, turn_tools_for_subagent, turn_tools_for_subagent_model,
+    turn_tools_with_hybrid, turn_tools_with_hybrid_for_model, turn_tools_with_subagents,
     turn_tools_with_subagents_for_model, uses_patch_edit_surface,
 };
 pub use subagent::{build_spawn_role_guidance, enrich_spawn_tool_decl};
@@ -137,6 +141,15 @@ pub const MAX_SEARCH_FILES: usize = 20_000;
 /// `search` 遍历总时长上限：超时返回已收集结果并置 `truncated`。
 pub const SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// `glob` 默认返回文件数上限。
+pub const MAX_GLOB_RESULTS: usize = 200;
+
+/// `glob` 单次调用可请求的 `limit` 硬上限。
+pub const MAX_GLOB_RESULTS_CAP: usize = 500;
+
+/// `glob` 单次遍历扫描文件数上限。
+pub const MAX_GLOB_FILES_SCANNED: usize = 50_000;
+
 /// `search` 单个文件读取上限：更大的文件跳过，避免误读巨型二进制/日志。
 pub const MAX_SEARCH_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -180,6 +193,7 @@ pub fn execute_with(
     match name {
         "read" => wrap(read::run(ctx, arguments_json)),
         "search" => wrap(search::run(ctx, arguments_json)),
+        "glob" => wrap(glob::run(ctx, arguments_json)),
         // `edit` / `apply_patch` 自带已提交变更累积，失败时需把部分成功一并返回。
         "edit" => edit::run_with(ctx, arguments_json, recorder),
         "apply_patch" => edit::run_patch(ctx, arguments_json, recorder),

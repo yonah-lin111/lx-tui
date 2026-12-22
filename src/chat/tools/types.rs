@@ -7,9 +7,10 @@
 use std::path::PathBuf;
 
 /// 稳定工具名清单（错误消息、系统提示与测试共用一份，不各写一遍）。
-pub const TOOL_NAMES: [&str; 13] = [
+pub const TOOL_NAMES: [&str; 14] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "edit",
     "write",
@@ -37,9 +38,10 @@ pub fn is_edit_tool_name(name: &str) -> bool {
 /// - 必须是 [`TOOL_NAMES`] 的子集（测试锁定）；
 /// - 不得包含任何会产生文件/进程/会话副作用的工具；
 /// - MCP 工具名带 `server__tool` 前缀，不会命中本表。
-pub const PARALLEL_SAFE_TOOL_NAMES: [&str; 5] = [
+pub const PARALLEL_SAFE_TOOL_NAMES: [&str; 6] = [
     "read",
     "search",
+    "glob",
     "web_search",
     "curr_time",
     "inspect_command",
@@ -312,6 +314,8 @@ pub struct FileChange {
     pub kind: FileChangeKind,
     /// 执行后实际内容差异；旧路径/测试可省略（UI 退回两行摘要）。
     pub diff: Option<super::diff::FileDiff>,
+    /// 本会话已读过该文件且磁盘在写前发生过外部变更，但上下文仍唯一匹配而放行落盘。
+    pub external_change_warning: bool,
 }
 
 /// 工具执行的结构化结局。
@@ -342,10 +346,23 @@ pub enum ToolExecutionResult {
         version: Option<String>,
         /// 图片读取的归档元数据（仅 `ReadKind::Image`；归档失败为 None）。
         image: Option<ArchivedImage>,
+        /// 当请求的 1-based `offset` 超出文件/目录总行数时记录该偏移（软提示，不再作为工具失败）。
+        offset_past_eof: Option<usize>,
+        /// 是否走超 16 MiB 大文件流式切片读取（不扫描全文件行数，无 `file_version`）。
+        large_file_slice: bool,
     },
     /// 搜索成功。
     Search {
         matches: Vec<SearchMatch>,
+        truncated: bool,
+        files_scanned: usize,
+    },
+    /// 文件名通配查找成功。
+    Glob {
+        root: PathBuf,
+        pattern: String,
+        paths: Vec<PathBuf>,
+        total_matched: usize,
         truncated: bool,
         files_scanned: usize,
     },
@@ -354,6 +371,8 @@ pub enum ToolExecutionResult {
         changes: Vec<FileChange>,
         /// 是否有 hunk 未产生实际变更（例如内容原本相同）。
         partial: bool,
+        /// 批量 `edits[]` 中跳过的无变更项（1-based 序号；单点模式或 `apply_patch` 为空）。
+        skipped_noops: Vec<usize>,
     },
     /// 写入成功。
     Write {

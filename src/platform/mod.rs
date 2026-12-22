@@ -76,8 +76,9 @@ pub mod sandbox;
 
 pub use raw_image::{
     RawImage, RawKind, VERSION_PREFIX, exists as entry_exists, hard_link_count, read as read_raw,
-    remove_entry, version_token, version_token_from_parts, version_token_of,
-    write_regular as write_raw_regular, write_symlink as write_raw_symlink,
+    regular_from_bytes as raw_regular_from_bytes, remove_entry, version_token,
+    version_token_from_parts, version_token_of, write_regular as write_raw_regular,
+    write_symlink as write_raw_symlink,
 };
 
 mod reveal;

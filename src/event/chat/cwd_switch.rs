@@ -460,6 +460,15 @@ fn commit_tool_move(
         approved_by_user,
         false,
     );
+    // Plan 模式下切换工作目录后，旧工作区的相对路径绑定文档不再适用，必须清空并要求在新目录下重新绑定。
+    if changed
+        && let Some(pane) = state.pane_mut_anywhere(key.pane)
+        && pane.lx.work_mode == crate::chat::work_mode::WorkMode::Plan
+        && !pane.lx.plan_bound_docs.is_empty()
+    {
+        pane.lx.plan_bound_docs.clear();
+        let _ = persistence.with_db(|db| db.set_plan_bound_docs(&key.session, &[]));
+    }
     let rules = persistence
         .with_db(|db| db.sandbox_rules(&workspace, &key.session))
         .unwrap_or_default();

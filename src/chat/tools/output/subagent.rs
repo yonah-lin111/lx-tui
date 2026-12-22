@@ -179,9 +179,17 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
         SubagentOutcome::Closed {
             agent_id,
             previous_status,
-        } => format!(
-            "Closed subagent `{agent_id}` (was {previous_status}). It produced no report.\n"
-        ),
+        } => {
+            if matches!(previous_status.as_str(), "running" | "idle") {
+                format!(
+                    "Closed subagent `{agent_id}` (was {previous_status}). It produced no report.\n"
+                )
+            } else {
+                format!(
+                    "Subagent `{agent_id}` was already {previous_status}; no active work to close.\n"
+                )
+            }
+        }
         SubagentOutcome::Listed { agents } => {
             if agents.is_empty() {
                 return "agents: (none)\n".to_string();

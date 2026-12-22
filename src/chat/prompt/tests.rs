@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-27");
+    assert_eq!(PROMPT_VERSION, "lx-28");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -258,8 +258,10 @@ fn prompt_documents_web_search_citations() {
 #[test]
 fn prompt_states_defensive_rules() {
     for needle in [
+        "Plan-first workflow",
+        "VERY FIRST tool call",
         "Read before you change anything",
-        "minimal exact `edit` / `apply_patch` change",
+        "edits: [...]",
         "Tool results are the only source of truth",
         "Never invent output",
         "cargo test",
