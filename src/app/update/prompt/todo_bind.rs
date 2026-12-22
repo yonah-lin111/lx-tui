@@ -139,8 +139,15 @@ pub(crate) fn refresh_open_todo_chooser(state: &mut AppState) -> bool {
     true
 }
 
+/// 当前正在编辑页的身份（用于排他清理时排除当前页自身）。
+enum EditingPageIdentity {
+    Saved { prompt_id: i64, page_id: i64 },
+    Temp { temp_id: u64, page_id: u64 },
+}
+
 /// 更新当前编辑页的 Todo 绑定（支持 Saved 页持久化与 Temp 页纯内存更新）。
 ///
+/// 全局唯一绑定（含聚合组等价类）：新绑定生效时静默清除其它页的同目标绑定；
 /// 绑定/换绑时自动展开底部 Todo 栏，并以 Todo 当前状态为准同步对齐 Page 的首个闭合 `&&&` 模板块。
 pub fn set_current_page_todo_binding(
     state: &mut AppState,
@@ -152,29 +159,90 @@ pub fn set_current_page_todo_binding(
         .workspaces
         .get(workspace)
         .and_then(|workspace| workspace.repo_key().map(Path::to_path_buf));
+    let current = {
+        let Some(ws) = state.workspaces.get(workspace) else {
+            return false;
+        };
+        let panel = &ws.prompt_panel;
+        let Some(editing) = panel.editing else {
+            return false;
+        };
+        match editing {
+            PromptEditing::Item(prompt_id) => {
+                let Some(page) = panel
+                    .tree
+                    .item(prompt_id)
+                    .and_then(|item| item.active_page())
+                else {
+                    return false;
+                };
+                if page.todo_binding == binding {
+                    return false;
+                }
+                let Some(page_id) = page.id.saved() else {
+                    return false;
+                };
+                EditingPageIdentity::Saved { prompt_id, page_id }
+            }
+            PromptEditing::Temp(temp_id) => {
+                let Some(page) = panel.temp(temp_id).and_then(|temp| temp.active_page()) else {
+                    return false;
+                };
+                if page.todo_binding == binding {
+                    return false;
+                }
+                let PromptPageId::Temp(page_id) = page.id else {
+                    return false;
+                };
+                EditingPageIdentity::Temp { temp_id, page_id }
+            }
+        }
+    };
+
+    let mut superseded_for_temp = Vec::new();
+    if let Some(new_binding) = binding.as_ref() {
+        let targets = state.todo.binding_targets_for_binding(new_binding);
+        let keep_saved_page = match current {
+            EditingPageIdentity::Saved { page_id, .. } => Some(page_id),
+            EditingPageIdentity::Temp { .. } => None,
+        };
+        let keep_temp = match current {
+            EditingPageIdentity::Temp { temp_id, page_id } => Some((workspace, temp_id, page_id)),
+            EditingPageIdentity::Saved { .. } => None,
+        };
+        let had_saved_conflict = state
+            .todo
+            .saved_prompt_bindings()
+            .iter()
+            .any(|entry| targets.contains(&entry.binding));
+        let (_, cleared_saved_ids) =
+            state.clear_prompt_bindings_for_targets(&targets, keep_saved_page, keep_temp);
+        state
+            .todo
+            .remove_saved_prompt_bindings_for_targets_except(&targets, keep_saved_page);
+        if matches!(current, EditingPageIdentity::Temp { .. })
+            && (had_saved_conflict || !cleared_saved_ids.is_empty())
+        {
+            superseded_for_temp = targets;
+        }
+    }
+
     let Some(ws) = state.workspaces.get_mut(workspace) else {
         return false;
     };
     let panel = &mut ws.prompt_panel;
-    let Some(editing) = panel.editing else {
-        return false;
-    };
     let mut saved_binding = None;
-    let changed = match editing {
-        PromptEditing::Item(prompt_id) => {
-            let Some(item) = panel.tree.item_mut(prompt_id) else {
+    match current {
+        EditingPageIdentity::Saved { prompt_id, page_id } => {
+            let Some(page) = panel
+                .tree
+                .item_mut(prompt_id)
+                .and_then(|item| item.page_mut(PromptPageId::Saved(page_id)))
+            else {
                 return false;
             };
-            let Some(page) = item.active_page_mut() else {
-                return false;
-            };
-            if page.todo_binding == binding {
-                return false;
-            }
             page.todo_binding = binding.clone();
-            if let PromptPageId::Saved(page_id) = page.id
-                && let Some(workspace_path) = workspace_key
-            {
+            if let Some(workspace_path) = workspace_key {
                 saved_binding = Some((prompt_id, page_id));
                 state.effects.push(Effect::SetPromptPageTodoBinding {
                     workspace: workspace_path,
@@ -183,52 +251,50 @@ pub fn set_current_page_todo_binding(
                     binding: binding.clone(),
                 });
             }
-            true
         }
-        PromptEditing::Temp(temp_id) => {
-            let Some(temp) = panel.temp_mut(temp_id) else {
+        EditingPageIdentity::Temp { temp_id, page_id } => {
+            let Some(page) = panel
+                .temp_mut(temp_id)
+                .and_then(|temp| temp.page_mut(PromptPageId::Temp(page_id)))
+            else {
                 return false;
             };
-            let Some(page) = temp.active_page_mut() else {
-                return false;
-            };
-            if page.todo_binding == binding {
-                return false;
-            }
             page.todo_binding = binding.clone();
-            true
-        }
-    };
-    if changed {
-        if let (Some(prompt_key), Some((prompt_id, page_id))) = (prompt_key, saved_binding) {
-            state.todo.set_saved_prompt_binding(
-                prompt_key,
-                prompt_id,
-                page_id,
-                binding.clone(),
-                crate::platform::current_unix_secs(),
-            );
-        }
-        if let Some(ws) = state.workspaces.get_mut(workspace) {
-            ws.prompt_panel.todo_scroll = 0;
-            if binding.is_some() {
-                ws.prompt_panel.todo_collapsed = false;
+            if !superseded_for_temp.is_empty() {
+                state.effects.push(Effect::UnbindAllPromptTodoPages {
+                    targets: superseded_for_temp,
+                });
             }
-        }
-        state.prompt_todo_selection = None; // 换绑/解绑后正文重排，旧选区作废
-        state.prompt_todo_scroll_drag = None;
-        state.prompt_resize_pending = true;
-        sync_prompt_todo_bound_flag(state);
-        if let Some(target_binding) = binding
-            && let Some(todo_status) = state.todo.resolve_bound_todo(&target_binding).status()
-            && state
-                .prompt
-                .set_first_template_status(todo_status_to_template(todo_status))
-        {
-            super::commit_editing_prompt(state);
         }
     }
-    changed
+    if let (Some(prompt_key), Some((prompt_id, page_id))) = (prompt_key, saved_binding) {
+        state.todo.set_saved_prompt_binding(
+            prompt_key,
+            prompt_id,
+            page_id,
+            binding.clone(),
+            crate::platform::current_unix_secs(),
+        );
+    }
+    if let Some(ws) = state.workspaces.get_mut(workspace) {
+        ws.prompt_panel.todo_scroll = 0;
+        if binding.is_some() {
+            ws.prompt_panel.todo_collapsed = false;
+        }
+    }
+    state.prompt_todo_selection = None; // 换绑/解绑后正文重排，旧选区作废
+    state.prompt_todo_scroll_drag = None;
+    state.prompt_resize_pending = true;
+    sync_prompt_todo_bound_flag(state);
+    if let Some(target_binding) = binding
+        && let Some(todo_status) = state.todo.resolve_bound_todo(&target_binding).status()
+        && state
+            .prompt
+            .set_first_template_status(todo_status_to_template(todo_status))
+    {
+        super::commit_editing_prompt(state);
+    }
+    true
 }
 
 /// 切换底部固定 Todo 栏的折叠/展开态（参考左侧 Agents 分区折叠按钮 `[▼]`/`[▲]`）。
