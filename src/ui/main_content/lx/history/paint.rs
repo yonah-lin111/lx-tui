@@ -679,6 +679,9 @@ fn draw_user_text(
             }
             let span_style = match &span.kind {
                 UserSpanKind::Plain => style::chat_user_text_with(bg),
+                UserSpanKind::Token(kind) => {
+                    crate::ui::right_panel::prompt::token_style(*kind).patch(bg)
+                }
                 UserSpanKind::CollapsedChip(kind) => {
                     style::pasted_chip_with(kind, history.custom_paste_items)
                 }
