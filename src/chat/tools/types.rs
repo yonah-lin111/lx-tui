@@ -311,6 +311,8 @@ pub struct FileChange {
     pub kind: FileChangeKind,
     /// 执行后实际内容差异；旧路径/测试可省略（UI 退回两行摘要）。
     pub diff: Option<super::diff::FileDiff>,
+    /// 本会话已读过该文件且磁盘在写前发生过外部变更，但上下文仍唯一匹配而放行落盘。
+    pub external_change_warning: bool,
 }
 
 /// 工具执行的结构化结局。

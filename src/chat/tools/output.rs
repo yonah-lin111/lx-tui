@@ -464,7 +464,7 @@ fn format_search(matches: &[SearchMatch], truncated: bool, files_scanned: usize)
     text
 }
 
-/// `edit` 的文本表示：逐文件列出动作与增删行数。
+/// `edit` 的文本表示：逐文件列出动作与增删行数，必要时附外部变更告警。
 fn format_edit(changes: &[FileChange], partial: bool) -> String {
     let mut text = String::new();
     text.push_str(&format!("Applied patch to {} file(s)\n", changes.len()));
@@ -473,6 +473,12 @@ fn format_edit(changes: &[FileChange], partial: bool) -> String {
     }
     for change in changes {
         text.push_str(&format!("{}\n", describe_change(change)));
+        if change.external_change_warning {
+            text.push_str(&format!(
+                "Warning: {} was modified externally since your last read; the edit still matched unambiguously and was applied. Re-read if surrounding code matters.\n",
+                change.path.display()
+            ));
+        }
     }
     text
 }

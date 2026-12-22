@@ -133,20 +133,18 @@ fn run_locked(
     }
     mutation::ensure_single_link(resolved)?;
 
-    let token = match ctx.reads.as_ref() {
+    let version_check = match ctx.reads.as_ref() {
         Some(registry) => {
             let key = read_version::canonical_key(resolved);
             if let Some(declared) = expected {
                 read_version::require_declared(registry, &key, &path::display(target), declared)?;
             }
-            read_version::require_read_version_if_tracked(
-                registry,
-                &key,
-                &path::display(target),
-                &before_image,
-            )?
+            read_version::check_edit_version(registry, &key, &before_image)
         }
-        None => None,
+        None => read_version::EditVersionCheck {
+            expected_version: crate::platform::version_token_of(&before_image),
+            modified_externally: false,
+        },
     };
 
     let before_bytes = before_image.bytes.clone();
@@ -164,15 +162,25 @@ fn run_locked(
     let hits = find_tiered_matches(&lf_content, &lf_old);
     if hits.is_empty() {
         let expected_lines = split_lines(&lf_old);
-        let mut message = format!("old_string not found in {}", path::display(target));
+        let (code, mut message) = if version_check.modified_externally {
+            (
+                ToolErrorCode::StaleRead,
+                format!(
+                    "{} changed on disk since it was read and old_string no longer matches; read it again before editing",
+                    path::display(target)
+                ),
+            )
+        } else {
+            (
+                ToolErrorCode::PatchContextMismatch,
+                format!("old_string not found in {}", path::display(target)),
+            )
+        };
         if let Some(closest) = format_closest_mismatch(&source.lines, &expected_lines, target) {
             message.push_str("\n\n");
             message.push_str(&closest);
         }
-        return Err(ToolFailure::new(
-            ToolErrorCode::PatchContextMismatch,
-            message,
-        ));
+        return Err(ToolFailure::new(code, message));
     }
     if hits.len() > 1 && !replace_all {
         let hit_lines: Vec<usize> = hits
@@ -227,7 +235,7 @@ fn run_locked(
         target: resolved.to_path_buf(),
         before: before_image,
         planned_after: planned,
-        expected_version: token,
+        expected_version: Some(version_check.expected_version),
     };
     mutation::capture(recorder, vec![change], || {
         super::write_bytes(resolved, &encoded)
@@ -246,6 +254,7 @@ fn run_locked(
             removed: counts.removed,
             kind: FileChangeKind::Updated,
             diff: Some(diff),
+            external_change_warning: version_check.modified_externally,
         }],
         partial: false,
     })

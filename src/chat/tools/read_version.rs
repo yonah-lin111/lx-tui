@@ -215,18 +215,49 @@ pub fn require_read_version(
     ))
 }
 
-/// `edit` / `apply_patch` 专用版本校验：不强制未读文件先调 `read`（`old_string`/patch 上下文
-/// 已自证文件内容）；但若本会话已读过该文件，仍严格校验磁盘未被外部篡改。
+/// `edit` / `apply_patch` 持锁期间的版本核验结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditVersionCheck {
+    /// 始终为持锁瞬间 `before` 镜像的真实 CAS token，供 `db.prepare_mutations` 事务内复核。
+    pub expected_version: String,
+    /// 若本会话曾读过该文件，但磁盘内容在读后发生了外部变更，则为 `true`。
+    pub modified_externally: bool,
+}
+
+/// 持锁检查 `edit` / `apply_patch` 目标文件的读后版本状态。
+///
+/// 不因“未曾读过”或“已被外部修改”立即拒绝：
+/// - 返回持锁瞬间的真实 `expected_version`，消除与 `rewind::prepare_mutations` 的契约脑裂；
+/// - 若已登记但磁盘内容发生变化，返回 `modified_externally = true`，由调用方在上下文匹配后分级裁决
+///   （仍能唯一匹配则放行并附带告警，失配则返回 `StaleRead`）。
+pub fn check_edit_version(
+    registry: &ReadRegistry,
+    canonical_key: &str,
+    current: &RawImage,
+) -> EditVersionCheck {
+    let actual = version_token_of(current);
+    let modified_externally = match registry.views_for(canonical_key) {
+        Some((followed, entry)) => actual != followed && actual != entry,
+        None => false,
+    };
+    EditVersionCheck {
+        expected_version: actual,
+        modified_externally,
+    }
+}
+
+/// `Delete` 等破坏性操作的版本校验：未读文件返回当前锁内镜像的真实 token 放行；
+/// 但若本会话已读过该文件，仍严格校验磁盘未被外部篡改。
 pub fn require_read_version_if_tracked(
     registry: &ReadRegistry,
     canonical_key: &str,
     display_path: &str,
     current: &RawImage,
 ) -> Result<Option<String>, ToolFailure> {
-    let Some((followed, entry)) = registry.views_for(canonical_key) else {
-        return Ok(None);
-    };
     let actual = version_token_of(current);
+    let Some((followed, entry)) = registry.views_for(canonical_key) else {
+        return Ok(Some(actual));
+    };
     if actual == followed {
         return Ok(Some(followed));
     }
@@ -240,9 +271,10 @@ pub fn require_read_version_if_tracked(
 }
 
 /// `write` 覆盖已存在文件时的智能放行校验：
-/// - 0 字节空文件或缺失文件直接放行；
-/// - 若 `ReadRegistry` 已有读/写版本，仍严格执行外部篡改 CAS 校验；
-/// - 若已通过 `@filepath`、`search` 命中或 `/resume` 历史感知（`is_known`），直接放行；
+/// - 缺失文件返回 `Ok(None)`（新建无 before 版本）；
+/// - 0 字节空文件直接放行并返回当前锁内镜像的真实 token；
+/// - 若 `ReadRegistry` 已有读/写版本，仍严格执行外部篡改 CAS 校验（防止全量覆盖吞掉外部改动）；
+/// - 若已通过 `@filepath`、`search` 命中或 `/resume` 历史感知（`is_known`），直接放行并返回真实 token；
 /// - 仅对完全未接触过的非空已存在文件拦截并提示先 `read` 或改用 `edit`。
 pub fn require_write_eligibility(
     registry: &ReadRegistry,
@@ -250,11 +282,14 @@ pub fn require_write_eligibility(
     display_path: &str,
     current: &RawImage,
 ) -> Result<Option<String>, ToolFailure> {
-    if current.kind == crate::platform::RawKind::Missing || current.bytes.is_empty() {
+    if current.kind == crate::platform::RawKind::Missing {
         return Ok(None);
     }
+    let actual = version_token_of(current);
+    if current.bytes.is_empty() {
+        return Ok(Some(actual));
+    }
     if let Some((followed, entry)) = registry.views_for(canonical_key) {
-        let actual = version_token_of(current);
         if actual == followed {
             return Ok(Some(followed));
         }
@@ -269,7 +304,7 @@ pub fn require_write_eligibility(
         ));
     }
     if registry.is_known(canonical_key) {
-        return Ok(None);
+        return Ok(Some(actual));
     }
     Err(ToolFailure::new(
         ToolErrorCode::StaleRead,

@@ -110,7 +110,7 @@ fn run_locked(
         }
         read_version::require_write_eligibility(registered, &key, &path::display(target), &before)?
     } else {
-        None
+        Some(crate::platform::version_token_of(&before))
     };
 
     // 保留既有文件的换行风格与 BOM；新建文件统一 LF、无 BOM。

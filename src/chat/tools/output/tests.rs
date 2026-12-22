@@ -312,6 +312,7 @@ fn edit_text_lists_each_change() {
                 removed: 1,
                 kind: FileChangeKind::Updated,
                 diff: None,
+                external_change_warning: false,
             },
             FileChange {
                 path: PathBuf::from("/tmp/b.txt"),
@@ -321,6 +322,7 @@ fn edit_text_lists_each_change() {
                     to: PathBuf::from("/tmp/c.txt"),
                 },
                 diff: None,
+                external_change_warning: false,
             },
         ],
         partial: true,
@@ -343,6 +345,7 @@ fn failure_text_reports_partial_application() {
             removed: 1,
             kind: FileChangeKind::Updated,
             diff: None,
+            external_change_warning: false,
         }],
     };
     let text = format_for_model(&result);
@@ -411,6 +414,7 @@ fn multi_file_summary_has_no_single_path() {
                 removed: 0,
                 kind: FileChangeKind::Updated,
                 diff: None,
+                external_change_warning: false,
             },
             FileChange {
                 path: PathBuf::from("/tmp/b.txt"),
@@ -418,6 +422,7 @@ fn multi_file_summary_has_no_single_path() {
                 removed: 2,
                 kind: FileChangeKind::Updated,
                 diff: None,
+                external_change_warning: false,
             },
         ],
         partial: false,
@@ -438,6 +443,7 @@ fn edit_summary_reports_partial() {
             removed: 0,
             kind: FileChangeKind::Updated,
             diff: None,
+            external_change_warning: false,
         }],
         partial: true,
     };
@@ -496,6 +502,7 @@ fn result_json_covers_every_variant() {
                 to: PathBuf::from("/tmp/b.txt"),
             },
             diff: None,
+            external_change_warning: false,
         }],
         partial: false,
     };
@@ -882,6 +889,7 @@ fn to_result_json_round_trips_into_summary() {
                     removed: 1,
                     kind: FileChangeKind::Updated,
                     diff: None,
+                    external_change_warning: false,
                 }],
                 partial: false,
             },
@@ -897,6 +905,7 @@ fn to_result_json_round_trips_into_summary() {
                         removed: 1,
                         kind: FileChangeKind::Updated,
                         diff: None,
+                        external_change_warning: false,
                     },
                     FileChange {
                         path: PathBuf::from("/w/b.rs"),
@@ -906,6 +915,7 @@ fn to_result_json_round_trips_into_summary() {
                             to: PathBuf::from("/w/c.rs"),
                         },
                         diff: None,
+                        external_change_warning: false,
                     },
                 ],
                 partial: true,
@@ -921,6 +931,7 @@ fn to_result_json_round_trips_into_summary() {
                     removed: 0,
                     kind: FileChangeKind::Added,
                     diff: None,
+                    external_change_warning: false,
                 }],
                 partial: true,
             },
@@ -959,6 +970,7 @@ fn to_result_json_round_trips_into_summary() {
                     removed: 1,
                     kind: FileChangeKind::Updated,
                     diff: None,
+                    external_change_warning: false,
                 }],
             },
         },
@@ -974,6 +986,7 @@ fn to_result_json_round_trips_into_summary() {
                     removed: 7,
                     kind: FileChangeKind::Deleted,
                     diff: None,
+                    external_change_warning: false,
                 }],
             },
         },

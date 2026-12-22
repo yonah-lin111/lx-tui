@@ -207,12 +207,25 @@ fn validates_empty_old_identical_new_and_read_registry() {
         } => v,
         other => panic!("expected read with version, got {other:?}"),
     };
-    // 读后外部改盘仍必须以 StaleRead 拦截。
+    // 读后外部改盘：若旧文本已失配，必须以 StaleRead 拦截；若新文本仍唯一匹配，放行并附带外部变更告警。
     fixture.write("a.txt", "external\n");
-    let stale = execute(&ctx, "edit", &replace_args("a.txt", "external", "world"));
-    assert_eq!(expect_failure(&stale), ToolErrorCode::StaleRead);
+    let stale_mismatch = execute(&ctx, "edit", &replace_args("a.txt", "mid", "world"));
+    assert_eq!(expect_failure(&stale_mismatch), ToolErrorCode::StaleRead);
     assert_eq!(fixture.read("a.txt"), "external\n");
 
+    let allowed_with_warn = execute(&ctx, "edit", &replace_args("a.txt", "external", "world"));
+    let changes = expect_changes(&allowed_with_warn);
+    assert!(
+        changes[0].external_change_warning,
+        "外部修改后仍唯一匹配放行时必须标记 external_change_warning"
+    );
+    assert!(
+        crate::chat::tools::format_for_model(&allowed_with_warn).contains("modified externally"),
+        "模型输出必须附带外部变更警告"
+    );
+    assert_eq!(fixture.read("a.txt"), "world\n");
+
+    // 传入旧的显式 read_version 仍必须被 require_declared 拦截。
     let reread = execute(&ctx, "read", r#"{"path":"a.txt"}"#);
     let fresh_version = match reread {
         ToolExecutionResult::Read {
@@ -223,12 +236,13 @@ fn validates_empty_old_identical_new_and_read_registry() {
     assert_ne!(fresh_version, version);
     let ok_args = serde_json::json!({
         "path": "a.txt",
-        "old_string": "external",
-        "new_string": "world",
+        "old_string": "world",
+        "new_string": "final",
         "read_version": fresh_version,
     })
     .to_string();
     let ok = execute(&ctx, "edit", &ok_args);
-    expect_changes(&ok);
-    assert_eq!(fixture.read("a.txt"), "world\n");
+    let ok_changes = expect_changes(&ok);
+    assert!(!ok_changes[0].external_change_warning);
+    assert_eq!(fixture.read("a.txt"), "final\n");
 }
