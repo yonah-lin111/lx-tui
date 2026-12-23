@@ -43,6 +43,7 @@ mod header;
 mod hooks;
 mod hybrid;
 mod mcp;
+mod skill;
 mod plan;
 mod preview;
 mod search;
@@ -155,6 +156,9 @@ pub(super) fn rows_with_group(
         Some(crate::app::state::ToolDetailView::Mcp(view)) => {
             mcp::rows_with_group(call, view, width, folds, in_group)
         }
+        Some(crate::app::state::ToolDetailView::Skill(view)) => {
+            skill::rows_with_group(call, view, width, folds, in_group)
+        }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             web_search::rows_with_group(call, view, width, folds, in_group)
         }
@@ -178,9 +182,7 @@ pub(super) fn rows_with_group(
         None if work_mode::is_work_mode_tool_name(&call.name) => {
             work_mode::rows(call, width, folds.body)
         }
-        Some(crate::app::state::ToolDetailView::File(_))
-        | Some(crate::app::state::ToolDetailView::Skill(_))
-        | None => {
+        Some(crate::app::state::ToolDetailView::File(_)) | None => {
             HEADER_ROWS + file_summary::detail_rows_with_group(call, width, folds.body, in_group)
         }
     }
@@ -465,6 +467,20 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        Some(crate::app::state::ToolDetailView::Skill(view)) => {
+            skill::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                view,
+                loading_frame,
+                folds,
+                animating,
+            );
+            return;
+        }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             web_search::draw(
                 grid,
@@ -585,9 +601,7 @@ pub(super) fn draw_animated(
             );
             return;
         }
-        Some(crate::app::state::ToolDetailView::File(_))
-        | Some(crate::app::state::ToolDetailView::Skill(_))
-        | None => {}
+        Some(crate::app::state::ToolDetailView::File(_)) | None => {}
     }
     if rect.width == 0 {
         return;
@@ -713,6 +727,9 @@ pub(super) fn has_expandable_content_with_group(
         Some(crate::app::state::ToolDetailView::Mcp(view)) => {
             mcp::has_more_with_group(call, view, width, in_group)
         }
+        Some(crate::app::state::ToolDetailView::Skill(view)) => {
+            skill::has_more_with_group(call, view, width, in_group)
+        }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             let layout =
                 web_search::layout_with_group(call, view, width, Folds::default(), in_group, false);
@@ -725,9 +742,7 @@ pub(super) fn has_expandable_content_with_group(
         }
         None if call.name == "change_directory" => cwd::has_more(call, width),
         None if work_mode::is_work_mode_tool_name(&call.name) => work_mode::has_more(call, width),
-        Some(crate::app::state::ToolDetailView::File(_))
-        | Some(crate::app::state::ToolDetailView::Skill(_))
-        | None => {
+        Some(crate::app::state::ToolDetailView::File(_)) | None => {
             file_summary::detail_content_rows_with_group(call, width, true, in_group)
                 > file_summary::detail_content_rows_with_group(call, width, false, in_group)
         }
@@ -996,6 +1011,25 @@ pub(super) fn card_regions_with_group(
                 clickable: true,
             }]
         }
+        Some(crate::app::state::ToolDetailView::Skill(view)) => {
+            if !has_expandable_content_with_group(call, width, in_group) {
+                return Vec::new();
+            }
+            let cols = card_text_cols(
+                skill::header_cols(call, width),
+                skill::body_cols(call, view, width, folds.body, in_group, last),
+                step_rows,
+            );
+            vec![CardRegion {
+                section: CardSection::Body,
+                card: RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                cols,
+                clickable: true,
+            }]
+        }
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();
@@ -1077,9 +1111,7 @@ pub(super) fn card_regions_with_group(
                 clickable: true,
             }]
         }
-        Some(crate::app::state::ToolDetailView::File(_))
-        | Some(crate::app::state::ToolDetailView::Skill(_))
-        | None => {
+        Some(crate::app::state::ToolDetailView::File(_)) | None => {
             // 展开前后行数不变就不登记：留下一个点了没反应的点击面只会误导。
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();

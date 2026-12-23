@@ -101,6 +101,12 @@ pub const VERB_TOOL_WRITE: &str = "Write";
 pub const VERB_TOOL_WEB_SEARCH: &str = "Web search";
 /// MCP 工具卡片与合并组头动词：身份卡不再把 `server · tool` 当动词。
 pub const VERB_MCP: &str = "MCP";
+/// 已注册 Skill 加载卡片与合并组头动词。
+pub const VERB_SKILL: &str = "Skill";
+/// 大折叠摘要：Skill 计数单复数与加载态。
+pub const SUMMARY_SKILL_SINGULAR: &str = "skill";
+pub const SUMMARY_SKILL_PLURAL: &str = "skills";
+pub const SUMMARY_LOADING_SKILL: &str = "Loading skill";
 
 /// 工具行 diff 计数的前缀（绿 `+N` / 红 `-N`）。
 pub const TOOL_DIFF_ADD_PREFIX: &str = "+";
@@ -247,6 +253,16 @@ pub fn summary_thought_count_label(count: usize) -> String {
     format!("{count} {unit}")
 }
 
+/// 已完成 Skill 加载计数：`1 skill` / `2 skills`。
+pub fn summary_skill_count_label(count: usize) -> String {
+    let unit = if count == 1 {
+        SUMMARY_SKILL_SINGULAR
+    } else {
+        SUMMARY_SKILL_PLURAL
+    };
+    format!("{count} {unit}")
+}
+
 /// 已完成读取计数：`1 read` / `3 reads`。
 pub fn summary_read_count_label(count: usize) -> String {
     let unit = if count == 1 { "read" } else { "reads" };
@@ -300,6 +316,7 @@ pub fn summary_system_tool_count_label(name: &str, count: usize) -> String {
 pub fn summary_busy_label(kind: &str, detail: Option<&str>) -> String {
     match kind {
         "thought" => "Thinking".to_string(),
+        "skill" => SUMMARY_LOADING_SKILL.to_string(),
         "read" => "Reading".to_string(),
         "search" => "Searching".to_string(),
         "web_search" => "Searching web".to_string(),
