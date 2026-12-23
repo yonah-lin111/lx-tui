@@ -259,7 +259,15 @@ fn render_rows(frame: &mut Frame<'_>, shell: &widgets::modal::ModalShell, dialog
     }
 }
 
-/// 单行候选：左侧稳定 Agent 标签，右侧在命中名与标签不同时压暗显示实际命令。
+/// 返回候选行右侧需压暗展示的命令；内置 `lx` 仅显示干净标签，不泄露宿主绝对路径。
+fn display_command<'a>(agent: &'a crate::detect::InstalledAgent, label: &str) -> Option<&'a str> {
+    if agent.kind == crate::detect::AgentKind::Lx {
+        return None;
+    }
+    (agent.command != label).then_some(agent.command.as_str())
+}
+
+/// 单行候选：左侧稳定 Agent 标签优先完整展示，右侧在命中名与标签不同时按剩余空间截断显示实际命令。
 fn render_row(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -267,6 +275,9 @@ fn render_row(
     agent: &crate::detect::InstalledAgent,
     selected: bool,
 ) {
+    if area.width == 0 {
+        return;
+    }
     let highlight = if selected {
         style::overlay_selection()
     } else {
@@ -283,33 +294,44 @@ fn render_row(
     } else {
         "  ".to_string()
     };
-    let label = text::agent_label(agent.kind);
-    let command = (agent.command != label).then_some(agent.command.as_str());
-    let command_width = command.map(|command| command.width()).unwrap_or(0);
-    let label_width = width
-        .saturating_sub(marker.width())
-        .saturating_sub(command_width)
-        .saturating_sub(usize::from(command.is_some()))
-        .max(1);
-    let label = text::ellipsize_width(label, label_width);
-    let mut spans = vec![
-        Span::styled(marker.clone(), style::strong().patch(highlight)),
-        Span::styled(
-            label.clone(),
-            style::text().patch(highlight).patch(style::strong()),
-        ),
-    ];
-    if let Some(command) = command {
-        let padding = width.saturating_sub(marker.width() + label.width() + command.width());
-        spans.push(Span::styled(
-            " ".repeat(padding),
-            Style::default().patch(highlight),
-        ));
-        spans.push(Span::styled(
-            command.to_string(),
-            style::muted().patch(highlight),
-        ));
+    let marker_w = marker.width();
+    let content_budget = width.saturating_sub(marker_w);
+    if content_budget == 0 {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                text::truncate_to_width(&marker, width),
+                style::strong().patch(highlight),
+            ))),
+            Rect::new(area.x, y, area.width, 1),
+        );
+        return;
     }
+
+    let raw_label = text::agent_label(agent.kind);
+    let label = text::ellipsize_width(raw_label, content_budget);
+    let label_w = label.width();
+
+    let mut spans = vec![
+        Span::styled(marker, style::strong().patch(highlight)),
+        Span::styled(label, style::text().patch(highlight).patch(style::strong())),
+    ];
+
+    if let Some(raw_cmd) = display_command(agent, raw_label) {
+        // 至少保留 1 列间隔 + 1 列命令内容才展示右侧命令；超宽按剩余空间截断，绝不挤压左侧 label。
+        let remain = content_budget.saturating_sub(label_w);
+        if remain >= 2 {
+            let cmd_budget = remain - 1;
+            let cmd = text::ellipsize_width(raw_cmd, cmd_budget);
+            let cmd_w = cmd.width();
+            let padding = remain.saturating_sub(cmd_w).max(1);
+            spans.push(Span::styled(
+                " ".repeat(padding),
+                Style::default().patch(highlight),
+            ));
+            spans.push(Span::styled(cmd, style::muted().patch(highlight)));
+        }
+    }
+
     frame.render_widget(
         Paragraph::new(Line::from(spans)),
         Rect::new(area.x, y, area.width, 1),
