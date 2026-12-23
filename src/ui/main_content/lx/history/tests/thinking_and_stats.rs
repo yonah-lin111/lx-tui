@@ -160,4 +160,22 @@ fn streaming_thinking_expands_live_and_stays_expanded_after_completion() {
             .iter()
             .any(|r| r.contains("Second reasoning step."))
     );
+
+    // 5. 再次点击收起：回归单行 Thought · 1.4s，正文隐藏。
+    lx.chat.toggle_reasoning(0, 0);
+    let mut buf_recollapsed = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf_recollapsed, &lx, 0);
+    let recollapsed_rows: Vec<String> = (0..area.height)
+        .map(|y| row_text(&buf_recollapsed, area, y))
+        .collect();
+    assert!(
+        recollapsed_rows
+            .iter()
+            .any(|r| r.contains("Thought · 1.4s"))
+    );
+    assert!(
+        !recollapsed_rows
+            .iter()
+            .any(|r| r.contains("First reasoning step.") || r.contains("Second reasoning step."))
+    );
 }

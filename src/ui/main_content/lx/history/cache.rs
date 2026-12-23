@@ -558,11 +558,15 @@ impl PaneCache {
         key: BlockKey,
         build: impl FnOnce() -> Arc<BlockPaint>,
     ) -> Arc<BlockPaint> {
-        if let Some(entry) = self.blocks.get(&key.slot())
+        let slot = key.slot();
+        if let Some(entry) = self.blocks.get(&slot)
             && entry.sig == key.sig
         {
             return Arc::clone(&entry.paint);
         }
+        // 非增量块覆写槽位（例如思考块由展开转为折叠）时同步释放残留的增量流状态，
+        // 避免已固化的 `stable_lines` 脱离 32MB 字节账本长期驻留内存。
+        self.md_streams.remove(&slot);
         let paint = build();
         let bytes = paint.bytes();
         self.insert_block(key, Arc::clone(&paint), bytes);
@@ -631,6 +635,12 @@ impl PaneCache {
     #[cfg(test)]
     pub(crate) fn advance_frame(&mut self) {
         self.frame = self.frame.wrapping_add(1);
+    }
+
+    /// 当前仍驻留的增量 Markdown 流状态数量（测试用：验证折叠后及时释放）。
+    #[cfg(test)]
+    pub(crate) fn md_stream_count(&self) -> usize {
+        self.md_streams.len()
     }
 
     /// 开启指纹记忆并指定输入代（测试用：模拟事件循环的 `prepare_frame`）。

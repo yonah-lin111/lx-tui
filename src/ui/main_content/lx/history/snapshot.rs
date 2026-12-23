@@ -837,11 +837,12 @@ impl Builder<'_> {
                     source: block_source,
                 }
             }
-            // 展开态思考块（含流式生成中）同样走增量 Markdown 前缀复用，折叠态保持零排版。
+            // 展开态思考块（含流式生成中）同样走增量 Markdown 前缀复用，折叠态或正文宽为 0 时保持零排版。
             AssistantStepView::Part { part, .. }
                 if !is_user
                     && part.kind == crate::chat::events::PartKind::Reasoning
-                    && super::cache::reasoning_body_visible(history, message_index, step_index) =>
+                    && super::cache::reasoning_body_visible(history, message_index, step_index)
+                    && width.saturating_sub(super::thinking_body_indent(width)) > 0 =>
             {
                 let body_width = width.saturating_sub(super::thinking_body_indent(width));
                 let paint = self.cache.thinking_block(key, &part.content, body_width);

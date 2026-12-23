@@ -96,7 +96,19 @@ pub fn toggle_external_card(
             message_index,
             step_index,
         } => {
-            if run.chat.messages.get(message_index).is_none() {
+            let is_reasoning = run
+                .chat
+                .messages
+                .get(message_index)
+                .and_then(|message| message.steps.get(step_index))
+                .is_some_and(|step| {
+                    matches!(
+                        step,
+                        crate::app::state::AssistantStepView::Part { part, .. }
+                            if part.kind == crate::chat::events::PartKind::Reasoning
+                    )
+                });
+            if !is_reasoning {
                 return false;
             }
             run.chat.toggle_reasoning(message_index, step_index);

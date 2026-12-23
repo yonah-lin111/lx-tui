@@ -63,19 +63,19 @@
 
 ### 4.1 增量 Markdown 引擎参数化（`src/ui/markdown_render/incremental.rs`）
 
-1. 在 `IncrementalMarkdownState` 增加字段 `options: RenderOptions`（`Default` 默认为 `RenderOptions::ASSISTANT`）。
+1. 在 `IncrementalMarkdownState` 增加字段 `options: Option<RenderOptions>`（`Default` 默认为 `None`）。
 2. 将原 `update(&mut self, source: &str, width: u16)` 拆为：
    - `pub(crate) fn update(&mut self, source: &str, width: u16)` → 委托 `update_with_options(source, width, RenderOptions::ASSISTANT)`（保持现有全部调用方零改动）。
    - `pub(crate) fn update_thinking(&mut self, source: &str, width: u16)` → 委托 `update_with_options(source, width, RenderOptions::THINKING)`。
-3. `reset_if_needed(&mut self, source: &str, width: u16, options: RenderOptions)` 增加 `self.options == options` 校验，选项变化时完整重置。
+3. `reset_if_needed(&mut self, source: &str, width: u16, options: RenderOptions)` 增加 `self.options == Some(options)` 校验，选项变化时完整重置。
 4. `render_blocks_stateful` 调用点（原第 65、82 行）由硬编码 `RenderOptions::ASSISTANT` 改为传入 `options`。
 5. **一致性验证**：补充单测将 `update_thinking` 按多段流式切片喂入的结果（`prefix + tail`）与全量 `render_wrapped_spaced` 逐行比对，覆盖：普通段落、标题、列表、围栏代码块（含空行与闭合/未闭合态）、表格、流程图与宽字符折行。
 
 ### 4.2 放开流式可见性与指纹精准控制（`src/ui/main_content/lx/history/cache/signature.rs`）
 
-1. **`reasoning_body_visible`（L341–348）**：
+1. **`reasoning_body_visible`（`cache/signature.rs:341-348`）**：
    ```rust
-   pub(super) fn reasoning_body_visible(
+   pub(crate) fn reasoning_body_visible(
        source: HistorySource<'_>,
        message_index: usize,
        step_index: usize,
@@ -83,29 +83,9 @@
        source.chat.reasoning_expanded(message_index, step_index)
    }
    ```
-2. **折叠态零开销不变量保持**：
-   - 检查 `step_signature` 中 `PartKind::Reasoning` 分支（L405–425）：
-     ```rust
-     PartKind::Reasoning => {
-         let streaming = source.chat.reasoning_streaming(message_index, step_index);
-         let expanded = source.chat.reasoning_expanded(message_index, step_index);
-         let body_visible = expanded;
-         h.write_u8(u8::from(streaming));
-         h.write_u8(u8::from(expanded));
-         h.write_u8(u8::from(body_visible));
-         if !streaming {
-             h.write_opt_i64(part.started_at_ms);
-             h.write_opt_i64(part.ended_at_ms);
-             h.write_opt_i64(part.completed_at_ms);
-         }
-         if body_visible {
-             h.write_usize(part.content.len());
-             h.write_edges(part.content.as_bytes());
-         }
-     }
-     ```
-   - 当思考块**未展开**（默认态或被 `ToolSummary` 吸收）时：`body_visible == false`，`part.content` **完全不进入指纹**，流式思考 delta 依然 **0 快照重建、0 Markdown 重排**！
-   - 当用户**点击展开**正在流式的思考块时：`body_visible == true`，指纹纳入 `len + edges`，仅该块走增量前缀缓存更新尾部。
+2. **折叠态零开销与离屏指纹完整**：
+   - `step_signature` 中 `PartKind::Reasoning` 分支仅在 `body_visible`（即 `expanded`）为真时把 `part.content.len()` 与 `write_edges(&part.content)` 纳入指纹；未展开时 0 快照重建、0 Markdown 重排。
+   - `non_stream_signature_source`（`skip_streaming_tail`）同步哈希流式尾条的 `thinking_toggled` 展开项，确保离屏 80ms 合并窗口内不会遗漏思考展开态切换。
 
 ### 4.3 `BlockPaint::Thinking` 升级为增量前缀/尾部结构（`paint.rs` / `paint/thinking.rs` / `cache.rs` / `snapshot.rs`）
 
@@ -124,14 +104,16 @@
 2. **`PaneCache::thinking_block`（`src/ui/main_content/lx/history/cache.rs`）**：
    - 与 `PaneCache::markdown_block` 完全对称，按 `BlockSlot` 复用 `self.md_streams`：
      - 命中 `(slot, key.sig)` 直接返回缓存 `Arc<BlockPaint>`；
-     - 未命中时先 `remove(&slot)` 释放旧 `Arc`（确保 `Arc::make_mut` 原地追加零克隆），再调用 `state.update_thinking(content, content_width)` 产出 `BlockPaint::Thinking { prefix, prefix_bytes, tail }` 并计入 32MB LRU 字节账本。
-   - **折叠态清理**：当 `reasoning_body_visible == false` 时，`Builder::build_step` 产出空 `BlockPaint::Thinking { prefix: Arc::new(Vec::new()), prefix_bytes: 0, tail: Vec::new() }`（走 `self.block(...)`，极轻量）。
+     - 未命中时先 `remove(&slot)` 释放旧 `Arc`（确保 `Arc::make_mut` 原地追加零克隆），再调用 `state.update_thinking(content, width)` 产出 `BlockPaint::Thinking { prefix, prefix_bytes, tail }` 并计入 32MB LRU 字节账本。
+   - **折叠态与极窄宽清理**：当 `reasoning_body_visible == false` 或 `body_width == 0`（`width <= 2`）时，`Builder::build_step` 回落 `self.block(...)` 产出空 `BlockPaint::Thinking`，同时 `PaneCache::block` 在覆写槽位时执行 `self.md_streams.remove(&slot)`，立即释放残留增量流内存，防止绕过 32MB 预算泄漏。
 
-3. **`Builder::build_step`（`src/ui/main_content/lx/history/snapshot.rs:915-928`）**：
+3. **`Builder::build_step`（`src/ui/main_content/lx/history/snapshot.rs:841-856`）**：
    ```rust
    AssistantStepView::Part { part, .. }
-       if !is_user && part.kind == crate::chat::events::PartKind::Reasoning
-           && reasoning_body_visible(history, message_index, step_index) =>
+       if !is_user
+           && part.kind == crate::chat::events::PartKind::Reasoning
+           && super::cache::reasoning_body_visible(history, message_index, step_index)
+           && width.saturating_sub(super::thinking_body_indent(width)) > 0 =>
    {
        let body_width = width.saturating_sub(super::thinking_body_indent(width));
        let paint = self.cache.thinking_block(key, &part.content, body_width);

@@ -31,10 +31,10 @@ Phase 4 [T4]: 精确回归校验（cargo fmt / clippy / targeted cargo test）
   - `src/ui/markdown_render/incremental.rs`
   - `src/ui/markdown_render/tests.rs`（或对应外部测试模块）
 - **实施步骤**：
-  1. 在 `IncrementalMarkdownState` 增加 `options: RenderOptions` 字段与 `update_with_options(&mut self, source: &str, width: u16, options: RenderOptions)`。
+  1. 在 `IncrementalMarkdownState` 增加 `options: Option<RenderOptions>` 字段与 `update_with_options(&mut self, source: &str, width: u16, options: RenderOptions)`。
   2. `update` 保持默认 `RenderOptions::ASSISTANT`；新增 `pub(crate) fn update_thinking(&mut self, source: &str, width: u16)` 使用 `RenderOptions::THINKING`。
-  3. `reset_if_needed` 纳入 `self.options == options` 校验。
-  4. 新增流式分片一致性单测：对含段落、标题、列表、围栏代码块（含空行）、表格、流程图与宽字符的思考文本逐块喂入 `update_thinking`，断言 `prefix + tail == render_wrapped_spaced(full, width)`。
+  3. `reset_if_needed` 纳入 `self.options == Some(options)` 校验。
+  4. 在 `src/ui/markdown_render/incremental/tests.rs` 新增流式分片一致性单测：对含段落、标题、列表、围栏代码块（含空行）、表格与宽字符的思考文本逐字符喂入 `update_thinking`，断言 `prefix + tail == render_wrapped_spaced(full, width)`。
 - **验收标准**：
   - `rtk cargo test --lib ui::markdown_render` 全绿。
 

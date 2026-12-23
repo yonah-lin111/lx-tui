@@ -2,8 +2,8 @@
 //!
 //! **不**包含：hover、loading 帧、跟随底部、视口位置、置顶抑制记忆、滚动位置。
 //!
-//! 思考块（Reasoning）按 Claude Code 口径折叠流式正文：生成中只画单行头部，
-//! 因此流式期间正文与时间戳变化**不**进入指纹；思考完成且展开时才一次性参与排版。
+//! 思考块（Reasoning）默认折叠：折叠态下正文与流式时间戳**不**进入指纹（零重建）；
+//! 点击展开后（含流式生成中）正文长度与首尾字节进入指纹并走增量 Markdown 前缀缓存。
 
 use crate::app::state::{AssistantStepView, CardSection, ChatMessageView};
 
@@ -140,6 +140,12 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
                 {
                     hash.write_u8(1);
                     hash.write_str(slot);
+                }
+            }
+            for (msg_idx, step_idx, expanded) in &source.chat.thinking_toggled {
+                if *msg_idx == index && *expanded {
+                    hash.write_u8(2);
+                    hash.write_usize(*step_idx);
                 }
             }
             hash.write_u8(0);

@@ -930,7 +930,7 @@ fn streaming_thinking_deltas_do_not_rebuild() {
         "流式展开应立即显示思考正文"
     );
 
-    // 3. 展开态继续流式追加（含换行固化稳定前缀）：行数增长且只占 1 个块槽位。
+    // 3. 展开态继续流式追加（含换行固化稳定前缀）：行数增长、稳定前缀 Arc 原地复用且只占 1 个块槽位。
     for tick in 100..110i64 {
         let AssistantStepView::Part { part, .. } = &mut lx.chat.messages[0].steps[0] else {
             panic!("首个步骤应是思考块");
@@ -945,6 +945,30 @@ fn streaming_thinking_deltas_do_not_rebuild() {
         "展开态继续流式应实时增长行数"
     );
     assert_eq!(cache.block_count(), 1, "同一思考块流式增量只能占 1 个槽位");
+    assert_eq!(cache.md_stream_count(), 1, "展开态应持有 1 份增量流状态");
+    let prefix_before = match after_stream.entries[0].blocks[0].paint.as_ref() {
+        crate::ui::main_content::lx::history::paint::BlockPaint::Thinking { prefix, .. } => {
+            std::sync::Arc::clone(prefix)
+        }
+        other => panic!("expected Thinking block, got {other:?}"),
+    };
+    assert!(!prefix_before.is_empty(), "多行流式思考应已固化稳定前缀");
+    // 末尾无换行追加（仅更新活跃尾部）：稳定前缀 Arc 必须零克隆复用。
+    if let AssistantStepView::Part { part, .. } = &mut lx.chat.messages[0].steps[0] {
+        part.content.push_str("…补充尾部");
+        part.ended_at_ms = Some(111);
+    }
+    let after_tail = cache.snapshot(40, &lx);
+    let prefix_after = match after_tail.entries[0].blocks[0].paint.as_ref() {
+        crate::ui::main_content::lx::history::paint::BlockPaint::Thinking { prefix, .. } => {
+            std::sync::Arc::clone(prefix)
+        }
+        other => panic!("expected Thinking block, got {other:?}"),
+    };
+    assert!(
+        std::sync::Arc::ptr_eq(&prefix_before, &prefix_after),
+        "活跃尾部增量更新时稳定前缀 Arc 必须跨帧复用"
+    );
 
     // 4. 思考完成：头部切为 Thought · duration，保持展开态且正文行数不变。
     let AssistantStepView::Part { part, .. } = &mut lx.chat.messages[0].steps[0] else {
@@ -953,10 +977,29 @@ fn streaming_thinking_deltas_do_not_rebuild() {
     part.completed_at_ms = Some(200);
     let done = cache.snapshot(40, &lx);
     assert_eq!(
-        done.total_rows, after_stream.total_rows,
+        done.total_rows, after_tail.total_rows,
         "完成后保持展开态，正文行数稳定"
     );
     assert!(lx.chat.reasoning_expanded(0, 0));
+
+    // 5. 收起思考块：立即释放 md_streams 中的增量前缀状态，避免绕过 32MB 预算泄漏。
+    lx.chat.toggle_reasoning(0, 0);
+    let collapsed_again = cache.snapshot(40, &lx);
+    assert_eq!(collapsed_again.total_rows, streaming.total_rows);
+    assert_eq!(
+        cache.md_stream_count(),
+        0,
+        "收起思考块后必须同步移除 md_streams 槽位"
+    );
+
+    // 6. 极窄窗格 width=2（body_width=0）：即使展开也回落 1 行空思考块，不生成不可见空白行。
+    lx.chat.toggle_reasoning(0, 0);
+    let narrow = cache.snapshot(2, &lx);
+    assert_eq!(
+        narrow.total_rows, streaming.total_rows,
+        "body_width == 0 时不得按 1 列拆行膨胀"
+    );
+    assert_eq!(cache.md_stream_count(), 0);
 }
 
 /// 流式正文：同一 `(message, step, width)` 只占一个块槽位，不堆历史残影。
