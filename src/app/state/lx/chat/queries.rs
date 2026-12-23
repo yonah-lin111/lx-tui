@@ -212,8 +212,7 @@ impl LxChat {
             step if matches!(
                 step,
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning
-            ) || is_absorbable_inline_hook(message, step)
-                || is_absorbable_commentary_step(message, start) =>
+            ) || is_absorbable_inline_hook(message, step) =>
             {
                 let mut probe = start;
                 while let Some(step) = steps.get(probe) {
@@ -224,8 +223,7 @@ impl LxChat {
                             probe += 1;
                         }
                         step if is_absorbable_inline_hook(message, step)
-                            || is_bridge_step(message, step)
-                            || is_absorbable_commentary_step(message, probe) =>
+                            || is_bridge_step(message, step) =>
                         {
                             probe += 1;
                         }
@@ -336,16 +334,13 @@ impl LxChat {
         let mut start = anchor_step;
         let mut probe = anchor_step;
         while probe > 0 {
-            let prev_idx = probe - 1;
-            let prev = &steps[prev_idx];
+            let prev = &steps[probe - 1];
             match prev {
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
                     probe -= 1;
                     start = probe;
                 }
-                step if is_absorbable_inline_hook(message, step)
-                    || is_absorbable_commentary_step(message, prev_idx) =>
-                {
+                step if is_absorbable_inline_hook(message, step) => {
                     probe -= 1;
                     start = probe;
                 }

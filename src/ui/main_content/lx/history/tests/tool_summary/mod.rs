@@ -308,7 +308,7 @@ fn assistant_text_splits_adjacent_summary_groups() {
         "complete",
         vec![
             rd(0, "c1", Done),
-            part(1, text_part("middle reply")),
+            part(1, text_part("Key findings:\n- middle reply")),
             srch(2, "c2", Done),
         ],
     )]);
@@ -317,11 +317,13 @@ fn assistant_text_splits_adjacent_summary_groups() {
         2
     );
     assert_eq!(
-        &render_lines(&lx, area)[0..5],
+        &render_lines(&lx, area)[0..7],
         &[
             "» Read 1 file",
             "",
-            "● middle reply",
+            "● Key findings:",
+            "",
+            "  • middle reply",
             "",
             "» Searched for 1 pattern"
         ]
@@ -503,7 +505,10 @@ fn write_stdin_and_mcp_resources_and_independent_groups() {
     assert!(res_expanded.contains("« Called docs 2 times"));
     assert!(res_expanded.contains("■ MCP · 2 calls"));
 
-    for sep in [part(1, text_part("divider")), gen_tool(1, "e1", "edit")] {
+    for sep in [
+        part(1, text_part("Key finding:\n- divider")),
+        gen_tool(1, "e1", "edit"),
+    ] {
         let mut lx_two = lx_with(vec![msg(
             "m3",
             "complete",
@@ -908,4 +913,97 @@ fn three_surface_click_routing_toggles_summary_groups() {
             anchor_call_id: "missing".into(),
         }
     ));
+}
+
+#[test]
+fn absorbed_short_commentary_renders_muted_inside_expanded_summary_while_findings_stay_bright() {
+    let mut lx = Lx::default();
+    lx.chat.messages = vec![msg(
+        "m-commentary",
+        "complete",
+        vec![
+            part(0, text_part("Checking file first.")),
+            rd(1, "c1", Done),
+            part(2, text_part("Searching callers next.")),
+            srch(3, "c2", Done),
+            part(4, text_part("Key findings:\n- Root cause found")),
+            rd(5, "c3", Done),
+            part(6, text_part("All done.")),
+        ],
+    )];
+
+    let rect = Rect::new(0, 0, 64, 24);
+
+    // 1. 折叠态：首句方向、多行关键发现与最终回复独立可见；夹在工具间的短独白收进首组摘要行。
+    let collapsed_rows = render_lines(&lx, rect);
+    assert!(
+        collapsed_rows
+            .iter()
+            .any(|r| r.contains("Checking file first.")),
+        "首句方向说明必须保持独立可见: {collapsed_rows:?}"
+    );
+    assert!(
+        collapsed_rows.iter().any(|r| r.contains("Key findings:")),
+        "多行/列表关键发现必须保持独立可见: {collapsed_rows:?}"
+    );
+    assert!(
+        collapsed_rows.iter().any(|r| r.contains("All done.")),
+        "最终回答必须保持独立可见: {collapsed_rows:?}"
+    );
+    assert!(
+        !collapsed_rows
+            .iter()
+            .any(|r| r.contains("Searching callers next.")),
+        "工具间短独白在折叠态下应被 ToolSummary 吸收隐藏: {collapsed_rows:?}"
+    );
+
+    // 2. 展开首组：组内被吸收的短独白呈 DIM 压暗 + 展开浅灰底；首句、独立关键发现与最终回复保持标准正文色且无展开底色。
+    assert!(lx.chat.toggle_summary_group("m-commentary", "c1"));
+    let expanded_buf = render_buf(&lx, rect);
+    let expanded_rows: Vec<String> = (0..rect.height)
+        .map(|y| row_text(&expanded_buf, rect, y))
+        .collect();
+    let find_row = |needle: &str| {
+        expanded_rows
+            .iter()
+            .position(|r| r.contains(needle))
+            .unwrap_or_else(|| panic!("expected row containing `{needle}` in {expanded_rows:?}"))
+    };
+
+    let summary_bg = crate::ui::style::chat_summary_expanded_bg()
+        .bg
+        .expect("summary bg");
+    let body_fg = crate::ui::style::md_read_body().fg.expect("body fg");
+
+    let absorbed_y = rect.y + find_row("Searching callers next.") as u16;
+    let dot = expanded_buf.cell((rect.x, absorbed_y)).expect("dot cell");
+    let ch = expanded_buf
+        .cell((rect.x + 2, absorbed_y))
+        .expect("body cell");
+    assert!(
+        dot.modifier.contains(Modifier::DIM),
+        "展开组内短独白圆点应压暗"
+    );
+    assert!(
+        ch.modifier.contains(Modifier::DIM),
+        "展开组内短独白正文应压暗"
+    );
+    assert_eq!(ch.bg, summary_bg, "展开组内短独白应带展开底色");
+
+    for standalone in ["Checking file first.", "Key findings:", "All done."] {
+        let y = rect.y + find_row(standalone) as u16;
+        let ch = expanded_buf.cell((rect.x + 2, y)).expect("standalone cell");
+        assert_eq!(
+            ch.fg, body_fg,
+            "独立首句/关键发现/最终正文应保持标准正文色: {standalone}"
+        );
+        assert!(
+            !ch.modifier.contains(Modifier::DIM),
+            "独立正文不得被压暗: {standalone}"
+        );
+        assert_ne!(
+            ch.bg, summary_bg,
+            "独立正文不得沾染大折叠底色: {standalone}"
+        );
+    }
 }

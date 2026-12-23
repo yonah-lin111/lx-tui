@@ -935,7 +935,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
 #[test]
 fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     let mut chat = LxChat::new();
-    // 1. 前导与中间的短独白并入同一摘要组，末尾简短最终回复保持独立。
+    // 1. 首句方向说明保持独立；夹在可折叠工具之间的短独白并入同一摘要组；末尾简短最终回复保持独立。
     chat.messages.push(assistant_message(
         "m_short",
         0,
@@ -947,10 +947,11 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
             text_step(4, "Done."),
         ],
     ));
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 0), None);
     assert_eq!(
-        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        chat.scan_summary_group_in(0, &chat.messages[0], 1),
         Some(SummaryGroupSpan {
-            start: 0,
+            start: 1,
             end: 4,
             anchor_step: 1,
             anchor_call_id: "c1".into(),
@@ -1048,15 +1049,14 @@ fn toggle_summary_group_cleans_slots_and_thinking_across_short_commentary() {
         0,
         vec![
             thought_step(0),
-            text_step(1, "先读入口文件。"),
-            tool_step(2, "c1", "read"),
-            text_step(3, "再查调用链。"),
-            thought_step(4),
-            tool_step(5, "c2", "search"),
+            tool_step(1, "c1", "read"),
+            text_step(2, "再查调用链。"),
+            thought_step(3),
+            tool_step(4, "c2", "search"),
         ],
     ));
     chat.toggle_reasoning(0, 0);
-    chat.toggle_reasoning(0, 4);
+    chat.toggle_reasoning(0, 3);
     chat.detail_expanded.push((
         "m_toggle".into(),
         summary_slot("c2"),
@@ -1069,11 +1069,11 @@ fn toggle_summary_group_cleans_slots_and_thinking_across_short_commentary() {
     assert!(chat.summary_is_expanded("m_toggle", "c1"));
     assert!(!chat.summary_is_expanded("m_toggle", "c2"));
 
-    // 收起 c1：跨短独白清理前导 step 0 与中间 step 4 的手动思考展开记录。
+    // 收起 c1：跨短独白清理前导 step 0 与中间 step 3 的手动思考展开记录。
     assert!(chat.toggle_summary_group("m_toggle", "c1"));
     assert!(!chat.summary_is_expanded("m_toggle", "c1"));
     assert!(!chat.reasoning_expanded(0, 0));
-    assert!(!chat.reasoning_expanded(0, 4));
+    assert!(!chat.reasoning_expanded(0, 3));
 }
 
 #[test]

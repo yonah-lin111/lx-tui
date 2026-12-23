@@ -314,7 +314,17 @@ fn scan_group_ignores_standalone_thoughts_and_breaks_on_non_collapsible_steps() 
         tool_step("b3", "ask", ToolStatus::Completed),
         tool_step("b4", "update_plan", ToolStatus::Completed),
         tool_step("b5", "spawn_agent", ToolStatus::Completed),
-        text_step(),
+        AssistantStepView::Part {
+            position: 1,
+            part: ChatPartView {
+                kind: PartKind::Text,
+                content: "Key finding:\n- breaks group".into(),
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: Some(1),
+                provider_metadata_json: None,
+            },
+        },
     ] {
         chat.messages = vec![make_message(
             "m2",
