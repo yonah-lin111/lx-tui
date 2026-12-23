@@ -17,7 +17,7 @@ pub use footer::{web_button, web_button_at};
 pub(crate) use panels::collapsed_content_x;
 pub use panels::{
     CollapseButton, CollapseTarget, collapse_button_at, collapse_buttons, prompt_pin_at,
-    prompt_pin_button,
+    prompt_pin_button, prompt_pin_button_in,
 };
 pub(crate) use panels::{
     PANEL_BUTTON_MARGIN, PANEL_BUTTON_WIDTH, render_collapsed_strip, render_panel_buttons,

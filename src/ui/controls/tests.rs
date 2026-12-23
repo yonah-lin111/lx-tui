@@ -235,3 +235,31 @@ fn compact_exit_button_returns_header_slot_and_renders_full_or_short_label() {
     let view_tiny = layout::compute_for_state(Rect::new(0, 0, 24, 24), &config, &state);
     assert!(exit_button(&view_tiny).is_none());
 }
+
+#[test]
+fn compact_prompt_and_todo_show_pin_button_at_bottom_right_edge() {
+    let mut state = AppState::demo();
+    let config = crate::config::Config::default();
+    state.right_tab = crate::app::state::RightTab::Prompt;
+    state.set_focus(crate::app::state::FocusedContainer::Prompt);
+    let view = layout::compute_for_state(Rect::new(0, 0, 60, 20), &config, &state);
+    let pin = prompt_pin_button_in(view.right_panel, false, true).expect("compact pin");
+    assert_eq!(pin.right(), view.right_panel.right() - PANEL_BUTTON_MARGIN);
+    assert!(prompt_pin_at(&view, &state, pin.x, pin.y));
+
+    let mut terminal =
+        RatatuiTerminal::new(TestBackend::new(60, 20)).expect("test backend is infallible");
+    terminal
+        .draw(|frame| render(frame, &state, &config))
+        .expect("draw compact prompt");
+    let buffer = terminal.backend().buffer();
+    let rendered: String = (pin.x..pin.right())
+        .map(|x| buffer[(x, pin.y)].symbol())
+        .collect();
+    assert_eq!(rendered, text::PROMPT_UNPINNED_LABEL);
+
+    // 切到 Files Tab 时隐藏 [pin]。
+    state.right_tab = crate::app::state::RightTab::Files;
+    state.set_focus(crate::app::state::FocusedContainer::Files);
+    assert!(!prompt_pin_at(&view, &state, pin.x, pin.y));
+}

@@ -619,6 +619,12 @@ pub(crate) fn handle_mouse_wheel(
             .contains((mouse.column, mouse.row).into())
     {
         handle_todo_wheel(mouse, state, view, dirty);
+    } else if view.compact
+        && state.right_tab == crate::app::state::RightTab::Files
+        && crate::tiling::pane_inner_rect(view.right_panel)
+            .contains((mouse.column, mouse.row).into())
+    {
+        super::files::handle_files_wheel(mouse, state, view.right_panel, dirty);
     } else if let Some(rect) = super::hit::right_web_rect(state, view)
         && view.compact
         && crate::tiling::pane_inner_rect(rect).contains((mouse.column, mouse.row).into())

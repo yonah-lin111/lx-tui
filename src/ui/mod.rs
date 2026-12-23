@@ -122,12 +122,12 @@ pub(crate) fn render_cached(
                 | crate::app::overlay::Overlay::ReferencedFolderSearch(_)
         )
     );
-    let tooltip_area = (!view.compact && !border_tooltip_open)
+    let tooltip_area = (!border_tooltip_open)
         .then(|| tooltip::render(frame, area, state, &view))
         .flatten();
     let overlay_cursor = overlay::render(frame, area, state);
     let toast_area = toast::render(frame, area, state, &view, &pane_rects, config);
-    let menu_tooltip_area = (!view.compact && border_tooltip_open)
+    let menu_tooltip_area = border_tooltip_open
         .then(|| tooltip::render(frame, area, state, &view))
         .flatten();
 

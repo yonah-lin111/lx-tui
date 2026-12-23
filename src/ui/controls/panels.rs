@@ -108,8 +108,10 @@ fn agents_button(view: &layout::ViewLayout, agents_collapsed: bool) -> Option<Co
 
 /// prompt 底边钉住按钮：展开态位于底边折叠按钮左侧（间隔 1 列 `─`）；折叠态或空间不足返回 None。
 ///
-/// 标签宽度随钉住态变化（未钉 `[pin]` 5 列 / 已钉 `[unpin]` 7 列），右缘固定贴折叠按钮左侧。
-pub fn prompt_pin_button(panel: Rect, pinned: bool) -> Option<Rect> {
+/// 钉住按钮矩形（区分桌面态与紧凑态）：
+/// - 桌面态：右缘固定贴折叠按钮左侧；
+/// - 紧凑态：无折叠按钮，右缘直接贴底边右端（`panel.right() - PANEL_BUTTON_MARGIN`）。
+pub fn prompt_pin_button_in(panel: Rect, pinned: bool, compact: bool) -> Option<Rect> {
     if panel.width <= COLLAPSED_STRIP || panel.height == 0 {
         return None;
     }
@@ -119,25 +121,41 @@ pub fn prompt_pin_button(panel: Rect, pinned: bool) -> Option<Rect> {
         text::PROMPT_UNPINNED_LABEL
     };
     let width = u16::try_from(label.chars().count()).unwrap_or(u16::MAX);
-    let collapse_x = panel
-        .right()
-        .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN);
-    let x = collapse_x.checked_sub(width.saturating_add(1))?;
+    let x = if compact {
+        panel
+            .right()
+            .saturating_sub(PANEL_BUTTON_MARGIN)
+            .checked_sub(width)?
+    } else {
+        let collapse_x = panel
+            .right()
+            .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN);
+        collapse_x.checked_sub(width.saturating_add(1))?
+    };
     if x <= panel.x {
         return None;
     }
     Some(Rect::new(x, panel.bottom().saturating_sub(1), width, 1))
 }
 
+/// 桌面态钉住按钮矩形（右缘固定贴折叠按钮左侧）。
+pub fn prompt_pin_button(panel: Rect, pinned: bool) -> Option<Rect> {
+    prompt_pin_button_in(panel, pinned, false)
+}
+
 /// 钉住按钮命中：坐标是否落在右侧容器底边钉住按钮内。
 pub fn prompt_pin_at(view: &layout::ViewLayout, state: &AppState, column: u16, row: u16) -> bool {
-    !view.compact
-        && !state.prompt_collapsed
+    let panel_visible = if view.compact {
+        view.right_panel.width > 0
+    } else {
+        !state.prompt_collapsed
+    };
+    panel_visible
         && matches!(
             state.right_tab,
             crate::app::state::RightTab::Prompt | crate::app::state::RightTab::Todo
         )
-        && prompt_pin_button(view.right_panel, state.prompt_pinned.is_some())
+        && prompt_pin_button_in(view.right_panel, state.prompt_pinned.is_some(), view.compact)
             .is_some_and(|area| area.contains((column, row).into()))
 }
 
@@ -174,14 +192,17 @@ pub(crate) fn render_panel_buttons(
             }
         }
     }
-    if !view.compact {
-        render_prompt_pin(frame, view, state);
-    }
+    render_prompt_pin(frame, view, state);
 }
 
 /// 绘制 prompt 底边钉住按钮：未钉 `[pin]`、已钉 `[unpin]`，逐格强调色。
 fn render_prompt_pin(frame: &mut Frame<'_>, view: &layout::ViewLayout, state: &AppState) {
-    if state.prompt_collapsed
+    let panel_visible = if view.compact {
+        view.right_panel.width > 0
+    } else {
+        !state.prompt_collapsed
+    };
+    if !panel_visible
         || !matches!(
             state.right_tab,
             crate::app::state::RightTab::Prompt | crate::app::state::RightTab::Todo
@@ -190,7 +211,7 @@ fn render_prompt_pin(frame: &mut Frame<'_>, view: &layout::ViewLayout, state: &A
         return;
     }
     let pinned = state.prompt_pinned.is_some();
-    let Some(area) = prompt_pin_button(view.right_panel, pinned) else {
+    let Some(area) = prompt_pin_button_in(view.right_panel, pinned, view.compact) else {
         return;
     };
     let label = if pinned {

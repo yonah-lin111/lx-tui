@@ -503,9 +503,8 @@ pub(crate) fn handle_mouse_moved(
     if update::set_prompt_recent_hover(state, recent_hover) {
         *dirty = true;
     }
-    // 按钮 tooltip：紧凑模式、拖拽排序/列表拖拽或指针在 toast 上时不触发；目标变化重置显示计时。
-    let tooltip_target = if view.compact
-        || hovering_toast
+    // 按钮 tooltip：拖拽排序/列表拖拽或指针在 toast 上时不触发；目标变化重置显示计时。
+    let tooltip_target = if hovering_toast
         || state.workspace_drag.is_some()
         || state.workspace_history.drag.is_some()
         || state.prompt_drag.is_some()

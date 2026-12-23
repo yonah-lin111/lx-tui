@@ -421,8 +421,16 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
     let row = area.bottom().saturating_sub(1);
     let start = widgets::border_text::left_padded_start(area.x);
     let end = if compact {
-        area.right()
-            .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
+        if matches!(state.right_tab, RightTab::Prompt | RightTab::Todo) {
+            super::controls::prompt_pin_button_in(area, state.prompt_pinned.is_some(), true).map_or(
+                area.right()
+                    .saturating_sub(1 + widgets::border_text::EDGE_DASHES),
+                |pin| pin.x.saturating_sub(1),
+            )
+        } else {
+            area.right()
+                .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
+        }
     } else if matches!(
         state.right_tab,
         RightTab::Docs | RightTab::Web | RightTab::Files

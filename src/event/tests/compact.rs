@@ -281,7 +281,8 @@ fn hidden_controls_have_no_hit_area() {
     let mut state = demo_terminal();
     let geo = compact_geometry(&mut state, &config, 100, 24);
     assert!(ui::collapse_buttons(&geo.view, false).is_empty());
-    assert!(ui::exit_button(&geo.view).is_none());
+    // 样式 2 紧凑顶栏恢复渐进退出按钮，但未切入右栏时仍无 [pin]，且桌面 swap 按钮恒隐藏。
+    assert!(ui::exit_button(&geo.view).is_some());
     assert!(!ui::prompt_pin_at(&geo.view, &state, 96, 20));
     assert!(!ui::swap_button_at(&geo.view, 50, 0));
 }
@@ -420,7 +421,10 @@ fn compact_hover_never_arms_tooltip_or_divider_hover() {
         &mut ui::RenderCache::default(),
         &mut dirty,
     );
-    assert!(state.tooltip.is_none());
+    assert_eq!(
+        state.tooltip.as_ref().map(|t| t.target),
+        Some(crate::app::tooltip::TooltipTarget::AddTab)
+    );
     assert!(!state.sidebar_hover);
     assert!(!state.prompt_hover);
 }
@@ -632,4 +636,47 @@ fn compact_hidden_panel_ignores_drag_autoscroll_and_transition_clears_plans() {
     update::sync_compact_layout(&mut state, 161, &config);
     assert!(state.drag_autoscroll.is_none());
     assert!(state.lx_selection_autoscroll.is_none());
+}
+
+#[test]
+fn compact_files_tab_receives_wheel_scroll_fallback() {
+    use crate::app::files::{FileEntry, FileEntryKind, FilesPath, FilesScope, FolderStage};
+
+    let config = Config::default();
+    let mut state = demo_terminal();
+    state.right_tab = RightTab::Files;
+    state.set_focus(FocusedContainer::Files);
+    state.files_panel.scope = FilesScope::Local;
+    state.files_panel.current_dir = Some(FilesPath::Posix("/tmp".into()));
+    state.files_panel.stage = FolderStage::Loaded { truncated: false };
+    state.files_panel.entries = (0..40)
+        .map(|i| FileEntry {
+            name: format!("file_{i:02}.rs"),
+            kind: FileEntryKind::File,
+            size: Some(128),
+            modified_secs: None,
+            is_hidden: false,
+            is_dummy: false,
+        })
+        .collect();
+    state.files_panel.recompute_filter();
+
+    let geo = compact_geometry(&mut state, &config, 100, 16);
+    assert!(geo.view.compact);
+    assert_eq!(state.files_panel.scroll, 0);
+
+    let inner = crate::tiling::pane_inner_rect(geo.view.right_panel);
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::ScrollDown, inner.x + 2, inner.y + 4),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert!(dirty);
+    assert!(state.files_panel.scroll > 0);
 }

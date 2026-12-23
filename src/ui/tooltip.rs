@@ -24,9 +24,6 @@ pub fn target_at(
     column: u16,
     row: u16,
 ) -> Option<TooltipTarget> {
-    if view.compact {
-        return None;
-    }
     targets(view, state, screen)
         .into_iter()
         .find_map(|(target, area)| area.contains((column, row).into()).then_some(target))
@@ -40,9 +37,6 @@ pub fn render(
     state: &AppState,
     view: &ViewLayout,
 ) -> Option<Rect> {
-    if view.compact {
-        return None;
-    }
     let command_panel_open = match state.right_tab {
         RightTab::Prompt => editor_command_panel_open(&state.prompt),
         RightTab::Docs => editor_command_panel_open(&state.docs),
@@ -97,9 +91,6 @@ pub(crate) fn targets(
     state: &AppState,
     screen: Rect,
 ) -> Vec<(TooltipTarget, Rect)> {
-    if view.compact {
-        return Vec::new();
-    }
     if let Some(Overlay::ReferencedFolderSearch(search)) = &state.overlay {
         let Some(layout) = ui::overlay::referenced_search_layout(screen, search) else {
             return Vec::new();
@@ -107,6 +98,14 @@ pub(crate) fn targets(
         return vec![(TooltipTarget::ReferencedSearchCopyPath, layout.copy_path)];
     }
     let mut targets = Vec::new();
+    if view.compact {
+        if view.compact_left_button.width > 0 && view.compact_left_button.height > 0 {
+            targets.push((TooltipTarget::CompactLeft, view.compact_left_button));
+        }
+        if view.compact_right_button.width > 0 && view.compact_right_button.height > 0 {
+            targets.push((TooltipTarget::CompactRight, view.compact_right_button));
+        }
+    }
     for button in ui::collapse_buttons(view, state.agents_collapsed) {
         let target = match button.target {
             ui::CollapseTarget::Sidebar => TooltipTarget::CollapseSidebar,
@@ -116,11 +115,29 @@ pub(crate) fn targets(
         };
         targets.push((target, button.area));
     }
-    if !state.prompt_collapsed
+    let right_visible = view.right_panel.width > 0 && (view.compact || !state.prompt_collapsed);
+    if right_visible
         && matches!(state.right_tab, RightTab::Prompt | RightTab::Todo)
-        && let Some(area) = ui::prompt_pin_button(view.right_panel, state.prompt_pinned.is_some())
+        && let Some(area) = ui::controls::prompt_pin_button_in(
+            view.right_panel,
+            state.prompt_pinned.is_some(),
+            view.compact,
+        )
     {
         targets.push((TooltipTarget::PromptPin, area));
+    }
+    if right_visible {
+        let right_tabs = ui::right_panel::tab_bar_layout(
+            view.right_panel,
+            state.right_tab,
+            state.right_tab_scroll,
+        );
+        if let Some(area) = right_tabs.scroll_left {
+            targets.push((TooltipTarget::RightTabScrollLeft, area));
+        }
+        if let Some(area) = right_tabs.scroll_right {
+            targets.push((TooltipTarget::RightTabScrollRight, area));
+        }
     }
 
     if let Some(area) = left_panel::workspace_mode_button(view) {
@@ -145,10 +162,12 @@ pub(crate) fn targets(
     if let Some(area) = ui::exit_button(view) {
         targets.push((TooltipTarget::Exit, area));
     }
-    if let Some(area) = ui::swap_button(view) {
+    if !view.compact
+        && let Some(area) = ui::swap_button(view)
+    {
         targets.push((TooltipTarget::SwapPromptSide, area));
     }
-    if !state.prompt_collapsed && state.right_tab == RightTab::Todo {
+    if right_visible && state.right_tab == RightTab::Todo {
         for button in [
             crate::app::tooltip::TodoButton::List,
             crate::app::tooltip::TodoButton::Global,
@@ -182,7 +201,7 @@ pub(crate) fn targets(
             }
         }
     }
-    if !state.prompt_collapsed && state.right_tab == RightTab::Docs {
+    if right_visible && state.right_tab == RightTab::Docs {
         use ui::right_panel::docs::geometry::{
             DocsToolbarButton, docs_toolbar_button_rect_with_options,
         };
@@ -203,7 +222,7 @@ pub(crate) fn targets(
             }
         }
     }
-    if !state.prompt_collapsed && state.right_tab == RightTab::Files {
+    if right_visible && state.right_tab == RightTab::Files {
         use crate::app::files::FilesViewMode;
         use ui::right_panel::files::geometry::{compute_list_layout, compute_preview_layout};
         match state.files_panel.view_mode {
@@ -241,7 +260,7 @@ pub(crate) fn targets(
             }
         }
     }
-    if !state.prompt_collapsed && state.right_tab == RightTab::Prompt {
+    if right_visible && state.right_tab == RightTab::Prompt {
         let mode = state.prompt_owner().prompt_panel.mode;
         let page_header = ui::right_panel::prompt::frame::prompt_page_header(state);
         let counter = page_header

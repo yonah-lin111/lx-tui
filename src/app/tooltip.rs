@@ -36,6 +36,14 @@ pub enum TooltipTarget {
     AddTab,
     TabScrollLeft,
     TabScrollRight,
+    /// 紧凑顶栏左栏入口（`[ws]` / `[ws*]`）。
+    CompactLeft,
+    /// 紧凑顶栏右栏入口（`[Prompt]` / `[Docs]` / `[Todo]` / `[Web]` / `[Files]`）。
+    CompactRight,
+    /// 右栏顶边框 Tab 向左滚动按钮（`[<]`）。
+    RightTabScrollLeft,
+    /// 右栏顶边框 Tab 向右滚动按钮（`[>]`）。
+    RightTabScrollRight,
     Exit,
     /// 主区与 prompt 分隔线中点的交换按钮。
     SwapPromptSide,
