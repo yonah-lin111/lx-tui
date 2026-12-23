@@ -23,6 +23,8 @@ use super::{
 pub(crate) struct IncrementalMarkdownState {
     /// 上一次处理的渲染宽度（宽度变化时全量重置）。
     width: u16,
+    /// 上一次处理的块级渲染选项（选项变化时全量重置）。
+    options: Option<RenderOptions>,
     /// 已固化的源码字节偏移（恒位于 `\n` 之后）。
     committed_bytes: usize,
     /// 已固化前缀的首尾指纹（校验新源码是否严格以前缀追加）。
@@ -36,13 +38,32 @@ pub(crate) struct IncrementalMarkdownState {
 }
 
 impl IncrementalMarkdownState {
-    /// 更新到 `source` 的当前内容，返回（稳定前缀、前缀字节数、活跃尾部行）。
+    /// 更新助手正文到 `source` 的当前内容，返回（稳定前缀、前缀字节数、活跃尾部行）。
     pub(crate) fn update(
         &mut self,
         source: &str,
         width: u16,
     ) -> (Arc<Vec<MdLine>>, usize, Vec<MdLine>) {
-        self.reset_if_needed(source, width);
+        self.update_with_options(source, width, RenderOptions::ASSISTANT)
+    }
+
+    /// 更新思考块正文到 `source` 的当前内容（`RenderOptions::THINKING`），
+    /// 返回（稳定前缀、前缀字节数、活跃尾部行）。
+    pub(crate) fn update_thinking(
+        &mut self,
+        source: &str,
+        width: u16,
+    ) -> (Arc<Vec<MdLine>>, usize, Vec<MdLine>) {
+        self.update_with_options(source, width, RenderOptions::THINKING)
+    }
+
+    fn update_with_options(
+        &mut self,
+        source: &str,
+        width: u16,
+        options: RenderOptions,
+    ) -> (Arc<Vec<MdLine>>, usize, Vec<MdLine>) {
+        self.reset_if_needed(source, width, options);
         let wrap_width = usize::from(width.max(1));
         loop {
             let rest = &source[self.committed_bytes..];
@@ -59,12 +80,8 @@ impl IncrementalMarkdownState {
             // 末尾换行交给 `source_lines` 按“行终止符”处理：既不会把末尾换行
             // 误当成空代码行，也不会丢掉围栏内真正的空行（`\n\n`）。
             let committed = &rest[..boundary];
-            let produced = render_blocks_stateful(
-                committed,
-                Some(wrap_width),
-                RenderOptions::ASSISTANT,
-                &mut self.parser,
-            );
+            let produced =
+                render_blocks_stateful(committed, Some(wrap_width), options, &mut self.parser);
             let mut wrapped = Vec::new();
             for line in &produced {
                 wrap_md_line(line, wrap_width, &mut wrapped);
@@ -79,7 +96,7 @@ impl IncrementalMarkdownState {
         let produced = render_blocks_stateful(
             &source[self.committed_bytes..],
             Some(wrap_width),
-            RenderOptions::ASSISTANT,
+            options,
             &mut parser,
         );
         let mut tail = Vec::new();
@@ -89,9 +106,10 @@ impl IncrementalMarkdownState {
         (Arc::clone(&self.stable_lines), self.stable_bytes, tail)
     }
 
-    /// 宽度变化、源码被重写或前缀不一致时全量重置。
-    fn reset_if_needed(&mut self, source: &str, width: u16) {
+    /// 宽度/选项变化、源码被重写或前缀不一致时全量重置。
+    fn reset_if_needed(&mut self, source: &str, width: u16, options: RenderOptions) {
         let valid = self.width == width
+            && self.options == Some(options)
             && self.committed_bytes <= source.len()
             && source.is_char_boundary(self.committed_bytes)
             && edges_hash(&source.as_bytes()[..self.committed_bytes]) == self.committed_edges;
@@ -99,6 +117,7 @@ impl IncrementalMarkdownState {
             return;
         }
         self.width = width;
+        self.options = Some(options);
         self.committed_bytes = 0;
         self.committed_edges = 0;
         self.parser = ParserState::default();

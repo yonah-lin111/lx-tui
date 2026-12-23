@@ -169,7 +169,7 @@ pub(super) struct RenderOptions {
 
 impl RenderOptions {
     pub(super) const ASSISTANT: Self = Self::new(true, true, true);
-    const THINKING: Self = Self::new(true, false, true);
+    pub(super) const THINKING: Self = Self::new(true, false, true);
     const COMPACT: Self = Self::new(true, false, false);
     const LITERAL_RULES: Self = Self::new(false, false, false);
 
