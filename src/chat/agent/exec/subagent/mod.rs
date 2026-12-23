@@ -9,6 +9,8 @@
 
 mod context;
 mod settle;
+#[cfg(test)]
+pub(crate) use settle::last_text_body;
 mod turn;
 
 pub(super) use context::known_subagent_lines;
