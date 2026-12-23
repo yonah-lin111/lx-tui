@@ -1,8 +1,8 @@
 # Todo 单 Prompt 绑定与 lx 用户消息高亮 技术设计文档
 
-> **状态**：待用户审核（未开始实现）
+> **状态**：已实现，并按 `review.md` 完成 P1/P2/P3 修复（待用户交互确认）
 > **归属目录**：`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/`
-> **关联文档**：`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/task.md`
+> **关联文档**：`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/task.md`、`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/review.md`
 > **依据／分析来源**：`src/db/prompt_todo.rs`、`src/app/update/prompt/todo_bind.rs`、`src/app/state/todo/prompt_binding.rs`、`src/ui/main_content/lx/history/{rows,paint,snapshot,sticky}.rs`、`src/ui/right_panel/prompt/mod.rs`、`src/ui/markdown.rs`；已完成 7 项 grill 确认（G1–G7）
 > **涉及模块／遵循规范**：`app/`（纯状态与更新）、`db/`、`ui/right_panel/prompt/`、`ui/main_content/lx/`；遵循 `docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/lx-message-block-display.md`
 
@@ -36,7 +36,7 @@
 | 编辑器 token 扫描 | `src/ui/markdown.rs:130-145` | `scan(&text)`（含 `&&&`/`+++` 模板）与 `scan_plain(&text)`（纯 Markdown + `@` 提及/引用），返回逐逻辑行 `Vec<Token>`（字节范围 + `TokenKind`） |
 | Token → 样式映射 | `src/ui/right_panel/prompt/mod.rs:768-803` | `pub(crate) fn token_style(kind: TokenKind) -> Style`，prompt 与 lx 输入框共用 |
 | 编辑器显示→原文映射范式 | `src/ui/main_content/lx/input.rs:215-232, 400-441` | `mask_pasted_text` 等长屏蔽折叠 token 后扫描；`proj.display_to_raw(disp_pos)` 定位原文行与 token；代码 token 优先、`tracked_spans` 次之、再词法 token |
-| 粘贴芯片不可套 Markdown 着色 | `docs/standards/lx-message-block-display.md:179` | 折叠块展开后的文本自身铺类型底色、普通前景、**不套 Markdown 词法着色** |
+| 粘贴芯片不可套 Markdown 着色 | `docs/standards/tui-design-requirements.md:179` | 折叠块展开后的文本自身铺类型底色、普通前景、**不套 Markdown 词法着色**（`lx-message-block-display.md:179` 为 `resume_agent` 工具表行，非本规范） |
 | 阅读/编辑器两套色板隔离 | `docs/standards/tui-design-requirements.md:55-57` | 阅读渲染用 `md_read_*`/`code_*`（Crisp Slate TrueColor）；编辑器高亮用 `markdown_*` ANSI/Indexed，带下划线提及；两者不得混用，由 `ui::style::tests` 守卫 |
 | 用户消息底色规范 | `docs/standards/tui-design-requirements.md:127` | 首行 `> ` 用 `chat_user_prefix_with(bg)`；正文当前写明“纯文本正文用 `chat_user_text_with(bg)`”；整块铺底色 |
 
@@ -68,7 +68,7 @@
 - **不变量 I1**：任意时刻，对任一冲突等价类（`Item(id)` 与其所在 `Group(gid)` 及同组全部 `Item(member)`），全局最多存在 1 个 Prompt 页持有其中之一。
 - **不变量 I2**：内存（所有工作区 prompt tree、temp pages、`TodoPanel.saved_prompt_bindings`）与 DB `workspace_prompt_page` 行为一致。
 - **等价类展开**：
-  - 新绑定 `Group(gid)` → `{Group(gid)} ∪ {Item(m) | m.group_id == Some(gid)}`。
+  - 新绑定 `Group(gid)` → `{Group(gid)} ∪ {Item(m) | m.group_id == Some(gid)}`；`gid` 为空/纯空白时不展开成员，仅精确匹配 `Group(gid)` 自身（与 DB 侧一致）。
   - 新绑定 `Item(id)` → 若内存/DB 中 `id` 属于 `gid`，则同 `Group(gid)` 展开；否则仅 `{Item(id)}`。
   - 已删除/不存在的悬挂绑定只能按精确 `(kind, id)` 匹配（无记录可证明组关系）。
 - **不新增 schema 变更**：SQLite `UNIQUE` 无法表达 `Item ↔ Group` 等价冲突，交给应用层 + DB 事务内查询 `todo.group_id` 展开解决。
@@ -123,6 +123,11 @@ pub fn clear_prompt_bindings_for_targets(
 
 `Panel` 页在 `PromptPageId::Temp` 上的 `todo_binding` 仅内存存在，无需落库；已保存页需由 DB/effect 清库。
 
+补充（review 修复）：
+- 新增 `AppState::clear_saved_prompt_bindings_for_targets(targets) -> Vec<i64>`（只清已保存页、不动 Temp），供 `Effect::UnbindAllPromptTodoPages` 写入成功后同步异步重载可能复活的旧页绑定。
+- `binding_targets_for_binding` 的 `Group` 分支过滤空/纯空白 `group_id`；`group_member_ids` 同样短路。`binding_targets_for_record` 对空 `group_id` 不再构造 `Group("")`。
+- 合并 Todo（拖拽 / `m` 合并）后需按新 `group_id` 等价类收敛绑定：保留 `updated_at DESC, page_id DESC` 最新页，清其余页内存/快照；保留 Saved 页推 `SetPromptPageTodoBinding`、保留 Temp 页推 `UnbindAllPromptTodoPages { targets }`（实现于 `app/update/todo/prompt.rs::converge_prompt_bindings_for_group`，由 `group.rs` / `drag.rs` 调用）。
+
 `TodoPanel` 快照索引新增辅助：
 
 ```rust
@@ -171,8 +176,9 @@ pub fn set_current_page_todo_binding(
 ```
 
 关键点：
+- Saved 页在抢占清理前先校验 `workspace_key`（持久化键）存在；缺失时直接返回 `false`，避免只清其它工作区内存/快照却无法落库。快照更新统一用 `repo_key`（`prompt_key`），Effect 仍携带 `persistence_key` 供服务层经 `prompt_key_for` 映射。
 - Saved 页设置绑定时，`Effect::SetPromptPageTodoBinding` 载荷保持现结构 `{ workspace, prompt_id, page_id, binding }`；DB 方法自行按 `todo.group_id` 计算冲突集合并在**同一事务**先清理其它页再更新目标页，返回被清页 id 列表 `Result<Vec<i64>>`。
-- Temp 页设置绑定时无自身 DB 行；若冲突清理涉及已保存页（或索引中存在旧绑定），推 `Effect::UnbindAllPromptTodoPages { targets }`（`targets` 由 `TodoPanel::binding_targets_for_binding` 给出）。若没有任何旧绑定被清，可不推。
+- Temp 页设置绑定时无自身 DB 行；若冲突清理涉及已保存页（或索引中存在旧绑定），推 `Effect::UnbindAllPromptTodoPages { targets }`（`targets` 由 `TodoPanel::binding_targets_for_binding` 给出）。若没有任何旧绑定被清，可不推（收敛失败降级或外部写入属未覆盖边界，由 P1-6 的服务层内存同步保证已推送时不复活旧绑定）。
 - 换绑同一冲突等价类内目标（如当前页从 `Group(gid)` 改为 `Item(member)`）时，靠 `keep_saved_page / keep_temp` 排除当前页，避免把当前页自己清空。
 - `sync_bound_todo_after_prompt_edit` 的 `sync_all_bound_pages_from_todos` 可保留（虽然在唯一性下多数只命中当前页，仍作为安全网）。
 
@@ -190,7 +196,9 @@ fn conflict_targets_for_binding(
     match binding {
         PromptTodoBinding::Group(gid) => {
             push target Group(gid);
-            query "SELECT id FROM todo WHERE group_id = ?1" -> Item(id);
+            if !gid.trim().is_empty() {
+                query "SELECT id FROM todo WHERE group_id = ?1" -> Item(id);
+            }
         }
         PromptTodoBinding::Item(id) => {
             push target Item(id);
@@ -224,40 +232,45 @@ fn clear_conflicting_pages(
 1. `set_prompt_page_todo_binding(&self, page_id, binding) -> Result<Vec<i64>>`
    - 开 `write_transaction()`；
    - `binding == Some(b)`：`targets = conflict_targets_for_binding(&tx, b)`；`cleared = clear_conflicting_pages(&tx, &targets, Some(page_id))`；
-   - `UPDATE ... WHERE id = page_id`，`updated == 0` 返回 `Err(DbError::PageMissing)`；
+   - `UPDATE ... WHERE id = page_id`，`updated == 0` 返回 `Err(DbError::PageMissing)`（未 commit，事务自动回滚，不残留已清理行）；
    - `binding == None`：仅更新当前页为 NULL，`cleared` 为空；
    - commit 返回 `cleared`。
 2. `create_prompt_with_bindings`、`create_prompt_page_with_binding`
-   - 每插入一个带 `Some(binding)` 的页前，在事务中调用 `clear_conflicting_pages(&tx, &conflict_targets_for_binding(&tx, binding)?, None)`，保证建页/升格保存/Fork 携带绑定时同样不会产生多绑定（Fork 实际传 `None`）。
+   - 每插入一个带 `Some(binding)` 的页前，在事务中调用 `clear_conflicting_pages(&tx, &conflict_targets_for_binding(&tx, binding)?, None)`，保证建页/升格保存/Fork 携带绑定时同样不会产生多绑定（Fork 实际传 `None`）；
+   - 返回 `(new_id, cleared_page_ids)`，供服务层同步其它已打开工作区的内存树与快照（review P1-2）。
 3. 新增启动收敛方法：
 
 ```rust
 /// 全库绑定快照收敛：按 `updated_at DESC, page_id DESC` 每冲突等价类保留最新一页，
-/// 其余页置空 `todo_binding_*` 并落库；返回保留下来的绑定列表。
-pub fn converge_prompt_todo_bindings(&self) -> Result<Vec<PromptTodoPageBinding>>
+/// 其余页（含无法解码的脏绑定）置空 `todo_binding_*` 并落库；
+/// 返回保留行与被清空页 id。
+pub fn converge_prompt_todo_bindings(&self) -> Result<(Vec<PromptTodoPageBinding>, Vec<i64>)>
 ```
 
 实现步骤：
-- 开事务；按现有 `list_all_prompt_todo_bindings` 的 JOIN + 排序取出所有非空绑定行；
-- 维护 `claimed: HashSet<PromptTodoBinding>`（需为 `PromptTodoBinding` 派生 `Hash`）；
-- 对每行计算 `conflict_targets_for_binding`：若任一 target 已在 `claimed`，该行为重复 → 收集 `page_id` 到 `duplicate_ids` 并跳过；否则全部 target 插入 `claimed`，保留该行；
-- 对 `duplicate_ids` 批量执行 `UPDATE ... SET todo_binding_kind=NULL, todo_binding_id=NULL, updated_at=datetime('now') WHERE id IN (...)`；
-- commit；返回保留行（路径规范化逻辑与 `list_all_prompt_todo_bindings` 一致，可抽取共用 `decode_page_binding_row` 辅助避免复制）。
-- `Database::list_all_prompt_todo_bindings` 保持只读语义不变（测试/工具仍可用），仅新增 `converge_prompt_todo_bindings`。
+- 抽共用 `query_raw_prompt_todo_binding_rows(conn)`：JOIN + `w.path IS NOT NULL` 过滤 + `ORDER BY updated_at DESC, page_id DESC`（`w.path IS NULL` 的无路径遗留工作区不进快照模型，但 `clear_conflicting_pages` 仍按 `(kind,id)` 清理其绑定）；
+- 开事务调用该查询；维护 `claimed: HashSet<PromptTodoBinding>`（`PromptTodoBinding` 派生 `Hash`）；
+- 对每行解码失败（未知 kind/空白 id）或任一 target 已在 `claimed`：收集 `page_id` 到 `duplicates` 并跳过；否则全部 target 插入 `claimed`，保留该行；
+- 对 `duplicates` 逐页 `UPDATE ... SET todo_binding_kind=NULL, todo_binding_id=NULL, updated_at=datetime('now')`；commit 返回 `(保留行, duplicates)`；
+- `Database::list_all_prompt_todo_bindings` 保持只读语义不变（测试/工具仍可用），同样复用共用查询。
 
 ### 3.5 Effect 服务层（`src/db/service.rs`、`src/db/service/workspace.rs`）
 
-1. `Service::load_todos`（`src/db/service.rs:149-161`）：
+1. `Service::load_todos`（`src/db/service.rs`）：
    - 绑定加载由 `db.list_all_prompt_todo_bindings()` 改为 `db.converge_prompt_todo_bindings()`；
-   - 失败仍 `tracing::warn!` 不阻断启动。
-2. `reload_saved_prompt_bindings`（`src/db/service/workspace.rs:459-475`）：
-   - 同样改调 `converge_prompt_todo_bindings()`，保证任何重载都顺带收敛。
-3. `Effect::SetPromptPageTodoBinding` 分支（`src/db/service.rs:562-600`）：
-   - `db.set_prompt_page_todo_binding(page_id, binding.as_ref())` 现返回 `Result<Vec<i64>>`（被清除的旧页 id 列表）；
-   - 成功后：`state.todo.remove_saved_prompt_pages(&cleared_ids)`；遍历所有工作区内存树/临时页，把 `PromptPageId::Saved(id)` 在 `cleared_ids` 中的页 `todo_binding=None`（防直接 effect 测试/异步竞态），`changed |= ...`；
-   - 再执行现有逻辑：`set_saved_prompt_binding` 更新当前页快照、同步同 `repo_key` 工作区页（排除 page_id 本身）、同步 `sync_prompt_todo_bound_flag` / `prompt_resize_pending`。
-   - 注意：cleared 页可能处于其它工作区甚至未载入工作区；内存树里有的都要清，快照索引移除。
-4. `Effect::UnbindAllPromptTodoPages`（`workspace.rs:170-172`）保持现状；Temp 抢占时若需清库走它即可。
+   - 用返回的 `cleared_page_ids` 同步已载入内存树（`clear_saved_prompt_bindings_for_pages`）与快照；返回是否有变化供 `DeleteWorkspaceHistory` 汇总；失败仍 `tracing::warn!` 不阻断启动。
+2. `reload_saved_prompt_bindings`（`src/db/service/workspace.rs`）：
+   - 同样改调 `converge_prompt_todo_bindings()`，并同步被收敛页的内存树/快照。
+   - `DeleteWorkspaceHistory` 不再单独先调 `reload_saved_prompt_bindings`（`load_todos` 已统一收敛并返回变化）。
+3. `Effect::SetPromptPageTodoBinding` 分支（`src/db/service.rs`）：
+   - `db.set_prompt_page_todo_binding(page_id, binding.as_ref())` 返回 `Result<Vec<i64>>`（被清除的旧页 id 列表）；
+   - 成功后经 `sync_cleared_prompt_pages(state, &cleared)`：清内存树中 `Saved(id) ∈ cleared` 的绑定、移除快照页、同步标记与 `prompt_resize_pending`；
+   - 再按 `binding_targets_for_binding(binding)` 清理同目标冲突页（保留当前 `page_id`，含 Temp 页，防直接 effect/异步竞态），移除额外被清 Saved 页快照；
+   - 继续执行原有：`set_saved_prompt_binding` 更新当前页快照、同步同 `repo_key` 工作区页（排除 page_id 本身）、同步绑定标记/重排标志。
+4. `Effect::UnbindAllPromptTodoPages`（`workspace.rs`）：
+   - 写入成功后按 `targets` 清理所有已载入工作区内存树中的 Saved 页绑定与快照（不动 Temp），移除被清页快照并同步绑定标记/重排标志；失败走 `fail_todo_write` 反馈。
+   - 该同步确保 `reload_tree` 与 Temp 抢占竞态（同一 pump 内先读回未解绑旧页）不会让旧绑定复活。
+5. `Effect::SaveDraft` / `Effect::CreatePage`：接收 DB 返回的 `cleared_ids`，复用 `sync_cleared_prompt_pages` 同步其它已打开工作区的内存树与快照，再 `reload_tree` 当前键。
 
 ### 3.6 Fork 取消绑定继承（`src/app/update/prompt/pages.rs`）
 
@@ -268,6 +281,7 @@ pub fn converge_prompt_todo_bindings(&self) -> Result<Vec<PromptTodoPageBinding>
 
 ### 3.7 `/addTodo` 选择器与 Todo 面板
 
+- 合并/拆分聚合组（`app/update/todo/{group,drag}.rs`）：合并后多条成员可能各自已被不同 Prompt 页绑定，必须立即按新组等价类收敛（保留 `updated_at DESC, page_id DESC` 最新页，清理其余页内存/临时页/快照并登记对应 Effect；保留者 Saved → `SetPromptPageTodoBinding`，Temp → `UnbindAllPromptTodoPages { targets }`），不允许等下次启动收敛；Effect 顺序保证 `SyncDateTodos` 先更新 DB `todo.group_id` 再执行绑定排他（review P1-7）。
 - `/addTodo` 选择器：不改过滤与 `[bound]` 显示逻辑；选中 `BoundOther` 后仍走 `PromptTodoAction::SetBinding` → `set_current_page_todo_binding` 抢占旧页（G5）。
 - `todo_chooser` 的 `TodoBindState` 仍按现有 `is_todo_candidate_bound` 判定；唯一性下至多一页，但 `[bound]`/`[current]` 标记逻辑无需改。
 - 右侧 Todo 面板：`is_todo_record_bound` / `open_todo_prompt` / `Unbind prompt` 沿用现有全局匹配；绑定唯一后 `todo_prompt_target` 自然只有一个目标，无需改排序逻辑。
@@ -277,7 +291,7 @@ pub fn converge_prompt_todo_bindings(&self) -> Result<Vec<PromptTodoPageBinding>
 
 - 启动时 `load_todos` 调用 `converge_prompt_todo_bindings`：
   - 对每个冲突等价类按 `updated_at DESC, page_id DESC` 保留最新一页（与现有 `list_all_prompt_todo_bindings` 排序一致，即“优先给新的”）；
-  - 重复页写空两列并更新 `updated_at=datetime('now')`（或保持原时间，建议更新以与现有解绑写库风格一致）；
+  - 重复页（含未知 kind / 空白 id 等无法解码的脏绑定行）写空两列并更新 `updated_at=datetime('now')`；
   - 不 bump `SCHEMA_VERSION`，无新 migration。
 - 若存在跨组等价（`Group(gid)` vs 同组成员 `Item(id)`），依赖 `todo.group_id` 查询识别；已删除成员的悬挂 `Item(id)` 不参与组等价，按精确目标冲突处理（边界说明）。
 
@@ -290,7 +304,8 @@ pub fn converge_prompt_todo_bindings(&self) -> Result<Vec<PromptTodoPageBinding>
 | `src/app/update/prompt/todo_bind/tests.rs`（或其 `tests/` 子目录） | ① Saved 页绑定已被另一页绑定的 Todo → 旧页 `todo_binding=None`、正文不变、新页生效、effect 发出；② Temp 页抢占 Saved 页 → Saved 页内存清空且推 `UnbindAllPromptTodoPages`；③ Group ↔ 成员 Item 互相抢占；④ 当前页在同等价类内从 `Group` 换绑 `Item` 不被自己清空；⑤ 自身重复绑定同目标仍返回 `false`。 |
 | `src/app/update/prompt/tests.rs` / `pages` 相关测试 | fork 带绑定页后，新页 `todo_binding=None`，源页仍保持原绑定。 |
 | `src/ui/right_panel/todo/tests/binding.rs`、`src/event/tests/prompt_todo/chooser.rs` | 选择器选中 `[bound]` 项后直接抢占、其 `[bound]` 标记随后转移；既有渲染测试不破。 |
-| 既有测试适配 | `db/prompt_todo/tests.rs::unbind_all_prompt_pages_for_todo_clears_item_and_group_across_workspaces` 原先依赖 `create_prompt_with_bindings` 造出重复绑定（`todo-1` 跨 A/B 两页）。改为用 raw SQL 直接写重复行（或调整期望为建库时已抢占后剩多少条），保留对 `unbind_all_prompt_pages_for_todo` 跨区批量清理的覆盖。 |
+| 既有测试适配 | `db/prompt_todo/tests.rs::unbind_all_prompt_pages_for_todo_clears_item_and_group_across_workspaces` 改为用 raw SQL 直接写跨 A/B 重复行，保留对 `unbind_all` 跨区批量清理的覆盖。 |
+| Review 修复补测 | `PageMissing` 回滚、`Group("")` 不展开成员、收敛同时间按 `page_id DESC` tie-break、脏绑定行清空、`create_*` 返回 cleared ids；Service 侧 `SaveDraft` 跨已打开工作区抢占同步、`load_todos` 收敛清内存树、`UnbindAllPromptTodoPages` 直接泵送清内存树/快照；reducer 无持久化键 Saved 页不误清、合并 Todo 收敛到最新页；`clear_prompt_bindings_for_targets` 相关状态辅助。 |
 
 ---
 
@@ -301,8 +316,8 @@ pub fn converge_prompt_todo_bindings(&self) -> Result<Vec<PromptTodoPageBinding>
 复用编辑器词法扫描与样式映射，**不引入阅读渲染器**、不消费 Markdown 标记、不改行几何：
 
 1. 在用户消息 snapshot 的 `wrap_user_projection` 中，对非芯片的普通文本字符，通过 `Projection::display_to_raw` 映射回原文位置，在 `mask_pasted_text(display_text)` 的 `ui::markdown::scan_plain` 结果中查找所属 token；把结果写入 `UserSpanKind::Token(TokenKind)`，相邻同 token 合并。
-2. `paint.rs::draw_user_text` 对 `UserSpanKind::Token(kind)` 使用 `crate::ui::right_panel::prompt::token_style(kind).patch(bg)`，保留气泡底色；`Plain` 仍用 `style::chat_user_text_with(bg)`；芯片分支不变。
-3. `sticky.rs::render_sticky_prompt_with_style` 对截断后的摘要文本同样 `scan_plain` 分段着色并 `.patch(bg)`，保持整行底色与 `> ` 前缀不变。
+2. `paint.rs::draw_user_text` 对 `UserSpanKind::Token(kind)` 使用统一辅助 `user_token_style(kind, bg)`：token 有前景色时 `token_style(kind).patch(bg)`；无前景色（`CodeBlock` / `Marker` 等）时以 `chat_user_text_with(bg)` 为底再叠加 token 修饰符，避免落到终端默认前景色（review P2-5）；`Plain` 仍用 `style::chat_user_text_with(bg)`；芯片分支不变。
+3. `sticky.rs::render_sticky_prompt_with_style` 对摘要同样按 token 着色并叠加 `bg`，保持整行底色与 `> ` 前缀不变；摘要构造时保留投影芯片区间与折叠前按逻辑行扫描的 token（屏蔽芯片标签后再扫描），绘制期芯片用 `pasted_chip_with(kind, custom_paste_items)`、截断追加的 `…` 用普通正文色（review P1-4/P1-5）。
 4. 不修改 `BlockKey` / `list_signature` / `step_signature` 缓存键：token 类型完全由内容决定，缓存失效条件不变；芯片颜色已在绘制期动态取，同理 token 样式也在绘制期/span 构造期由内容决定。
 
 ### 4.2 用户消息 Span 与换行（`src/ui/main_content/lx/history/rows.rs`）
@@ -403,66 +418,23 @@ let span_style = match &span.kind {
 - `token_style(kind)` 返回编辑器 ANSI/Indexed 色板语义样式（`summary` 提及带下划线、`@ref/` 加粗等，见 `src/ui/style/markdown.rs:171-547`）；`.patch(bg)` 把 `bg`（`chat_user_bg` / steer / private / BTW / rewind target 等）叠加为背景，保证整块底色一致，不破坏“阅读色板 vs 编辑器色板隔离”。
 - `bg` 是 `Style`（仅 `bg` 字段），`token_style` 不设背景；patch 后前景/修饰符来自 token，背景来自气泡。
 
-### 4.4 Sticky prompt 行（`src/ui/main_content/lx/history/sticky.rs:331-385`）
+### 4.4 Sticky prompt 行（`src/ui/main_content/lx/history/sticky.rs`）
 
-在 `render_sticky_prompt_with_style` 的正文绘制处，用分段辅助替换单段 `put_buffer_line`：
+`sticky_display` 产出 `StickyDisplay { text, highlight_end, tokens, chips }`：
+- 对 `Projection` 后的文本按原始逻辑行 `scan_plain`（扫描前把芯片标签显示区间替换为等长空格），避免 `\n` 折叠成单行后标题/引用/代码围栏 token 跨行吞并后续正文；
+- 保留投影芯片区间（`chips`）与 token 区间，统一映射到折叠空白后的单行字节偏移；`sticky_text` 保持返回纯文本用于判定与既有测试；
+- 绘制前按列宽截断文本并记录 `highlight_end`：截断追加的 `…` 不计入高亮区间。
 
-```rust
-let truncated = truncate_with_ellipsis(&text, remaining);
-x = draw_sticky_highlighted(buf, x, row.rect.y, &truncated, bg, content.right());
-```
-
-辅助函数：
-
-```rust
-fn draw_sticky_highlighted(
-    buf: &mut Buffer,
-    mut x: u16,
-    y: u16,
-    text: &str,
-    bg: Style,
-    limit: u16,
-) -> u16 {
-    // sticky 文本已由 Projection 折叠为芯片标签且空白压成单行，无需再 mask；
-    // 截断后的文本直接 scan_plain，token range 为单行字节偏移。
-    let tokens = crate::ui::markdown::scan_plain(text)
-        .into_iter()
-        .next()
-        .unwrap_or_default();
-    let mut cursor = 0usize;
-    for token in tokens {
-        let start = token.range.start.min(text.len());
-        let end = token.range.end.min(text.len());
-        if start < cursor || start > end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-            continue;
-        }
-        if cursor < start {
-            x = put_buffer_line(
-                buf, x, y, &text[cursor..start],
-                style::chat_user_text_with(bg), limit,
-            );
-        }
-        x = put_buffer_line(
-            buf, x, y, &text[start..end],
-            crate::ui::right_panel::prompt::token_style(token.kind).patch(bg),
-            limit,
-        );
-        cursor = end;
-    }
-    if cursor < text.len() {
-        x = put_buffer_line(
-            buf, x, y, &text[cursor..],
-            style::chat_user_text_with(bg), limit,
-        );
-    }
-    x
-}
-```
+`render_sticky_prompt_with_style` 接收 `custom_paste_items` 并调用 `draw_sticky_highlighted` 逐字符按优先级取样式：
+- `idx >= highlight_end`（截断省略号）→ `chat_user_text_with(bg)`；
+- 命中 `chips` → `pasted_chip_with(kind, custom_paste_items)`（不套 Markdown）；
+- 命中 `tokens` → `user_token_style(kind, bg)`；
+- 其余 → `chat_user_text_with(bg)`。
 
 关键点：
-- `> ` 前缀与整行底色、尾部留白逻辑不变；`sticky_text` 的摘要来源与 512 字符采样不变。
-- 截断后 `…` 落在末尾无 token 区间，按普通正文色绘制。
-- 所有 token span 在 `put_buffer_line` 内按宽字符两列写入，不跨 `limit` 半写；列宽截断由 `truncate_with_ellipsis` 先行处理。
+- `> ` 前缀与整行底色、尾部留白逻辑不变；摘要来源与 512 字符采样不变。
+- `put_buffer_line` 按宽字符两列写入，不跨 `limit` 半写；列宽截断仍由 `truncate_with_ellipsis` 处理。
+- 芯片高亮按类型专用色绘制，不再被加粗等外层 token 染色；`…` 恒普通正文色。
 
 ### 4.5 规范文档同步
 
@@ -470,14 +442,14 @@ fn draw_sticky_highlighted(
 - `docs/standards/tui-design-requirements.md:127`：用户消息正文描述从“纯文本正文用 `chat_user_text_with(bg)`”改为“普通文本底色/前景 `chat_user_text_with(bg)`，Markdown/提及 token 采用编辑器同款 `token_style` 叠加在用户消息 `bg` 上；保留原文与标记，不改布局”。
 - `docs/standards/tui-design-requirements.md:55` 中提及“用户消息与置顶行纯文本”措辞同步为“普通文本部分”。
 - `docs/standards/tui-design-requirements.md:148-149` sticky 单行摘要描述补充 token 着色。
-- `docs/standards/lx-message-block-display.md:179` 补充：用户历史消息普通正文支持编辑器同款 token 着色，折叠芯片与展开原文仍不套 Markdown 着色。
+- 粘贴折叠不套 Markdown 的规范实际在 `docs/standards/tui-design-requirements.md:179`（`lx-message-block-display.md:179` 是 `resume_agent` 工具表行），已在 `tui-design-requirements.md` 补充：用户历史消息普通正文支持编辑器同款 token 着色，折叠芯片与展开原文仍不套 Markdown 着色；`lx-message-block-display.md` 无需改动。
 
 ### 4.6 测试设计（lx 高亮）
 
 | 测试文件 | 用例设计 |
 |---|---|
 | `src/ui/main_content/lx/history/tests/user_highlight.rs`（新文件，并在 `history/tests.rs` 声明 `mod user_highlight;`） | ① `user_message_plain_text_keeps_body_style_and_bg`：纯文本每个 cell 仍 `chat_user_text_with(bg)` + `bg`（回归）；② `user_message_highlights_markdown_and_mentions_preserving_raw_text`：输入 `**bold** \`code\` @[refer-file](a.rs) @ref/a/b` 等，断言屏幕文本原样保留（含 `**`/反引号/提及语法），对应字符前景/修饰符等于 `token_style(TokenKind::...)` 且所有正文 cell 背景仍为 `chat_user_bg()`；③ `user_message_highlight_preserves_steer_private_btw_rewind_bg`：不同 `bg` 下 token cell 仍带对应背景；④ `user_message_expanded_paste_keeps_paste_bg_without_token_style`：展开粘贴正文不被 Markdown 着色；⑤ `user_message_folded_paste_chip_keeps_chip_style_and_token_neighbors`：芯片与相邻文本各自样式正确，点击列区间/折叠几何回归；⑥ `user_message_highlight_does_not_change_folding_rows`：带 token 的 6 行长消息仍折叠 5 行 + hint。 |
-| `src/ui/main_content/lx/history/tests/sticky.rs`（追加） | ① `sticky_prompt_highlights_tokens_and_keeps_bg`：摘要含 `**bold**` 或 `@ref/a/b`，断言 token cell 样式为 `token_style(...).patch(bg)` 且整行底色一致；② 既有无 token 测试 `sticky_prompt_plain_text_uses_crisp_slate_body_fg` 保持通过。 |
+| `src/ui/main_content/lx/history/tests/sticky.rs`（追加） | ① `sticky_prompt_highlights_tokens_and_keeps_bg`：摘要含 `**bold**` 或 `@ref/a/b`，断言 token cell 样式（无前景 token 回落正文前景）且整行底色一致；② 截断 URL 的 `…` 保持普通正文色；③ 芯片在加粗内仍用芯片专用色；④ 参考/围栏多行折叠后不跨行吞并；⑤ 既有无 token 测试保持通过。 |
 | `src/ui/main_content/lx/history/tests/user_folding.rs`（追加或回归） | 既有粘贴芯片、附件引用树、首行缩进、`@` 原文保留测试全部通过；新增断言 `@[refer-*]` 在正文中着色、下方引用树仍保持 `user_ref_*` 标签色。 |
 | 规范守卫 | 运行 `ui::style::tests`，确保两套色板隔离守卫未被破坏（不改 `style/` 语义函数，仅消费 `token_style`）。 |
 
@@ -494,7 +466,8 @@ fn draw_sticky_highlighted(
 | 临时页绑定被抢占时仅内存、无 DB 行 | reducer 清内存其它页，Temp 抢占 Saved 时补 `UnbindAllPromptTodoPages`；Saved 抢占 Temp 时直接清内存 temp |
 | 悬挂/已删除 Todo 的组等价识别 | 以当前内存/DB `todo` 表现有记录展开；已删除条目仅精确匹配，并在文档中说明 |
 | lx 用户消息逐字符查 token 性能 | 复用 `scan_plain` 一次扫描 + 顺序查找；历史块有 snapshot 缓存，仅内容/宽度变化时重算；单消息内 token 列表小 |
-| 用户消息底色被 token 样式覆盖 | 统一 `token_style(kind).patch(bg)`，测试覆盖多种用户消息底色 |
+| 用户消息底色被 token 样式覆盖 | 统一 `user_token_style(kind, bg)`（叠回气泡底色，无前景 token 回落正文前景），测试覆盖 main/steer/private/BTW/rewind 底色 |
+| 合并 Todo 聚合组引入多绑定 | 合并后立即按新组等价类收敛到最新页，Saved/Temp 分别登记排他 Effect |
 | `scan_plain` 在粘贴 token 内误识别 | 扫描前 `mask_pasted_text(display_text)` 等长屏蔽；芯片走 `SegmentKind::Chip` 专用样式 |
 | 与阅读渲染色板混用 | 仅使用 `token_style`（编辑器 ANSI/Indexed 色板），不调用 `markdown_render`；`ui::style::tests` 守卫 |
 
