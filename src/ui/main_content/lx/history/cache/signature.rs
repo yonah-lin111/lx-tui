@@ -536,12 +536,26 @@ pub(crate) fn tool_summary_header_signature(
                 hash.write_u8(1);
                 hash.write_str(&call.call_id);
                 hash.write_str(&call.name);
-                hash.write_str(super::super::tool::effective_status(call).as_str());
-                hash.write_u8(u8::from(
-                    super::super::tool_summary::is_shell_process_running(call),
-                ));
+                let status = super::super::tool::effective_status(call);
+                let shell_running = super::super::tool_summary::is_shell_process_running(call);
+                hash.write_str(status.as_str());
+                hash.write_u8(u8::from(shell_running));
                 if crate::mcp::is_mcp_or_resource_tool(&call.name) {
                     hash.write_str(&super::super::tool_summary::mcp_server_name(call));
+                }
+                if shell_running
+                    || matches!(
+                        status,
+                        crate::app::state::ToolStatus::InputStreaming
+                            | crate::app::state::ToolStatus::Pending
+                            | crate::app::state::ToolStatus::Running
+                    )
+                {
+                    hash.write_str(
+                        super::super::tool_summary::live_hint_preview(call)
+                            .as_deref()
+                            .unwrap_or(""),
+                    );
                 }
                 let attached = message.visible_tool_hooks(&call.call_id);
                 hash.write_usize(attached.len());

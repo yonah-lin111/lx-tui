@@ -67,7 +67,7 @@ fn collapsed_summary_has_no_background() {
     );
 
     let buf = render_buf(&lx, area);
-    assert!(row_text(&buf, area, 0).starts_with("» Ran 1 shell command"));
+    assert!(row_text(&buf, area, 0).starts_with("» Ran 1 command"));
     for row in 0..area.height {
         assert_row_bg_and_scrollbar(&buf, area, row, Color::Reset);
     }
@@ -98,7 +98,7 @@ fn expanded_summary_tints_body_only_and_keeps_header_and_outer_spacers_transpare
     let lines = render_lines(&lx, area);
     let header_row = lines
         .iter()
-        .position(|line| line.starts_with("« Ran 1 shell command"))
+        .position(|line| line.starts_with("« Ran 1 command"))
         .expect("expanded header row");
     assert_eq!(
         body_start,

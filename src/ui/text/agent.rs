@@ -236,7 +236,9 @@ pub fn group_cancelled_label(count: usize) -> String {
 pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
 /// 展开态摘要行的行首指示符（与 `» ` 镜像配对、与 `● ` / `■ ` 同宽 2 列，点击该行文字区域收起，绘制时压暗）。
 pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";
-/// 摘要分句之间的连接符。
+/// 摘要语义段之间的连接符（思考 / 探索 / 命令 / 外部工具）。
+pub const SUMMARY_SECTION_SEP: &str = " · ";
+/// 摘要同段子项之间的连接符（如 `3 files, 2 searches`）。
 pub const SUMMARY_CLAUSE_SEP: &str = ", ";
 /// 运行中摘要句尾的省略号（U+2026）。
 pub const SUMMARY_ELLIPSIS: &str = "…";
@@ -259,77 +261,132 @@ pub fn summary_read_label(count: usize, running: bool) -> String {
     format!("{verb} {count} {suffix}")
 }
 
-/// 搜索分句：`searching for 2 patterns` / `searched for 2 patterns`。
+/// 搜索分句：`searching 2 patterns` / `searched 2 patterns`。
 pub fn summary_search_label(count: usize, running: bool) -> String {
     let suffix = if count == 1 { "pattern" } else { "patterns" };
-    let verb = if running {
-        "searching for"
-    } else {
-        "searched for"
-    };
+    let verb = if running { "searching" } else { "searched" };
     format!("{verb} {count} {suffix}")
 }
 
-/// 联网搜索分句：`searching the web (2)` / `searched the web 2 times`。
+/// 联网搜索分句：`searching the web (2)` / `searched the web (2)`。
 pub fn summary_web_search_label(count: usize, running: bool) -> String {
-    if running {
-        return if count == 1 {
-            "searching the web".to_string()
-        } else {
-            format!("searching the web ({count})")
-        };
-    }
-    if count == 1 {
-        "searched the web".to_string()
+    let verb = if running {
+        "searching the web"
     } else {
-        format!("searched the web {count} times")
+        "searched the web"
+    };
+    if count == 1 {
+        verb.to_string()
+    } else {
+        format!("{verb} ({count})")
     }
 }
 
-/// shell 分句：`running 2 shell commands` / `ran 2 shell commands`。
+/// 合并只读探索语义段（`read` / `search` / `web_search` / `curr_time`）：
+/// - 单一探索类别且正在运行：使用精准进行时（`reading 2 files` / `searching 1 pattern` / `searching the web` / `checking time`）；
+/// - 多类并存或全部完成：统一归组为 `exploring ...` / `explored ...`（如 `explored 3 files, 2 searches`）。
+#[allow(clippy::too_many_arguments)]
+pub fn summary_explore_label(
+    read_count: usize,
+    read_running: bool,
+    search_count: usize,
+    search_running: bool,
+    web_search_count: usize,
+    web_search_running: bool,
+    curr_time_count: usize,
+    curr_time_running: bool,
+) -> Option<String> {
+    let kinds = usize::from(read_count > 0)
+        + usize::from(search_count > 0)
+        + usize::from(web_search_count > 0)
+        + usize::from(curr_time_count > 0);
+    if kinds == 0 {
+        return None;
+    }
+    let any_running = read_running || search_running || web_search_running || curr_time_running;
+    if kinds == 1 && any_running {
+        if read_count > 0 {
+            return Some(summary_read_label(read_count, true));
+        }
+        if search_count > 0 {
+            return Some(summary_search_label(search_count, true));
+        }
+        if web_search_count > 0 {
+            return Some(summary_web_search_label(web_search_count, true));
+        }
+        return Some(summary_curr_time_label(curr_time_count, true));
+    }
+
+    let mut items = Vec::with_capacity(kinds);
+    if read_count > 0 {
+        let unit = if read_count == 1 { "file" } else { "files" };
+        items.push(format!("{read_count} {unit}"));
+    }
+    if search_count > 0 {
+        let unit = if search_count == 1 {
+            "search"
+        } else {
+            "searches"
+        };
+        items.push(format!("{search_count} {unit}"));
+    }
+    if web_search_count > 0 {
+        let unit = if web_search_count == 1 {
+            "web search"
+        } else {
+            "web searches"
+        };
+        items.push(format!("{web_search_count} {unit}"));
+    }
+    if curr_time_count > 0 {
+        if curr_time_count == 1 {
+            items.push("time".to_string());
+        } else {
+            items.push(format!("{curr_time_count} time checks"));
+        }
+    }
+    let verb = if any_running { "exploring" } else { "explored" };
+    Some(format!("{verb} {}", items.join(SUMMARY_CLAUSE_SEP)))
+}
+
+/// 命令分句：`running 2 commands` / `ran 2 commands`。
 pub fn summary_shell_label(count: usize, running: bool) -> String {
-    let suffix = if count == 1 {
-        "shell command"
-    } else {
-        "shell commands"
-    };
+    let suffix = if count == 1 { "command" } else { "commands" };
     let verb = if running { "running" } else { "ran" };
     format!("{verb} {count} {suffix}")
 }
 
-/// MCP 分句（按 server 聚合）：`calling codegraph 2 times` / `called codegraph`。
+/// MCP 分句（按 server 聚合）：`calling codegraph (2)` / `called codegraph`。
 pub fn summary_mcp_label(server: &str, count: usize, running: bool) -> String {
     let verb = if running { "calling" } else { "called" };
     if count == 1 {
         format!("{verb} {server}")
     } else {
-        format!("{verb} {server} {count} times")
+        format!("{verb} {server} ({count})")
     }
 }
 
-/// `curr_time` 分句：`checking time (2)` / `checked time 2 times`。
+/// `curr_time` 分句：`checking time (2)` / `checked time (2)`。
 pub fn summary_curr_time_label(count: usize, running: bool) -> String {
-    if running {
-        return if count == 1 {
-            "checking time".to_string()
-        } else {
-            format!("checking time ({count})")
-        };
-    }
-    if count == 1 {
-        "checked time".to_string()
+    let verb = if running {
+        "checking time"
     } else {
-        format!("checked time {count} times")
+        "checked time"
+    };
+    if count == 1 {
+        verb.to_string()
+    } else {
+        format!("{verb} ({count})")
     }
 }
 
-/// 未知工具分句（按工具名聚合）：`calling my_tool 2 times` / `called my_tool`。
+/// 未知工具分句（按工具名聚合）：`calling my_tool (2)` / `called my_tool`。
 pub fn summary_tool_label(name: &str, count: usize, running: bool) -> String {
     let verb = if running { "calling" } else { "called" };
     if count == 1 {
         format!("{verb} {name}")
     } else {
-        format!("{verb} {name} {count} times")
+        format!("{verb} {name} ({count})")
     }
 }
 

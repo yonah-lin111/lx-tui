@@ -22,10 +22,10 @@ fn summary_read_label_distinguishes_tense_and_count() {
 
 #[test]
 fn summary_search_label_distinguishes_tense_and_count() {
-    assert_eq!(summary_search_label(1, true), "searching for 1 pattern");
-    assert_eq!(summary_search_label(2, true), "searching for 2 patterns");
-    assert_eq!(summary_search_label(1, false), "searched for 1 pattern");
-    assert_eq!(summary_search_label(2, false), "searched for 2 patterns");
+    assert_eq!(summary_search_label(1, true), "searching 1 pattern");
+    assert_eq!(summary_search_label(2, true), "searching 2 patterns");
+    assert_eq!(summary_search_label(1, false), "searched 1 pattern");
+    assert_eq!(summary_search_label(2, false), "searched 2 patterns");
 }
 
 #[test]
@@ -33,18 +33,49 @@ fn summary_web_search_label_uses_count_suffixes() {
     assert_eq!(summary_web_search_label(1, true), "searching the web");
     assert_eq!(summary_web_search_label(2, true), "searching the web (2)");
     assert_eq!(summary_web_search_label(1, false), "searched the web");
+    assert_eq!(summary_web_search_label(3, false), "searched the web (3)");
+}
+
+#[test]
+fn summary_explore_label_groups_readonly_tools() {
     assert_eq!(
-        summary_web_search_label(3, false),
-        "searched the web 3 times"
+        summary_explore_label(0, false, 0, false, 0, false, 0, false),
+        None
+    );
+    // 单一探索类别运行中保持精准动词
+    assert_eq!(
+        summary_explore_label(2, true, 0, false, 0, false, 0, false).as_deref(),
+        Some("reading 2 files")
+    );
+    assert_eq!(
+        summary_explore_label(0, false, 1, true, 0, false, 0, false).as_deref(),
+        Some("searching 1 pattern")
+    );
+    assert_eq!(
+        summary_explore_label(0, false, 0, false, 1, true, 0, false).as_deref(),
+        Some("searching the web")
+    );
+    // 多类探索或完成态统一用 exploring / explored
+    assert_eq!(
+        summary_explore_label(3, false, 2, false, 1, false, 0, false).as_deref(),
+        Some("explored 3 files, 2 searches, 1 web search")
+    );
+    assert_eq!(
+        summary_explore_label(2, false, 1, true, 0, false, 1, false).as_deref(),
+        Some("exploring 2 files, 1 search, time")
+    );
+    assert_eq!(
+        summary_explore_label(1, false, 0, false, 0, false, 0, false).as_deref(),
+        Some("explored 1 file")
     );
 }
 
 #[test]
 fn summary_shell_label_distinguishes_tense_and_count() {
-    assert_eq!(summary_shell_label(1, true), "running 1 shell command");
-    assert_eq!(summary_shell_label(2, true), "running 2 shell commands");
-    assert_eq!(summary_shell_label(1, false), "ran 1 shell command");
-    assert_eq!(summary_shell_label(2, false), "ran 2 shell commands");
+    assert_eq!(summary_shell_label(1, true), "running 1 command");
+    assert_eq!(summary_shell_label(2, true), "running 2 commands");
+    assert_eq!(summary_shell_label(1, false), "ran 1 command");
+    assert_eq!(summary_shell_label(2, false), "ran 2 commands");
 }
 
 #[test]
@@ -55,7 +86,7 @@ fn summary_mcp_label_counts_per_server() {
     );
     assert_eq!(
         summary_mcp_label("codegraph", 2, true),
-        "calling codegraph 2 times"
+        "calling codegraph (2)"
     );
     assert_eq!(
         summary_mcp_label("codebase-memory-mcp", 1, false),
@@ -63,7 +94,7 @@ fn summary_mcp_label_counts_per_server() {
     );
     assert_eq!(
         summary_mcp_label("codegraph", 2, false),
-        "called codegraph 2 times"
+        "called codegraph (2)"
     );
 }
 
@@ -72,7 +103,7 @@ fn summary_curr_time_label_matches_both_tenses() {
     assert_eq!(summary_curr_time_label(1, true), "checking time");
     assert_eq!(summary_curr_time_label(2, true), "checking time (2)");
     assert_eq!(summary_curr_time_label(1, false), "checked time");
-    assert_eq!(summary_curr_time_label(2, false), "checked time 2 times");
+    assert_eq!(summary_curr_time_label(2, false), "checked time (2)");
 }
 
 #[test]
@@ -80,12 +111,12 @@ fn summary_tool_label_falls_back_to_tool_name() {
     assert_eq!(summary_tool_label("my_tool", 1, true), "calling my_tool");
     assert_eq!(
         summary_tool_label("my_tool", 2, true),
-        "calling my_tool 2 times"
+        "calling my_tool (2)"
     );
     assert_eq!(summary_tool_label("my_tool", 1, false), "called my_tool");
     assert_eq!(
         summary_tool_label("my_tool", 2, false),
-        "called my_tool 2 times"
+        "called my_tool (2)"
     );
 }
 
