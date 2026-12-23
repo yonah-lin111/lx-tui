@@ -86,3 +86,96 @@ fn stats_line_keeps_plain_native_model_without_usage_hidden() {
     provider_slash.model_label = Some("Provider / Model".into());
     assert_eq!(stats_line(&provider_slash, 120), None);
 }
+
+#[test]
+fn streaming_thinking_expands_live_and_stays_expanded_after_completion() {
+    use ratatui::layout::Rect;
+    use ratatui::style::Modifier;
+
+    let mut part = reasoning_part("First reasoning step.");
+    part.started_at_ms = Some(1_000);
+    part.ended_at_ms = Some(1_500);
+    part.completed_at_ms = None;
+
+    let mut lx = Lx::default();
+    lx.chat.messages = vec![message("assistant", "streaming", vec![part])];
+    let area = Rect::new(0, 0, 60, 12);
+
+    // 1. 默认折叠：只渲染 Thinking 头部，不显示正文。
+    let mut buf = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
+    let collapsed: Vec<String> = (0..area.height).map(|y| row_text(&buf, area, y)).collect();
+    assert!(collapsed.iter().any(|r| r.contains("Thinking")));
+    assert!(
+        !collapsed
+            .iter()
+            .any(|r| r.contains("First reasoning step."))
+    );
+
+    // 2. 流式期间点击展开：立刻渲染压暗正文。
+    lx.chat.toggle_reasoning(0, 0);
+    let mut buf_live = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf_live, &lx, 0);
+    let live_rows: Vec<String> = (0..area.height)
+        .map(|y| row_text(&buf_live, area, y))
+        .collect();
+    let first_row = live_rows
+        .iter()
+        .position(|r| r.contains("First reasoning step."))
+        .expect("流式展开应立即渲染思考正文");
+    let cell = buf_live
+        .cell((area.x + 5, area.y + first_row as u16))
+        .expect("cell");
+    assert!(cell.modifier.contains(Modifier::DIM), "流式思考正文应压暗");
+
+    // 3. 追加流式增量：实时渲染新行。
+    if let AssistantStepView::Part { part, .. } = &mut lx.chat.messages[0].steps[0] {
+        part.content.push_str("\nSecond reasoning step.");
+        part.ended_at_ms = Some(2_400);
+    }
+    let mut buf_delta = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf_delta, &lx, 0);
+    let delta_rows: Vec<String> = (0..area.height)
+        .map(|y| row_text(&buf_delta, area, y))
+        .collect();
+    assert!(
+        delta_rows
+            .iter()
+            .any(|r| r.contains("Second reasoning step."))
+    );
+
+    // 4. 思考完成：切为 Thought · 1.4s，仍保持展开显示全部正文。
+    if let AssistantStepView::Part { part, .. } = &mut lx.chat.messages[0].steps[0] {
+        part.completed_at_ms = Some(2_400);
+    }
+    lx.chat.messages[0].status = "complete".into();
+    let mut buf_done = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf_done, &lx, 0);
+    let done_rows: Vec<String> = (0..area.height)
+        .map(|y| row_text(&buf_done, area, y))
+        .collect();
+    assert!(done_rows.iter().any(|r| r.contains("Thought · 1.4s")));
+    assert!(
+        done_rows
+            .iter()
+            .any(|r| r.contains("Second reasoning step."))
+    );
+
+    // 5. 再次点击收起：回归单行 Thought · 1.4s，正文隐藏。
+    lx.chat.toggle_reasoning(0, 0);
+    let mut buf_recollapsed = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf_recollapsed, &lx, 0);
+    let recollapsed_rows: Vec<String> = (0..area.height)
+        .map(|y| row_text(&buf_recollapsed, area, y))
+        .collect();
+    assert!(
+        recollapsed_rows
+            .iter()
+            .any(|r| r.contains("Thought · 1.4s"))
+    );
+    assert!(
+        !recollapsed_rows
+            .iter()
+            .any(|r| r.contains("First reasoning step.") || r.contains("Second reasoning step."))
+    );
+}

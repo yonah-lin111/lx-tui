@@ -45,7 +45,8 @@ pub(super) fn draw_thinking(
     scroll: usize,
     start: usize,
     viewport_end: usize,
-    body: &[MdLine],
+    prefix: &[MdLine],
+    tail: &[MdLine],
 ) {
     let Some((_, part)) = step_of(history, source) else {
         return;
@@ -86,16 +87,20 @@ pub(super) fn draw_thinking(
     }
     let tree = super::super::thinking_tree(rect.width);
     let body_indent = super::super::thinking_body_indent(rect.width);
-    for (offset, line) in body.iter().enumerate() {
-        let row = start.saturating_add(1).saturating_add(offset);
-        if row < scroll {
-            continue;
-        }
+    let body_start = start.saturating_add(1);
+    let total = prefix.len().saturating_add(tail.len());
+    for offset in scroll.saturating_sub(body_start)..total {
+        let row = body_start.saturating_add(offset);
         if row >= viewport_end {
             break;
         }
         let Some(y) = visible_row(rect, scroll, row) else {
             continue;
+        };
+        let line = if offset < prefix.len() {
+            &prefix[offset]
+        } else {
+            &tail[offset.saturating_sub(prefix.len())]
         };
         if tree && offset == 0 {
             let connector = crate::ui::text::agent::TREE_LEAF;

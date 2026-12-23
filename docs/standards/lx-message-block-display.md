@@ -123,11 +123,11 @@
 | 类别 | 步骤 | 行为 |
 | --- | --- | --- |
 | 纳入折叠 | `read` / `search` / `web_search` / `curr_time` / `exec_command` / `write_stdin` / MCP（含 resources 桥接）/ 未知工具 | 计入摘要组 |
-| 条件纳入 | 未手动展开的 `Thought`（`PartKind::Reasoning`），且与至少 1 个可折叠工具相邻 | 吸收进组（`Thought for 900ms`）；独立存在时保持 `● Thought · 320ms` 原样 |
-| 保持展开（打断分组） | 助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
+| 条件纳入 | 未手动展开的 `Thought`（`PartKind::Reasoning`），且与至少 1 个可折叠工具相邻；**夹在可折叠工具之间的短非结构化过程独白**（`PartKind::Text`，非流式末尾、非空行数 `<= 2`、字符数 `<= 220`、无标题/列表/代码块/表格/引用/流程图干线） | 思考计入摘要头（`Thought for 900ms`）；短独白折叠态不污染摘要头计数，展开态按 `style::muted()` 压暗渲染并共享 `chat_summary_expanded_bg()` 浅灰底 |
+| 保持展开（打断分组） | 首句方向说明、多行/结构化关键发现与末尾/非折叠工具前的助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
 
 - 门槛：组内 **>= 1** 个可折叠工具即折叠（`» Ran 1 shell command`），不需要满 2 个调用。
-- 尾部 `Thought` 不吸收：组止于最后一个可折叠工具之后，`Run command → Thought → 正文` 的尾随思考仍是独立思考块（流式时照常显示 `● Thinking` 呼吸）。
+- 尾部 `Thought` 吸收：未手动展开且前序无挂起短独白时，紧随可折叠工具之后的 `Thought`（流式中或已完成）立即并入组尾，避免先在折叠行下方跳出再被下一工具吸回导致滚动条抖动；手动展开的思考块或紧跟挂起短独白后的思考块保持独立。
 - 组锚点是组内首个可折叠工具的 `call_id`，展开态存 `LxChat::detail_expanded` 的 `summary:<call_id>` 槽；组内思考的展开态走原有 `thinking_toggled`。
 
 **摘要文案**
@@ -136,7 +136,7 @@
 - 组内按固定语义顺序拼接非零分句（`, ` 连接，首分句首字母大写）：Thinking → Read → Search → WebSearch → MCP（按 server 首现保序）→ Shell → Other/Unknown。
 - 运行中为进行时并在句尾加 `…`（`» Running 1 shell command…`、`» Called codebase-memory-mcp, running 1 shell command…`）；全部完成后切过去时（`» Ran 1 shell command`）。
 - 异常绝不隐藏，句尾按语义色追加：`· N failed`（红 `style::agent_fail()`）、`· N interrupted`（黄 `style::agent_warn()`）、`· N cancelled`（`style::muted()`）；分隔符恒 `muted`。
-- 恒定 1 个物理行：超宽尾部补 `…` 省略，绝不软换行、不切半个宽字符；`width == 0` 占 0 行、不登记点击面。
+- 最多 3 个物理行（`MAX_SUMMARY_LINES = 3`）：第 2、3 行采用 2 列悬挂缩进，优先按词/后缀边界自然折行；超 3 行时末尾异常状态后缀保底在第 3 行最末尾不省略，仅裁切前置步骤并在后缀前补 `…`；`width == 0` 占 0 行、不登记点击面。
 
 ```text
 » Ran 3 shell commands
@@ -612,7 +612,7 @@ MCP 卡片是**纯身份卡**：只回答“哪个 server、调了哪个 tool、
 ● Thought · 6.3s
 ```
 
-- 折叠态只显示头部；展开显示压暗 Markdown 正文。
+- 折叠态只显示头部（流式期间不触发正文排版与快照重建）；展开显示压暗 Markdown 正文（流式生成期间点击展开同样实时流式渲染，走增量 Markdown 前缀缓存，完成后保持展开直至手动收起）。
 - 圆点与文案折叠态暗烟粉 `#a6748a`，展开态柔烟玫瑰粉 `#d48aa8`（见 §2.2）。
 - 不合并；连续思考块各自独立。
 

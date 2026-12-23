@@ -2,8 +2,8 @@
 //!
 //! **不**包含：hover、loading 帧、跟随底部、视口位置、置顶抑制记忆、滚动位置。
 //!
-//! 思考块（Reasoning）按 Claude Code 口径折叠流式正文：生成中只画单行头部，
-//! 因此流式期间正文与时间戳变化**不**进入指纹；思考完成且展开时才一次性参与排版。
+//! 思考块（Reasoning）默认折叠：折叠态下正文与流式时间戳**不**进入指纹（零重建）；
+//! 点击展开后（含流式生成中）正文长度与首尾字节进入指纹并走增量 Markdown 前缀缓存。
 
 use crate::app::state::{AssistantStepView, CardSection, ChatMessageView};
 
@@ -140,6 +140,12 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
                 {
                     hash.write_u8(1);
                     hash.write_str(slot);
+                }
+            }
+            for (msg_idx, step_idx, expanded) in &source.chat.thinking_toggled {
+                if *msg_idx == index && *expanded {
+                    hash.write_u8(2);
+                    hash.write_usize(*step_idx);
                 }
             }
             hash.write_u8(0);
@@ -336,15 +342,14 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
     hash.finish()
 }
 
-/// 思考块正文是否应当排版并展示（对齐 Claude Code：流式生成期间恒不流式渲染
-/// 思考正文，待该思考块完成后若处于展开态再一次性静态渲染）。
+/// 思考块正文是否应当排版并展示：只要处于展开态（无论流式生成中还是已完成）均展示，
+/// 流式期间走增量 Markdown 前缀缓存；折叠态（默认）不排版、不哈希正文字节。
 pub(crate) fn reasoning_body_visible(
     source: HistorySource<'_>,
     message_index: usize,
     step_index: usize,
 ) -> bool {
     source.chat.reasoning_expanded(message_index, step_index)
-        && !source.chat.reasoning_streaming(message_index, step_index)
 }
 
 /// 本地命令卡片：正文与折叠状态影响行数。
@@ -406,7 +411,7 @@ fn step_signature(
                     hash.write_u8(1);
                     let streaming = source.chat.reasoning_streaming(message_index, step_index);
                     let expanded = source.chat.reasoning_expanded(message_index, step_index);
-                    let body_visible = expanded && !streaming;
+                    let body_visible = expanded;
                     hash.write_u8(u8::from(streaming));
                     hash.write_u8(u8::from(expanded));
                     hash.write_u8(u8::from(body_visible));
@@ -418,7 +423,7 @@ fn step_signature(
                         hash.write_i64(part.completed_at_ms.unwrap_or(-1));
                     }
                     if body_visible {
-                        // 只有「已完成且展开」才把正文字节纳入指纹，触发一次性排版。
+                        // 仅展开态（含流式展开）才把正文字节纳入指纹，折叠态保持零重建开销。
                         hash.write_usize(part.content.len());
                         hash.write_edges(&part.content);
                     }

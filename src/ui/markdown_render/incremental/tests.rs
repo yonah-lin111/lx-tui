@@ -264,3 +264,45 @@ fn bare_box_diagrams_with_empty_bars_match_full_render_incrementally() {
         }
     }
 }
+
+/// 思考块流式增量渲染（`RenderOptions::THINKING`）在任意 UTF-8 分片边界下与 `render_wrapped_spaced` 严格逐行等价。
+#[test]
+fn thinking_streaming_matches_render_wrapped_spaced_incrementally() {
+    let sample = "\
+## 推理步骤\n\
+\n\
+先检查 `queries.rs` 与 `paint/thinking.rs`：\n\
+- 列表项一\n\
+  - 子项 A\n\
+- 列表项二\n\
+\n\
+```rust\n\
+fn check() {\n\
+\n\
+    let x = 1;\n\
+}\n\
+```\n\
+\n\
+| 列A | 列B |\n\
+| --- | --- |\n\
+| 1 | 2 |\n\
+\n\
+结论：增量前缀可跨帧复用。\n";
+    for width in [80u16, 32] {
+        let mut state = IncrementalMarkdownState::default();
+        let mut acc = String::new();
+        for ch in sample.chars() {
+            acc.push(ch);
+            let (prefix, _, tail) = state.update_thinking(&acc, width);
+            let mut got = (*prefix).clone();
+            got.extend(tail);
+            let expected = crate::ui::markdown_render::render_wrapped_spaced(&acc, width);
+            assert_eq!(
+                got,
+                expected,
+                "update_thinking mismatch at width={width}, len={}",
+                acc.len()
+            );
+        }
+    }
+}
