@@ -1,6 +1,6 @@
 # `lx` 思考块流式展开显示与防卡顿增量渲染设计
 
-> - **状态**：待评审（Grill Me 已收口，等待用户审核确认后实施）
+> - **状态**：已实施（T1–T3 已在 `.worktrees/lx-intermediate-commentary-governance` 完成提交）
 > - **日期**：2026-12-23
 > - **目标模块**：`src/ui/markdown_render/incremental.rs`、`src/ui/main_content/lx/history/{cache.rs,cache/signature.rs,snapshot.rs,paint.rs,paint/thinking.rs}`
 > - **相关规范**：
