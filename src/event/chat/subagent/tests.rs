@@ -1542,14 +1542,15 @@ fn event_last_text_segment_merges_post_tool_text_and_skips_interstitial_reasonin
         vec![
             part_step(0, PartKind::Text, "preamble before tool"),
             tool_step(1),
-            part_step(2, PartKind::Text, "Part A "),
+            part_step(2, PartKind::Text, "Part A."),
             part_step(3, PartKind::Reasoning, "interstitial thought"),
             part_step(4, PartKind::Text, "Part B"),
+            part_step(5, PartKind::Text, " continued"),
         ],
     );
     assert_eq!(
         super::settle::last_text_segment(&msg).as_deref(),
-        Some("Part A Part B")
+        Some("Part A.\n\nPart B continued")
     );
 
     let trailing = make_msg(

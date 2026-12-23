@@ -1219,14 +1219,15 @@ fn exec_last_text_body_merges_post_tool_text_and_skips_interstitial_reasoning() 
         completed_at_ms: None,
     };
 
-    // 1. 多段被签名/元数据拆分的 text 与中间穿插 reasoning 合并，且排除工具前的过程独白。
+    // 1. 跨 reasoning 的无边界空白正文补 `\n\n`，同段相邻正文直连，且排除工具前过程独白。
     let parts = vec![
         part(0, "text", "preamble before tool"),
-        part(2, "text", "Part A "),
+        part(2, "text", "Part A."),
         part(3, "reasoning", "interstitial thought"),
         part(4, "text", "Part B"),
+        part(5, "text", " continued"),
     ];
-    assert_eq!(last_text_body(&parts, &[1]), "Part A Part B");
+    assert_eq!(last_text_body(&parts, &[1]), "Part A.\n\nPart B continued");
 
     // 2. 结尾全是工具调用时回退到工具前的文本。
     let trailing_tool_parts = vec![

@@ -235,3 +235,18 @@ fn closing_tag_inside_inline_code_within_reasoning_does_not_end_reasoning() {
         ]
     );
 }
+
+#[test]
+fn line_start_triple_backtick_inline_code_does_not_open_unclosed_fence() {
+    let input = "```<think>```\n<think>real thought</think>After";
+    let expected = vec![
+        (PartKind::Text, "```<think>```\n".into()),
+        (PartKind::Reasoning, "real thought".into()),
+        (PartKind::Text, "After".into()),
+    ];
+    assert_eq!(joined(&run(&[input])), expected);
+
+    let chunks: Vec<String> = input.chars().map(|ch| ch.to_string()).collect();
+    let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+    assert_eq!(joined(&run(&refs)), expected);
+}

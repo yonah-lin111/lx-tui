@@ -832,10 +832,8 @@ pub(crate) fn last_text_body(parts: &[ChatPart], tool_positions: &[i64]) -> Stri
                 found = true;
                 saw_reasoning_after = false;
             }
-            Entry::Part(part) if part.kind == "reasoning" => {
-                if found {
-                    saw_reasoning_after = true;
-                }
+            Entry::Part(part) if part.kind == "reasoning" && found => {
+                saw_reasoning_after = true;
             }
             Entry::Tool if found => break,
             _ => {}

@@ -888,11 +888,9 @@ pub(super) fn last_text_segment(message: &crate::app::state::ChatMessageView) ->
                 saw_reasoning_after = false;
             }
             crate::app::state::AssistantStepView::Part { part, .. }
-                if part.kind == crate::chat::events::PartKind::Reasoning =>
+                if part.kind == crate::chat::events::PartKind::Reasoning && found =>
             {
-                if found {
-                    saw_reasoning_after = true;
-                }
+                saw_reasoning_after = true;
             }
             crate::app::state::AssistantStepView::Tool { .. } if found => break,
             _ => {}

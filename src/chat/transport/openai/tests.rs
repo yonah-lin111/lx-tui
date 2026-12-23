@@ -1457,3 +1457,50 @@ fn empty_reasoning_content_placeholder_still_allows_legacy_tag_splitting() {
     assert_eq!(reasoning, "legacy");
     assert_eq!(text, "Final `<think>`.");
 }
+
+#[test]
+fn reasoning_details_empty_text_falls_back_to_summary_and_late_reasoning_keeps_closing_tag() {
+    let mut d1 = Decoder::default();
+    let deltas1 = decode_all(
+        &mut d1,
+        &[
+            r#"{"choices":[{"delta":{"reasoning_details":[{"text":"","summary":"sum-1"}]}}]}"#,
+            r#"{"choices":[{"delta":{"content":"Literal <think>x</think>"},"finish_reason":"stop"}]}"#,
+        ],
+    );
+    let r1: String = deltas1
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let t1: String = deltas1
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(r1, "sum-1");
+    assert_eq!(t1, "Literal <think>x</think>");
+
+    // 若已在 `<think>` 标签思考块内收到迟到的 `reasoning_content`，后续 `</think>` 仍必须被闭合，不泄漏进正文。
+    let mut d2 = Decoder::default();
+    let deltas2 = decode_all(
+        &mut d2,
+        &[
+            r#"{"choices":[{"delta":{"content":"<think>draft"}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_content":"late"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"</think>final"},"finish_reason":"stop"}]}"#,
+        ],
+    );
+    let t2: String = deltas2
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(t2, "final");
+}

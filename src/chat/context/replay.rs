@@ -374,7 +374,7 @@ pub(crate) fn assistant_items_for_model(
                 });
             }
             Step::Part(part) if part.kind == "text" => {
-                let meta = if same_model && !(is_cut && !has_following_output[idx]) {
+                let meta = if same_model && (!is_cut || has_following_output[idx]) {
                     part.provider_metadata_json
                         .as_deref()
                         .filter(|raw| !raw.is_empty())

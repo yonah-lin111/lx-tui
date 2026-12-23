@@ -1311,4 +1311,38 @@ fn fit_thinking_budget_clamps_to_half_max_tokens_with_512_floor() {
     assert_eq!(fit_thinking_budget(4_000, Some(10_000)), 4_000);
     assert_eq!(fit_thinking_budget(16_000, Some(10_000)), 5_000);
     assert_eq!(fit_thinking_budget(16_000, Some(600)), 512);
+    assert_eq!(fit_thinking_budget(300, Some(600)), 300);
+    assert_eq!(fit_thinking_budget(16_000, Some(512)), 0);
+    assert_eq!(fit_thinking_budget(300, Some(500)), 0);
+}
+
+#[test]
+fn contents_of_skips_empty_or_foreign_provider_reasoning_blocks() {
+    let mut req = request();
+    req.turns = Vec::new();
+    let google_sig = encode_google_signature("sig-g").expect("sig");
+    req.items = vec![
+        ModelItem::UserText("hi".into()),
+        ModelItem::AssistantReasoning {
+            text: String::new(),
+            provider_metadata_json: None,
+        },
+        ModelItem::AssistantReasoning {
+            text: "claude thought".into(),
+            provider_metadata_json: Some(r#"{"signature":"anth-sig"}"#.into()),
+        },
+        ModelItem::AssistantReasoning {
+            text: String::new(),
+            provider_metadata_json: Some(google_sig),
+        },
+        ModelItem::AssistantText("ok".into()),
+    ];
+    let body = body_of(&req);
+    let contents = body["contents"].as_array().expect("contents");
+    let base = system_rule_prefix(&body);
+    let model_parts = contents[base + 1]["parts"].as_array().expect("model parts");
+    assert_eq!(model_parts.len(), 2, "only google-signed reasoning + text");
+    assert_eq!(model_parts[0]["thought"], true);
+    assert_eq!(model_parts[0]["thoughtSignature"], "sig-g");
+    assert_eq!(model_parts[1]["text"], "ok");
 }
