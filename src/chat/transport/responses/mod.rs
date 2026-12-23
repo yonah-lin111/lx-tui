@@ -145,7 +145,8 @@ fn input_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
     let mut input: Vec<Value> = Vec::with_capacity(request.items.len());
     for block in history_blocks(&request.items)? {
         match block {
-            HistoryBlock::Text { role, text } => {
+            HistoryBlock::Reasoning { .. } => continue,
+            HistoryBlock::Text { role, text, .. } => {
                 input.push(json!({"role": role.as_str(), "content": text}));
             }
             HistoryBlock::UserContent { text, images } => {
@@ -183,6 +184,7 @@ fn input_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
                 call_id,
                 name,
                 input: arguments,
+                ..
             } => {
                 // 函数调用输出项：arguments 仍是 JSON 字符串（与 Chat 一致）。
                 input.push(json!({
@@ -346,6 +348,7 @@ impl StreamDecoder for Decoder {
                     out.push(ChatDelta::ToolInputEnded {
                         call_id,
                         arguments_json,
+                        provider_metadata_json: None,
                     });
                 }
             }
@@ -363,6 +366,7 @@ impl StreamDecoder for Decoder {
                         out.push(ChatDelta::ToolInputEnded {
                             call_id,
                             arguments_json,
+                            provider_metadata_json: None,
                         });
                     }
                 }
@@ -482,6 +486,7 @@ impl Decoder {
             out.push(ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                provider_metadata_json: None,
             });
         }
         let stop = if self.calls.has_calls() {
@@ -515,6 +520,7 @@ impl Decoder {
                 out.push(ChatDelta::ToolInputEnded {
                     call_id,
                     arguments_json,
+                    provider_metadata_json: None,
                 });
             }
             out.push(ChatDelta::ResponseFinished {

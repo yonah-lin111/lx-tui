@@ -143,8 +143,17 @@ impl Role {
 /// 一条待编码的历史块（协议无关）：文本或一次工具调用/结果。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum HistoryBlock {
-    /// 纯文本（user 或 assistant 可见正文）。
-    Text { role: Role, text: String },
+    /// 纯文本（user 或 assistant 可见正文；assistant 可携带供应商元数据）。
+    Text {
+        role: Role,
+        text: String,
+        provider_metadata_json: Option<String>,
+    },
+    /// assistant 思考块（仅原生支持思考回放的协议使用，如 Google Gemini）。
+    Reasoning {
+        text: String,
+        provider_metadata_json: Option<String>,
+    },
     /// 用户多模态内容（文本 + 图片）。
     UserContent {
         text: String,
@@ -155,6 +164,7 @@ pub(crate) enum HistoryBlock {
         call_id: String,
         name: String,
         input: Value,
+        provider_metadata_json: Option<String>,
     },
     /// 对应 `call_id` 的工具结果；`name` 由前面同 `call_id` 的调用解析得到
     /// （Gemini 的 `functionResponse` 必须带工具名，其他协议忽略此字段）。
@@ -178,19 +188,37 @@ pub(crate) fn history_blocks(items: &[ModelItem]) -> Result<Vec<HistoryBlock>, S
             ModelItem::UserText(text) => blocks.push(HistoryBlock::Text {
                 role: Role::User,
                 text: text.clone(),
+                provider_metadata_json: None,
             }),
             ModelItem::UserContent { text, images } => blocks.push(HistoryBlock::UserContent {
                 text: text.clone(),
                 images: images.clone(),
             }),
+            ModelItem::AssistantReasoning {
+                text,
+                provider_metadata_json,
+            } => blocks.push(HistoryBlock::Reasoning {
+                text: text.clone(),
+                provider_metadata_json: provider_metadata_json.clone(),
+            }),
             ModelItem::AssistantText(text) => blocks.push(HistoryBlock::Text {
                 role: Role::Assistant,
                 text: text.clone(),
+                provider_metadata_json: None,
+            }),
+            ModelItem::AssistantSignedText {
+                text,
+                provider_metadata_json,
+            } => blocks.push(HistoryBlock::Text {
+                role: Role::Assistant,
+                text: text.clone(),
+                provider_metadata_json: Some(provider_metadata_json.clone()),
             }),
             ModelItem::AssistantToolCall {
                 call_id,
                 name,
                 input,
+                provider_metadata_json,
             } => {
                 if call_id.is_empty() || name.is_empty() {
                     return Err(protocol_error("tool call without call id or name"));
@@ -204,6 +232,7 @@ pub(crate) fn history_blocks(items: &[ModelItem]) -> Result<Vec<HistoryBlock>, S
                     call_id: call_id.clone(),
                     name: name.clone(),
                     input: input.clone(),
+                    provider_metadata_json: provider_metadata_json.clone(),
                 });
             }
             ModelItem::ToolResult {

@@ -340,6 +340,7 @@ impl ModelContext {
                 call_id: call.call_id.clone(),
                 name: call.name.clone(),
                 input,
+                provider_metadata_json: None,
             });
         }
     }

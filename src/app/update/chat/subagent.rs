@@ -210,6 +210,7 @@ pub fn apply_deltas(chat: &mut crate::app::state::LxChat, deltas: &[ChatDelta]) 
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => {
                 changed |= chat.end_tool_input(call_id, arguments_json);
             }

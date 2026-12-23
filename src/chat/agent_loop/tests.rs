@@ -622,6 +622,7 @@ fn tool_calls(calls: &[(&str, &str, &str, usize)], usage: Option<(i64, i64)>) ->
         deltas.push(ChatDelta::ToolInputEnded {
             call_id: (*call_id).into(),
             arguments_json: (*arguments).into(),
+            provider_metadata_json: None,
         });
     }
     if let Some((input, output)) = usage {
@@ -920,6 +921,7 @@ async fn invalid_arguments_never_reach_executor_and_trip_circuit_breaker() {
             ChatDelta::ToolInputEnded {
                 call_id: call_id.into(),
                 arguments_json: "[1,2,3]".into(),
+                provider_metadata_json: None,
             },
             ChatDelta::ResponseFinished {
                 stop: ModelStepStop::ToolCalls,

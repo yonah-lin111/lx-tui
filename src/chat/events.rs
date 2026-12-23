@@ -70,6 +70,8 @@ pub enum ChatDelta {
     ToolInputEnded {
         call_id: String,
         arguments_json: String,
+        /// 供应商专属工具调用元数据（如 Gemini `{"google":{"thoughtSignature":"..."}}`）。
+        provider_metadata_json: Option<String>,
     },
     /// 本次尝试失败，正在退避等待下一次重试（纯状态通知，不代表已产出内容）。
     Retrying {
@@ -201,13 +203,24 @@ pub enum ModelItem {
         text: String,
         images: Vec<ModelImage>,
     },
-    /// assistant 可见正文（reasoning 不回传）。
+    /// assistant 思考块（仅同模型历史或本轮多步循环回放；非 Google 传输忽略）。
+    AssistantReasoning {
+        text: String,
+        provider_metadata_json: Option<String>,
+    },
+    /// assistant 可见正文。
     AssistantText(String),
+    /// assistant 可见正文（带供应商专属元数据，如 Gemini text part 的 `thoughtSignature`）。
+    AssistantSignedText {
+        text: String,
+        provider_metadata_json: String,
+    },
     /// assistant 发起的一次工具调用；`input` 已解析为 JSON 值。
     AssistantToolCall {
         call_id: String,
         name: String,
         input: serde_json::Value,
+        provider_metadata_json: Option<String>,
     },
     /// 对应 `call_id` 的工具结果；`is_error` 标记失败结果。
     ToolResult {

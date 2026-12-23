@@ -156,7 +156,8 @@ fn contents_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
     let mut contents: Vec<Value> = Vec::new();
     for block in history_blocks(&request.items)? {
         match block {
-            HistoryBlock::Text { role, text } => {
+            HistoryBlock::Reasoning { .. } => continue,
+            HistoryBlock::Text { role, text, .. } => {
                 push_parts(&mut contents, google_role(role), json!({"text": text}));
             }
             HistoryBlock::UserContent { text, images } => {
@@ -183,6 +184,7 @@ fn contents_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
                 call_id: _,
                 name,
                 input,
+                ..
             } => {
                 // model functionCall part：args 是 JSON 对象。
                 // 内部合成的 call ID 不写进供应商字段（Gemini 无原生 ID）。
@@ -405,6 +407,7 @@ impl Decoder {
         out.push(ChatDelta::ToolInputEnded {
             call_id,
             arguments_json,
+            provider_metadata_json: None,
         });
         Ok(())
     }

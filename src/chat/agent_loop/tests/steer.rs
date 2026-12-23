@@ -473,6 +473,7 @@ async fn steer_injection_resets_consecutive_malformed_counter() {
             ChatDelta::ToolInputEnded {
                 call_id: call_id.into(),
                 arguments_json: "{bad".into(),
+                provider_metadata_json: None,
             },
             ChatDelta::ResponseFinished {
                 stop: ModelStepStop::ToolCalls,

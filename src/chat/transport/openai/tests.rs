@@ -53,6 +53,7 @@ fn tool_request() -> ChatRequest {
             call_id: "call_a".into(),
             name: "read".into(),
             input: json!({"path": "src/main.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_a".into(),
@@ -120,6 +121,7 @@ fn tool_trace(deltas: &[ChatDelta]) -> Vec<String> {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some(format!("ended:{call_id}:{arguments_json}")),
             ChatDelta::ResponseFinished { stop } => Some(format!("response:{stop:?}")),
             ChatDelta::Finished { reason } => Some(format!("finished:{}", reason.as_str())),
@@ -298,11 +300,13 @@ fn preamble_and_tool_calls_merge_into_single_assistant_message() {
             call_id: "call_a".into(),
             name: "read".into(),
             input: json!({"path": "src/a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::AssistantToolCall {
             call_id: "call_b".into(),
             name: "read".into(),
             input: json!({"path": "src/b.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_a".into(),
@@ -1327,11 +1331,13 @@ fn tool_result_images_flush_as_one_user_media_message() {
             call_id: "a".into(),
             name: "mcp__x__a".into(),
             input: json!({}),
+            provider_metadata_json: None,
         },
         ModelItem::AssistantToolCall {
             call_id: "b".into(),
             name: "mcp__x__b".into(),
             input: json!({}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "a".into(),

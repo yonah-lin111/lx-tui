@@ -444,6 +444,7 @@ fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
             call_id: call_id.clone(),
             name: tool.name.clone(),
             input,
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id,
@@ -457,7 +458,10 @@ fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
 /// 单条模型项的 token 估算（含工具参数与结果内容）。
 fn item_tokens(item: &ModelItem) -> u64 {
     match item {
-        ModelItem::UserText(text) | ModelItem::AssistantText(text) => estimate_tokens(text) as u64,
+        ModelItem::UserText(text)
+        | ModelItem::AssistantText(text)
+        | ModelItem::AssistantSignedText { text, .. }
+        | ModelItem::AssistantReasoning { text, .. } => estimate_tokens(text) as u64,
         ModelItem::UserContent { text, images } => {
             (estimate_tokens(text) as u64) + (images.len() as u64) * 1600
         }
@@ -465,6 +469,7 @@ fn item_tokens(item: &ModelItem) -> u64 {
             call_id,
             name,
             input,
+            ..
         } => {
             // `input` 已解析为 JSON 值；按序列化长度估算（与 wire 编码同量级）。
             let arguments = input.to_string();

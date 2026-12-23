@@ -152,6 +152,7 @@ pub(super) fn tool_step_with_text(text: &str, calls: &[(&str, &str, &str)]) -> S
         deltas.push(ChatDelta::ToolInputEnded {
             call_id: (*call_id).to_string(),
             arguments_json: (*arguments).to_string(),
+            provider_metadata_json: None,
         });
     }
     deltas.push(ChatDelta::ResponseFinished {

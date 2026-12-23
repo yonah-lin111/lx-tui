@@ -135,6 +135,7 @@ async fn agent_runner_restricts_to_readonly_tools_and_enforces_max_steps() {
                                 ChatDelta::ToolInputEnded {
                                     call_id: "c1".into(),
                                     arguments_json: r#"{"path":"note.txt"}"#.into(),
+                                    provider_metadata_json: None,
                                 },
                                 ChatDelta::ResponseFinished {
                                     stop: ModelStepStop::ToolCalls,
@@ -176,6 +177,7 @@ async fn agent_runner_restricts_to_readonly_tools_and_enforces_max_steps() {
                     ChatDelta::ToolInputEnded {
                         call_id: "c_loop".into(),
                         arguments_json: "{}".into(),
+                        provider_metadata_json: None,
                     },
                     ChatDelta::ResponseFinished {
                         stop: ModelStepStop::ToolCalls,

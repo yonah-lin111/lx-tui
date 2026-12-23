@@ -71,19 +71,37 @@ fn hash_item(item: &ModelItem) -> u64 {
                 image.bytes.as_slice().hash(&mut hasher);
             }
         }
+        ModelItem::AssistantReasoning {
+            text,
+            provider_metadata_json,
+        } => {
+            5u8.hash(&mut hasher);
+            text.hash(&mut hasher);
+            provider_metadata_json.hash(&mut hasher);
+        }
         ModelItem::AssistantText(text) => {
             2u8.hash(&mut hasher);
             text.hash(&mut hasher);
+        }
+        ModelItem::AssistantSignedText {
+            text,
+            provider_metadata_json,
+        } => {
+            6u8.hash(&mut hasher);
+            text.hash(&mut hasher);
+            provider_metadata_json.hash(&mut hasher);
         }
         ModelItem::AssistantToolCall {
             call_id,
             name,
             input,
+            provider_metadata_json,
         } => {
             3u8.hash(&mut hasher);
             call_id.hash(&mut hasher);
             name.hash(&mut hasher);
             input.to_string().hash(&mut hasher);
+            provider_metadata_json.hash(&mut hasher);
         }
         ModelItem::ToolResult {
             call_id,

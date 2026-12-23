@@ -878,6 +878,7 @@ async fn exec_persists_turn_context_stats_and_billing() {
             ChatDelta::ToolInputEnded {
                 call_id: "call-1".into(),
                 arguments_json: r#"{"path":"note.txt"}"#.into(),
+                provider_metadata_json: None,
             },
             ChatDelta::Usage(Usage {
                 input: Some(100),

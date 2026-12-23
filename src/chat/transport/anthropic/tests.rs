@@ -60,6 +60,7 @@ fn tool_request() -> ChatRequest {
             call_id: "toolu_a".into(),
             name: "read".into(),
             input: json!({"path": "src/main.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "toolu_a".into(),
@@ -71,6 +72,7 @@ fn tool_request() -> ChatRequest {
             call_id: "toolu_b".into(),
             name: "write".into(),
             input: json!({"path": "out.rs", "content": ""}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "toolu_b".into(),
@@ -131,6 +133,7 @@ fn trace(deltas: &[ChatDelta]) -> Vec<String> {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some(format!("ended:{call_id}:{arguments_json}")),
             ChatDelta::ReasoningEnded { item_id } => Some(format!("reasoning-ended:{item_id:?}")),
             ChatDelta::ResponseFinished { stop } => Some(format!("response:{stop:?}")),
@@ -263,6 +266,7 @@ fn user_text_after_tool_result_starts_new_user_message() {
             call_id: "toolu_a".into(),
             name: "read".into(),
             input: json!({"path": "src/main.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "toolu_a".into(),
@@ -300,11 +304,13 @@ fn consecutive_tool_results_stay_in_one_user_message() {
             call_id: "toolu_a".into(),
             name: "read".into(),
             input: json!({"path": "a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::AssistantToolCall {
             call_id: "toolu_b".into(),
             name: "read".into(),
             input: json!({"path": "b.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "toolu_a".into(),
@@ -575,6 +581,7 @@ fn interleaved_tool_use_deltas_do_not_mix() {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some((call_id.clone(), arguments_json.clone())),
             _ => None,
         })
@@ -722,6 +729,7 @@ fn malformed_tool_arguments_defer_on_block_stop_and_wrapped_json_normalizes() {
     assert!(deltas.contains(&ChatDelta::ToolInputEnded {
         call_id: "toolu_b".into(),
         arguments_json: r#"{"path":"a.rs"}"#.into(),
+        provider_metadata_json: None,
     }));
 }
 
@@ -979,6 +987,7 @@ fn tool_result_images_are_encoded_as_blocks() {
             call_id: "call_img".into(),
             name: "mcp__x__screenshot".into(),
             input: json!({}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_img".into(),
@@ -1018,6 +1027,7 @@ fn explicit_cache_breakpoints_are_capped_and_never_mark_thinking() {
             call_id: "call-1".into(),
             name: "read".into(),
             input: json!({"path": "a"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call-1".into(),

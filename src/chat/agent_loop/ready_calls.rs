@@ -67,6 +67,7 @@ pub(super) fn ready_calls(deltas: &[ChatDelta], truncated: bool) -> Result<Vec<S
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => {
                 let Some(index) = open.iter().position(|call| call.call_id == *call_id) else {
                     return Err(TOOL_PROTOCOL_ERROR_CODE.to_string());

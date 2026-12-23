@@ -374,7 +374,8 @@ fn messages_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
     let mut messages: Vec<Value> = Vec::new();
     for block in history_blocks(&request.items)? {
         match block {
-            HistoryBlock::Text { role, text } => {
+            HistoryBlock::Reasoning { .. } => continue,
+            HistoryBlock::Text { role, text, .. } => {
                 push_block(
                     &mut messages,
                     role.as_str(),
@@ -407,6 +408,7 @@ fn messages_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
                 call_id,
                 name,
                 input,
+                ..
             } => {
                 push_block(
                     &mut messages,
@@ -741,6 +743,7 @@ impl StreamDecoder for Decoder {
                             out.push(ChatDelta::ToolInputEnded {
                                 call_id,
                                 arguments_json,
+                                provider_metadata_json: None,
                             });
                         }
                     }
@@ -852,6 +855,7 @@ impl Decoder {
                     out.push(ChatDelta::ToolInputEnded {
                         call_id,
                         arguments_json,
+                        provider_metadata_json: None,
                     });
                 }
                 ModelStepStop::TruncatedToolCalls

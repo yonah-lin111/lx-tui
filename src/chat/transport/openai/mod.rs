@@ -175,7 +175,8 @@ fn messages_of(request: &ChatRequest, require_reasoning: bool) -> Result<Vec<Val
     let mut pending_media: Vec<crate::chat::events::ModelImage> = Vec::new();
     for block in history_blocks(&request.items)? {
         match block {
-            HistoryBlock::Text { role, text } => {
+            HistoryBlock::Reasoning { .. } => continue,
+            HistoryBlock::Text { role, text, .. } => {
                 flush_tool_media(&mut messages, &mut pending_media);
                 let mut message = json!({"role": role.as_str(), "content": text});
                 // Kimi / DeepSeek 开启 thinking 时要求所有历史 assistant 消息都带
@@ -223,6 +224,7 @@ fn messages_of(request: &ChatRequest, require_reasoning: bool) -> Result<Vec<Val
                 call_id,
                 name,
                 input,
+                ..
             } => {
                 flush_tool_media(&mut messages, &mut pending_media);
                 // assistant 的 tool_calls 消息：`arguments` 是 **JSON 字符串**（只序列化一次）。
@@ -555,6 +557,7 @@ impl Decoder {
             out.push(ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                provider_metadata_json: None,
             });
         }
         out.push(ChatDelta::ResponseFinished {
@@ -581,6 +584,7 @@ impl Decoder {
             out.push(ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                provider_metadata_json: None,
             });
         }
         out.push(ChatDelta::ResponseFinished {

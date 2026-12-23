@@ -960,7 +960,10 @@ fn estimate_items_tokens(items: &[ModelItem]) -> u64 {
     let mut tokens = 0u64;
     for item in items {
         let step = match item {
-            ModelItem::UserText(text) | ModelItem::AssistantText(text) => {
+            ModelItem::UserText(text)
+            | ModelItem::AssistantText(text)
+            | ModelItem::AssistantSignedText { text, .. }
+            | ModelItem::AssistantReasoning { text, .. } => {
                 crate::chat::context::estimate_tokens(text) as u64
             }
             ModelItem::UserContent { text, images } => (crate::chat::context::estimate_tokens(text)
@@ -970,6 +973,7 @@ fn estimate_items_tokens(items: &[ModelItem]) -> u64 {
                 call_id,
                 name,
                 input,
+                ..
             } => {
                 let args = input.to_string();
                 (crate::chat::context::estimate_tokens(call_id)

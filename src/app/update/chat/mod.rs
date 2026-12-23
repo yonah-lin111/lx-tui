@@ -761,6 +761,7 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => {
                 changed |= target.lx.chat.end_tool_input(call_id, arguments_json);
             }

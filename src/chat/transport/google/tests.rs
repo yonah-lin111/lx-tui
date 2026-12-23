@@ -52,6 +52,7 @@ fn tool_request() -> ChatRequest {
             call_id: "gemini-7-0-0-read".into(),
             name: "read".into(),
             input: json!({"path": "a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "gemini-7-0-0-read".into(),
@@ -63,6 +64,7 @@ fn tool_request() -> ChatRequest {
             call_id: "gemini-7-0-1-write".into(),
             name: "write".into(),
             input: json!({"path": "b.rs", "content": ""}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "gemini-7-0-1-write".into(),
@@ -122,6 +124,7 @@ fn trace(deltas: &[ChatDelta]) -> Vec<String> {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some(format!("ended:{call_id}:{arguments_json}")),
             ChatDelta::ResponseFinished { stop } => Some(format!("response:{stop:?}")),
             ChatDelta::Finished { reason } => Some(format!("finished:{}", reason.as_str())),
@@ -275,6 +278,7 @@ fn user_text_after_function_response_starts_new_content() {
             call_id: "gemini-1-0-0-read".into(),
             name: "read".into(),
             input: json!({"path": "a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "gemini-1-0-0-read".into(),
@@ -310,11 +314,13 @@ fn consecutive_function_responses_stay_in_one_content() {
             call_id: "gemini-1-0-0-read".into(),
             name: "read".into(),
             input: json!({"path": "a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::AssistantToolCall {
             call_id: "gemini-1-0-1-read".into(),
             name: "read".into(),
             input: json!({"path": "b.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "gemini-1-0-0-read".into(),
@@ -348,6 +354,7 @@ fn synthesized_call_ids_never_reach_the_wire() {
         call_id: "gemini-42-0-0-read".into(),
         name: "read".into(),
         input: json!({"path": "a.rs"}),
+        provider_metadata_json: None,
     };
     req.items[2] = ModelItem::ToolResult {
         call_id: "gemini-42-0-0-read".into(),
@@ -679,6 +686,7 @@ fn function_call_with_non_object_args_defers_and_double_string_unwraps() {
     assert!(deltas.contains(&ChatDelta::ToolInputEnded {
         call_id: "gemini-7-0-0-read".into(),
         arguments_json: r#"{"path":"a.rs"}"#.into(),
+        provider_metadata_json: None,
     }));
 }
 
@@ -1061,6 +1069,7 @@ fn tool_result_images_use_function_response_parts() {
             call_id: "call_img".into(),
             name: "mcp__x__screenshot".into(),
             input: json!({}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_img".into(),

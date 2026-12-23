@@ -208,6 +208,7 @@ fn history_blocks_preserve_order_and_pairs() {
             call_id: "c1".into(),
             name: "read".into(),
             input: json!({"path": "a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "c1".into(),
@@ -223,7 +224,8 @@ fn history_blocks_preserve_order_and_pairs() {
         blocks[0],
         HistoryBlock::Text {
             role: Role::User,
-            text: "读一下".into()
+            text: "读一下".into(),
+            provider_metadata_json: None,
         }
     );
     assert!(matches!(&blocks[1], HistoryBlock::ToolCall { call_id, .. } if call_id == "c1"));
@@ -253,6 +255,7 @@ fn history_blocks_reject_non_object_arguments() {
         call_id: "c1".into(),
         name: "read".into(),
         input: json!("not-an-object"),
+        provider_metadata_json: None,
     }];
     let error = history_blocks(&items).expect_err("non-object rejected");
     assert!(error.contains("not a JSON object"), "{error}");

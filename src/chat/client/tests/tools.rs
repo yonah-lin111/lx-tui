@@ -95,6 +95,7 @@ async fn client_streams_tool_events_for_openai_chat() {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some(format!("ended:{call_id}:{arguments_json}")),
             ChatDelta::ResponseFinished { stop } => Some(format!("response:{stop:?}")),
             _ => None,
@@ -517,6 +518,7 @@ async fn client_streams_tool_events_for_anthropic() {
     assert!(outcome.deltas.contains(&ChatDelta::ToolInputEnded {
         call_id: "toolu_a".into(),
         arguments_json: "{\"path\":\"a.rs\"}".into(),
+        provider_metadata_json: None,
     }));
     assert!(outcome.deltas.contains(&ChatDelta::ResponseFinished {
         stop: crate::chat::events::ModelStepStop::ToolCalls
@@ -560,6 +562,7 @@ async fn client_streams_tool_events_for_responses() {
     assert!(outcome.deltas.contains(&ChatDelta::ToolInputEnded {
         call_id: "call_a".into(),
         arguments_json: "{\"path\":\"a.rs\"}".into(),
+        provider_metadata_json: None,
     }));
     assert!(outcome.deltas.contains(&ChatDelta::ResponseFinished {
         stop: crate::chat::events::ModelStepStop::ToolCalls
