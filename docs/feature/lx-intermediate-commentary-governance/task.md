@@ -39,10 +39,10 @@ Phase 4 [T5]: 精确回归校验（cargo fmt / clippy / targeted cargo test）
      - 多步任务首轮工具调用前最多 1 句简短方向说明，简单/单步查询跳过；
      - 显式禁止播报常规 `read` / `search` / code-graph / `edit` / 验证命令，明确过程推理留在 thinking 通道；
      - 仅在开启新主要阶段、汇报具体发现、提示权衡/阻塞或改变计划时发 1 句更新；严禁发完 preamble 不调工具直接结束。
-  4. 更新 `## Presenting your work and final message` 节，补充最终回答必须完全自包含（`fully self-contained`）的约束。
+  4. 更新 `## Presenting your work and final message` 节，补充最终回答必须自包含（`Make the final message self-contained`）的约束，并精简 `Plan-first workflow` 冗余措辞以守住 `12 KiB` 预算（最终 `12,152 bytes`）。
   5. 更新 `src/chat/prompt/tests.rs`：
      - 将 `PROMPT_VERSION` 断言同步为 `"lx-29"`；
-     - 新增断言锁定 `Do not narrate routine reads`、`thinking channel`、`fully self-contained` 等关键门控文案存在；
+     - 新增断言锁定 `Do not narrate routine reads`、`keep reasoning in the thinking channel`、`Make the final message self-contained` 等关键门控文案存在；
      - 确认 12 KiB / 16 KiB 体积上限与 `SystemPromptParts::split` ≤ 2000 UTF-16 分片测试全部通过。
 - **验收标准**：
   - `rtk cargo test chat::prompt::tests` 全绿。
@@ -56,17 +56,17 @@ Phase 4 [T5]: 精确回归校验（cargo fmt / clippy / targeted cargo test）
   - `src/app/state/lx/chat/tests/`（现有 `ToolSummary` 测试文件或新增外部子模块）
 - **实施步骤**：
   1. 先编写复现单测：
-     - `[short_text, read, short_text, search]` 合并为一个 `SummaryGroupSpan`（`start=0, end=4, anchor_step=1`）；
+     - `[lead_text, read, short_text, search]`：首句 `lead_text` 独立保留，`[read, short_text, search]` 合并为一个 `SummaryGroupSpan`（`start=1, end=4, anchor_step=1`）；
      - `[read, short_text, ask]` 不吸收 `short_text`（`end=1`）；
      - `[read, short_text, reasoning, edit]` 不吸收 `short_text` 与 `reasoning`（`end=1`）；
-     - `[read, multi_line_or_bulleted_finding, search]` 在关键发现处截断为两个独立 `ToolSummary`，关键发现独立保留；
+     - `[read, multi_line_or_bulleted_finding, search]` 与缩进代码块/表格/无空格引用/水平线/字符框图在关键发现处截断为两个独立 `ToolSummary`，结构化内容独立保留；
      - `[read, short_final_answer]`（消息末尾）与 `[streaming_short_text]`（流式末尾）不被吸收；
      - `toggle_summary_group` 展开→收起往返能正确清理跨短独白的 `stale_slots` 与 `thinking_toggled`。
-  2. 在 `src/app/state/lx/chat/queries.rs` 实现 `is_absorbable_commentary_step`、`is_short_plain_commentary`、`starts_with_ordered_list_marker`。
+  2. 在 `src/app/state/lx/chat/queries.rs` 实现 `is_absorbable_commentary_step`、`is_short_plain_commentary`、`is_horizontal_rule`、`starts_with_ordered_list_marker`。
   3. 改造 `scan_summary_group_in`：
-     - 前导探测允许跨过 `is_absorbable_commentary_step`（仅在命中可折叠工具时成组）；
+     - 前导探测保持不吸收前导短正文（保留首句方向说明）；
      - 后向扩展引入 `has_pending_commentary` 机制，仅在后续命中可折叠工具时才推进 `last_absorbed_end`。
-  4. 对称更新 `toggle_summary_group` 的前向回溯与后向扩展逻辑，与 `scan_summary_group_in` 保持完全一致。
+  4. 对称更新 `toggle_summary_group` 的后向扩展逻辑，与 `scan_summary_group_in` 保持完全一致。
 - **验收标准**：
   - `rtk cargo test app::state::lx::chat` 全绿。
 

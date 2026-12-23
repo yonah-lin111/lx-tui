@@ -417,6 +417,7 @@ impl BlockPaint {
     /// 绘制该块；`start` 是块首行的绝对内容行号。
     ///
     /// 块内按视口裁剪：只遍历视口内的行，绝对行号照常推进。
+    // 绘制热路径需要直接透传视口、滚动与折叠上下文，避免额外包装分配。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &self,
@@ -958,7 +959,8 @@ fn draw_markdown(
         StepMark::Done
     };
     let dot_style = if muted_body {
-        crate::ui::style::muted()
+        mark.style(StepKind::Body, false)
+            .patch(crate::ui::style::muted())
     } else {
         mark.style(StepKind::Body, false)
     };

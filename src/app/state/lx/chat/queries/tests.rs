@@ -1037,6 +1037,30 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
         })
     );
     assert!(!is_absorbable_commentary_step(&chat.messages[3], 1));
+
+    // 5. 结构化短块（缩进代码块、2 行表格、无空格引用、水平线、2 行框图）绝不误吸。
+    for structured in [
+        "Checking:\n\n    let x = 1;",
+        "| A | B |\n| 1 | 2 |",
+        "| Key | Val |\n|:---|---:|",
+        ">Critical finding",
+        "---",
+        "┌───┐\n└───┘",
+    ] {
+        let msg = assistant_message(
+            "m_structured",
+            4,
+            vec![
+                tool_step(0, "c_s1", "read"),
+                text_step(1, structured),
+                tool_step(2, "c_s2", "search"),
+            ],
+        );
+        assert!(
+            !is_absorbable_commentary_step(&msg, 1),
+            "结构化 Markdown 不应被误判为短独白: {structured:?}"
+        );
+    }
 }
 
 #[test]

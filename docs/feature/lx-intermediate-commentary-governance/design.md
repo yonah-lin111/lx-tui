@@ -60,7 +60,7 @@ pos=48 text (557ch, 7L)  -> "已完成当前代码库...调研，并核实了关
 
 - **纳入范围**：
   1. `src/chat/prompt.rs`：重写 `## Responsiveness`（事件驱动阶段播报 + 禁播常规工具 + 思考通道归位）与补充 `## Presenting your work and final message`（最终回答自包含），递增 `PROMPT_VERSION`（`lx-28` → `lx-29`）。
-  2. `src/app/state/lx/chat/queries.rs`：新增纯判定函数 `is_absorbable_commentary_step`，扩展 `scan_summary_group_in` 与 `toggle_summary_group` 实现 U2 智能吸收（仅吸收夹在可折叠工具之前/之间的短非结构化独白，保护多行/结构化关键发现与非折叠工具前正文）。
+  2. `src/app/state/lx/chat/queries.rs`：新增纯判定函数 `is_absorbable_commentary_step`，扩展 `scan_summary_group_in` 与 `toggle_summary_group` 实现 U2 智能吸收（仅吸收夹在两个可折叠工具之间的短非结构化独白，首句方向说明、多行/结构化关键发现与非折叠工具前正文均保持独立可见）。
   3. `src/ui/main_content/lx/history/{render.rs,paint.rs}`：被 `ToolSummary` 吸收并在展开态绘制的短独白正文，按 `style::muted()` 压暗渲染；独立展示的中间正文（关键发现）保持标准 `#dce2ec`。
   4. `docs/standards/` 相关规范条目同步更新。
 - **明确不改**：
@@ -75,7 +75,7 @@ pos=48 text (557ch, 7L)  -> "已完成当前代码库...调研，并核实了关
 | 编号 | 决策项 | 已确认结论 | 关键取舍与不变量 |
 | :--- | :--- | :--- | :--- |
 | **D1** | 改造范围 | **Prompt + UI 双层联动** | Prompt 治本（省 token、降频）；UI 兜底历史会话（如 `sess-18f3d17fd6c76f30-0`）及模型偶发播报，零 DB 变更 |
-| **D2** | UI 折叠分层策略 | **U2 智能分层**（短独白并入 `ToolSummary`，保留关键发现） | 仅吸收“夹在可折叠工具前/间、且为短非结构化文本”的独白；多行/结构化关键发现、流式末尾正文、及紧邻 `ask`/`edit`/`write`/`update_plan`/`subagent` 前的正文强制独立可见 |
+| **D2** | UI 折叠分层策略 | **U2 智能分层**（短独白并入 `ToolSummary`，保留关键发现） | 仅吸收“夹在两个可折叠工具之间、且为短非结构化文本”的独白；首句方向说明、多行/结构化关键发现、流式末尾正文、及紧邻 `ask`/`edit`/`write`/`update_plan`/`subagent` 前的正文强制独立可见 |
 | **D3** | Prompt 中间正文节奏 | **阶段/发现驱动**（对标 OpenCode + Codex） | 首轮多步任务前最多 1 句定调；严禁播报常规 `read`/`search`/`edit`/查图/常规命令；仅在进入新主要阶段、实质发现、权衡或阻塞时发 1 句含结论更新；推理留 thinking；最终回答自包含 |
 | **D4** | 中间正文视觉样式 | **独立关键发现 `#dce2ec`，展开折叠内短独白 `style::muted()`** | 独立留在主时间线的均属高价值内容，保持高可读；展开 `ToolSummary` 内的短独白与组内 `Thought` 视觉统一，避免喧宾夺主 |
 
@@ -111,23 +111,23 @@ pos=48 text (557ch, 7L)  -> "已完成当前代码库...调研，并核实了关
    After:  You are lx, a terminal coding agent in the user's workspace. Be concise, precise, and direct.
    ```
 
-2. **`## Responsiveness`（lines 69–71）** — 核心改造点：
+2. **`## Responsiveness`（lines 69–73）** — 核心改造点：
    ```markdown
    ## Responsiveness
 
-   - Before the first tool call of a multi-step task, you may send at most one brief sentence stating your initial direction; skip it for simple or single-step lookups.
-   - Do not narrate routine reads, searches, code-graph lookups, edits, or verification commands—tool cards already show those actions. Keep working-out-loud reasoning in the thinking channel, not in visible text.
-   - Send a brief 1-sentence progress update during work only when it adds real information: starting a new major phase, reporting a concrete discovery, flagging a tradeoff or blocker, or changing plan. Never end after a preamble without issuing tool calls.
+   - Before the first tool call of a multi-step task, send at most 1 brief sentence on direction (skip simple lookups).
+   - Do not narrate routine reads, searches, code-graph lookups, edits, or checks; keep reasoning in the thinking channel.
+   - During work, send a 1-sentence update only for a new phase, concrete discovery, tradeoff/blocker, or plan change; never end after a preamble without tool calls.
    ```
 
-3. **`## Presenting your work and final message`（lines 93–95）** — 补充自包含约束：
+3. **`## Presenting your work and final message`（lines 95–97）** — 补充自包含约束：
    ```markdown
    ## Presenting your work and final message
 
-   - Make your final message fully self-contained (the user should not need to read earlier progress updates to understand the outcome). Lead with the outcome, then key changes and why. Backtick paths, commands, and identifiers (`path:line`); never paste large files or raw tool payloads. End with a concise next step if natural.
+   - Make the final message self-contained (do not rely on earlier updates). Lead with the outcome, then key changes and why. Backtick paths, commands, and identifiers (`path:line`); never paste large files or raw tool payloads. End with a concise next step if natural.
    ```
 
-> **净字节变化**：新增约 +380 bytes，远低于 12 KiB 预算上限，且全部位于稳定前缀段（不影响 `tail` 环境变量缓存稳定性）。
+> **净字节变化**：配合精简 `Plan-first workflow` 冗余措辞，总长度从 `12,126 bytes` 变为 `12,152 bytes`（净增 `+26 bytes`，距 12 KiB = `12,288 bytes` 硬预算仍有 `136 bytes` 余量），且全部位于稳定前缀段（不影响 `tail` 环境变量缓存稳定性）。
 
 ---
 
@@ -208,39 +208,37 @@ fn starts_with_ordered_list_marker(s: &str) -> bool {
 
 #### 4.2.2 `scan_summary_group_in` 扫描规则更新（位置安全不变量）
 
-核心不变量：**短独白只有在“后面紧跟（可跨过 `Reasoning` / 正常内联 `Hook` / 空白桥接 / 其它短独白）至少一个可折叠工具”时才会被吸收**；绝对不会吸收“最后一个可折叠工具之后的短正文”（例如 1 行最终回答，或 `ask` / `edit` / `write` / `update_plan` / `subagent` 之前的简短说明）。
+核心不变量：**短独白仅在“夹在两个可折叠工具之间”时才会被吸收**；首句方向说明（位于首个可折叠工具之前）以及“最后一个可折叠工具之后的短正文”（例如 1 行最终回答，或 `ask` / `edit` / `write` / `update_plan` / `subagent` 之前的简短说明）绝对不会被动吸收。
 
-1. **前导探测阶段（`first_tool_index`，原 `queries.rs:139-176`）**：
-   - 将 `first_step` 允许的起始候选扩展为：
-     `Reasoning` | `is_absorbable_inline_hook` | **`is_absorbable_commentary_step(message, start)`**。
-   - `probe` 循环同步允许跨过 `is_absorbable_commentary_step(message, probe)`。
-   - 仅当 `steps.get(probe)` 命中 `self.is_summary_collapsible_tool(message, call)` 时才成立，否则直接 `return None`（确保独立短正文或紧邻非折叠工具前的短正文**永不误吸**）。
+1. **前导探测阶段（`first_tool_index`）**：
+   - 保持原有规则，仅探测 `Reasoning` / `is_absorbable_inline_hook` / `is_bridge_step`，**不吸收前导短独白**，从而让 D3 允许的“首步 1 句方向说明”始终清晰可见并兼容既有首句单测。
 
-2. **后向扩展阶段（原 `queries.rs:193-222`）**：
+2. **后向扩展阶段**：
    - 追踪 `has_pending_commentary: bool = false`：
-     - 遇到 `CollapsibleTool`：`last_absorbed_end = cursor + 1; has_pending_commentary = false; cursor += 1;`（正式提交此前挂起的短独白进入组内）。
+     - 遇到 `CollapsibleTool`：`last_absorbed_end = cursor + 1; has_pending_commentary = false; cursor += 1;`（正式提交此前挂起的一条或多条短独白进入组内）。
      - 遇到 `is_absorbable_commentary_step(message, cursor)`：**只设置 `has_pending_commentary = true; cursor += 1;`（不推进 `last_absorbed_end`！）**。
      - 遇到 `Reasoning` 或 `is_absorbable_inline_hook`：
        - 若 `!has_pending_commentary`：与现有逻辑完全一致，立即推进 `last_absorbed_end = cursor + 1`（尾部思考仍被立即吸收防抖动）；
        - 若 `has_pending_commentary`：只推进 `cursor += 1`，等待后续命中 `CollapsibleTool` 后一起提交——这样 `[tool, short_text, reasoning, ask]` 绝不会把 `short_text` 连带吸进前一个折叠组！
      - 遇到 `is_bridge_step`：保持 `cursor += 1`。
      - 其它（非折叠工具、结构化/长正文、流式末尾正文、手动展开的 `Reasoning`）：`break`。
+   - 注：若两个可折叠工具之间连续出现多条短非结构化独白，会一并归入同一摘要组（按单步 `<= 2` 非空行且 `<= 220` 字符、无结构化 Markdown 判定）。
 
 ```text
 Step 序列示例                                           扫描结果
 ──────────────────────────────────────────────────────────────────────────
-[short_text, read, short_text, search]                 -> 整段合并为 1 个 ToolSummary
+[lead_text, read, short_text, search]                  -> lead_text 独立可见；[read, short_text, search] 合并为 1 个 ToolSummary
 [read, short_text, ask]                                -> [read] 折叠；short_text 独立可见；ask 独立可见
 [read, short_text, reasoning, edit]                    -> [read] 折叠；short_text / reasoning / edit 均独立可见
 [read, multi_line_finding, search]                     -> [read] 折叠；multi_line_finding 独立可见；[search] 折叠
 [read, short_final_answer] (消息末尾)                  -> [read] 折叠；short_final_answer 独立可见
-[streaming_short_text] (流式末尾)                      -> 独立可见（流式结束后若后续出现 read 再并入）
+[streaming_short_text] (流式末尾)                      -> 独立可见
 ```
 
-#### 4.2.3 `toggle_summary_group` 对称同步（`queries.rs:240-322`）
+#### 4.2.3 `toggle_summary_group` 对称同步
 
 `toggle_summary_group` 在收起/展开时会对 `anchor_step` 做前向 + 后向扫描，以清理组内其它工具残留的 `summary:<other_key>` 槽位和 `thinking_toggled` 记录：
-- **前向回溯（`probe > 0`）**：新增 `step_idx = probe - 1` 命中 `is_absorbable_commentary_step(message, step_idx)` 时 `probe -= 1; start = probe;`。
+- **前向回溯（`probe > 0`）**：与 `scan_summary_group_in` 对称，仅回溯 `Reasoning` / `is_absorbable_inline_hook` / `is_bridge_step`（不越过前导短正文）。
 - **后向扩展（`cursor`）**：采用与 `scan_summary_group_in` 完全一致的 `has_pending_commentary` 逻辑，保证两者计算的 `[start, last_absorbed_end)` 区间 100% 一致。
 
 #### 4.2.4 `sess-18f3d17fd6c76f30-0` 实测模拟效果

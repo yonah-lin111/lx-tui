@@ -113,14 +113,22 @@ fn is_short_plain_commentary(content: &str) -> bool {
     if trimmed.is_empty() || trimmed.chars().count() > 220 {
         return false;
     }
-    if trimmed.contains("```") || trimmed.contains("|---") || trimmed.contains("| ---") {
+    if trimmed.contains("```") {
         return false;
     }
     let mut non_empty_lines = 0usize;
+    let mut saw_blank_line = false;
     for line in trimmed.lines() {
         let s = line.trim_start();
         if s.is_empty() {
+            if non_empty_lines > 0 {
+                saw_blank_line = true;
+            }
             continue;
+        }
+        // 空行后以 >=4 空格缩进在 markdown_render 中会被解析为缩进代码块。
+        if saw_blank_line && (line.starts_with("    ") || line.starts_with('\t')) {
+            return false;
         }
         non_empty_lines += 1;
         if non_empty_lines > 2 {
@@ -130,17 +138,41 @@ fn is_short_plain_commentary(content: &str) -> bool {
             || s.starts_with("- ")
             || s.starts_with("* ")
             || s.starts_with("+ ")
-            || s.starts_with("> ")
+            || s.starts_with('>')
+            || s.starts_with('|')
             || s.starts_with('│')
             || s.starts_with("├─")
             || s.starts_with("└─")
             || s.starts_with('▼')
+            || s.starts_with('▲')
+            || s.starts_with('┌')
+            || s.starts_with('╭')
+            || s.starts_with('╔')
+            || s.starts_with('─')
+            || is_horizontal_rule(s)
             || starts_with_ordered_list_marker(s)
         {
             return false;
         }
     }
     non_empty_lines > 0
+}
+
+fn is_horizontal_rule(s: &str) -> bool {
+    let mut marker: Option<char> = None;
+    let mut count = 0usize;
+    for ch in s.chars() {
+        if ch == ' ' || ch == '\t' {
+            continue;
+        }
+        if matches!(ch, '-' | '*' | '_') && marker.is_none_or(|m| m == ch) {
+            marker = Some(ch);
+            count += 1;
+        } else {
+            return false;
+        }
+    }
+    count >= 3
 }
 
 fn starts_with_ordered_list_marker(s: &str) -> bool {

@@ -127,7 +127,7 @@
 | 保持展开（打断分组） | 首句方向说明、多行/结构化关键发现与末尾/非折叠工具前的助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
 
 - 门槛：组内 **>= 1** 个可折叠工具即折叠（`» Ran 1 shell command`），不需要满 2 个调用。
-- 尾部 `Thought` 不吸收：组止于最后一个可折叠工具之后，`Run command → Thought → 正文` 的尾随思考仍是独立思考块（流式时照常显示 `● Thinking` 呼吸）。
+- 尾部 `Thought` 吸收：未手动展开且前序无挂起短独白时，紧随可折叠工具之后的 `Thought`（流式中或已完成）立即并入组尾，避免先在折叠行下方跳出再被下一工具吸回导致滚动条抖动；手动展开的思考块或紧跟挂起短独白后的思考块保持独立。
 - 组锚点是组内首个可折叠工具的 `call_id`，展开态存 `LxChat::detail_expanded` 的 `summary:<call_id>` 槽；组内思考的展开态走原有 `thinking_toggled`。
 
 **摘要文案**
@@ -136,7 +136,7 @@
 - 组内按固定语义顺序拼接非零分句（`, ` 连接，首分句首字母大写）：Thinking → Read → Search → WebSearch → MCP（按 server 首现保序）→ Shell → Other/Unknown。
 - 运行中为进行时并在句尾加 `…`（`» Running 1 shell command…`、`» Called codebase-memory-mcp, running 1 shell command…`）；全部完成后切过去时（`» Ran 1 shell command`）。
 - 异常绝不隐藏，句尾按语义色追加：`· N failed`（红 `style::agent_fail()`）、`· N interrupted`（黄 `style::agent_warn()`）、`· N cancelled`（`style::muted()`）；分隔符恒 `muted`。
-- 恒定 1 个物理行：超宽尾部补 `…` 省略，绝不软换行、不切半个宽字符；`width == 0` 占 0 行、不登记点击面。
+- 最多 3 个物理行（`MAX_SUMMARY_LINES = 3`）：第 2、3 行采用 2 列悬挂缩进，优先按词/后缀边界自然折行；超 3 行时末尾异常状态后缀保底在第 3 行最末尾不省略，仅裁切前置步骤并在后缀前补 `…`；`width == 0` 占 0 行、不登记点击面。
 
 ```text
 » Ran 3 shell commands
