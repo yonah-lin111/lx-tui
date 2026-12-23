@@ -724,3 +724,47 @@ fn read_tool_rejects_image_when_model_does_not_support_image_input() {
         other => panic!("expected Failed, got {other:?}"),
     }
 }
+
+#[test]
+fn read_not_found_includes_cwd_and_suggests_shallow_subdirectory_match() {
+    let fixture = Fixture::new("read-shallow-subdir");
+    fixture.write("lx-verify/sample_parser.rs", "pub const X: usize = 1;\n");
+
+    let result = execute(&fixture.ctx(), "read", r#"{"path":"sample_parser.rs"}"#);
+    match &result {
+        ToolExecutionResult::Failed { code, message, .. } => {
+            assert_eq!(*code, ToolErrorCode::NotFound);
+            assert!(
+                message.contains("current working directory:"),
+                "should include cwd hint: {message}"
+            );
+            assert!(
+                message.contains("lx-verify/sample_parser.rs"),
+                "should suggest shallow subdirectory match: {message}"
+            );
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+}
+
+#[test]
+fn read_not_found_diagnoses_missing_intermediate_folder_within_workspace() {
+    let fixture = Fixture::new("read-missing-folder");
+    fixture.write("sub_real/sample.rs", "fn main() {}\n");
+
+    let result = execute(&fixture.ctx(), "read", r#"{"path":"sub_rea/sample.rs"}"#);
+    match &result {
+        ToolExecutionResult::Failed { code, message, .. } => {
+            assert_eq!(*code, ToolErrorCode::NotFound);
+            assert!(
+                message.contains("does not exist. The nearest existing folder is"),
+                "should report missing folder and nearest parent: {message}"
+            );
+            assert!(
+                message.contains("sub_real"),
+                "should suggest similar sibling folder: {message}"
+            );
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+}

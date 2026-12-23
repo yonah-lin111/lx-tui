@@ -527,9 +527,27 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// 文件不存在时附带近邻路径建议（行选择器误用、Rust/JS 模块双形映射、父目录相近文件名）。
+/// 浅层子目录探测最多扫描的一级子目录数（防止超大目录慢扫描）。
+const MAX_SHALLOW_SUBDIR_SCAN: usize = 64;
+
+/// 浅层子目录探测跳过的常见构建/依赖噪音目录。
+const SHALLOW_SKIP_DIRS: [&str; 6] = [
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    "__pycache__",
+    "vendor",
+];
+
+/// 文件不存在时附带 `cwd` 与工作区边界内的近邻路径建议
+/// （行选择器误用、缺失中间目录最近父目录、Rust/JS 模块双形映射、父目录相近文件名、一级子目录同名文件）。
 fn not_found_with_suggestions(ctx: &ToolContext, raw_path: &str, target: &Path) -> ToolFailure {
-    let mut message = format!("{} does not exist", path::display(target));
+    let mut message = format!(
+        "{} does not exist (current working directory: {})",
+        path::display(target),
+        path::display(&ctx.cwd)
+    );
     if let Some((prefix, _selector)) = split_line_selector(raw_path)
         && let Ok(candidate) = path::resolve(ctx, prefix)
         && candidate.exists()
@@ -540,11 +558,91 @@ fn not_found_with_suggestions(ctx: &ToolContext, raw_path: &str, target: &Path) 
         ));
         return ToolFailure::new(ToolErrorCode::NotFound, message);
     }
-    let suggestions = suggest_similar_paths(target);
+
+    let mut suggestions = suggest_similar_paths(ctx, target);
+    // 中间父目录不存在时（对齐 OpenCode `missingFolder`），仅在工作区边界内向上定位
+    // 「首个缺失目录 + 最近存在父目录」，禁止越界扫描工作区外目录。
+    if let Some(parent) = target.parent()
+        && !parent.exists()
+        && let Some((missing_dir, nearest_existing, dir_suggestions)) =
+            diagnose_missing_folder(ctx, parent)
+    {
+        message.push_str(&format!(
+            ". The folder {} does not exist. The nearest existing folder is {}",
+            path::display(&missing_dir),
+            path::display(&nearest_existing)
+        ));
+        for cand in dir_suggestions {
+            if !suggestions.contains(&cand) && suggestions.len() < MAX_SUGGEST_RESULTS {
+                suggestions.push(cand);
+            }
+        }
+    }
     if !suggestions.is_empty() {
         message.push_str(&format!(". Did you mean: {}?", suggestions.join(", ")));
     }
     ToolFailure::new(ToolErrorCode::NotFound, message)
+}
+
+/// 在工作区边界内向上查找首个缺失目录及其最近存在的父目录，并在该父目录中推荐相近目录名。
+fn diagnose_missing_folder(
+    ctx: &ToolContext,
+    missing_parent: &Path,
+) -> Option<(std::path::PathBuf, std::path::PathBuf, Vec<String>)> {
+    if !missing_parent.starts_with(&ctx.cwd) {
+        return None;
+    }
+    let mut child = missing_parent.to_path_buf();
+    while let Some(parent) = child.parent() {
+        if !parent.starts_with(&ctx.cwd) {
+            break;
+        }
+        if parent.exists() {
+            let needle = child.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let mut dir_suggestions = Vec::new();
+            if !needle.is_empty()
+                && let Ok(read_dir) = std::fs::read_dir(parent)
+            {
+                let needle_lower = needle.to_ascii_lowercase();
+                let mut scored: Vec<(u8, usize, String)> = Vec::new();
+                for entry in read_dir.take(MAX_SUGGEST_DIR_SCAN).flatten() {
+                    if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let lower = name.to_ascii_lowercase();
+                    let dist = levenshtein(&needle_lower, &lower);
+                    let max_dist = (needle_lower.len() / 2).max(3);
+                    let rank = if lower.contains(&needle_lower) || needle_lower.contains(&lower) {
+                        0
+                    } else if dist <= max_dist {
+                        1
+                    } else {
+                        continue;
+                    };
+                    let display = parent
+                        .join(&name)
+                        .strip_prefix(&ctx.cwd)
+                        .map(path::display)
+                        .unwrap_or(name);
+                    scored.push((rank, dist, display));
+                }
+                scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+                for (_, _, cand) in scored.into_iter().take(MAX_SUGGEST_RESULTS) {
+                    if !dir_suggestions.contains(&cand) {
+                        dir_suggestions.push(cand);
+                    }
+                }
+            }
+            let nearest = parent.to_path_buf();
+            return Some((child, nearest, dir_suggestions));
+        }
+        if parent == ctx.cwd {
+            break;
+        }
+        child = parent.to_path_buf();
+    }
+    None
 }
 
 /// 识别 `foo.rs:10` 或 `foo.rs:10-20` 形式的行选择器误用（排除 Windows 单字母盘符如 `C:`）。
@@ -571,7 +669,7 @@ fn split_line_selector(raw_path: &str) -> Option<(&str, &str)> {
 }
 
 /// 为不存在的路径生成最多 [`MAX_SUGGEST_RESULTS`] 条近邻候选建议。
-fn suggest_similar_paths(target: &Path) -> Vec<String> {
+fn suggest_similar_paths(ctx: &ToolContext, target: &Path) -> Vec<String> {
     let mut suggestions: Vec<String> = Vec::new();
     let mut push_unique = |cand: String| {
         if !suggestions.contains(&cand) && suggestions.len() < MAX_SUGGEST_RESULTS {
@@ -649,6 +747,42 @@ fn suggest_similar_paths(target: &Path) -> Vec<String> {
         scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
         for (_, _, name) in scored {
             push_unique(name);
+        }
+    }
+
+    // 3. 工作区边界内的有界 1 级子目录同名文件探测（不越界、不静默代读，仅提供建议）。
+    if suggestions.len() < MAX_SUGGEST_RESULTS
+        && let Some(parent) = target.parent()
+        && parent.starts_with(&ctx.cwd)
+        && let Some(file_name) = target.file_name().and_then(|n| n.to_str())
+        && let Ok(read_dir) = std::fs::read_dir(parent)
+    {
+        let mut subdirs: Vec<std::path::PathBuf> = Vec::new();
+        for entry in read_dir.flatten() {
+            if subdirs.len() >= MAX_SHALLOW_SUBDIR_SCAN {
+                break;
+            }
+            if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            if dir_name.starts_with('.') || SHALLOW_SKIP_DIRS.contains(&dir_name.as_str()) {
+                continue;
+            }
+            subdirs.push(entry.path());
+        }
+        subdirs.sort();
+        for subdir in subdirs {
+            let candidate = subdir.join(file_name);
+            if candidate.is_file() {
+                let display = candidate
+                    .strip_prefix(&ctx.cwd)
+                    .map(path::display)
+                    .unwrap_or_else(|_| path::display(&candidate));
+                if !suggestions.contains(&display) && suggestions.len() < MAX_SUGGEST_RESULTS {
+                    suggestions.push(display);
+                }
+            }
         }
     }
     suggestions
