@@ -159,9 +159,7 @@ impl ExecSubagentPool {
                 )),
             );
             if let Some(marker) = status_marker {
-                assistant_items.retain(|item| {
-                    !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty())
-                });
+                assistant_items.retain(|item| !crate::chat::context::is_blank_assistant_text(item));
                 assistant_items.push(ModelItem::UserText(marker));
             }
             items.extend(assistant_items);

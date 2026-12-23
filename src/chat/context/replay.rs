@@ -143,6 +143,15 @@ pub(super) fn plan_turns(
     planned
 }
 
+/// 判断是否为纯空白的 assistant 正文项（含 `AssistantText` 与 `AssistantSignedText`）。
+pub(crate) fn is_blank_assistant_text(item: &ModelItem) -> bool {
+    matches!(
+        item,
+        ModelItem::AssistantText(text) | ModelItem::AssistantSignedText { text, .. }
+            if text.trim().is_empty()
+    )
+}
+
 /// 展开单轮：user 正文 + assistant 有序步骤 + token 估算。
 fn plan_turn(
     user: &ChatMessage,
@@ -172,9 +181,7 @@ fn plan_turn(
     if let Some(marker) = turn_status_marker(assistant) {
         // 中断/失败且零产出或仅含空白时，剥离空/纯空白 AssistantText，
         // 避免向模型发送空或空白 assistant 气泡（Anthropic 会返回 400）；随后追加英文状态标记（UserText）。
-        items.retain(
-            |item| !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty()),
-        );
+        items.retain(|item| !is_blank_assistant_text(item));
         items.push(ModelItem::UserText(marker.clone()));
         // 同步维护旧纯文本视图 `turns`，保持 user/assistant 严格交替且语义一致。
         if !assistant_text.is_empty() {
@@ -339,7 +346,6 @@ pub(crate) fn assistant_items_for_model(
         }
     }
 
-    let last_index = steps.len().saturating_sub(1);
     let mut items: Vec<ModelItem> = Vec::new();
     let mut text = String::new();
     for (idx, (_, step)) in steps.into_iter().enumerate() {
@@ -368,7 +374,7 @@ pub(crate) fn assistant_items_for_model(
                 });
             }
             Step::Part(part) if part.kind == "text" => {
-                let meta = if same_model && !(is_cut && idx == last_index) {
+                let meta = if same_model && !(is_cut && !has_following_output[idx]) {
                     part.provider_metadata_json
                         .as_deref()
                         .filter(|raw| !raw.is_empty())

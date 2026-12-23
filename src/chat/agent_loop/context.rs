@@ -332,7 +332,13 @@ impl ModelContext {
         self.push_response_parts(parts, calls);
     }
 
+    /// 追加一次模型响应：按流内真实顺序保留思考块、签名正文与工具调用（含 `provider_metadata_json`）。
+    pub(super) fn push_response_items(&mut self, items: Vec<ModelItem>) {
+        self.items.extend(items);
+    }
+
     /// 追加一次模型响应：按流内顺序保留思考块、签名正文与工具调用（含 `provider_metadata_json`）。
+    #[allow(dead_code)]
     pub(super) fn push_response_parts(&mut self, parts: Vec<ModelItem>, calls: &[ReadyToolCall]) {
         self.items.extend(parts);
         for call in calls {

@@ -901,9 +901,7 @@ fn plan_child_historical_turns<'a>(
         let mut assistant_items =
             crate::chat::context::assistant_items_for_model(assistant, Some(target_model));
         if let Some(marker) = crate::chat::context::turn_status_marker(assistant) {
-            assistant_items.retain(
-                |item| !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty()),
-            );
+            assistant_items.retain(|item| !crate::chat::context::is_blank_assistant_text(item));
             assistant_items.push(ModelItem::UserText(marker.clone()));
             if !assistant_text.is_empty() {
                 assistant_text.push('\n');

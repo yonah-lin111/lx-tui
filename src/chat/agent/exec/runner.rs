@@ -974,19 +974,33 @@ pub(crate) fn append_deltas_to_parts(
     for delta in deltas {
         match delta {
             ChatDelta::Part(delta) => {
-                let same_kind = open_part_index
+                let meta_json = delta
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| serde_json::to_string(metadata).ok())
+                    .filter(|raw| !raw.is_empty());
+                let open_matches = open_part_index
                     .and_then(|index| parts.get(index))
-                    .is_some_and(|part| part.kind == delta.kind.as_str());
-                if same_kind {
+                    .is_some_and(|part| {
+                        part.kind == delta.kind.as_str() && part.provider_metadata_json.is_none()
+                    });
+                // 对齐 `stream.rs::append_stream_delta`：
+                // 1) 空文本 + 签名：绑定到无签名的相邻同 kind part；
+                // 2) 非空无签名文本：续写无签名的相邻同 kind part；
+                // 3) 其余情形（新签名块、已有签名的块后续来新文本）先闭合旧块再新建，避免覆盖前一个签名。
+                let can_merge = open_matches
+                    && ((delta.text.is_empty() && meta_json.is_some()) || meta_json.is_none());
+                if can_merge {
                     if let Some(part) = open_part_index.and_then(|index| parts.get_mut(index)) {
                         part.content.push_str(&delta.text);
-                        if let Some(metadata) = delta.metadata.as_ref()
-                            && let Ok(json) = serde_json::to_string(metadata)
-                        {
+                        if let Some(json) = meta_json {
                             part.provider_metadata_json = Some(json);
                         }
                         part.ended_at_ms = Some(crate::db::now_ms());
                     }
+                    continue;
+                }
+                if delta.text.is_empty() && meta_json.is_none() {
                     continue;
                 }
                 close_part(parts, open_part_index, &mut on_part_closed);
@@ -995,10 +1009,7 @@ pub(crate) fn append_deltas_to_parts(
                     position: *next_position,
                     kind: delta.kind.as_str().to_string(),
                     content: delta.text.clone(),
-                    provider_metadata_json: delta
-                        .metadata
-                        .as_ref()
-                        .and_then(|metadata| serde_json::to_string(metadata).ok()),
+                    provider_metadata_json: meta_json,
                     started_at_ms: Some(now),
                     ended_at_ms: Some(now),
                     completed_at_ms: None,

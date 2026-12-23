@@ -775,8 +775,8 @@ where
         let ready_for_context: Vec<ReadyToolCall> =
             step_calls.iter().map(|item| item.call.clone()).collect();
         let last_assistant_msg = assistant_text(&outcome.deltas);
-        let step_parts = response_parts(&outcome.deltas);
-        context.push_response_parts(step_parts, &ready_for_context);
+        let step_items = response_items(&outcome.deltas, &ready_for_context);
+        context.push_response_items(step_items);
         if let Some(measured) = step_usage(&outcome.deltas) {
             context.record_measured_step(measured);
         }
@@ -1388,93 +1388,138 @@ where
     }
 }
 
-/// 将本步流式 `Part` 增量按到达顺序折叠为同轮上下文 `ModelItem`（保留思考块与供应商签名元数据）。
-fn response_parts(deltas: &[ChatDelta]) -> Vec<ModelItem> {
-    let mut parts: Vec<ModelItem> = Vec::new();
+/// 将本步流式 `Part` 与工具调用增量按真实到达顺序折叠为同轮上下文 `ModelItem`
+/// （保留思考块、签名元数据以及 `Part` 与 `ToolCall` 的交错顺序）。
+fn response_items(deltas: &[ChatDelta], calls: &[ReadyToolCall]) -> Vec<ModelItem> {
+    let mut call_map: std::collections::HashMap<&str, &ReadyToolCall> =
+        std::collections::HashMap::with_capacity(calls.len());
+    for call in calls {
+        call_map.insert(call.call_id.as_str(), call);
+    }
+    let mut emitted_calls: std::collections::HashSet<&str> =
+        std::collections::HashSet::with_capacity(calls.len());
+    let mut items: Vec<ModelItem> = Vec::new();
     for delta in deltas {
-        let ChatDelta::Part(part) = delta else {
-            continue;
-        };
-        let meta = part
-            .metadata
-            .as_ref()
-            .and_then(|value| serde_json::to_string(value).ok())
-            .filter(|raw| !raw.is_empty());
-        match part.kind {
-            PartKind::Reasoning => {
-                if part.text.is_empty() {
-                    if let Some(meta) = meta {
-                        if let Some(ModelItem::AssistantReasoning {
-                            provider_metadata_json,
-                            ..
-                        }) = parts.last_mut()
+        match delta {
+            ChatDelta::Part(part) => {
+                let meta = part
+                    .metadata
+                    .as_ref()
+                    .and_then(|value| serde_json::to_string(value).ok())
+                    .filter(|raw| !raw.is_empty());
+                match part.kind {
+                    PartKind::Reasoning => {
+                        if part.text.is_empty() {
+                            if let Some(meta) = meta {
+                                if let Some(ModelItem::AssistantReasoning {
+                                    provider_metadata_json,
+                                    ..
+                                }) = items.last_mut()
+                                    && provider_metadata_json.is_none()
+                                {
+                                    *provider_metadata_json = Some(meta);
+                                } else {
+                                    items.push(ModelItem::AssistantReasoning {
+                                        text: String::new(),
+                                        provider_metadata_json: Some(meta),
+                                    });
+                                }
+                            }
+                            continue;
+                        }
+                        if meta.is_none()
+                            && let Some(ModelItem::AssistantReasoning {
+                                text,
+                                provider_metadata_json,
+                            }) = items.last_mut()
                             && provider_metadata_json.is_none()
                         {
-                            *provider_metadata_json = Some(meta);
-                        } else {
-                            parts.push(ModelItem::AssistantReasoning {
-                                text: String::new(),
-                                provider_metadata_json: Some(meta),
-                            });
+                            text.push_str(&part.text);
+                            continue;
                         }
+                        items.push(ModelItem::AssistantReasoning {
+                            text: part.text.clone(),
+                            provider_metadata_json: meta,
+                        });
                     }
-                    continue;
-                }
-                if meta.is_none()
-                    && let Some(ModelItem::AssistantReasoning {
-                        text,
-                        provider_metadata_json,
-                    }) = parts.last_mut()
-                    && provider_metadata_json.is_none()
-                {
-                    text.push_str(&part.text);
-                    continue;
-                }
-                parts.push(ModelItem::AssistantReasoning {
-                    text: part.text.clone(),
-                    provider_metadata_json: meta,
-                });
-            }
-            PartKind::Text => {
-                if part.text.is_empty() {
-                    if let Some(meta) = meta {
-                        let upgraded = if let Some(last) = parts.last_mut() {
-                            if let ModelItem::AssistantText(existing) = last {
-                                let existing_text = std::mem::take(existing);
-                                *last = ModelItem::AssistantSignedText {
-                                    text: existing_text,
-                                    provider_metadata_json: meta.clone(),
+                    PartKind::Text => {
+                        if part.text.is_empty() {
+                            if let Some(meta) = meta {
+                                let upgraded = if let Some(last) = items.last_mut() {
+                                    if let ModelItem::AssistantText(existing) = last {
+                                        let existing_text = std::mem::take(existing);
+                                        *last = ModelItem::AssistantSignedText {
+                                            text: existing_text,
+                                            provider_metadata_json: meta.clone(),
+                                        };
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
                                 };
-                                true
-                            } else {
-                                false
+                                if !upgraded {
+                                    items.push(ModelItem::AssistantSignedText {
+                                        text: String::new(),
+                                        provider_metadata_json: meta,
+                                    });
+                                }
                             }
-                        } else {
-                            false
-                        };
-                        if !upgraded {
-                            parts.push(ModelItem::AssistantSignedText {
-                                text: String::new(),
+                            continue;
+                        }
+                        if let Some(meta) = meta {
+                            items.push(ModelItem::AssistantSignedText {
+                                text: part.text.clone(),
                                 provider_metadata_json: meta,
                             });
+                        } else if let Some(ModelItem::AssistantText(existing)) = items.last_mut() {
+                            existing.push_str(&part.text);
+                        } else {
+                            items.push(ModelItem::AssistantText(part.text.clone()));
                         }
                     }
-                    continue;
-                }
-                if let Some(meta) = meta {
-                    parts.push(ModelItem::AssistantSignedText {
-                        text: part.text.clone(),
-                        provider_metadata_json: meta,
-                    });
-                } else if let Some(ModelItem::AssistantText(existing)) = parts.last_mut() {
-                    existing.push_str(&part.text);
-                } else {
-                    parts.push(ModelItem::AssistantText(part.text.clone()));
                 }
             }
+            ChatDelta::ToolInputEnded { call_id, .. } => {
+                if let Some(&call) = call_map.get(call_id.as_str())
+                    && emitted_calls.insert(call.call_id.as_str())
+                    && let Ok(input) =
+                        serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                {
+                    items.push(ModelItem::AssistantToolCall {
+                        call_id: call.call_id.clone(),
+                        name: call.name.clone(),
+                        input,
+                        provider_metadata_json: call.provider_metadata_json.clone(),
+                    });
+                }
+            }
+            _ => {}
         }
     }
-    parts
+    // 防御：若有合法调用未匹配到 ToolInputEnded，按原始 ordinal 补齐在尾部。
+    for call in calls {
+        if emitted_calls.contains(call.call_id.as_str()) {
+            continue;
+        }
+        let Ok(input) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) else {
+            tracing::debug!(
+                target: "lx::agent",
+                call_id = %call.call_id,
+                name = %call.name,
+                "skip tool call in current turn: arguments are not valid JSON"
+            );
+            continue;
+        };
+        items.push(ModelItem::AssistantToolCall {
+            call_id: call.call_id.clone(),
+            name: call.name.clone(),
+            input,
+            provider_metadata_json: call.provider_metadata_json.clone(),
+        });
+    }
+    items
 }
 
 /// 规范化 `list_agents` 的筛选参数键（忽略空白与键序），用于同父轮内相同快照去重。
