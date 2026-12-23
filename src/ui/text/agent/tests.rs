@@ -16,12 +16,12 @@ fn summary_count_labels_follow_stable_a1_and_c2_conventions() {
     assert_eq!(summary_command_count_label(2), "2 commands");
     assert_eq!(summary_curr_time_count_label(1), "1 time check");
     assert_eq!(summary_curr_time_count_label(2), "2 time checks");
-    // MCP 显式标出 mcp 前缀且多次使用 (N)
+    // MCP 统一 `<count> <server> call(s)`，不使用 (N)
     assert_eq!(
         summary_mcp_count_label("codebase-memory-mcp", 1),
-        "mcp codebase-memory-mcp"
+        "1 codebase-memory-mcp call"
     );
-    assert_eq!(summary_mcp_count_label("codegraph", 2), "mcp codegraph (2)");
+    assert_eq!(summary_mcp_count_label("codegraph", 2), "2 codegraph calls");
     // 非 MCP 系统工具不使用 (N)
     assert_eq!(
         summary_system_tool_count_label("change_directory", 1),
@@ -40,7 +40,7 @@ fn summary_count_labels_follow_stable_a1_and_c2_conventions() {
     assert_eq!(summary_busy_label("curr_time", None), "Checking time");
     assert_eq!(
         summary_busy_label("mcp", Some("codegraph")),
-        "Calling mcp codegraph"
+        "Calling codegraph"
     );
     assert_eq!(
         summary_busy_label("tool", Some("list_agents")),

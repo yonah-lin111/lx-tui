@@ -285,13 +285,10 @@ pub fn summary_curr_time_count_label(count: usize) -> String {
     format!("{count} {unit}")
 }
 
-/// 已完成 MCP 工具计数（按 server 聚合，显式标注 `mcp` 前缀）：`mcp codegraph` / `mcp codegraph (2)`。
+/// 已完成 MCP 工具计数（按 server 聚合，统一 `<count> <server> call(s)`）：`1 codegraph call` / `2 codegraph calls`。
 pub fn summary_mcp_count_label(server: &str, count: usize) -> String {
-    if count == 1 {
-        format!("mcp {server}")
-    } else {
-        format!("mcp {server} ({count})")
-    }
+    let unit = if count == 1 { "call" } else { "calls" };
+    format!("{count} {server} {unit}")
 }
 
 /// 已完成非 MCP 系统/辅助/自定义工具计数（不使用 `(N)`）：`1 list_agents` / `2 change_directory`。
@@ -309,7 +306,7 @@ pub fn summary_busy_label(kind: &str, detail: Option<&str>) -> String {
         "command" => "Running command".to_string(),
         "curr_time" => "Checking time".to_string(),
         "mcp" => match detail {
-            Some(server) if !server.is_empty() => format!("Calling mcp {server}"),
+            Some(server) if !server.is_empty() => format!("Calling {server}"),
             _ => "Calling mcp".to_string(),
         },
         _ => match detail {

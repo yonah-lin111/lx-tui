@@ -490,7 +490,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         segs,
         vec![
             Segment::new("» ", style::muted()),
-            Segment::new("1 command, mcp codebase-memory-mcp", style::muted())
+            Segment::new("1 command, 1 codebase-memory-mcp call", style::muted())
         ]
     );
 
@@ -642,7 +642,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         vec![
             Segment::new("» ", style::muted()),
             Segment::new(
-                "1 thought, 2 reads, 1 search, 2 web searches, 1 command, 1 time check, mcp codegraph (2), mcp codebase-memory-mcp, 1 custom_tool",
+                "1 thought, 2 reads, 1 search, 2 web searches, 1 command, 1 time check, 2 codegraph calls, 1 codebase-memory-mcp call, 1 custom_tool",
                 style::muted()
             ),
             Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
@@ -708,11 +708,11 @@ fn fit_single_line_and_header_row_cols_handle_narrow_widths_and_cjk() {
     );
     assert_eq!(
         header_row_cols(source, 0, 0, 1, false, 12),
-        vec![Some((0, 5)), Some((2, 10))]
+        vec![Some((0, 12)), Some((2, 6))]
     );
     assert_eq!(
         header_row_cols(source, 0, 0, 1, false, 80),
-        vec![Some((0, 14))]
+        vec![Some((0, 17))]
     );
 }
 
@@ -1384,6 +1384,6 @@ fn stable_monotonic_counts_never_jitter_with_running_args_and_include_b1_tools()
     );
     assert_eq!(
         segs_b1[1].text,
-        "1 command, mcp codegraph (2), 1 change_directory, 2 list_agents"
+        "1 command, 2 codegraph calls, 1 change_directory, 2 list_agents"
     );
 }

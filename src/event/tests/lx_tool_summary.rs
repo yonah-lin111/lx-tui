@@ -391,7 +391,7 @@ fn v01_mouse_click_summary_toggles_expand_and_collapse_end_to_end() {
 
     let inner = h.screen();
     let buf = h.render();
-    let body = "1 command, mcp codebase-memory-mcp";
+    let body = "1 command, 1 codebase-memory-mcp call";
     let expected = format!("» {body}");
     let (sum_col, sum_row) = find_text_pos(&buf, inner, &expected).expect("summary visible");
     let (line_text, _) = row_text_with_cols(&buf, inner, sum_row);
@@ -448,7 +448,7 @@ fn v02_mouse_click_trailing_blank_space_does_not_toggle_summary() {
 
     let inner = h.screen();
     let buf = h.render();
-    let summary = "» 1 command, mcp codebase-memory-mcp";
+    let summary = "» 1 command, 1 codebase-memory-mcp call";
     let (sum_col, sum_row) = find_text_pos(&buf, inner, summary).expect("summary row");
     let blank_col = (sum_col + summary.width() as u16 + 6).min(inner.right() - 2);
 
@@ -473,7 +473,7 @@ fn v03_mouse_drag_selection_on_summary_copies_without_toggling() {
     let inner = h.screen();
     let buf = h.render();
     let (sum_col, sum_row) =
-        find_text_pos(&buf, inner, "» 1 command, mcp codebase-memory-mcp").expect("summary row");
+        find_text_pos(&buf, inner, "» 1 command, 1 codebase-memory-mcp call").expect("summary row");
 
     h.mouse(MouseEventKind::Down(MouseButton::Left), sum_col, sum_row);
     h.mouse(
@@ -779,7 +779,7 @@ fn v07_db_record_resume_replay_matches_live_collapse_and_preserves_edit() {
 
     let inner = h.screen();
     let buf = h.render();
-    let body = "1 thought, 1 read, 1 search, 1 command, mcp codegraph";
+    let body = "1 thought, 1 read, 1 search, 1 command, 1 codegraph call";
     let expected = format!("» {body}");
     let (sum_col, sum_row) = find_text_pos(&buf, inner, &expected).expect("replayed summary");
     assert!(buf[(sum_col, sum_row)].modifier.contains(Modifier::DIM));

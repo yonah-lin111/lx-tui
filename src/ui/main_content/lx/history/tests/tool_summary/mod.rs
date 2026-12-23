@@ -217,7 +217,7 @@ fn single_collapsible_tools_default_to_one_muted_row_without_markers() {
         (web(0, "c1", Done), "» 1 web search"),
         (
             mcp(0, "c1", "mcp__codegraph__explore", "codegraph", Done),
-            "» mcp codegraph",
+            "» 1 codegraph call",
         ),
         (gen_tool(0, "c1", "curr_time"), "» 1 time check"),
         (
@@ -358,7 +358,7 @@ fn mcp_and_shell_and_multiple_mcp_servers_preserve_order() {
     )]);
     assert_eq!(
         render_lines(&lx, area)[0],
-        "» 1 command, mcp codebase-memory-mcp"
+        "» 1 command, 1 codebase-memory-mcp call"
     );
 
     let lx_multi = lx_with(vec![msg(
@@ -378,7 +378,7 @@ fn mcp_and_shell_and_multiple_mcp_servers_preserve_order() {
     )]);
     assert_eq!(
         render_lines(&lx_multi, area)[0],
-        "» mcp codegraph (2), mcp codebase-memory-mcp"
+        "» 2 codegraph calls, 1 codebase-memory-mcp call"
     );
 }
 
@@ -488,10 +488,10 @@ fn write_stdin_and_mcp_resources_and_independent_groups() {
             mcp(1, "r2", "read_resource", "docs", Done),
         ],
     )]);
-    assert_eq!(render_lines(&lx_res, area)[0], "» mcp docs (2)");
+    assert_eq!(render_lines(&lx_res, area)[0], "» 2 docs calls");
     assert!(lx_res.chat.toggle_summary_group("m2", "r1"));
     let res_expanded = render_lines(&lx_res, area).join("\n");
-    assert!(res_expanded.contains("« mcp docs (2)"));
+    assert!(res_expanded.contains("« 2 docs calls"));
     assert!(res_expanded.contains("■ MCP · 2 calls"));
 
     for sep in [part(1, text_part("divider")), gen_tool(1, "e1", "edit")] {
@@ -676,7 +676,7 @@ fn narrow_expanded_header_and_zwj_sanitized_server_name() {
         let buf = render_buf(&lx_zwj, area);
         let line0 = row_text(&buf, area, 0);
         assert!(!line0.contains('\n') && !line0.contains('\t'));
-        assert!(line0.starts_with("» mcp team "));
+        assert!(line0.starts_with("» 1 team "));
         for (row_idx, expected_cols) in row_cols.iter().enumerate() {
             let rendered_cells = (0..width)
                 .rev()

@@ -182,7 +182,7 @@ fn click_hit_testing_hits_text_only_for_collapsed_and_expanded_headers() {
     };
 
     let _ = c.snapshot(width, &lx);
-    let cols = "» 1 command, mcp codebase-memory-mcp".width() as u16;
+    let cols = "» 1 command, 1 codebase-memory-mcp call".width() as u16;
     assert_eq!(hit_at(area, &lx, &mut c, 0, 0), Some(expected.clone()));
     assert_eq!(
         hit_at(area, &lx, &mut c, 0, cols - 1),
@@ -193,7 +193,7 @@ fn click_hit_testing_hits_text_only_for_collapsed_and_expanded_headers() {
 
     assert!(lx.chat.toggle_summary_group("m1", "c1"));
     let _ = c.snapshot(width, &lx);
-    let exp_cols = "« 1 command, mcp codebase-memory-mcp".width() as u16;
+    let exp_cols = "« 1 command, 1 codebase-memory-mcp call".width() as u16;
     assert_eq!(hit_at(area, &lx, &mut c, 0, 0), Some(expected.clone()));
     assert_eq!(hit_at(area, &lx, &mut c, 0, exp_cols - 1), Some(expected));
     assert_eq!(hit_at(area, &lx, &mut c, 0, exp_cols), None);
