@@ -174,7 +174,8 @@ fn empty_input_produces_nothing() {
 
 #[test]
 fn inline_code_spans_ignore_literal_think_tags() {
-    let input = "Report: neither `<think>` nor ``<thinking>`` or `</think>` should toggle reasoning.";
+    let input =
+        "Report: neither `<think>` nor ``<thinking>`` or `</think>` should toggle reasoning.";
     assert_eq!(
         joined(&run(&[input])),
         vec![(PartKind::Text, input.to_string())]

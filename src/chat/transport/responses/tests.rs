@@ -869,6 +869,9 @@ fn native_responses_text_with_think_tags_never_splits_into_reasoning() {
             _ => None,
         })
         .collect();
-    assert!(reasoning.is_empty(), "expected no reasoning, got: {reasoning}");
+    assert!(
+        reasoning.is_empty(),
+        "expected no reasoning, got: {reasoning}"
+    );
     assert_eq!(text, "Literal `<think>` and <thinking> stay text.");
 }

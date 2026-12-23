@@ -24,9 +24,7 @@ use super::super::transport::tools::{
     HistoryBlock, ToolCallBuffer, anthropic_tools, arguments_string, history_blocks,
     normalize_or_defer_arguments, protocol_error,
 };
-use super::{
-    StreamDecoder, TransportRequest, join_url, json_i64, json_str, reasoning_delta,
-};
+use super::{StreamDecoder, TransportRequest, join_url, json_i64, json_str, reasoning_delta};
 use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, PartDelta, PartKind, StopReason};
 
 /// Anthropic API 基础 URL。

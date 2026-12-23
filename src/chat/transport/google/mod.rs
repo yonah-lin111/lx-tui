@@ -53,6 +53,7 @@ pub(crate) fn encode_google_signature_value(signature: &str) -> Option<Value> {
 }
 
 /// 构造落库用的 Google 命名空间元数据字符串：`{"google":{"thoughtSignature":"..."}}`。
+#[cfg(test)]
 pub(crate) fn encode_google_signature(signature: &str) -> Option<String> {
     encode_google_signature_value(signature).map(|value| value.to_string())
 }

@@ -82,7 +82,11 @@ impl TagSplitter {
                     break;
                 }
                 if let Some((fence_ch, open_len)) = self.fenced_code {
-                    if ch == fence_ch && self.at_line_start && self.leading_spaces <= 3 && run_len >= open_len {
+                    if ch == fence_ch
+                        && self.at_line_start
+                        && self.leading_spaces <= 3
+                        && run_len >= open_len
+                    {
                         let mut k = index + run_len;
                         while k < chars.len() && matches!(chars[k], ' ' | '\t' | '\r') {
                             k += 1;

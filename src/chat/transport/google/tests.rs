@@ -1152,7 +1152,10 @@ fn native_google_text_with_think_tags_never_splits_into_reasoning() {
             _ => None,
         })
         .collect();
-    assert!(reasoning.is_empty(), "expected no reasoning, got: {reasoning}");
+    assert!(
+        reasoning.is_empty(),
+        "expected no reasoning, got: {reasoning}"
+    );
     assert_eq!(
         text,
         "Conclusion: opencode-v2 never strips `<think>` or <thinking> tags from Gemini text."
@@ -1196,8 +1199,16 @@ fn decode_frame_captures_thought_signature_on_reasoning_text_empty_part_and_func
     assert_eq!(
         part_metas,
         vec![
-            (PartKind::Reasoning, "thinking...".into(), Some("sig-reason".into())),
-            (PartKind::Reasoning, "".into(), Some("sig-reason-tail".into())),
+            (
+                PartKind::Reasoning,
+                "thinking...".into(),
+                Some("sig-reason".into())
+            ),
+            (
+                PartKind::Reasoning,
+                "".into(),
+                Some("sig-reason-tail".into())
+            ),
             (PartKind::Text, "answer".into(), Some("sig-text".into())),
         ]
     );
@@ -1283,7 +1294,9 @@ fn contents_of_replays_thought_signatures_and_parallel_call_fallback_parity() {
         model_parts[3].get("thoughtSignature").is_none(),
         "sibling unsigned call after signed call must omit sentinel"
     );
-    let next_model_parts = contents[base + 3]["parts"].as_array().expect("next model parts");
+    let next_model_parts = contents[base + 3]["parts"]
+        .as_array()
+        .expect("next model parts");
     assert_eq!(
         next_model_parts[0]["thoughtSignature"],
         SKIP_THOUGHT_SIGNATURE_VALIDATOR
