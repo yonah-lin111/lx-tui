@@ -62,17 +62,7 @@ pub(crate) fn current_geometry(
     let size = tui.terminal().size()?;
     update::sync_compact_layout(state, size.width, config);
     let screen = Rect::new(0, 0, size.width, size.height);
-    let view = ui::layout::compute_with_panel(
-        screen,
-        config,
-        state.sidebar_collapsed,
-        state.sidebar_width,
-        state.prompt_collapsed,
-        state.prompt_width,
-        state.prompt_left,
-        state.panes_collapsed,
-        state.compact_panel(),
-    );
+    let view = ui::layout::compute_for_state(screen, config, state);
     // 折叠的右列面板不参与命中与尺寸同步：主区折叠时窗格 PTY 保持原尺寸。
     // 紧凑全屏面板下主区宽度为 0，同样不重排窗格。
     let mut rects = if view.main_content.width == 0

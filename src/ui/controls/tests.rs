@@ -216,3 +216,22 @@ fn compact_fullscreen_left_panel_keeps_agents_toggle_and_web_button() {
         .collect();
     assert_eq!(agents_row, text::AGENTS_COLLAPSE_LABEL);
 }
+
+#[test]
+fn compact_exit_button_returns_header_slot_and_renders_full_or_short_label() {
+    let state = AppState::demo();
+    let config = crate::config::Config::default();
+
+    let view_full = layout::compute_for_state(Rect::new(0, 0, 80, 24), &config, &state);
+    let full_rect = exit_button(&view_full).expect("compact exit at width 80");
+    assert_eq!(full_rect.width, 6);
+    assert!(exit_button_at(&view_full, full_rect.x, full_rect.y));
+
+    let view_short = layout::compute_for_state(Rect::new(0, 0, 40, 24), &config, &state);
+    let short_rect = exit_button(&view_short).expect("compact short exit at width 40");
+    assert_eq!(short_rect.width, 3);
+    assert!(exit_button_at(&view_short, short_rect.x, short_rect.y));
+
+    let view_tiny = layout::compute_for_state(Rect::new(0, 0, 24, 24), &config, &state);
+    assert!(exit_button(&view_tiny).is_none());
+}

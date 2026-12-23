@@ -153,6 +153,20 @@ impl AppState {
             .and_then(|pane| pane.cwd.clone())
     }
 
+    /// 任意工作区中是否存在运行中或阻塞等待的 Agent（用于紧凑顶栏 `[ws*]` 指示）。
+    pub fn has_active_workspace_agent(&self) -> bool {
+        (0..self.workspaces.len()).any(|index| {
+            self.agent_entries_for_workspace(index)
+                .into_iter()
+                .any(|entry| {
+                    matches!(
+                        entry.state,
+                        crate::detect::AgentState::Working | crate::detect::AgentState::Blocked
+                    )
+                })
+        })
+    }
+
     /// 指定工作区的 Agent 条目（按标签与窗格树序；每个窗格至多一个终端 Agent）。
     pub fn agent_entries_for_workspace(&self, workspace_index: usize) -> Vec<SidebarAgentEntry> {
         let Some(workspace) = self.workspaces.get(workspace_index) else {

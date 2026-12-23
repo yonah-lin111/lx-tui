@@ -70,17 +70,7 @@ pub(crate) fn render_cached(
         return;
     }
 
-    let view = layout::compute_with_panel(
-        area,
-        config,
-        state.sidebar_collapsed,
-        state.sidebar_width,
-        state.prompt_collapsed,
-        state.prompt_width,
-        state.prompt_left,
-        state.panes_collapsed,
-        state.compact_panel(),
-    );
+    let view = layout::compute_for_state(area, config, state);
     let pane_rects = if view.main_content.width == 0 || view.main_content.height == 0 {
         Vec::new()
     } else {
@@ -108,9 +98,7 @@ pub(crate) fn render_cached(
         None
     };
     tab_bar::render(frame, &view, state);
-    if !view.compact {
-        controls::render_exit_button(frame, &view);
-    }
+    controls::render_exit_button(frame, &view);
     // 主区折叠：只画右缘窄条，不渲染窗格内容（PTY 尺寸保持折叠前）。
     let pane_cursor = if state.prompt_left && state.panes_collapsed && !view.compact {
         controls::render_collapsed_strip(frame, view.main_content, false);

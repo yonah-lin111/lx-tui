@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::style::Style;
 
-use crate::app::state::AppState;
+use crate::app::state::{AppState, CompactPanel};
 use crate::ui::layout::ViewLayout;
 use crate::ui::widgets::clear;
 use crate::ui::{style, text};
@@ -29,30 +29,46 @@ pub fn render(frame: &mut Frame<'_>, view: &ViewLayout, state: &AppState) {
     render_buttons(frame.buffer_mut(), view, state);
 }
 
-/// 左侧 `[ws]`、右侧 `[panel]`；打开对应全屏栏时使用实心强调色。
+/// 左侧 `[ws]`/`[ws*]`、右侧动态右栏页名按钮；打开对应全屏栏时使用实心强调色。
 fn render_buttons(buf: &mut Buffer, view: &ViewLayout, state: &AppState) {
-    let left_active = state.sidebar_focused();
-    let right_active = state.prompt_focused()
-        || state.docs_focused()
-        || state.todo_focused()
-        || state.web_focused();
+    let left_active = state.compact_panel() == Some(CompactPanel::Left);
+    let right_active = state.compact_panel() == Some(CompactPanel::Right);
+    let has_active_agent = state.has_active_workspace_agent();
+    let left_label = if has_active_agent {
+        text::COMPACT_LEFT_ACTIVE_LABEL
+    } else {
+        text::COMPACT_LEFT_LABEL
+    };
+    let left_style = if left_active {
+        style::selected_item()
+    } else {
+        style::accent()
+    };
     write(
         buf,
         view.compact_left_button.x,
         view.compact_left_button.y,
-        text::COMPACT_LEFT_LABEL,
+        left_label,
         view.compact_left_button.width,
-        if left_active {
-            style::selected_item()
-        } else {
-            style::accent()
-        },
+        left_style,
     );
+    // 非激活态且存在运行中/阻塞 Agent 时，星标单独着暖橙强调色。
+    if !left_active
+        && has_active_agent
+        && view.compact_left_button.width >= 4
+        && let Some(cell) = buf.cell_mut((
+            view.compact_left_button.x.saturating_add(3),
+            view.compact_left_button.y,
+        ))
+    {
+        cell.set_style(style::chat_step_mark_alive());
+    }
+    let right_label = text::compact_right_label(state.right_tab);
     write(
         buf,
         view.compact_right_button.x,
         view.compact_right_button.y,
-        text::COMPACT_RIGHT_LABEL,
+        right_label,
         view.compact_right_button.width,
         if right_active {
             style::selected_item()
@@ -74,6 +90,18 @@ fn render_buttons(buf: &mut Buffer, view: &ViewLayout, state: &AppState) {
         write(
             buf,
             view.tab_bar.right(),
+            view.compact_right_button.y,
+            text::TAB_SEPARATOR,
+            1,
+            style::muted(),
+        );
+    }
+    if view.compact_exit_button.width > 0
+        && view.compact_right_button.right() < view.compact_exit_button.x
+    {
+        write(
+            buf,
+            view.compact_right_button.right(),
             view.compact_right_button.y,
             text::TAB_SEPARATOR,
             1,
