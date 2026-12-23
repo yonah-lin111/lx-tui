@@ -584,17 +584,37 @@ fn not_found_with_suggestions(ctx: &ToolContext, raw_path: &str, target: &Path) 
     ToolFailure::new(ToolErrorCode::NotFound, message)
 }
 
+/// 词法归一化路径（折叠 `.` 与 `..`，不访问磁盘），用于防止 `../` 绕过 `starts_with(&ctx.cwd)` 边界校验。
+fn normalize_lexical(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// 在工作区边界内向上查找首个缺失目录及其最近存在的父目录，并在该父目录中推荐相近目录名。
 fn diagnose_missing_folder(
     ctx: &ToolContext,
     missing_parent: &Path,
 ) -> Option<(std::path::PathBuf, std::path::PathBuf, Vec<String>)> {
-    if !missing_parent.starts_with(&ctx.cwd) {
+    let norm_cwd = normalize_lexical(&ctx.cwd);
+    let norm_missing = normalize_lexical(missing_parent);
+    if !norm_missing.starts_with(&norm_cwd) {
         return None;
     }
-    let mut child = missing_parent.to_path_buf();
+    let mut child = norm_missing;
     while let Some(parent) = child.parent() {
-        if !parent.starts_with(&ctx.cwd) {
+        if !parent.starts_with(&norm_cwd) {
             break;
         }
         if parent.exists() {
@@ -612,7 +632,7 @@ fn diagnose_missing_folder(
                     let name = entry.file_name().to_string_lossy().into_owned();
                     let lower = name.to_ascii_lowercase();
                     let dist = levenshtein(&needle_lower, &lower);
-                    let max_dist = (needle_lower.len() / 2).max(3);
+                    let max_dist = (needle_lower.chars().count() / 2).max(3);
                     let rank = if lower.contains(&needle_lower) || needle_lower.contains(&lower) {
                         0
                     } else if dist <= max_dist {
@@ -622,7 +642,7 @@ fn diagnose_missing_folder(
                     };
                     let display = parent
                         .join(&name)
-                        .strip_prefix(&ctx.cwd)
+                        .strip_prefix(&norm_cwd)
                         .map(path::display)
                         .unwrap_or(name);
                     scored.push((rank, dist, display));
@@ -637,7 +657,7 @@ fn diagnose_missing_folder(
             let nearest = parent.to_path_buf();
             return Some((child, nearest, dir_suggestions));
         }
-        if parent == ctx.cwd {
+        if parent == norm_cwd {
             break;
         }
         child = parent.to_path_buf();
@@ -711,7 +731,10 @@ fn suggest_similar_paths(ctx: &ToolContext, target: &Path) -> Vec<String> {
         }
     }
 
-    // 2. 扫描父目录（上限 512 条），按子串/前缀/编辑距离排序取最接近的同级项。
+    // 2. 扫描直接父目录（上限 512 条；对显式绝对路径保持既有同级匹配能力），
+    //    先仅填入子串/编辑距离命中（rank <= 1），将同扩展名兜底（rank == 2）留到步骤 3 之后，
+    //    避免同扩展名文件占满槽位饿死一级子目录精确同名文件探测。
+    let mut same_ext_fallback: Vec<String> = Vec::new();
     if let Some(parent) = target.parent()
         && let Some(needle) = target.file_name().and_then(|n| n.to_str())
         && let Ok(read_dir) = std::fs::read_dir(parent)
@@ -726,7 +749,7 @@ fn suggest_similar_paths(ctx: &ToolContext, target: &Path) -> Vec<String> {
             let name = entry.file_name().to_string_lossy().into_owned();
             let lower = name.to_ascii_lowercase();
             let dist = levenshtein(&needle_lower, &lower);
-            let max_dist = (needle_lower.len() / 2).max(3);
+            let max_dist = (needle_lower.chars().count() / 2).max(3);
             let same_ext = needle_ext.as_deref().is_some_and(|ext| {
                 Path::new(&name)
                     .extension()
@@ -745,23 +768,25 @@ fn suggest_similar_paths(ctx: &ToolContext, target: &Path) -> Vec<String> {
             scored.push((rank, dist, name));
         }
         scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-        for (_, _, name) in scored {
-            push_unique(name);
+        for (rank, _, name) in scored {
+            if rank <= 1 {
+                push_unique(name);
+            } else {
+                same_ext_fallback.push(name);
+            }
         }
     }
 
-    // 3. 工作区边界内的有界 1 级子目录同名文件探测（不越界、不静默代读，仅提供建议）。
+    // 3. 工作区边界内的有界 1 级子目录同名文件探测（词法归一化防 `..` 绕过，先排序再截断保证确定性）。
+    let norm_cwd = normalize_lexical(&ctx.cwd);
     if suggestions.len() < MAX_SUGGEST_RESULTS
         && let Some(parent) = target.parent()
-        && parent.starts_with(&ctx.cwd)
+        && normalize_lexical(parent).starts_with(&norm_cwd)
         && let Some(file_name) = target.file_name().and_then(|n| n.to_str())
         && let Ok(read_dir) = std::fs::read_dir(parent)
     {
         let mut subdirs: Vec<std::path::PathBuf> = Vec::new();
-        for entry in read_dir.flatten() {
-            if subdirs.len() >= MAX_SHALLOW_SUBDIR_SCAN {
-                break;
-            }
+        for entry in read_dir.take(MAX_SUGGEST_DIR_SCAN).flatten() {
             if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
                 continue;
             }
@@ -772,17 +797,25 @@ fn suggest_similar_paths(ctx: &ToolContext, target: &Path) -> Vec<String> {
             subdirs.push(entry.path());
         }
         subdirs.sort();
+        subdirs.truncate(MAX_SHALLOW_SUBDIR_SCAN);
         for subdir in subdirs {
             let candidate = subdir.join(file_name);
             if candidate.is_file() {
-                let display = candidate
-                    .strip_prefix(&ctx.cwd)
+                let display = normalize_lexical(&candidate)
+                    .strip_prefix(&norm_cwd)
                     .map(path::display)
                     .unwrap_or_else(|_| path::display(&candidate));
                 if !suggestions.contains(&display) && suggestions.len() < MAX_SUGGEST_RESULTS {
                     suggestions.push(display);
                 }
             }
+        }
+    }
+
+    // 4. 仍有空位时补填步骤 2 的同扩展名兜底建议。
+    for name in same_ext_fallback {
+        if !suggestions.contains(&name) && suggestions.len() < MAX_SUGGEST_RESULTS {
+            suggestions.push(name);
         }
     }
     suggestions
