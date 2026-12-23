@@ -15,15 +15,28 @@ fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
 }
 
 #[test]
-fn ctrl_o_toggles_tool_detail() {
-    let routed = route(
-        key(KeyCode::Char('o'), KeyModifiers::CONTROL),
-        alacritty_terminal::term::TermMode::empty(),
-        FocusedContainer::Panes,
-        None,
-        true,
+fn ctrl_o_is_unmapped_in_lx_input() {
+    let mode = alacritty_terminal::term::TermMode::empty();
+    assert_eq!(
+        route(
+            key(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            mode,
+            FocusedContainer::Panes,
+            None,
+            true,
+        ),
+        None
     );
-    assert_eq!(routed, Some(Routed::Lx(LxInput::ToggleToolDetail)));
+    assert_eq!(
+        route(
+            key(KeyCode::Char('O'), KeyModifiers::CONTROL),
+            mode,
+            FocusedContainer::Panes,
+            None,
+            true,
+        ),
+        None
+    );
 }
 
 #[test]
@@ -52,7 +65,7 @@ fn ctrl_t_cycles_thinking_variant() {
 }
 
 #[test]
-fn alt_arrows_move_the_tool_selection() {
+fn alt_up_recalls_queued_and_alt_down_is_unmapped() {
     let mode = alacritty_terminal::term::TermMode::empty();
     assert_eq!(
         route(
@@ -62,7 +75,7 @@ fn alt_arrows_move_the_tool_selection() {
             None,
             true
         ),
-        Some(Routed::Lx(LxInput::SelectPrevTool))
+        Some(Routed::Lx(LxInput::RecallQueued))
     );
     assert_eq!(
         route(
@@ -72,7 +85,7 @@ fn alt_arrows_move_the_tool_selection() {
             None,
             true
         ),
-        Some(Routed::Lx(LxInput::SelectNextTool))
+        None
     );
 }
 

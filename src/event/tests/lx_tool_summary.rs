@@ -694,7 +694,7 @@ fn v05_subagent_and_btw_panels_toggle_summary_via_mouse_events() {
 }
 
 #[test]
-fn v06_ctrl_o_keeps_existing_behavior_without_toggling_summary() {
+fn v06_ctrl_o_and_alt_arrows_are_noop_in_history() {
     let mut h = Harness::new(vec![
         read_step(0, "c-read"),
         edit_step_with_diff(1, "c-edit"),
@@ -706,43 +706,11 @@ fn v06_ctrl_o_keeps_existing_behavior_without_toggling_summary() {
     assert!(find_row(&before, inner, "■ Edit").is_some());
 
     h.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    h.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    h.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
     assert!(!h.chat().summary_is_expanded("m1", "c-read"));
-    assert!(h.chat().detail_is_expanded("m1", "c-edit"));
-
-    let after = h.render();
-    assert!(find_row(&after, inner, "» Read 1 file").is_some());
-    assert!(find_row(&after, inner, "new_value();").is_some());
-
-    // Also cover `[edit, search]` (collapsible tool AFTER `edit`): Ctrl+O skips hidden `search`
-    // and toggles the visible `edit` diff, and Alt+Up/Down never selects the hidden `search`.
-    let mut h2 = Harness::new(vec![
-        edit_step_with_diff(0, "c-edit"),
-        search_step(1, "c-search"),
-    ]);
-    let inner2 = h2.screen();
-    let before2 = h2.render();
-    assert!(find_row(&before2, inner2, "■ Edit").is_some());
-    assert!(find_row(&before2, inner2, "» Searched for 1 pattern").is_some());
-
-    h2.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
-    assert_eq!(
-        h2.chat().selected_tool,
-        Some(("m1".into(), "c-edit".into()))
-    );
-    h2.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
-    assert_eq!(
-        h2.chat().selected_tool,
-        Some(("m1".into(), "c-edit".into()))
-    );
-
-    h2.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    assert!(h2.chat().detail_is_expanded("m1", "c-edit"));
-    assert!(!h2.chat().detail_is_expanded("m1", "c-search"));
-    assert!(!h2.chat().summary_is_expanded("m1", "c-search"));
-
-    let after2 = h2.render();
-    assert!(find_row(&after2, inner2, "new_value();").is_some());
-    assert!(find_row(&after2, inner2, "» Searched for 1 pattern").is_some());
+    assert!(!h.chat().detail_is_expanded("m1", "c-edit"));
+    assert!(h.state.pane_anywhere(h.pane).unwrap().lx.task.is_none());
 }
 
 #[test]

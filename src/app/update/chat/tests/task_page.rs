@@ -902,12 +902,10 @@ fn new_session_clears_the_previous_plan() {
             steps: vec![("old step".into(), crate::app::state::PlanStepView::Pending)],
             explanation: None,
         });
-        chat.selected_tool = Some(("msg-1".into(), "call-1".into()));
     }
     crate::app::update::chat::new_session(&mut state, pane);
     let chat = &state.pane_anywhere(pane).unwrap().lx.chat;
     assert!(chat.plan.is_none(), "新会话不得继承上一会话的计划");
-    assert!(chat.selected_tool.is_none(), "选中态也要清");
 }
 
 /// 运行中的子 agent 记录（记录里带规范路径）。

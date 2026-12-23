@@ -148,8 +148,8 @@ pub use permission_switch::{
 };
 pub use process::{
     activate_tool_card, apply_interaction_exit, apply_process_exit, apply_process_output,
-    apply_process_snapshot, commit_plan, open_task_for_selected_tool, reconcile_process_records,
-    restore_plan, select_adjacent_tool, settle_tool_detail, toggle_tool_detail,
+    apply_process_snapshot, commit_plan, reconcile_process_records, restore_plan,
+    settle_tool_detail, toggle_tool_detail,
 };
 pub use recap::{
     apply_recap, cancel_pending_recap, on_terminal_focus_gained, on_terminal_focus_lost,

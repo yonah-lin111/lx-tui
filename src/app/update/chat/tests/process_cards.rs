@@ -128,25 +128,6 @@ fn toggle_detail_flips_and_is_keyed_by_stable_ids() {
 }
 
 #[test]
-fn keyboard_shortcut_opens_the_task_panel_on_the_latest_card() {
-    // 卡片没有"展开详情"了：`^o` 改走 `[open]` 同一条路径（打开后台任务面板）。
-    let (mut state, pane) = state_with_command(1);
-    // 面板列的是"本会话的后台进程"，未绑定会话时会被拒绝打开。
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.chat.session_id = Some("session-1".into());
-        assert!(target.lx.chat.toggle_summary_group("msg-1", "call-1"));
-    }
-    assert!(open_task_for_selected_tool(&mut state, pane));
-    let target = state.pane_anywhere(pane).expect("pane");
-    assert_eq!(
-        target.lx.chat.selected_tool,
-        Some(("msg-1".to_string(), "call-1".to_string())),
-        "未选中时自动选最近一张可见可展开卡片"
-    );
-    assert!(target.lx.task.is_some(), "打开了后台任务面板");
-}
-
-#[test]
 fn clicking_a_running_card_opens_the_task_panel_instead_of_toggling() {
     // 长任务卡片没有可折叠内容：点击必须打开后台任务面板并定位该进程。
     let (mut state, pane) = state_with_command(7);
@@ -166,10 +147,6 @@ fn clicking_a_running_card_opens_the_task_panel_instead_of_toggling() {
         target.lx.task.as_ref().and_then(|page| page.focus),
         Some(7),
         "面板高亮定位到该进程"
-    );
-    assert_eq!(
-        target.lx.chat.selected_tool,
-        Some(("msg-1".to_string(), "call-1".to_string()))
     );
     assert!(
         !target.lx.chat.detail_is_expanded("msg-1", "call-1"),
@@ -197,81 +174,6 @@ fn clicking_a_finished_card_toggles_its_detail() {
     let target = state.pane_anywhere(pane).expect("pane");
     assert!(target.lx.task.is_none(), "终态不打开面板");
     assert!(target.lx.chat.detail_is_expanded("msg-1", "call-1"));
-}
-
-#[test]
-fn mcp_identity_card_is_not_expandable_for_keyboard_navigation() {
-    let call = ToolCallView::new("call-mcp", "mcp__codegraph__explore", 0);
-    assert!(matches!(
-        call.detail.as_deref(),
-        Some(ToolDetailView::Mcp(_))
-    ));
-    assert!(
-        !crate::app::update::chat::process::is_expandable(&call),
-        "MCP 身份卡不得进入 Alt+↑/↓ 的可展开卡片导航"
-    );
-}
-
-#[test]
-fn adjacent_selection_moves_within_expandable_cards() {
-    let mut state = AppState::demo_lx();
-    let pane = state.active_tab().layout.focus();
-    let mut first = ToolCallView::new("call-1", "exec_command", 0);
-    first.detail = Some(Box::new(command_detail(1)));
-    let mut second = ToolCallView::new("call-2", "exec_command", 1);
-    second.detail = Some(Box::new(command_detail(2)));
-    let target = state.pane_mut_anywhere(pane).expect("pane");
-    let mut message = message_with(first);
-    message
-        .steps
-        .push(crate::app::state::AssistantStepView::Tool {
-            position: 1,
-            call: second,
-        });
-    target.lx.chat.messages = vec![message];
-    assert!(target.lx.chat.toggle_summary_group("msg-1", "call-1"));
-
-    assert!(select_adjacent_tool(&mut state, pane, true));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .selected_tool,
-        Some(("msg-1".to_string(), "call-1".to_string()))
-    );
-    assert!(select_adjacent_tool(&mut state, pane, true));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .selected_tool,
-        Some(("msg-1".to_string(), "call-2".to_string()))
-    );
-    // 末尾不越界。
-    assert!(select_adjacent_tool(&mut state, pane, true));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .selected_tool,
-        Some(("msg-1".to_string(), "call-2".to_string()))
-    );
-    assert!(select_adjacent_tool(&mut state, pane, false));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .selected_tool,
-        Some(("msg-1".to_string(), "call-1".to_string()))
-    );
 }
 
 #[test]
@@ -896,10 +798,15 @@ fn state_with_file_card() -> (AppState, PaneId) {
 }
 
 #[test]
-fn file_card_shortcut_toggles_detail_instead_of_opening_task_page() {
-    // 文件卡片没有后台进程：`^o` 必须是展开/收起，绝不能误开任务面板。
+fn clicking_file_card_toggles_detail_instead_of_opening_task_page() {
     let (mut state, pane) = state_with_file_card();
-    assert!(open_task_for_selected_tool(&mut state, pane));
+    assert!(activate_tool_card(
+        &mut state,
+        pane,
+        "msg-1",
+        "call-1",
+        crate::app::state::CardSection::Body
+    ));
     assert!(
         state
             .pane_anywhere(pane)
@@ -907,13 +814,19 @@ fn file_card_shortcut_toggles_detail_instead_of_opening_task_page() {
             .lx
             .chat
             .detail_is_expanded("msg-1", "call-1"),
-        "第一次按键展开"
+        "第一次点击展开"
     );
     assert!(
         state.pane_anywhere(pane).expect("pane").lx.task.is_none(),
         "文件卡片不得打开任务面板"
     );
-    assert!(open_task_for_selected_tool(&mut state, pane));
+    assert!(activate_tool_card(
+        &mut state,
+        pane,
+        "msg-1",
+        "call-1",
+        crate::app::state::CardSection::Body
+    ));
     assert!(
         !state
             .pane_anywhere(pane)
@@ -921,103 +834,7 @@ fn file_card_shortcut_toggles_detail_instead_of_opening_task_page() {
             .lx
             .chat
             .detail_is_expanded("msg-1", "call-1"),
-        "再次按键收起"
+        "再次点击收起"
     );
     assert!(state.pane_anywhere(pane).expect("pane").lx.task.is_none());
-}
-
-#[test]
-fn file_card_without_diff_keeps_task_page_routing() {
-    // 旧记录（没有 diff 正文）不是可展开卡片：保持原有的任务面板路径。
-    let (mut state, pane) = state_with_file_card();
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        if let crate::app::state::AssistantStepView::Tool { call, .. } =
-            &mut target.lx.chat.messages[0].steps[0]
-        {
-            call.detail = Some(Box::new(ToolDetailView::File(
-                crate::app::state::FileDiffDetailView::default(),
-            )));
-        }
-        target.lx.chat.session_id = Some("session-1".into());
-    }
-    assert!(open_task_for_selected_tool(&mut state, pane));
-    let target = state.pane_anywhere(pane).expect("pane");
-    assert!(target.lx.task.is_some(), "无差异文件卡片仍走任务面板");
-}
-
-#[test]
-fn ctrl_o_and_adjacent_selection_skip_tools_hidden_by_collapsed_summary() {
-    use crate::app::state::{SearchDetailView, SearchMatchView};
-
-    let (mut state, pane) = state_with_file_card();
-    let mut search = ToolCallView::new("call-search", "search", 1);
-    search.status = ToolStatus::Completed;
-    search.detail = Some(Box::new(ToolDetailView::Search(SearchDetailView {
-        matches: vec![SearchMatchView {
-            path: "src/lib.rs".into(),
-            line: 1,
-            text: "fn main() {}".into(),
-            line_truncated: false,
-        }],
-        truncated: false,
-        files_scanned: 1,
-    })));
-    {
-        let target = state.pane_mut_anywhere(pane).expect("pane");
-        target.lx.chat.messages[0]
-            .steps
-            .push(crate::app::state::AssistantStepView::Tool {
-                position: 1,
-                call: search,
-            });
-        // 模拟用户曾展开并选中内卡后又收起摘要组，selected_tool 仍指向被隐藏的 search。
-        target.lx.chat.selected_tool = Some(("msg-1".into(), "call-search".into()));
-    }
-
-    // Alt+↑/↓ 仅包含可见卡片 edit，忽略折叠隐藏的 search。
-    assert_eq!(
-        crate::app::update::chat::process::expandable_cards(
-            &state.pane_anywhere(pane).expect("pane").lx.chat
-        ),
-        vec![("msg-1".to_string(), "call-1".to_string())]
-    );
-    assert!(select_adjacent_tool(&mut state, pane, true));
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .selected_tool,
-        Some(("msg-1".to_string(), "call-1".to_string()))
-    );
-
-    // 把陈旧 selected_tool 设回被隐藏的 search：Ctrl+O 跳过它并切换可见的 edit 卡片。
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .selected_tool = Some(("msg-1".into(), "call-search".into()));
-    assert!(open_task_for_selected_tool(&mut state, pane));
-    let chat = &state.pane_anywhere(pane).expect("pane").lx.chat;
-    assert!(chat.detail_is_expanded("msg-1", "call-1"));
-    assert!(!chat.detail_is_expanded("msg-1", "call-search"));
-}
-
-#[test]
-fn ctrl_o_on_only_collapsed_command_opens_task_page_without_selecting_hidden_tool() {
-    let (mut state, pane) = state_with_command(1);
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .session_id = Some("session-1".into());
-
-    assert!(!select_adjacent_tool(&mut state, pane, true));
-    assert!(open_task_for_selected_tool(&mut state, pane));
-    let target = state.pane_anywhere(pane).expect("pane");
-    assert!(target.lx.task.is_some());
-    assert_eq!(target.lx.chat.selected_tool, None);
 }

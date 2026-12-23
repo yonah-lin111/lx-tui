@@ -146,8 +146,6 @@ pub enum LxInput {
     Escape,
     /// Ctrl+T：循环切换当前模型的思考档位（Native 与 AI Web）。
     CycleThinking,
-    /// Ctrl+O：切换当前（或最近）工具卡片详情展开。
-    ToggleToolDetail,
     /// Ctrl+F：`/resume` 历史面板打开时原地切换高亮会话的收藏状态。
     ToggleFavorite,
     /// Ctrl+D：停止后台任务面板里高亮的进程。
@@ -157,10 +155,8 @@ pub enum LxInput {
     StopProcess,
     /// Ctrl+B：将当前前台运行中的 Shell 命令（Agent `exec_command` 或用户 `!cmd`）移至后台（不杀进程）。
     BackgroundShell,
-    /// Alt+↑：按时间线选择上一张可展开工具卡片。
-    SelectPrevTool,
-    /// Alt+↓：按时间线选择下一张可展开工具卡片。
-    SelectNextTool,
+    /// Alt+↑：Automation 模式下将队尾排队消息拉回输入框重编（非 Automation / 空队列时无副作用）。
+    RecallQueued,
     /// PageUp / PageDown：后台任务面板里翻滚动上方的消息列表。
     PageUp,
     PageDown,

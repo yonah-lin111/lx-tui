@@ -322,6 +322,7 @@ impl LxChat {
     }
 
     /// 该工具当前是否正处于未展开折叠摘要组内（屏幕上不可见）。
+    #[cfg(test)]
     pub fn tool_hidden_by_collapsed_summary(&self, message_id: &str, call_id: &str) -> bool {
         let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
             return false;
