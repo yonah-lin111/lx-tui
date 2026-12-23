@@ -13,7 +13,6 @@ use crate::chat::events::PartKind;
 use crate::ui::{style, text};
 
 use super::super::Grid;
-use super::paint::thinking_duration;
 use super::tool::{Segment, TEXT_SAMPLE_CHARS, effective_status, put_segments, single_line};
 use super::{HistorySource, visible_row};
 
@@ -89,185 +88,33 @@ pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
     "mcp".to_string()
 }
 
-/// 运行中大折叠组的实时 Hint 最大字符列宽。
-const LIVE_HINT_MAX_COLS: usize = 28;
-
-/// 运行中大折叠组的当前活跃工具提示归属段。
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum LiveHintTarget {
-    Explore,
-    Shell,
-    Mcp(String),
-    Other(String),
-}
-
-/// 运行中大折叠组的当前活跃工具简短提示。
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LiveHint {
-    target: LiveHintTarget,
-    /// 已单行净化并按列宽预截断的简短提示（不含外层括号）。
-    preview: String,
-}
-
-/// 提取路径末两段（或基名），用于运行态实时 Hint（如 `src/ui/lx/selection.rs` → `lx/selection.rs`）。
-fn short_path_tail(path: &str) -> String {
-    let cleaned = single_line(path, 160);
-    let trimmed = cleaned.trim_end_matches(['/', '\\']);
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let parts: Vec<&str> = trimmed
-        .split(['/', '\\'])
-        .filter(|part| !part.is_empty())
-        .collect();
-    match parts.as_slice() {
-        [] => String::new(),
-        [only] => (*only).to_string(),
-        [.., parent, leaf] => format!("{parent}/{leaf}"),
-    }
-}
-
-/// 提取 MCP 工具的短工具名（不含 server 前缀）。
-fn mcp_short_tool_name(call: &ToolCallView) -> String {
-    if let Some(ToolDetailView::Mcp(view)) = call.detail.as_deref() {
-        let tool = single_line(&view.tool, LIVE_HINT_MAX_COLS);
-        if !tool.is_empty() {
-            return tool;
-        }
-    }
-    if let Some((_, tool)) = crate::mcp::naming::split_qualified(&call.name) {
-        let tool = single_line(tool, LIVE_HINT_MAX_COLS);
-        if !tool.is_empty() {
-            return tool;
-        }
-    }
-    single_line(&call.name, LIVE_HINT_MAX_COLS)
-}
-
-/// 提取运行中可折叠工具的实时上下文提示（纯函数，零 IO、零 `unwrap`）。
-fn extract_live_hint(call: &ToolCallView) -> Option<LiveHint> {
-    let raw = match call.name.as_str() {
-        "read" => call
-            .summary
-            .as_deref()
-            .and_then(|summary| summary.path.as_deref())
-            .map(short_path_tail)
-            .filter(|s| !s.is_empty())?,
-        "search" | "glob" => {
-            let pattern = call
-                .summary
-                .as_deref()
-                .and_then(|summary| summary.pattern.as_deref())?;
-            let cleaned = single_line(pattern, LIVE_HINT_MAX_COLS);
-            if cleaned.is_empty() {
-                return None;
-            }
-            format!("\"{cleaned}\"")
-        }
-        "web_search" => {
-            let query = match call.detail.as_deref() {
-                Some(ToolDetailView::WebSearch(view)) => view.queries.first().map(String::as_str),
-                _ => None,
-            }
-            .or_else(|| {
-                call.summary
-                    .as_deref()
-                    .and_then(|summary| summary.pattern.as_deref())
-            })?;
-            let cleaned = single_line(query, LIVE_HINT_MAX_COLS);
-            if cleaned.is_empty() {
-                return None;
-            }
-            format!("\"{cleaned}\"")
-        }
-        "exec_command" | "write_stdin" => {
-            let cmd = match call.detail.as_deref() {
-                Some(ToolDetailView::Command(view)) => Some(view.command.as_str()),
-                Some(ToolDetailView::Interaction(view)) => Some(view.command.as_str()),
-                _ => None,
-            }?;
-            let cleaned = single_line(cmd, LIVE_HINT_MAX_COLS);
-            if cleaned.is_empty() {
-                return None;
-            }
-            format!("$ {cleaned}")
-        }
-        name if crate::mcp::is_mcp_or_resource_tool(name) => {
-            let tool = mcp_short_tool_name(call);
-            if tool.is_empty() {
-                return None;
-            }
-            tool
-        }
-        _ => return None,
-    };
-    let preview = text::ellipsize_width(&raw, LIVE_HINT_MAX_COLS);
-    if preview.is_empty() {
-        return None;
-    }
-    let target = match call.name.as_str() {
-        "read" | "search" | "glob" | "web_search" | "curr_time" => LiveHintTarget::Explore,
-        "exec_command" | "write_stdin" => LiveHintTarget::Shell,
-        name if crate::mcp::is_mcp_or_resource_tool(name) => {
-            LiveHintTarget::Mcp(mcp_server_name(call))
-        }
-        _ => LiveHintTarget::Other(single_line(&call.name, TEXT_SAMPLE_CHARS)),
-    };
-    Some(LiveHint { target, preview })
-}
-
-/// 供块缓存指纹调用：提取运行中工具的实时 Hint 预览文本。
-pub(super) fn live_hint_preview(call: &ToolCallView) -> Option<String> {
-    extract_live_hint(call).map(|hint| hint.preview)
-}
-
-/// 组内统计快照（纯值，按固定桶与首次出现顺序汇总）。
+/// 组内统计快照（对齐 `opencode-v2` `activity_summary`：仅对已完成项单调计数，避免标题宽度频繁跳动）。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SummaryStats {
-    thought_count: usize,
-    thought_running: bool,
-    thought_duration_ms: i64,
-    read_count: usize,
-    read_running: bool,
-    search_count: usize,
-    search_running: bool,
-    web_search_count: usize,
-    web_search_running: bool,
-    /// `(server_name, count, any_running)` 按首次出现保序。
-    mcp_servers: Vec<(String, usize, bool)>,
-    shell_count: usize,
-    shell_running: bool,
-    curr_time_count: usize,
-    curr_time_running: bool,
-    /// `(tool_name, count, any_running)` 按首次出现保序。
-    other_tools: Vec<(String, usize, bool)>,
+    thought_done: usize,
+    read_done: usize,
+    search_done: usize,
+    web_search_done: usize,
+    command_done: usize,
+    curr_time_done: usize,
+    /// `(server_name, completed_count)` 按首次出现保序。
+    mcp_servers: Vec<(String, usize)>,
+    /// `(tool_name, completed_count)` 按首次出现保序（非 MCP 系统/辅助/自定义工具）。
+    other_tools: Vec<(String, usize)>,
     hook_count: usize,
     failed: usize,
     interrupted: usize,
     cancelled: usize,
-    /// 组内最后一个处于运行态的工具目标提示；全部完成后自动为 None。
-    active_hint: Option<LiveHint>,
+    any_running: bool,
+    /// 整组尚无已完成项时的首个运行态短状态 `(kind, optional_name)`。
+    first_busy: Option<(&'static str, Option<String>)>,
 }
 
-impl SummaryStats {
-    fn any_running(&self) -> bool {
-        self.thought_running
-            || self.read_running
-            || self.search_running
-            || self.web_search_running
-            || self.mcp_servers.iter().any(|(_, _, running)| *running)
-            || self.shell_running
-            || self.curr_time_running
-            || self.other_tools.iter().any(|(_, _, running)| *running)
-    }
-}
-
-fn push_named_bucket(buckets: &mut Vec<(String, usize, bool)>, key: String, running: bool) {
-    if let Some(entry) = buckets.iter_mut().find(|(existing, _, _)| *existing == key) {
+fn push_named_count(buckets: &mut Vec<(String, usize)>, key: String) {
+    if let Some(entry) = buckets.iter_mut().find(|(existing, _)| *existing == key) {
         entry.1 += 1;
-        entry.2 |= running;
     } else {
-        buckets.push((key, 1, running));
+        buckets.push((key, 1));
     }
 }
 
@@ -290,11 +137,13 @@ fn collect_stats(
         let step_index = first_step + offset;
         match step {
             AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
-                stats.thought_count += 1;
                 if source.chat.reasoning_streaming(message_index, step_index) {
-                    stats.thought_running = true;
-                } else if let Some(duration) = thinking_duration(part) {
-                    stats.thought_duration_ms = stats.thought_duration_ms.saturating_add(duration);
+                    stats.any_running = true;
+                    if stats.first_busy.is_none() {
+                        stats.first_busy = Some(("thought", None));
+                    }
+                } else {
+                    stats.thought_done += 1;
                 }
             }
             AssistantStepView::Tool { call, .. } => {
@@ -309,49 +158,44 @@ fn collect_stats(
                     ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running
                 );
                 let shell_running = is_shell_process_running(call);
+                let active = is_running || shell_running;
                 match status {
                     ToolStatus::Failed => stats.failed += 1,
                     ToolStatus::Interrupted => stats.interrupted += 1,
                     ToolStatus::Cancelled => stats.cancelled += 1,
                     _ => {}
                 }
+                if active {
+                    stats.any_running = true;
+                    if stats.first_busy.is_none() {
+                        let busy = match call.name.as_str() {
+                            "read" => ("read", None),
+                            "search" | "glob" => ("search", None),
+                            "web_search" => ("web_search", None),
+                            "exec_command" | "write_stdin" | "inspect_command" => ("command", None),
+                            "curr_time" => ("curr_time", None),
+                            name if crate::mcp::is_mcp_or_resource_tool(name) => {
+                                ("mcp", Some(mcp_server_name(call)))
+                            }
+                            _ => ("tool", Some(single_line(&call.name, TEXT_SAMPLE_CHARS))),
+                        };
+                        stats.first_busy = Some(busy);
+                    }
+                    continue;
+                }
                 match call.name.as_str() {
-                    "read" => {
-                        stats.read_count += 1;
-                        stats.read_running |= is_running;
-                    }
-                    "search" | "glob" => {
-                        stats.search_count += 1;
-                        stats.search_running |= is_running;
-                    }
-                    "web_search" => {
-                        stats.web_search_count += 1;
-                        stats.web_search_running |= is_running;
-                    }
+                    "read" => stats.read_done += 1,
+                    "search" | "glob" => stats.search_done += 1,
+                    "web_search" => stats.web_search_done += 1,
+                    "exec_command" | "write_stdin" | "inspect_command" => stats.command_done += 1,
+                    "curr_time" => stats.curr_time_done += 1,
                     name if crate::mcp::is_mcp_or_resource_tool(name) => {
-                        push_named_bucket(
-                            &mut stats.mcp_servers,
-                            mcp_server_name(call),
-                            is_running,
-                        );
-                    }
-                    "exec_command" | "write_stdin" => {
-                        stats.shell_count += 1;
-                        stats.shell_running |= is_running || shell_running;
-                    }
-                    "curr_time" => {
-                        stats.curr_time_count += 1;
-                        stats.curr_time_running |= is_running;
+                        push_named_count(&mut stats.mcp_servers, mcp_server_name(call));
                     }
                     _ => {
                         let name = single_line(&call.name, TEXT_SAMPLE_CHARS);
-                        push_named_bucket(&mut stats.other_tools, name, is_running);
+                        push_named_count(&mut stats.other_tools, name);
                     }
-                }
-                if (is_running || shell_running)
-                    && let Some(hint) = extract_live_hint(call)
-                {
-                    stats.active_hint = Some(hint);
                 }
             }
             AssistantStepView::Hook { event, .. }
@@ -419,94 +263,64 @@ impl SummaryLine {
     }
 }
 
-/// 摘要头的逻辑拆分：2 列前缀 + 带 Hint 正文 + 无 Hint 回退正文 + 末尾异常状态后缀。
+/// 摘要头的逻辑拆分：2 列前缀 + 稳定计数正文 + 末尾异常状态后缀。
 struct SummaryParts {
     prefix: Segment,
     body: String,
-    body_no_hint: String,
     tail: Vec<Segment>,
 }
 
-/// 按语义段（Thought · Explore · Shell · MCP · Other）拼装摘要正文。
-fn compose_summary_body(stats: &SummaryStats, hint: Option<&LiveHint>) -> Option<String> {
-    let mut sections = Vec::new();
-    if stats.thought_count > 0 {
-        sections.push(text::agent::summary_thought_label(
-            stats.thought_running,
-            stats.thought_duration_ms,
+/// 按固定短桶拼装单调递增计数正文（尚无完成项时回落到首个运行项短状态词）。
+fn compose_summary_body(stats: &SummaryStats) -> Option<String> {
+    let mut clauses = Vec::new();
+    if stats.thought_done > 0 {
+        clauses.push(text::agent::summary_thought_count_label(stats.thought_done));
+    }
+    if stats.read_done > 0 {
+        clauses.push(text::agent::summary_read_count_label(stats.read_done));
+    }
+    if stats.search_done > 0 {
+        clauses.push(text::agent::summary_search_count_label(stats.search_done));
+    }
+    if stats.web_search_done > 0 {
+        clauses.push(text::agent::summary_web_search_count_label(
+            stats.web_search_done,
         ));
     }
-    if let Some(mut explore) = text::agent::summary_explore_label(
-        stats.read_count,
-        stats.read_running,
-        stats.search_count,
-        stats.search_running,
-        stats.web_search_count,
-        stats.web_search_running,
-        stats.curr_time_count,
-        stats.curr_time_running,
-    ) {
-        if let Some(h) = hint
-            && h.target == LiveHintTarget::Explore
-        {
-            explore.push_str(" (");
-            explore.push_str(&h.preview);
-            explore.push(')');
-        }
-        sections.push(explore);
+    if stats.command_done > 0 {
+        clauses.push(text::agent::summary_command_count_label(stats.command_done));
     }
-    if stats.shell_count > 0 {
-        let mut shell = text::agent::summary_shell_label(stats.shell_count, stats.shell_running);
-        if let Some(h) = hint
-            && h.target == LiveHintTarget::Shell
-        {
-            shell.push_str(" (");
-            shell.push_str(&h.preview);
-            shell.push(')');
-        }
-        sections.push(shell);
+    if stats.curr_time_done > 0 {
+        clauses.push(text::agent::summary_curr_time_count_label(
+            stats.curr_time_done,
+        ));
     }
-    for (server, n, running) in &stats.mcp_servers {
-        let mut mcp = text::agent::summary_mcp_label(server, *n, *running);
-        if let Some(h) = hint
-            && matches!(&h.target, LiveHintTarget::Mcp(target) if target == server)
-        {
-            mcp.push_str(" (");
-            mcp.push_str(&h.preview);
-            mcp.push(')');
-        }
-        sections.push(mcp);
+    for (server, n) in &stats.mcp_servers {
+        clauses.push(text::agent::summary_mcp_count_label(server, *n));
     }
-    for (name, n, running) in &stats.other_tools {
-        let mut tool = text::agent::summary_tool_label(name, *n, *running);
-        if let Some(h) = hint
-            && matches!(&h.target, LiveHintTarget::Other(target) if target == name)
-        {
-            tool.push_str(" (");
-            tool.push_str(&h.preview);
-            tool.push(')');
-        }
-        sections.push(tool);
+    for (name, n) in &stats.other_tools {
+        clauses.push(text::agent::summary_system_tool_count_label(name, *n));
     }
 
-    if sections.is_empty() {
+    let mut body = if !clauses.is_empty() {
+        clauses.join(text::agent::SUMMARY_CLAUSE_SEP)
+    } else if let Some((kind, detail)) = &stats.first_busy {
+        text::agent::summary_busy_label(kind, detail.as_deref())
+    } else {
         return None;
-    }
+    };
 
-    let running = stats.any_running();
-    let mut body =
-        text::agent::capitalize_ascii_sentence(&sections.join(text::agent::SUMMARY_SECTION_SEP));
     if stats.hook_count > 0 {
         body.push_str(text::LX_CHAT_TOOL_STATUS_SEP);
         body.push_str(&text::hooks::summary_hooks_label(stats.hook_count));
     }
-    if running {
+    if stats.any_running {
         body.push_str(text::agent::SUMMARY_ELLIPSIS);
     }
     Some(body)
 }
 
-/// 拆分构造摘要的逻辑部分：2 列前缀 + 压暗正文（含/不含实时 Hint）+ 末尾异常状态后缀。
+/// 拆分构造摘要的逻辑部分：2 列前缀 + 压暗稳定计数正文 + 末尾异常状态后缀。
 fn build_parts(
     source: HistorySource<'_>,
     message_index: usize,
@@ -516,18 +330,10 @@ fn build_parts(
     animated: bool,
 ) -> Option<SummaryParts> {
     let stats = collect_stats(source, message_index, first_step, count);
-    let running = stats.any_running();
-    let active_hint = running.then_some(stats.active_hint.as_ref()).flatten();
-    let body_no_hint = compose_summary_body(&stats, None)?;
-    let body = if active_hint.is_some() {
-        compose_summary_body(&stats, active_hint).unwrap_or_else(|| body_no_hint.clone())
-    } else {
-        body_no_hint.clone()
-    };
-
+    let body = compose_summary_body(&stats)?;
     let (prefix, prefix_style) = summary_prefix(
         expanded,
-        running,
+        stats.any_running,
         source.chat.loading_frame,
         animated && source.animating,
     );
@@ -557,7 +363,6 @@ fn build_parts(
     Some(SummaryParts {
         prefix: Segment::new(prefix, prefix_style),
         body,
-        body_no_hint,
         tail,
     })
 }
@@ -1002,22 +807,6 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
     assemble_summary_lines(prefix, out_lines)
 }
 
-/// 判定带实时 Hint 的正文是否能在 3 行内完整容纳（无需截断）。
-fn fits_within_summary_lines(body: &str, tail: &[Segment], width: u16) -> bool {
-    let total_width = usize::from(width);
-    let indent = usize::from(CONTINUATION_INDENT);
-    if total_width <= indent + 1 {
-        return false;
-    }
-    let body_width = total_width - indent;
-    let body_atoms = tokenize_body(body);
-    let tail_atoms = tokenize_tail(tail);
-    let mut all_atoms = Vec::with_capacity(body_atoms.len() + tail_atoms.len());
-    all_atoms.extend(body_atoms);
-    all_atoms.extend(tail_atoms);
-    wrap_atoms(&all_atoms, body_width).len() <= MAX_SUMMARY_LINES
-}
-
 /// 唯一排版入口：供行数、每行命中区间与绘制共享，保证 1:1 同源。
 fn layout_header_lines(
     source: HistorySource<'_>,
@@ -1032,15 +821,7 @@ fn layout_header_lines(
     else {
         return Vec::new();
     };
-    // 超出 3 行预算时优先丢弃实时 Hint，保留核心计数与异常后缀。
-    let chosen_body = if parts.body != parts.body_no_hint
-        && !fits_within_summary_lines(&parts.body, &parts.tail, width)
-    {
-        &parts.body_no_hint
-    } else {
-        &parts.body
-    };
-    wrap_summary(parts.prefix, chosen_body, parts.tail, width)
+    wrap_summary(parts.prefix, &parts.body, parts.tail, width)
 }
 
 /// 计算摘要头逐行实际文字显示列区间（0..=3 行），供快照行数与点击命中仅覆盖文字区。
@@ -1145,17 +926,6 @@ pub(super) fn sticky_single_line_segments(
         return full;
     }
 
-    // 超宽时优先回退到不含实时 Hint 的核心摘要，避免 Hint 挤掉主计数或异常后缀。
-    let fallback_body = if parts.body != parts.body_no_hint {
-        let no_hint = assemble(&parts.body_no_hint);
-        if segments_char_cols(&no_hint) <= limit {
-            return no_hint;
-        }
-        &parts.body_no_hint
-    } else {
-        &parts.body
-    };
-
     let prefix_w = segments_char_cols(std::slice::from_ref(&parts.prefix));
     let tail_w = segments_char_cols(&parts.tail);
     // 优先保留完整异常后缀（如 ` · 2 failed`），只截断正文并在正文尾部补 `…`。
@@ -1164,7 +934,7 @@ pub(super) fn sticky_single_line_segments(
         let mut out = Vec::with_capacity(2 + parts.tail.len());
         out.push(parts.prefix);
         if body_budget > 0 {
-            let truncated = truncate_text_with_ellipsis(fallback_body, body_budget);
+            let truncated = truncate_text_with_ellipsis(&parts.body, body_budget);
             if !truncated.is_empty() {
                 out.push(Segment::new(truncated, style::muted()));
             }
@@ -1173,7 +943,7 @@ pub(super) fn sticky_single_line_segments(
         return coalesce_segments(out);
     }
 
-    fit_single_line(assemble(fallback_body), width)
+    fit_single_line(full, width)
 }
 
 /// 置顶大折叠头单行实际文字显示列宽（供点击命中仅覆盖文字区，避免点行尾空白误收起）。

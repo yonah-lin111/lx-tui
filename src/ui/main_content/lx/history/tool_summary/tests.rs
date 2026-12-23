@@ -177,10 +177,19 @@ fn is_collapsible_tool_matches_inclusion_and_exclusion_lists() {
     for collapsible in [
         "read",
         "search",
+        "glob",
         "web_search",
         "curr_time",
         "exec_command",
         "write_stdin",
+        "inspect_command",
+        "change_directory",
+        "list_agents",
+        "wait_agent",
+        "close_agent",
+        "interrupt_agent",
+        "cancel_agent_input",
+        "preview",
         "mcp__codegraph__codegraph_explore",
         "list_resources",
         "list_resource_templates",
@@ -195,17 +204,17 @@ fn is_collapsible_tool_matches_inclusion_and_exclusion_lists() {
 
     for non_collapsible in [
         "edit",
+        "apply_patch",
         "write",
         "ask",
+        "ask_async",
         "update_plan",
+        "enter_plan",
+        "request_build",
         "spawn_agent",
         "send_input",
-        "interrupt_agent",
         "resume_agent",
-        "wait_agent",
-        "close_agent",
-        "list_agents",
-        "cancel_agent_input",
+        "hybrid_agent",
     ] {
         assert!(
             !is_collapsible_tool(&call_named(non_collapsible)),
@@ -481,11 +490,11 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         segs,
         vec![
             Segment::new("» ", style::muted()),
-            Segment::new("Ran 1 command · called codebase-memory-mcp", style::muted())
+            Segment::new("1 command, mcp codebase-memory-mcp", style::muted())
         ]
     );
 
-    // 2. Thought for 4.0s · ran 1 command
+    // 2. 1 thought, 1 command
     chat.messages = vec![make_message(
         "m2",
         "assistant",
@@ -507,11 +516,11 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         segs,
         vec![
             Segment::new("» ", style::muted()),
-            Segment::new("Thought for 4.0s · ran 1 command", style::muted())
+            Segment::new("1 thought, 1 command", style::muted())
         ]
     );
 
-    // 3. Thought for 901ms · ran 3 commands · 1 failed (红)
+    // 3. 2 thoughts, 3 commands · 1 failed (红)
     chat.messages = vec![make_message(
         "m3",
         "assistant",
@@ -536,13 +545,13 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         segs,
         vec![
             Segment::new("» ", style::muted()),
-            Segment::new("Thought for 901ms · ran 3 commands", style::muted()),
+            Segment::new("2 thoughts, 3 commands", style::muted()),
             Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
             Segment::new("1 failed", style::agent_fail()),
         ]
     );
 
-    // 4. 进行时 + 实时 Hint + 省略号（含流式思考与后台仍在跑的 shell）
+    // 4. 整组尚无已完成项时：仅显示首个运行项短状态词 + 省略号
     chat.messages = vec![make_message(
         "m4",
         "assistant",
@@ -566,10 +575,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         segs_static,
         vec![
             Segment::new("« ", style::muted()),
-            Segment::new(
-                "Thinking · reading 1 file · running 1 command ($ sleep 10)…",
-                style::muted()
-            ),
+            Segment::new("Thinking…", style::muted()),
         ]
     );
     let segs_anim = build_segments(
@@ -584,14 +590,11 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         segs_anim,
         vec![
             Segment::new("« ", style::chat_step_mark_running_body()),
-            Segment::new(
-                "Thinking · reading 1 file · running 1 command ($ sleep 10)…",
-                style::muted()
-            ),
+            Segment::new("Thinking…", style::muted()),
         ]
     );
 
-    // 5. 多 MCP 保序聚合 + 探索合并 + interrupted / cancelled 后缀
+    // 5. 多 MCP 保序聚合（仅 MCP 用 `(N)`）+ 非 MCP 系统工具直出名称不含 `(N)` + 三态后缀
     chat.messages = vec![make_message(
         "m5",
         "assistant",
@@ -639,7 +642,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         vec![
             Segment::new("» ", style::muted()),
             Segment::new(
-                "Thought · explored 2 files, 1 search, 2 web searches, time · ran 1 command · called codegraph (2) · called codebase-memory-mcp · called custom_tool",
+                "1 thought, 2 reads, 1 search, 2 web searches, 1 command, 1 time check, mcp codegraph (2), mcp codebase-memory-mcp, 1 custom_tool",
                 style::muted()
             ),
             Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
@@ -705,11 +708,11 @@ fn fit_single_line_and_header_row_cols_handle_narrow_widths_and_cjk() {
     );
     assert_eq!(
         header_row_cols(source, 0, 0, 1, false, 12),
-        vec![Some((0, 8)), Some((2, 10))]
+        vec![Some((0, 5)), Some((2, 10))]
     );
     assert_eq!(
         header_row_cols(source, 0, 0, 1, false, 80),
-        vec![Some((0, 17))]
+        vec![Some((0, 14))]
     );
 }
 
@@ -932,7 +935,7 @@ fn draw_header_renders_grid_cells_and_advances_row_index() {
     assert_eq!(row_index, 2);
 
     let y = 4; // rect.y(3) + (1 - 0)
-    let expected = "» Ran 1 command · 1 failed";
+    let expected = "» 1 command · 1 failed";
     let mut actual = String::new();
     for dx in 0..expected.width() as u16 {
         let cell = grid.cell(rect.x + dx, y);
@@ -943,8 +946,7 @@ fn draw_header_renders_grid_cells_and_advances_row_index() {
     assert_eq!(actual, expected);
     assert_eq!(grid.cell(rect.x, y).style, style::muted());
     assert_eq!(
-        grid.cell(rect.x + "» Ran 1 shell command · ".width() as u16, y)
-            .style,
+        grid.cell(rect.x + "» 1 command · ".width() as u16, y).style,
         style::agent_fail()
     );
     // 行尾之后保持空白
@@ -1141,7 +1143,7 @@ fn scan_group_and_build_segments_bridge_whitespace_and_absorb_trailing_thought()
         segs,
         vec![
             Segment::new("» ", style::chat_step_mark_running_body()),
-            Segment::new("Thinking · ran 1 command…", style::muted()),
+            Segment::new("1 command…", style::muted()),
         ]
     );
 }
@@ -1216,7 +1218,7 @@ fn summary_line_counts_tool_and_inline_hooks_without_double_counting() {
         segs1,
         vec![
             Segment::new("» ", style::muted()),
-            Segment::new("Explored 1 file · 1 hook", style::muted()),
+            Segment::new("1 read · 1 hook", style::muted()),
         ]
     );
 
@@ -1274,7 +1276,7 @@ fn summary_line_counts_tool_and_inline_hooks_without_double_counting() {
         segs3,
         vec![
             Segment::new("» ", style::muted()),
-            Segment::new("Explored 1 file · ran 1 command · 3 hooks", style::muted()),
+            Segment::new("1 read, 1 command · 3 hooks", style::muted()),
             Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
             Segment::new("1 failed", style::agent_fail()),
         ]
@@ -1282,11 +1284,11 @@ fn summary_line_counts_tool_and_inline_hooks_without_double_counting() {
 }
 
 #[test]
-fn live_hint_tracks_active_tool_drops_on_completion_and_yields_on_narrow_width() {
+fn stable_monotonic_counts_never_jitter_with_running_args_and_include_b1_tools() {
     let mut chat = LxChat::new();
     let compact = LxCompact::default();
 
-    // 1. read 运行态 Hint（末两段路径）
+    // 1. 尚无完成项时：仅显示固定短状态词 `Reading…`，不因路径长度变化导致宽度跳动。
     let mut read_call = call_named("read");
     read_call.call_id = "c1".into();
     read_call.status = ToolStatus::Running;
@@ -1311,81 +1313,77 @@ fn live_hint_tracks_active_tool_drops_on_completion_and_yields_on_narrow_width()
         false,
         false,
     );
-    assert_eq!(
-        segs[1].text, "Reading 1 file (lx/selection.rs)…",
-        "单个运行中 read 应附末两段路径 Hint"
-    );
+    assert_eq!(segs[1].text, "Reading…");
 
-    // 2. 完成瞬间自动切过去时并移除 Hint
+    // 2. 完成 1 项 + 新工具运行中：稳定显示已完成计数 + `…`，不拼动态参数预览。
     let mut read_done = read_call;
     read_done.status = ToolStatus::Completed;
-    chat.messages = vec![make_message(
-        "m1",
-        "assistant",
-        "complete",
-        vec![AssistantStepView::Tool {
-            position: 0,
-            call: read_done,
-        }],
-    )];
-    let segs_done = build_segments(
-        HistorySource::from_chat(&chat, &compact),
-        0,
-        0,
-        1,
-        false,
-        false,
-    );
-    assert_eq!(segs_done[1].text, "Explored 1 file");
-
-    // 3. search + MCP 运行态 Hint + 窄屏置顶优先丢弃 Hint 保留主计数与红色 failed 后缀
-    let mut search_call = call_named("search");
-    search_call.call_id = "c2".into();
-    search_call.status = ToolStatus::Running;
-    search_call.summary = Some(Box::new(ToolSummary {
-        pattern: Some("中文检索关键字_very_long_pattern_for_truncation".into()),
+    let mut running_search = call_named("search");
+    running_search.call_id = "c2".into();
+    running_search.status = ToolStatus::Running;
+    running_search.summary = Some(Box::new(ToolSummary {
+        pattern: Some("very_long_pattern_that_must_not_widen_title".into()),
         ..ToolSummary::default()
     }));
-    let mut failed_cmd = call_named("exec_command");
-    failed_cmd.call_id = "c1".into();
-    failed_cmd.status = ToolStatus::Failed;
-
     chat.messages = vec![make_message(
-        "m2",
+        "m1",
         "assistant",
         "streaming",
         vec![
             AssistantStepView::Tool {
                 position: 0,
-                call: failed_cmd,
+                call: read_done,
             },
             AssistantStepView::Tool {
                 position: 1,
-                call: search_call,
+                call: running_search,
             },
         ],
     )];
-    let source = HistorySource::from_chat(&chat, &compact);
-    let wide = build_segments(source, 0, 0, 2, false, false);
-    assert!(
-        wide[1]
-            .text
-            .contains("Searching 1 pattern (\"中文检索关键字"),
-        "宽屏运行中应展示安全截断的 CJK Hint: {:?}",
-        wide[1].text
+    let segs_mid = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        2,
+        false,
+        false,
     );
+    assert_eq!(segs_mid[1].text, "1 read…");
 
-    // 单行置顶宽度刚好容下无 Hint 核心摘要（49 列）+ ` · 1 failed`，但不容带 Hint：应自动回退无 Hint！
-    let sticky_segs = sticky_single_line_segments(source, 0, 0, 2, 50, false);
-    let sticky_text: String = sticky_segs.iter().map(|s| s.text.as_str()).collect();
-    assert!(
-        sticky_text.contains("Searching 1 pattern")
-            && sticky_text.contains("ran 1 command")
-            && sticky_text.ends_with("· 1 failed"),
-        "窄屏置顶应优先丢弃 Hint 并完整保留主计数与异常后缀: {sticky_text:?}"
+    // 3. B1 新纳入工具 + inspect_command 归入 commands + 非 MCP 系统工具不使用 (N)
+    chat.messages = vec![make_message(
+        "m2",
+        "assistant",
+        "complete",
+        vec![
+            tool_step("c1", "inspect_command", ToolStatus::Completed),
+            tool_step("c2", "change_directory", ToolStatus::Completed),
+            tool_step("c3", "list_agents", ToolStatus::Completed),
+            tool_step("c4", "list_agents", ToolStatus::Completed),
+            mcp_step(
+                "c5",
+                "mcp__codegraph__explore",
+                "codegraph",
+                ToolStatus::Completed,
+            ),
+            mcp_step(
+                "c6",
+                "mcp__codegraph__explore",
+                "codegraph",
+                ToolStatus::Completed,
+            ),
+        ],
+    )];
+    let segs_b1 = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        6,
+        false,
+        false,
     );
-    assert!(
-        !sticky_text.contains("中文检索关键字"),
-        "窄屏置顶不应让 Hint 挤掉主计数: {sticky_text:?}"
+    assert_eq!(
+        segs_b1[1].text,
+        "1 command, mcp codegraph (2), 1 change_directory, 2 list_agents"
     );
 }

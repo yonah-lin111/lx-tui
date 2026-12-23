@@ -22,19 +22,12 @@ pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
             | "ask"
             | "ask_async"
             | "update_plan"
-            | "change_directory"
             | "enter_plan"
             | "request_build"
             | "spawn_agent"
             | "send_input"
-            | "interrupt_agent"
             | "resume_agent"
-            | "wait_agent"
-            | "close_agent"
-            | "list_agents"
-            | "cancel_agent_input"
             | "hybrid_agent"
-            | "preview"
     )
 }
 

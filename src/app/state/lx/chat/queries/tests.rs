@@ -515,10 +515,43 @@ fn scan_summary_group_rejects_leading_manual_thought_and_bridges_newline_whitesp
 }
 
 #[test]
-fn change_directory_is_excluded_from_summary_collapsible_tools() {
-    assert!(!is_summary_collapsible_tool_name("change_directory"));
-    assert!(is_summary_collapsible_tool_name("read"));
-    assert!(is_summary_collapsible_tool_name("exec_command"));
+fn b1_auxiliary_tools_are_included_in_summary_collapsible_tools() {
+    for collapsible in [
+        "change_directory",
+        "list_agents",
+        "close_agent",
+        "interrupt_agent",
+        "cancel_agent_input",
+        "wait_agent",
+        "preview",
+        "inspect_command",
+        "read",
+        "exec_command",
+    ] {
+        assert!(
+            is_summary_collapsible_tool_name(collapsible),
+            "{collapsible} should be collapsible"
+        );
+    }
+    for standalone in [
+        "edit",
+        "apply_patch",
+        "write",
+        "ask",
+        "ask_async",
+        "update_plan",
+        "enter_plan",
+        "request_build",
+        "spawn_agent",
+        "send_input",
+        "resume_agent",
+        "hybrid_agent",
+    ] {
+        assert!(
+            !is_summary_collapsible_tool_name(standalone),
+            "{standalone} should remain standalone"
+        );
+    }
 }
 
 fn hook_step(
