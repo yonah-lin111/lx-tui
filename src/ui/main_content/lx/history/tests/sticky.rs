@@ -554,6 +554,47 @@ fn sticky_prompt_cjk_wide_chars_mark_continuation_cell_skip() {
 }
 
 #[test]
+fn sticky_prompt_highlights_tokens_and_keeps_bg() {
+    let msg = message(
+        "user",
+        "complete",
+        vec![text_part("check **bold** @ref/a/b plain")],
+    );
+    let row = StickyRow {
+        rect: Rect::new(0, 0, 50, 1),
+        message: 0,
+    };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 50, 1));
+    render_sticky_prompt(&mut buf, row, &msg);
+    let bg = style::chat_user_bg().bg.expect("user bg");
+    let token_style = crate::ui::right_panel::prompt::token_style;
+    let marker_fg = token_style(crate::ui::markdown::TokenKind::Marker)
+        .fg
+        .or_else(|| style::md_read_body().fg)
+        .unwrap_or(Color::Reset);
+    let strong_fg = token_style(crate::ui::markdown::TokenKind::Strong).fg;
+    let short_ref_fg = token_style(crate::ui::markdown::TokenKind::ShortRef).fg;
+
+    // prefix `> ` (2) + "check " (6) = 8 -> `**bold**`
+    assert_eq!(buf[(8, 0)].symbol(), "*");
+    assert_eq!(buf[(8, 0)].fg, marker_fg);
+    assert_eq!(buf[(8, 0)].bg, bg);
+    assert_eq!(buf[(10, 0)].symbol(), "b");
+    assert_eq!(Some(buf[(10, 0)].fg), strong_fg);
+    assert_eq!(buf[(10, 0)].bg, bg);
+
+    // prefix 2 + "check **bold** " 15 = 17 -> `@ref/a/b`
+    assert_eq!(buf[(17, 0)].symbol(), "@");
+    assert_eq!(Some(buf[(17, 0)].fg), short_ref_fg);
+    assert_eq!(buf[(17, 0)].bg, bg);
+
+    // 末尾普通文本保持正文色 + 底色。
+    assert_eq!(buf[(26, 0)].symbol(), "p");
+    assert_eq!(Some(buf[(26, 0)].fg), style::md_read_body().fg);
+    assert_eq!(buf[(26, 0)].bg, bg);
+}
+
+#[test]
 fn sticky_prompt_plain_text_uses_crisp_slate_body_fg() {
     let msg = message("user", "complete", vec![text_part("hello sticky")]);
     let row = StickyRow {
@@ -581,4 +622,82 @@ fn sticky_prompt_plain_text_uses_crisp_slate_body_fg() {
         "置顶用户行摘要使用 Crisp Slate 阅读正文冷岩板灰"
     );
     assert_eq!(Some(buf[(2, 0)].bg), style::chat_user_bg().bg);
+}
+
+#[test]
+fn sticky_prompt_truncated_ellipsis_stays_plain_body_style() {
+    let msg = message(
+        "user",
+        "complete",
+        vec![text_part(
+            "https://example.com/very/long/path/that/gets/truncated",
+        )],
+    );
+    let row = StickyRow {
+        rect: Rect::new(0, 0, 24, 1),
+        message: 0,
+    };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 24, 1));
+    render_sticky_prompt(&mut buf, row, &msg);
+    let ellipsis_x = (0..24u16)
+        .find(|&x| buf[(x, 0)].symbol() == "…")
+        .expect("sticky summary should truncate with ellipsis");
+    assert_eq!(
+        Some(buf[(ellipsis_x, 0)].fg),
+        style::md_read_body().fg,
+        "追加的省略号必须保持普通正文色"
+    );
+    assert_eq!(
+        buf[(ellipsis_x, 0)].bg,
+        style::chat_user_bg().bg.expect("user bg")
+    );
+}
+
+#[test]
+fn sticky_prompt_colors_chip_labels_with_chip_style_inside_bold() {
+    let tok = crate::app::paste::encode_pasted_kind(crate::app::paste::FoldedKind::Code, "x");
+    let raw = format!("**hi {tok} ok**");
+    let msg = message("user", "complete", vec![text_part(&raw)]);
+    let row = StickyRow {
+        rect: Rect::new(0, 0, 60, 1),
+        message: 0,
+    };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 60, 1));
+    render_sticky_prompt(&mut buf, row, &msg);
+    let chip = style::pasted_chip_with(&crate::app::paste::FoldedKind::Code, &[]);
+    let start = (0..60u16)
+        .find(|&x| buf[(x, 0)].symbol() == "[")
+        .expect("chip label start");
+    assert_eq!(Some(buf[(start, 0)].fg), chip.fg);
+    assert_eq!(Some(buf[(start, 0)].bg), chip.bg);
+    let strong_fg =
+        crate::ui::right_panel::prompt::token_style(crate::ui::markdown::TokenKind::Strong).fg;
+    assert_ne!(Some(buf[(start, 0)].fg), strong_fg);
+}
+
+#[test]
+fn sticky_prompt_scans_tokens_before_collapsing_block_lines() {
+    let msg = message(
+        "user",
+        "complete",
+        vec![text_part("```rust\nfn main() {}\n```")],
+    );
+    let row = StickyRow {
+        rect: Rect::new(0, 0, 48, 1),
+        message: 0,
+    };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 48, 1));
+    render_sticky_prompt(&mut buf, row, &msg);
+    let fn_x = (0..48u16)
+        .find(|&x| buf[(x, 0)].symbol() == "f")
+        .expect("fn token");
+    assert_eq!(
+        Some(buf[(fn_x, 0)].fg),
+        style::md_read_body().fg,
+        "代码行不应被折叠后的围栏整体染成 Marker"
+    );
+    assert_eq!(
+        buf[(fn_x, 0)].bg,
+        style::chat_user_bg().bg.expect("user bg")
+    );
 }

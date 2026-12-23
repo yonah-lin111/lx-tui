@@ -144,6 +144,73 @@ fn key_m_u_upper_u_merge_split_and_ungroup_todos() {
 }
 
 #[test]
+fn merging_bound_todos_converges_prompt_bindings_to_newest_page() {
+    use crate::app::prompt::PromptPageId;
+    use crate::app::update::apply_prompt_tree;
+    use crate::db::{PromptPageRecord, PromptRecord, PromptTodoBinding};
+
+    let mut state = todo_state(&["first", "second"]);
+    state.workspaces[0].cwd = Some(std::path::PathBuf::from("/ws"));
+    let first_id = state.todo.items()[0].id.clone();
+    let second_id = state.todo.items()[1].id.clone();
+    let page = |id: i64, binding: PromptTodoBinding, updated_at: i64| PromptRecord {
+        id,
+        folder_id: None,
+        name: format!("P{id}"),
+        content: String::new(),
+        active_page_id: Some(id * 10),
+        pages: vec![PromptPageRecord {
+            id: id * 10,
+            position: 0,
+            name: "Page 1".into(),
+            content: String::new(),
+            updated_at,
+            todo_binding: Some(binding),
+        }],
+    };
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/ws"),
+        Vec::new(),
+        vec![
+            page(1, PromptTodoBinding::Item(first_id.clone()), 100),
+            page(2, PromptTodoBinding::Item(second_id.clone()), 200),
+        ],
+    );
+    state.effects.clear();
+    assert!(group_todo_with_next(&mut state));
+
+    let page_binding = |state: &AppState, prompt_id: i64, page_id: i64| {
+        state.workspaces[0]
+            .prompt_panel
+            .tree
+            .item(prompt_id)
+            .and_then(|item| item.page(PromptPageId::Saved(page_id)))
+            .and_then(|page| page.todo_binding.clone())
+    };
+    assert_eq!(
+        page_binding(&state, 1, 10),
+        None,
+        "较旧页绑定被新聚合组等价类收敛清空"
+    );
+    assert_eq!(
+        page_binding(&state, 2, 20),
+        Some(PromptTodoBinding::Item(second_id.clone())),
+        "保留最新页绑定"
+    );
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::SetPromptPageTodoBinding {
+            prompt_id: 2,
+            page_id: 20,
+            binding: Some(PromptTodoBinding::Item(id)),
+            ..
+        } if *id == second_id
+    )));
+}
+
+#[test]
 fn key_o_inside_group_inserts_new_member_inheriting_group_and_status() {
     let mut state = todo_state(&["a", "b"]);
     assert!(apply_todo_key(&mut state, TodoKey::Char('m')));

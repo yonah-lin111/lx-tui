@@ -167,9 +167,36 @@ impl Persistence {
             Effect::ClearScopeAll { workspace_key } => {
                 self.todo_write(state, |db| db.clear_scope_all(&workspace_key).map(|_| ()))
             }
-            Effect::UnbindAllPromptTodoPages { targets } => self.todo_write(state, |db| {
-                db.unbind_all_prompt_pages_for_todo(&targets).map(|_| ())
-            }),
+            Effect::UnbindAllPromptTodoPages { targets } => {
+                let Some(db) = self.db.as_ref() else {
+                    return false;
+                };
+                match db.unbind_all_prompt_pages_for_todo(&targets) {
+                    Ok(cleared) => {
+                        let mut changed = cleared > 0;
+                        let tree_cleared = state.clear_saved_prompt_bindings_for_targets(&targets);
+                        let snapshot_before = state.todo.saved_prompt_bindings().len();
+                        state
+                            .todo
+                            .remove_saved_prompt_bindings_for_targets(&targets);
+                        if state.todo.saved_prompt_bindings().len() != snapshot_before {
+                            changed = true;
+                        }
+                        if !tree_cleared.is_empty() {
+                            state.todo.remove_saved_prompt_pages(&tree_cleared);
+                            update::sync_prompt_todo_bound_flag(state);
+                            state.prompt_resize_pending = true;
+                            changed = true;
+                        }
+                        changed
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "todo write failed");
+                        update::fail_todo_write(state);
+                        true
+                    }
+                }
+            }
             Effect::MoveAllScopeTodosToGlobal {
                 source_workspace_key,
             } => self.todo_write(state, |db| {
@@ -266,7 +293,6 @@ impl Persistence {
                     self.with_db(|db| db.hide_workspace(&path));
                 }
                 if deleted.is_some() {
-                    changed |= self.reload_saved_prompt_bindings(state);
                     let target = canonical_path(&path);
                     let mut reload_keys: Vec<PathBuf> = Vec::new();
                     for ws in &state.workspaces {
@@ -280,7 +306,7 @@ impl Persistence {
                     for key in reload_keys {
                         changed |= self.reload_tree(state, &key);
                     }
-                    self.load_todos(state);
+                    changed |= self.load_todos(state);
                 }
                 changed |= self.reload_workspace_history(state);
                 changed
@@ -456,16 +482,18 @@ impl Persistence {
         }
     }
 
-    /// 从数据库刷新全库已保存 Prompt 页绑定快照；返回快照是否有变化。
+    /// 从数据库刷新全库已保存 Prompt 页绑定快照并同步被收敛页的内存树；返回是否有变化。
     pub(super) fn reload_saved_prompt_bindings(&self, state: &mut AppState) -> bool {
         let Some(db) = self.db.as_ref() else {
             return false;
         };
-        match db.list_all_prompt_todo_bindings() {
-            Ok(bindings) => {
+        match db.converge_prompt_todo_bindings() {
+            Ok((bindings, cleared)) => {
+                let mut changed = sync_cleared_prompt_pages(state, &cleared);
                 let before = state.todo.saved_prompt_bindings().to_vec();
                 state.todo.replace_saved_prompt_bindings(bindings);
-                state.todo.saved_prompt_bindings() != before.as_slice()
+                changed |= state.todo.saved_prompt_bindings() != before.as_slice();
+                changed
             }
             Err(error) => {
                 tracing::warn!(%error, "loading prompt todo bindings failed");
@@ -549,6 +577,21 @@ pub(super) fn move_reject_message(error: &DbError) -> &'static str {
         DbError::FolderHasChildren => text::TOAST_PROMPT_MOVE_NESTED,
         _ => text::TOAST_PROMPT_MOVE_FAILED,
     }
+}
+
+/// 同步 DB 事务/收敛已清空的已保存页：清内存树绑定、移除快照旧页并同步界面标记。
+/// 返回是否有变化。
+pub(super) fn sync_cleared_prompt_pages(state: &mut AppState, cleared: &[i64]) -> bool {
+    if cleared.is_empty() {
+        return false;
+    }
+    let tree_changed = state.clear_saved_prompt_bindings_for_pages(cleared);
+    state.todo.remove_saved_prompt_pages(cleared);
+    if tree_changed {
+        update::sync_prompt_todo_bound_flag(state);
+        state.prompt_resize_pending = true;
+    }
+    true
 }
 
 /// 规范化路径；远程工作区逻辑键或无法规范化的路径保持原样。

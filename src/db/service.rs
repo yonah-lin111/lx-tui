@@ -28,7 +28,7 @@ mod layout;
 mod workspace;
 
 pub(crate) use layout::TERMINAL_AGENT_RESTORE_GRACE;
-use workspace::{move_reject_message, prompt_key_for, workspace_index};
+use workspace::{move_reject_message, prompt_key_for, sync_cleared_prompt_pages, workspace_index};
 
 /// 单次泵送内效应执行的轮数上限（效应可级联产生新效应，如信任授予后的续作）。
 const MAX_EFFECT_ROUNDS: usize = 16;
@@ -144,20 +144,30 @@ impl Persistence {
         self.with_db(|db| db.trust_workspace(path, name)).is_some()
     }
 
-    /// 载入全局 todo 列表并写入状态（启动时调用一次）。
+    /// 载入全局 todo 列表并写入状态（启动时调用一次）；返回绑定快照/内存是否有变化。
     /// 库不可用或读取失败时保持空列表：todo 不应阻断启动。
-    pub fn load_todos(&self, state: &mut AppState) {
+    pub fn load_todos(&self, state: &mut AppState) -> bool {
         let Some(db) = self.db.as_ref() else {
-            return;
+            return false;
         };
+        let mut changed = false;
         match db.list_todos() {
-            Ok(items) => update::apply_todo_list(state, items),
+            Ok(items) => {
+                update::apply_todo_list(state, items);
+                changed = true;
+            }
             Err(error) => tracing::warn!(%error, "loading todo list failed"),
         }
-        match db.list_all_prompt_todo_bindings() {
-            Ok(bindings) => state.todo.replace_saved_prompt_bindings(bindings),
+        match db.converge_prompt_todo_bindings() {
+            Ok((bindings, cleared)) => {
+                changed |= sync_cleared_prompt_pages(state, &cleared);
+                let before = state.todo.saved_prompt_bindings().to_vec();
+                state.todo.replace_saved_prompt_bindings(bindings);
+                changed |= state.todo.saved_prompt_bindings() != before.as_slice();
+            }
             Err(error) => tracing::warn!(%error, "loading prompt todo bindings failed"),
         }
+        changed
     }
 
     /// 载入全局 prompt 历史并写入状态（启动时调用一次）。
@@ -418,7 +428,7 @@ impl Persistence {
                         todo_binding: page.todo_binding.clone(),
                     })
                     .collect();
-                let Some(id) = self.with_db(|db| {
+                let Some((id, cleared)) = self.with_db(|db| {
                     db.create_prompt_with_bindings(&key, folder_id, &name, &page_values)
                 }) else {
                     // 失败：TempPrompt 仍在，保存选择器可重试。
@@ -426,13 +436,14 @@ impl Persistence {
                 };
                 state.run_stats.prompts_created += 1;
                 state.run_stats.prompt_pages_created += pages.len().saturating_sub(1);
+                let superseded = sync_cleared_prompt_pages(state, &cleared);
                 let changed = self.reload_tree(state, &key);
                 let Some(index) = workspace_index(state, &workspace) else {
-                    return changed;
+                    return changed || superseded;
                 };
                 update::finish_draft_save(state, index);
                 let bound = update::open_saved_draft(state, index, id, active);
-                changed || bound
+                changed || superseded || bound
             }
             Effect::RenameFolder {
                 workspace,
@@ -547,17 +558,18 @@ impl Persistence {
                 todo_binding,
             } => {
                 let key = prompt_key_for(state, &workspace);
-                let Some(page_id) = self.with_db(|db| {
+                let Some((page_id, cleared)) = self.with_db(|db| {
                     db.create_prompt_page_with_binding(id, &name, &content, todo_binding.as_ref())
                 }) else {
                     return false;
                 };
                 state.run_stats.prompt_pages_created += 1;
+                let superseded = sync_cleared_prompt_pages(state, &cleared);
                 let changed = self.reload_tree(state, &key);
                 let activated = workspace_index(state, &workspace).is_some_and(|index| {
                     update::open_created_page(state, index, id, page_id, &name)
                 });
-                changed || activated
+                changed || superseded || activated
             }
             Effect::SetPromptPageTodoBinding {
                 workspace,
@@ -565,11 +577,23 @@ impl Persistence {
                 page_id,
                 binding,
             } => {
-                if self
-                    .with_db(|db| db.set_prompt_page_todo_binding(page_id, binding.as_ref()))
-                    .is_none()
-                {
+                let Some(cleared) =
+                    self.with_db(|db| db.set_prompt_page_todo_binding(page_id, binding.as_ref()))
+                else {
                     return false;
+                };
+                let mut changed = sync_cleared_prompt_pages(state, &cleared);
+                if let Some(binding) = binding.as_ref() {
+                    let targets = state.todo.binding_targets_for_binding(binding);
+                    let (memory_changed, extra_saved) =
+                        state.clear_prompt_bindings_for_targets(&targets, Some(page_id), None);
+                    if memory_changed {
+                        changed = true;
+                    }
+                    if !extra_saved.is_empty() {
+                        state.todo.remove_saved_prompt_pages(&extra_saved);
+                        changed = true;
+                    }
                 }
                 let key = prompt_key_for(state, &workspace);
                 state.todo.set_saved_prompt_binding(
@@ -579,7 +603,6 @@ impl Persistence {
                     binding.clone(),
                     crate::platform::current_unix_secs(),
                 );
-                let mut changed = false;
                 for ws in &mut state.workspaces {
                     if ws.repo_key() != Some(key.as_path()) {
                         continue;

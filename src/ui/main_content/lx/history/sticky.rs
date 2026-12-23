@@ -3,12 +3,15 @@
 //! 从 `history.rs` 拆出（单文件行数上限）：这里的函数都是纯计算或纯 `Buffer` 绘制，
 //! 不读文件、不写状态。**表现层**：置顶行不进网格 → 不参与复制与聊天选区。
 
+use std::ops::Range;
+
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use unicode_width::UnicodeWidthChar;
 
 use crate::app::state::Lx;
+use crate::ui::markdown::TokenKind;
 use crate::ui::style;
 
 use super::snapshot::ExpandedSummaryRange;
@@ -149,23 +152,61 @@ pub(super) fn sticky_candidate(
         })
 }
 
+/// 置顶行折叠后的单行文本与映射后的 token / 芯片区间（区间位于 `text` 字节偏移）。
+struct StickyDisplay {
+    text: String,
+    highlight_end: usize,
+    tokens: Vec<(Range<usize>, TokenKind)>,
+    chips: Vec<(Range<usize>, crate::app::paste::FoldedKind)>,
+}
+
+/// 将原始样例字节区间映射到折叠后的单行输出区间。
+fn map_display_range(
+    range: Range<usize>,
+    char_map: &[(usize, usize, usize, usize)],
+) -> Option<Range<usize>> {
+    let mut mapped: Option<Range<usize>> = None;
+    for &(in_start, in_end, out_start, out_end) in char_map {
+        if in_start < range.end && in_end > range.start {
+            match &mut mapped {
+                Some(existing) => existing.end = out_end,
+                None => mapped = Some(out_start..out_end),
+            }
+        }
+    }
+    mapped
+}
+
 /// 置顶行摘要：保留用户消息首个非空正文块的 `@` 引用原文，取前 512 字符 → 控制字符转空格 → 空白折叠为单行；
 /// 若无正文文本但包含图片/文件引用，回退为图片占位文案、首个非空引用名或附件数量占位；全空白返回 None（该条不钉）。
-pub(super) fn sticky_text(message: &crate::app::state::ChatMessageView) -> Option<String> {
+///
+/// token 在折叠前按原始逻辑行扫描（避免单行化后标题/围栏跨行吞并），并在扫描前屏蔽粘贴芯片标签；
+/// 芯片区间保留给绘制期使用芯片专用色。
+fn sticky_display(message: &crate::app::state::ChatMessageView) -> Option<StickyDisplay> {
     let mut has_text_part = false;
     let mut projected = String::new();
+    let mut projected_chips: Vec<(Range<usize>, crate::app::paste::FoldedKind)> = Vec::new();
     for part in message.text_parts() {
         has_text_part = true;
         // 先截取样例再做 `Projection`：1 MiB 的 prompt 不该在每个滚轮帧被
         // 全量扫描/复制；`SAMPLE_CHARS` 是摘要上限，不是投影后的二次裁剪。
         let head: String = part.content.trim().chars().take(SAMPLE_CHARS).collect();
-        let candidate = crate::app::paste::Projection::new(
+        let projection = crate::app::paste::Projection::new(
             &head,
             &crate::app::paste::ExpandedPastes::default(),
-        )
-        .text()
-        .to_string();
+        );
+        let candidate = projection.text().to_string();
         if !candidate.trim().is_empty() {
+            projected_chips = projection
+                .segments()
+                .iter()
+                .filter_map(|segment| match &segment.kind {
+                    crate::app::paste::SegmentKind::Chip { kind, .. } => {
+                        Some((segment.display.clone(), kind.clone()))
+                    }
+                    crate::app::paste::SegmentKind::Plain => None,
+                })
+                .collect();
             projected = candidate;
             break;
         }
@@ -202,12 +243,81 @@ pub(super) fn sticky_text(message: &crate::app::state::ChatMessageView) -> Optio
         projected
     };
     let sample: String = display.chars().take(SAMPLE_CHARS).collect();
-    let single: String = sample
-        .chars()
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
+    let sample_len = sample.len();
+    let sample_chips: Vec<(Range<usize>, crate::app::paste::FoldedKind)> = projected_chips
+        .into_iter()
+        .filter_map(|(range, kind)| {
+            let start = range.start.min(sample_len);
+            let end = range.end.min(sample_len);
+            (start < end).then_some((start..end, kind))
+        })
         .collect();
-    let collapsed = single.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!collapsed.is_empty()).then_some(collapsed)
+    let mut masked_bytes = sample.as_bytes().to_vec();
+    for (range, _) in &sample_chips {
+        for byte in &mut masked_bytes[range.clone()] {
+            *byte = b' ';
+        }
+    }
+    let masked = String::from_utf8_lossy(&masked_bytes).into_owned();
+    let token_lines = crate::ui::markdown::scan_plain(&masked);
+    let mut raw_tokens = Vec::new();
+    let mut line_start = 0usize;
+    for (line_index, line) in masked.split('\n').enumerate() {
+        if let Some(tokens) = token_lines.get(line_index) {
+            for token in tokens {
+                raw_tokens.push((
+                    line_start + token.range.start..line_start + token.range.end,
+                    token.kind,
+                ));
+            }
+        }
+        line_start += line.len() + 1;
+    }
+    let mut text = String::new();
+    let mut char_map = Vec::new();
+    let mut pending_space = false;
+    for (in_start, ch) in sample.char_indices() {
+        let in_end = in_start + ch.len_utf8();
+        if ch.is_control() || ch.is_whitespace() {
+            if !text.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            text.push(' ');
+            pending_space = false;
+        }
+        let out_start = text.len();
+        text.push(ch);
+        char_map.push((in_start, in_end, out_start, text.len()));
+    }
+    if text.is_empty() {
+        return None;
+    }
+    let tokens = raw_tokens
+        .into_iter()
+        .filter_map(|(range, kind)| {
+            map_display_range(range, &char_map).map(|mapped| (mapped, kind))
+        })
+        .collect();
+    let chips = sample_chips
+        .into_iter()
+        .filter_map(|(range, kind)| {
+            map_display_range(range, &char_map).map(|mapped| (mapped, kind))
+        })
+        .collect();
+    let highlight_end = text.len();
+    Some(StickyDisplay {
+        text,
+        highlight_end,
+        tokens,
+        chips,
+    })
+}
+
+pub(super) fn sticky_text(message: &crate::app::state::ChatMessageView) -> Option<String> {
+    sticky_display(message).map(|display| display.text)
 }
 
 /// 置顶行矩形（历史整区第 0 行整宽）；不显示时为 None。
@@ -291,7 +401,15 @@ pub(crate) fn render_sticky_overlay(buf: &mut Buffer, lx: &Lx, overlay: &StickyO
     {
         let steered = source.chat.is_steered_user_message(&message.id);
         let private = source.chat.is_private_user_message(&message.id);
-        render_sticky_prompt_with_style(buf, prompt, message, source.surface, steered, private);
+        render_sticky_prompt_with_style(
+            buf,
+            prompt,
+            message,
+            source.surface,
+            steered,
+            private,
+            source.custom_paste_items,
+        );
     }
     if let Some(summary) = overlay.headers.summary.as_ref() {
         render_sticky_summary(buf, summary, source);
@@ -306,7 +424,15 @@ pub(crate) fn render_sticky_prompt(
     row: StickyRow,
     message: &crate::app::state::ChatMessageView,
 ) {
-    render_sticky_prompt_with_style(buf, row, message, super::HistorySurface::Main, false, false);
+    render_sticky_prompt_with_style(
+        buf,
+        row,
+        message,
+        super::HistorySurface::Main,
+        false,
+        false,
+        &[],
+    );
 }
 
 /// 绘制置顶行（按是否为 steer 插入的用户消息切换底色；供兼容单测调用）。
@@ -324,6 +450,7 @@ pub(crate) fn render_sticky_prompt_with_steer(
         super::HistorySurface::Main,
         steered,
         false,
+        &[],
     );
 }
 
@@ -335,8 +462,9 @@ pub(crate) fn render_sticky_prompt_with_style(
     surface: super::HistorySurface,
     steered: bool,
     private: bool,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) {
-    let Some(text) = sticky_text(message) else {
+    let Some(mut display) = sticky_display(message) else {
         return;
     };
     let bg = match surface {
@@ -364,13 +492,21 @@ pub(crate) fn render_sticky_prompt_with_style(
     );
     let remaining = usize::from(content.right().saturating_sub(x));
     if remaining > 0 {
-        let text = truncate_with_ellipsis(&text, remaining);
-        x = put_buffer_line(
+        let total_width: usize = display.text.chars().map(|ch| ch.width().unwrap_or(0)).sum();
+        let truncated = total_width > remaining;
+        display.text = truncate_with_ellipsis(&display.text, remaining);
+        display.highlight_end = if truncated {
+            display.text.len().saturating_sub('…'.len_utf8())
+        } else {
+            display.text.len()
+        };
+        x = draw_sticky_highlighted(
             buf,
             x,
             row.rect.y,
-            &text,
-            style::chat_user_text_with(bg),
+            &display,
+            bg,
+            custom_paste_items,
             content.right(),
         );
     }
@@ -382,6 +518,39 @@ pub(crate) fn render_sticky_prompt_with_style(
             cell.set_style(bg);
         }
     }
+}
+
+/// 绘制置顶摘要单行文本：复用编辑器同款 token 着色并叠回整行底色 `bg`；
+/// 芯片区间使用芯片专用色（不参与 token 着色），截断省略号保持普通正文样式。
+fn draw_sticky_highlighted(
+    buf: &mut Buffer,
+    mut x: u16,
+    y: u16,
+    display: &StickyDisplay,
+    bg: Style,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+    limit: u16,
+) -> u16 {
+    let body_style = style::chat_user_text_with(bg);
+    for (idx, ch) in display.text.char_indices() {
+        let end = idx + ch.len_utf8();
+        let span_style = if idx >= display.highlight_end {
+            body_style
+        } else if let Some((_, kind)) = display.chips.iter().find(|(range, _)| range.contains(&idx))
+        {
+            style::pasted_chip_with(kind, custom_paste_items)
+        } else if let Some((_, kind)) = display
+            .tokens
+            .iter()
+            .find(|(range, _)| range.contains(&idx))
+        {
+            super::paint::user_token_style(*kind, bg)
+        } else {
+            body_style
+        };
+        x = put_buffer_line(buf, x, y, &display.text[idx..end], span_style, limit);
+    }
+    x
 }
 
 /// 逐字符写 `Buffer`（宽字符占两列、不跨 `limit` 半写）；返回写入后的列。

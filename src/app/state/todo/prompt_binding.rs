@@ -115,6 +115,25 @@ impl TodoPanel {
             .retain(|entry| !targets.contains(&entry.binding));
     }
 
+    /// 移除命中 targets 的快照，但保留指定页（当前正在设置绑定的页）。
+    pub fn remove_saved_prompt_bindings_for_targets_except(
+        &mut self,
+        targets: &[PromptTodoBinding],
+        keep_page: Option<i64>,
+    ) {
+        self.saved_prompt_bindings
+            .retain(|entry| keep_page == Some(entry.page_id) || !targets.contains(&entry.binding));
+    }
+
+    /// 批量移除指定页的快照（被抢占的旧页）。
+    pub fn remove_saved_prompt_pages(&mut self, page_ids: &[i64]) {
+        if page_ids.is_empty() {
+            return;
+        }
+        self.saved_prompt_bindings
+            .retain(|entry| !page_ids.contains(&entry.page_id));
+    }
+
     /// 用某工作区树重载后的真实页绑定替换该工作区的快照（保留其它工作区）。
     pub fn replace_saved_prompt_bindings_for_workspace(
         &mut self,
@@ -158,6 +177,9 @@ impl TodoPanel {
 
     /// 聚合组全部成员 id（全作用域查找；不含组外条目）。
     fn group_member_ids(&self, group_id: &str) -> Vec<String> {
+        if group_id.trim().is_empty() {
+            return Vec::new();
+        }
         let matches = |record: &&TodoRecord| record.group_id.as_deref() == Some(group_id);
         self.items
             .iter()
@@ -177,7 +199,11 @@ impl TodoPanel {
     /// 聚合组为 `Group(group_id)` 加全部成员的 `Item(id)`（散落的成员绑定也算命中）。
     pub fn binding_targets_for_record(&self, record: &TodoRecord) -> Vec<PromptTodoBinding> {
         let mut targets = Vec::new();
-        if let Some(group_id) = record.group_id.as_deref() {
+        if let Some(group_id) = record
+            .group_id
+            .as_deref()
+            .filter(|group_id| !group_id.trim().is_empty())
+        {
             push_unique(&mut targets, PromptTodoBinding::Group(group_id.to_string()));
             for member in self.group_member_ids(group_id) {
                 push_unique(&mut targets, PromptTodoBinding::Item(member));
@@ -185,6 +211,30 @@ impl TodoPanel {
         }
         push_unique(&mut targets, PromptTodoBinding::Item(record.id.clone()));
         targets
+    }
+
+    /// 把单个绑定目标展开为完整冲突等价类（自身、聚合组与全部成员 `Item`）。
+    ///
+    /// 已删除/不存在的条目只能按精确目标匹配。
+    pub fn binding_targets_for_binding(
+        &self,
+        binding: &PromptTodoBinding,
+    ) -> Vec<PromptTodoBinding> {
+        match binding {
+            PromptTodoBinding::Group(group_id) => {
+                let mut targets = vec![PromptTodoBinding::Group(group_id.clone())];
+                if !group_id.trim().is_empty() {
+                    for member in self.group_member_ids(group_id) {
+                        push_unique(&mut targets, PromptTodoBinding::Item(member));
+                    }
+                }
+                targets
+            }
+            PromptTodoBinding::Item(id) => self
+                .record_by_id(id)
+                .map(|record| self.binding_targets_for_record(record))
+                .unwrap_or_else(|| vec![PromptTodoBinding::Item(id.clone())]),
+        }
     }
 }
 
@@ -195,6 +245,147 @@ fn push_unique(targets: &mut Vec<PromptTodoBinding>, binding: PromptTodoBinding)
 }
 
 impl AppState {
+    /// 清除所有工作区内存树/临时页中命中 targets 的绑定，返回是否变化与被清掉的已保存页 id。
+    ///
+    /// `keep_saved_page` / `keep_temp` 用于排除当前正在设置绑定的页。
+    pub(crate) fn clear_prompt_bindings_for_targets(
+        &mut self,
+        targets: &[PromptTodoBinding],
+        keep_saved_page: Option<i64>,
+        keep_temp: Option<(usize, u64, u64)>,
+    ) -> (bool, Vec<i64>) {
+        if targets.is_empty() {
+            return (false, Vec::new());
+        }
+        let mut changed = false;
+        let mut cleared_saved = Vec::new();
+        for (workspace_index, workspace) in self.workspaces.iter_mut().enumerate() {
+            let panel = &mut workspace.prompt_panel;
+            let item_ids: Vec<i64> = panel.tree.items().iter().map(|item| item.id).collect();
+            for item_id in item_ids {
+                let Some(item) = panel.tree.item_mut(item_id) else {
+                    continue;
+                };
+                for page in &mut item.pages {
+                    let PromptPageId::Saved(page_id) = page.id else {
+                        continue;
+                    };
+                    if keep_saved_page == Some(page_id) {
+                        continue;
+                    }
+                    if page
+                        .todo_binding
+                        .as_ref()
+                        .is_some_and(|binding| targets.contains(binding))
+                    {
+                        page.todo_binding = None;
+                        if !cleared_saved.contains(&page_id) {
+                            cleared_saved.push(page_id);
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            let temp_ids: Vec<u64> = panel.temps().iter().map(|temp| temp.id).collect();
+            for temp_id in temp_ids {
+                let Some(temp) = panel.temp_mut(temp_id) else {
+                    continue;
+                };
+                for page in &mut temp.pages {
+                    let PromptPageId::Temp(page_id) = page.id else {
+                        continue;
+                    };
+                    if keep_temp == Some((workspace_index, temp_id, page_id)) {
+                        continue;
+                    }
+                    if page
+                        .todo_binding
+                        .as_ref()
+                        .is_some_and(|binding| targets.contains(binding))
+                    {
+                        page.todo_binding = None;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        (changed, cleared_saved)
+    }
+
+    /// 清除所有工作区已载入内存树中命中 targets 的已保存页绑定（不动 Temp 页），
+    /// 返回被清掉的已保存页 id（供 DB 事务/异步重载后的内存同步）。
+    pub(crate) fn clear_saved_prompt_bindings_for_targets(
+        &mut self,
+        targets: &[PromptTodoBinding],
+    ) -> Vec<i64> {
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let mut cleared = Vec::new();
+        for workspace in &mut self.workspaces {
+            let item_ids: Vec<i64> = workspace
+                .prompt_panel
+                .tree
+                .items()
+                .iter()
+                .map(|item| item.id)
+                .collect();
+            for item_id in item_ids {
+                let Some(item) = workspace.prompt_panel.tree.item_mut(item_id) else {
+                    continue;
+                };
+                for page in &mut item.pages {
+                    let PromptPageId::Saved(page_id) = page.id else {
+                        continue;
+                    };
+                    if page
+                        .todo_binding
+                        .as_ref()
+                        .is_some_and(|binding| targets.contains(binding))
+                    {
+                        page.todo_binding = None;
+                        if !cleared.contains(&page_id) {
+                            cleared.push(page_id);
+                        }
+                    }
+                }
+            }
+        }
+        cleared
+    }
+
+    /// 按已保存页 id 清除所有工作区内存树里的绑定（DB 侧已被事务清除后的同步）。
+    pub(crate) fn clear_saved_prompt_bindings_for_pages(&mut self, page_ids: &[i64]) -> bool {
+        if page_ids.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for workspace in &mut self.workspaces {
+            let item_ids: Vec<i64> = workspace
+                .prompt_panel
+                .tree
+                .items()
+                .iter()
+                .map(|item| item.id)
+                .collect();
+            for item_id in item_ids {
+                let Some(item) = workspace.prompt_panel.tree.item_mut(item_id) else {
+                    continue;
+                };
+                for page in &mut item.pages {
+                    let PromptPageId::Saved(page_id) = page.id else {
+                        continue;
+                    };
+                    if page_ids.contains(&page_id) && page.todo_binding.is_some() {
+                        page.todo_binding = None;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     /// 判定给定单个 `binding` 是否命中该 `/addTodo` 候选（单条或聚合组任一成员）。
     pub(crate) fn binding_matches_candidate(
         &self,
@@ -422,3 +613,6 @@ fn open_workspace_for(state: &AppState, path: &std::path::Path) -> Option<usize>
     }
     fallback
 }
+
+#[cfg(test)]
+mod tests;

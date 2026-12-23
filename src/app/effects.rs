@@ -108,7 +108,7 @@ pub enum Effect {
         name: String,
         /// 新页初始正文（普通新建为空串，Fork 为克隆正文）。
         content: String,
-        /// 可选继承的 Todo 绑定（Fork 时透传源页绑定，普通新建为 None）。
+        /// 新页初始 Todo 绑定（普通新建与 Fork 均为 None；保留字段供建页通路）。
         todo_binding: Option<crate::db::PromptTodoBinding>,
     },
     /// 更新已保存提示词页的 Todo 绑定关系（传 None 解绑）。
@@ -119,6 +119,8 @@ pub enum Effect {
         binding: Option<crate::db::PromptTodoBinding>,
     },
     /// 批量清除所有匹配 Todo 目标的 Prompt 页绑定（跨工作区，含未打开/未载入工作区）。
+    ///
+    /// 触发源：Todo 面板 `Unbind prompt`，以及 Temp 页抢占已保存页绑定时的 DB 排他清理。
     UnbindAllPromptTodoPages {
         targets: Vec<crate::db::PromptTodoBinding>,
     },

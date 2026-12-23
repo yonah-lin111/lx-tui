@@ -5,7 +5,8 @@ use crate::app::state::AppState;
 use crate::db::todo::{TodoRecord, TodoStatus};
 
 use super::{
-    commit_todo_edit, editing_layout, focus_todo, resolve_display_index, sync_current_date_todos,
+    commit_todo_edit, editing_layout, focus_todo, prompt::converge_prompt_bindings_for_group,
+    resolve_display_index, sync_current_date_todos,
 };
 
 /// 循环切换指定索引条目（或所在聚合组）的状态，并累计首次转为 `Done` 的条数。
@@ -146,7 +147,8 @@ pub fn click_todo_status(state: &mut AppState, display: usize) -> bool {
 }
 
 /// 将 `index` 所在条目（或所在聚合组）与紧邻下一项（或下一组）合并，并累计新转为 `Done` 的条数。
-fn merge_with_next_at(state: &mut AppState, index: usize) -> bool {
+/// 成功时返回合并后聚合组的 `group_id`。
+fn merge_with_next_at(state: &mut AppState, index: usize) -> Option<String> {
     let newly_done = if state
         .todo
         .items()
@@ -167,10 +169,14 @@ fn merge_with_next_at(state: &mut AppState, index: usize) -> bool {
         0
     };
     if !state.todo.merge_with_next(index) {
-        return false;
+        return None;
     }
     state.run_stats.todos_completed += newly_done;
-    true
+    state
+        .todo
+        .items()
+        .get(index)
+        .and_then(|item| item.group_id.clone())
 }
 
 /// 将当前选中项（或所在聚合组）与紧邻的下一项（或下一组）聚合成同一组。
@@ -182,8 +188,9 @@ pub fn group_todo_with_next(state: &mut AppState) -> bool {
     let Some(index) = state.todo.selected() else {
         return changed;
     };
-    if merge_with_next_at(state, index) {
+    if let Some(group_id) = merge_with_next_at(state, index) {
         sync_current_date_todos(state);
+        converge_prompt_bindings_for_group(state, &group_id);
         crate::app::update::sync_all_bound_pages_from_todos(state);
         changed = true;
     }
@@ -230,8 +237,9 @@ pub fn group_todo_by_id_with_next(state: &mut AppState, id: &str) -> bool {
         return changed;
     };
     changed |= state.todo.select(index);
-    if merge_with_next_at(state, index) {
+    if let Some(group_id) = merge_with_next_at(state, index) {
         sync_current_date_todos(state);
+        converge_prompt_bindings_for_group(state, &group_id);
         crate::app::update::sync_all_bound_pages_from_todos(state);
         changed = true;
     }

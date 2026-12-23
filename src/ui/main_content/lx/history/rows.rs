@@ -14,6 +14,8 @@ use super::{SCROLLBAR_COLUMNS, tool};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UserSpanKind {
     Plain,
+    /// 命中编辑器词法 token（Markdown 标记/行内代码/链接/`@` 提及等）。
+    Token(crate::ui::markdown::TokenKind),
     CollapsedChip(FoldedKind),
     ExpandedChip(FoldedKind),
 }
@@ -124,24 +126,16 @@ pub(crate) fn wrap_user_projection(
     if display_text.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let proj = Projection::new(display_text, expanded);
-    if !proj.has_tokens() {
-        let lines = wrap(display_text, width)
-            .into_iter()
-            .map(|text| UserTextLine {
-                spans: if text.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![UserTextSpan {
-                        text,
-                        kind: UserSpanKind::Plain,
-                    }]
-                },
-            })
-            .collect();
-        return (lines, Vec::new());
+    // 原文行首字节偏移表：Projection 映射回 display_text 后定位 token 所在逻辑行。
+    let mut raw_line_starts = Vec::new();
+    let mut offset = 0usize;
+    for line in display_text.split('\n') {
+        raw_line_starts.push(offset);
+        offset += line.len() + 1;
     }
-
+    let masked = crate::app::paste::mask_pasted_text(display_text);
+    let tokens = crate::ui::markdown::scan_plain(&masked);
+    let proj = Projection::new(display_text, expanded);
     let avail = usize::from(width.max(1));
     let proj_text = proj.text();
     let mut row_ranges: Vec<(usize, usize)> = Vec::new();
@@ -185,7 +179,20 @@ pub(crate) fn wrap_user_projection(
                     expanded: true,
                     ..
                 }) => UserSpanKind::ExpandedChip(kind.clone()),
-                _ => UserSpanKind::Plain,
+                _ => {
+                    let raw_pos = proj.display_to_raw(disp_pos);
+                    let raw_line = raw_line_starts
+                        .partition_point(|&start| start <= raw_pos)
+                        .saturating_sub(1);
+                    let line_start = raw_line_starts.get(raw_line).copied().unwrap_or(0);
+                    let rel_raw = raw_pos.saturating_sub(line_start);
+                    let lex_token = tokens.get(raw_line).and_then(|line_tokens| {
+                        line_tokens
+                            .iter()
+                            .find(|token| token.range.contains(&rel_raw))
+                    });
+                    lex_token.map_or(UserSpanKind::Plain, |token| UserSpanKind::Token(token.kind))
+                }
             };
             if let Some(last) = spans.last_mut().filter(|s| s.kind == kind) {
                 last.text.push(ch);
