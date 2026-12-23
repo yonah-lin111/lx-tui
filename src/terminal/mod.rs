@@ -72,7 +72,7 @@ pub enum WheelRouting {
 #[derive(Debug, Default)]
 struct ClearWatcher {
     erase_display: bool,
-    lx_rc_update: Option<Option<Rect>>,
+    lx_rc_update: Option<Vec<Rect>>,
     lx_session_update: Option<Option<String>>,
     lx_cwd_update: Option<Option<PathBuf>>,
     lx_agent_state_update: Option<Option<AgentState>>,
@@ -97,11 +97,17 @@ impl Perform for ClearWatcher {
 
     fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
         match params {
-            [b"777", b"lx-rc", payload] => {
-                if *payload == b"none" {
-                    self.lx_rc_update = Some(None);
-                } else if let Some(rect) = parse_lx_rc_rect(payload) {
-                    self.lx_rc_update = Some(Some(rect));
+            params if params.len() >= 3 && params[0] == b"777" && params[1] == b"lx-rc" => {
+                if params.len() == 3 && params[2] == b"none" {
+                    self.lx_rc_update = Some(Vec::new());
+                } else {
+                    let zones: Vec<Rect> = params[2..]
+                        .iter()
+                        .filter_map(|part| parse_lx_rc_rect(part))
+                        .collect();
+                    if !zones.is_empty() {
+                        self.lx_rc_update = Some(zones);
+                    }
                 }
             }
             [b"777", b"lx-session", payload] => {
@@ -339,7 +345,7 @@ pub struct Terminal {
     events: Arc<Mutex<Vec<EmulatorEvent>>>,
     size: GridSize,
     title: Option<String>,
-    lx_right_click_zone: Option<Rect>,
+    lx_right_click_zones: Vec<Rect>,
     /// 嵌套 `lx` 经 `OSC 777;lx-session` 上报的当前会话 ID（不随备用屏退出清空）。
     lx_session_id: Option<String>,
     /// 最近一次 `feed` 捕获到的 `lx-session` 变更，供应用层同步侧栏绑定。
@@ -386,7 +392,7 @@ impl Terminal {
             events,
             size,
             title: None,
-            lx_right_click_zone: None,
+            lx_right_click_zones: Vec::new(),
             lx_session_id: None,
             lx_session_update: None,
             lx_cwd: None,
@@ -418,8 +424,8 @@ impl Terminal {
 
         self.parser.advance(&mut self.term, bytes);
 
-        if let Some(zone) = lx_rc_update {
-            self.lx_right_click_zone = zone;
+        if let Some(zones) = lx_rc_update {
+            self.lx_right_click_zones = zones;
         }
         if let Some(session_update) = lx_session_update {
             self.lx_session_id = session_update.clone();
@@ -444,7 +450,7 @@ impl Terminal {
             self.osc_cwd_update = Some(next_cwd);
         }
         if !self.term.mode().contains(TermMode::ALT_SCREEN) {
-            self.lx_right_click_zone = None;
+            self.lx_right_click_zones.clear();
             self.lx_cwd = None;
             let had_pending_update = self.lx_agent_state_update.is_some();
             self.lx_agent_state = None;
@@ -504,14 +510,26 @@ impl Terminal {
         self.title.as_deref()
     }
 
-    /// 嵌套 `lx` 上报的右键透传区域（窗格内相对坐标）；仅备用屏有效。
+    /// 嵌套 `lx` 上报的首个右键透传区域（窗格内相对坐标，向后兼容旧单矩形读取）；仅备用屏有效。
     pub fn lx_right_click_zone(&self) -> Option<Rect> {
-        self.lx_right_click_zone
+        self.lx_right_click_zones.first().copied()
+    }
+
+    /// 嵌套 `lx` 上报的全部右键透传区域（窗格内相对坐标，支持多矩形）；仅备用屏有效。
+    pub fn lx_right_click_zones(&self) -> &[Rect] {
+        &self.lx_right_click_zones
+    }
+
+    /// 判断窗格内相对坐标 `(col, row)` 是否落在任一嵌套 `lx` 右键透传区域内。
+    pub fn contains_lx_right_click(&self, col: u16, row: u16) -> bool {
+        self.lx_right_click_zones
+            .iter()
+            .any(|zone| zone.contains((col, row).into()))
     }
 
     /// 清空嵌套 `lx` 上报的右键透传区域（如子进程退出时防止陈旧区域阻塞外层窗格菜单）。
     pub fn clear_lx_right_click_zone(&mut self) {
-        self.lx_right_click_zone = None;
+        self.lx_right_click_zones.clear();
     }
 
     /// 嵌套 `lx` 最近一次上报的会话 ID。

@@ -118,15 +118,40 @@ pub(crate) fn wrap(content: &str, width: u16) -> Vec<String> {
     out
 }
 
-/// 将用户消息文本按折叠/展开投影与可用列宽软换行为视觉行，并计算每个粘贴芯片的行区间。
+/// 用户消息首行右端 `[❐]` 复制按钮的列宽（3 列）与左侧间隔（1 列）。
+pub(crate) const USER_COPY_BTN_W: u16 = 3;
+pub(crate) const USER_COPY_BTN_GAP: u16 = 1;
+
+/// 计算用户消息首行正文可用列宽与 `[❐]` 按钮起始列（相对内容区左缘）。
+/// 当 `content_width >= USER_INDENT + 1 + USER_COPY_BTN_GAP + USER_COPY_BTN_W`（即 `>= 7`）时
+/// 在首行右端预留 `[❐]` 按钮并返回 `Some(btn_col)`；窄屏自动隐藏按钮。
+pub(crate) fn user_first_line_layout(content_width: u16) -> (u16, Option<u16>) {
+    let avail = content_width.saturating_sub(super::USER_INDENT);
+    let reserve = USER_COPY_BTN_GAP.saturating_add(USER_COPY_BTN_W);
+    if avail > reserve {
+        let first_avail = avail - reserve;
+        let btn_col = content_width.saturating_sub(USER_COPY_BTN_W);
+        (first_avail, Some(btn_col))
+    } else {
+        (avail, None)
+    }
+}
+
+/// 将用户消息文本按折叠/展开投影与内容区总列宽软换行为视觉行，并计算每个粘贴芯片的行区间。
+///
+/// 首行自动扣减 `[❐]` 按钮预留宽（与 `paint::draw_user_text` 1:1 同源），后续行使用完整正文宽。
 pub(crate) fn wrap_user_projection(
     display_text: &str,
     expanded: &ExpandedPastes,
-    width: u16,
+    content_width: u16,
 ) -> (Vec<UserTextLine>, Vec<UserPasteSpan>) {
     if display_text.is_empty() {
         return (Vec::new(), Vec::new());
     }
+    let (first_avail_u16, _) = user_first_line_layout(content_width);
+    let body_avail_u16 = content_width.saturating_sub(super::USER_INDENT);
+    let first_avail = usize::from(first_avail_u16.max(1));
+    let body_avail = usize::from(body_avail_u16.max(1));
     // 原文行首字节偏移表：Projection 映射回 display_text 后定位 token 所在逻辑行。
     let mut raw_line_starts = Vec::new();
     let mut offset = 0usize;
@@ -137,7 +162,6 @@ pub(crate) fn wrap_user_projection(
     let masked = crate::app::paste::mask_pasted_text(display_text);
     let tokens = crate::ui::markdown::scan_plain(&masked);
     let proj = Projection::new(display_text, expanded);
-    let avail = usize::from(width.max(1));
     let proj_text = proj.text();
     let mut row_ranges: Vec<(usize, usize, crate::ui::markdown_render::SoftWrapJoin)> = Vec::new();
     let mut line_start = 0usize;
@@ -157,6 +181,11 @@ pub(crate) fn wrap_user_projection(
             for (offset, ch) in segment.char_indices() {
                 let absolute = line_start + offset;
                 let cell = ch.width().unwrap_or(1).max(1);
+                let avail = if row_ranges.is_empty() {
+                    first_avail
+                } else {
+                    body_avail
+                };
                 if col > 0 && col + cell > avail {
                     row_ranges.push((row_start, absolute, next_join));
                     let ended_with_ws = proj_text[row_start..absolute]

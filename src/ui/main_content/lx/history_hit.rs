@@ -387,7 +387,8 @@ pub fn chat_hit(
         if !view.body.contains((column, row).into()) {
             return None;
         }
-        return code_copy_at_source(view.body, view.scroll, source, column, row, cache)
+        return user_copy_at_source(view.body, view.scroll, source, column, row, cache)
+            .or_else(|| code_copy_at_source(view.body, view.scroll, source, column, row, cache))
             .map(LxChatHit::CopyCode);
     }
     if !chat_geometry_is_live(lx) {
@@ -406,7 +407,164 @@ pub fn chat_hit(
     if !view.body.contains((column, row).into()) {
         return None;
     }
-    code_copy_at_source(view.body, view.scroll, source, column, row, cache).map(LxChatHit::CopyCode)
+    user_copy_at_source(view.body, view.scroll, source, column, row, cache)
+        .or_else(|| code_copy_at_source(view.body, view.scroll, source, column, row, cache))
+        .map(LxChatHit::CopyCode)
+}
+
+/// 在指定历史数据源与滚动视口下命中用户消息首行右端 `[❐]` 复制按钮，
+/// 返回解码 `<pasted-...>` 芯片后的纯文本正文（空文本返回 `None`）。
+pub(crate) fn user_copy_at_source(
+    body: Rect,
+    scroll: usize,
+    source: history::HistorySource<'_>,
+    column: u16,
+    row: u16,
+    cache: &mut PaneCache,
+) -> Option<String> {
+    if !body.contains((column, row).into()) {
+        return None;
+    }
+    let width = history::content_rect(body).width;
+    let (_, btn_col) = history::rows::user_first_line_layout(width);
+    let btn_col = btn_col?;
+    let rel_col = column.saturating_sub(body.x);
+    if rel_col < btn_col || rel_col >= btn_col.saturating_add(history::rows::USER_COPY_BTN_W) {
+        return None;
+    }
+    let snapshot = cache.snapshot_ready_source(width, source);
+    let content_row = scroll.saturating_add(usize::from(row.saturating_sub(body.y)));
+    for entry in &snapshot.entries {
+        if content_row < entry.start || content_row >= entry.end {
+            continue;
+        }
+        for block in &entry.blocks {
+            if content_row != block.start {
+                continue;
+            }
+            let history::BlockPaint::UserText { text_lines, .. } = block.paint.as_ref() else {
+                continue;
+            };
+            if text_lines.is_empty() {
+                return None;
+            }
+            let message = source
+                .messages
+                .iter()
+                .find(|m| entry.id.as_deref() == Some(m.id.as_str()))?;
+            let decoded = crate::app::paste::expand_pasted_text(&message.text());
+            return (!decoded.is_empty()).then_some(decoded);
+        }
+    }
+    None
+}
+
+/// 右键点击命中用户消息（覆盖主聊天 / Subagent / BTW / External 四视图），返回 `(视图归属, message_id)`。
+pub fn user_action_at(
+    area: Rect,
+    lx: &Lx,
+    column: u16,
+    row: u16,
+    cache: &mut PaneCache,
+) -> Option<(StickyTargetSurface, String)> {
+    let (body, scroll, surface, source) = if let Some((rect, surface, source)) =
+        task_detail_source(area, lx)
+    {
+        let view = history::view_source_ready(rect, source, cache);
+        if sticky_hit_for_view(&view, source, surface, column, row).is_some() {
+            return None;
+        }
+        (view.body, view.scroll, surface, source)
+    } else {
+        if !chat_geometry_is_live(lx) {
+            return None;
+        }
+        let view = history_view_ready(area, lx, cache)?;
+        let source = history::HistorySource::from(lx);
+        if sticky_hit_for_view(&view, source, StickyTargetSurface::MainChat, column, row).is_some()
+        {
+            return None;
+        }
+        (
+            view.body,
+            view.scroll,
+            StickyTargetSurface::MainChat,
+            source,
+        )
+    };
+    if !body.contains((column, row).into()) {
+        return None;
+    }
+    let width = history::content_rect(body).width;
+    let rel_col = column.saturating_sub(body.x);
+    if rel_col >= width {
+        return None;
+    }
+    let snapshot = cache.snapshot_ready_source(width, source);
+    let content_row = scroll.saturating_add(usize::from(row.saturating_sub(body.y)));
+    for entry in &snapshot.entries {
+        if content_row < entry.start || content_row >= entry.end {
+            continue;
+        }
+        for block in &entry.blocks {
+            if let history::BlockPaint::UserText { text_lines, .. } = block.paint.as_ref() {
+                let text_end = block.start.saturating_add(text_lines.len());
+                if content_row >= block.start && content_row < text_end {
+                    let message = source
+                        .messages
+                        .iter()
+                        .find(|m| entry.id.as_deref() == Some(m.id.as_str()) && m.role == "user")?;
+                    return Some((surface, message.id.clone()));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 收集当前历史视口内所有可见用户消息正文区的屏幕矩形（供嵌套 `lx` `OSC 777;lx-rc` 多矩形透传）。
+pub fn visible_user_message_rects(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Vec<Rect> {
+    let (body, scroll, source) = if let Some((rect, _, source)) = task_detail_source(area, lx) {
+        let view = history::view_source_ready(rect, source, cache);
+        (view.body, view.scroll, source)
+    } else {
+        if !chat_geometry_is_live(lx) {
+            return Vec::new();
+        }
+        let Some(view) = history_view_ready(area, lx, cache) else {
+            return Vec::new();
+        };
+        (view.body, view.scroll, history::HistorySource::from(lx))
+    };
+    let content = history::content_rect(body);
+    if content.width == 0 || content.height == 0 {
+        return Vec::new();
+    }
+    let snapshot = cache.snapshot_ready_source(content.width, source);
+    let view_end = scroll.saturating_add(usize::from(content.height));
+    let mut rects = Vec::new();
+    for entry in &snapshot.entries {
+        if entry.end <= scroll || entry.start >= view_end {
+            continue;
+        }
+        for block in &entry.blocks {
+            if let history::BlockPaint::UserText { text_lines, .. } = block.paint.as_ref() {
+                if text_lines.is_empty() {
+                    continue;
+                }
+                let first = block.start.max(scroll);
+                let last = block.start.saturating_add(text_lines.len()).min(view_end);
+                if last > first {
+                    let y = content
+                        .y
+                        .saturating_add(history::rows_to_u16(first - scroll));
+                    let h = history::rows_to_u16(last - first);
+                    rects.push(Rect::new(content.x, y, content.width, h));
+                }
+            }
+        }
+    }
+    rects
 }
 
 /// 在指定历史数据源与滚动视口下命中代码块 `[❐]` 复制按钮，返回该代码块的原始代码文本。
@@ -750,7 +908,7 @@ pub(crate) fn card_target_at_source(
     cache: &mut PaneCache,
 ) -> Option<CardTarget> {
     let hit = card_at_source(body, scroll, source, column, row, cache)?;
-    hit.clickable.then(|| target_of(&hit.kind))
+    hit.clickable.then(|| target_of(&hit.kind, (column, row)))
 }
 
 /// 指针下的**可折叠内容**：按下时记录目标，松开未拖动即切换折叠。
@@ -766,7 +924,7 @@ pub fn card_target_at(
     cache: &mut PaneCache,
 ) -> Option<CardTarget> {
     let hit = card_at(area, lx, column, row, cache)?;
-    hit.clickable.then(|| target_of(&hit.kind))
+    hit.clickable.then(|| target_of(&hit.kind, (column, row)))
 }
 
 /// 指针下的**悬停高亮**目标；只有思考块有悬停态。
@@ -781,11 +939,12 @@ pub fn fold_target_at(
     cache: &mut PaneCache,
 ) -> Option<CardTarget> {
     let hit = card_at(area, lx, column, row, cache)?;
-    matches!(hit.kind, history::CardKind::Thinking { .. }).then(|| target_of(&hit.kind))
+    matches!(hit.kind, history::CardKind::Thinking { .. })
+        .then(|| target_of(&hit.kind, (column, row)))
 }
 
 /// 命中块 → 可折叠目标。
-fn target_of(kind: &history::CardKind) -> CardTarget {
+fn target_of(kind: &history::CardKind, anchor: (u16, u16)) -> CardTarget {
     match kind {
         history::CardKind::Tool {
             message_id,
@@ -877,6 +1036,10 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
             message_id: message_id.clone(),
             paste_id: *paste_id,
             occurrence: *occurrence,
+        },
+        history::CardKind::UserAction { message_id } => CardTarget::UserAction {
+            message_id: message_id.clone(),
+            anchor,
         },
         history::CardKind::ToolSummary {
             message_id,

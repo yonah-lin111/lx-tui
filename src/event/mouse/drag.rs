@@ -966,20 +966,40 @@ pub(crate) fn handle_mouse_up_left(
             .pane_anywhere(pane)
             .and_then(|target| target.lx.task.as_ref())
             .map(|page| page.tab);
-        match tab {
-            None => {
-                update::toggle_lx_card(state, pane, card);
+        if let crate::app::state::CardTarget::UserAction { message_id, anchor } = card {
+            let surface = match tab {
+                None => Some(crate::app::state::StickyTargetSurface::MainChat),
+                Some(crate::app::state::TaskTab::Agents) => {
+                    Some(crate::app::state::StickyTargetSurface::TaskAgents)
+                }
+                Some(crate::app::state::TaskTab::Btw) => {
+                    Some(crate::app::state::StickyTargetSurface::TaskBtw)
+                }
+                Some(crate::app::state::TaskTab::External) => {
+                    Some(crate::app::state::StickyTargetSurface::TaskExternal)
+                }
+                Some(crate::app::state::TaskTab::Processes) => None,
+            };
+            if let Some(surface) = surface {
+                update::open_user_message_menu(state, pane, surface, message_id, anchor);
+                state.menu_hover = true;
             }
-            Some(crate::app::state::TaskTab::Agents) => {
-                update::toggle_agent_card(state, pane, card);
+        } else {
+            match tab {
+                None => {
+                    update::toggle_lx_card(state, pane, card);
+                }
+                Some(crate::app::state::TaskTab::Agents) => {
+                    update::toggle_agent_card(state, pane, card);
+                }
+                Some(crate::app::state::TaskTab::Btw) => {
+                    update::toggle_btw_card(state, pane, card);
+                }
+                Some(crate::app::state::TaskTab::External) => {
+                    update::toggle_external_card(state, pane, card);
+                }
+                Some(crate::app::state::TaskTab::Processes) => {}
             }
-            Some(crate::app::state::TaskTab::Btw) => {
-                update::toggle_btw_card(state, pane, card);
-            }
-            Some(crate::app::state::TaskTab::External) => {
-                update::toggle_external_card(state, pane, card);
-            }
-            Some(crate::app::state::TaskTab::Processes) => {}
         }
     }
     if ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state).is_some() {

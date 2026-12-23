@@ -74,6 +74,8 @@ pub enum CardKind {
         occurrence: usize,
         expanded: bool,
     },
+    /// 用户消息正文操作热区（单击未拖动或右键弹出 `Message Actions` 菜单）。
+    UserAction { message_id: String },
     /// 工具折叠摘要组头（单行压暗摘要 / 展开态 `«` 顶行）。
     ToolSummary {
         message_id: String,

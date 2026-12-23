@@ -416,3 +416,78 @@ fn copy_text_strips_user_prefix_merges_soft_wrap_and_keeps_hard_newlines() {
         "用户消息复制应去掉 `> ` 与续行缩进，还原软换行并保留硬换行"
     );
 }
+
+#[test]
+fn user_message_copy_button_renders_copies_decoded_text_and_is_excluded_from_selection() {
+    use crate::app::paste::{FoldedKind, encode_pasted_kind};
+    use crate::tiling::PaneId;
+    use ratatui::style::Modifier;
+
+    let area = Rect::new(0, 0, 32, 12);
+    let chip = encode_pasted_kind(FoldedKind::Text, "decoded line 1\ndecoded line 2");
+    let raw = format!("hello {chip}");
+    let mut lx = Lx::new();
+    lx.chat.messages.push(ChatMessageView {
+        sequence: 0,
+        id: "u1".into(),
+        role: "user".into(),
+        status: "complete".into(),
+        turn_index: 0,
+        kind: "chat".into(),
+        shell: None,
+        steps: vec![crate::app::state::AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: crate::chat::events::PartKind::Text,
+                content: raw,
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    let mut cache = PaneCache::default();
+    let sel = Selection::text_range(PaneId::from_raw_for_test(1), (0, 0), (0, 31));
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, Some(&sel), &mut cache);
+
+    let geom = content_geom(area, &lx, &mut cache).expect("geom");
+    let row0: String = (0..geom.rect.width)
+        .map(|dx| buf[(geom.rect.x + dx, geom.rect.y)].symbol())
+        .collect();
+    assert!(
+        row0.ends_with(crate::ui::text::TEMPLATE_BUTTON_COPY),
+        "用户消息首行右端应绘制复制按钮：{row0:?}"
+    );
+    let btn_x = geom.rect.right() - 3;
+    assert!(
+        !buf[(btn_x, geom.rect.y)]
+            .modifier
+            .contains(Modifier::REVERSED),
+        "复制按钮不得被选区反显"
+    );
+    let copied = copy_text(area, &lx, ((0, 0), (0, 31)), &mut cache);
+    assert!(
+        !copied.contains(crate::ui::text::TEMPLATE_BUTTON_COPY),
+        "拖选复制用户消息首行不得包含复制按钮：{copied:?}"
+    );
+    assert_eq!(
+        chat_hit(area, &lx, btn_x, geom.rect.y, &mut cache),
+        Some(LxChatHit::CopyCode(
+            "hello decoded line 1\ndecoded line 2".into()
+        )),
+        "点击 `[❐]` 应返回解码后的用户消息纯文本"
+    );
+}

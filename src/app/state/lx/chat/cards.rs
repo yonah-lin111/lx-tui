@@ -65,6 +65,11 @@ pub enum CardTarget {
         paste_id: u64,
         occurrence: usize,
     },
+    /// 用户消息正文单击操作热区（无拖动单击后在锚点弹出 `Message Actions` 菜单）。
+    UserAction {
+        message_id: String,
+        anchor: (u16, u16),
+    },
     /// Markdown 超链接（`Ctrl + 点击` 在系统默认浏览器中打开该 URL）。
     OpenUrl { url: String },
     /// 工具折叠摘要组头（按消息 ID + 组内首个可折叠工具锚点键定位）。

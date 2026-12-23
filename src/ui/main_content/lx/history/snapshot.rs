@@ -881,7 +881,7 @@ impl Builder<'_> {
                         let (wrapped, paste_spans) = super::rows::wrap_user_projection(
                             &display_text,
                             &expanded_pastes,
-                            width.saturating_sub(super::USER_INDENT),
+                            width,
                         );
                         let (text_lines, fold_hint) = if wrapped.len() > 5 && !has_expanded_paste {
                             if user_expanded {
@@ -1058,6 +1058,24 @@ impl Builder<'_> {
                     card_start: start.saturating_add(hint_offset),
                     card_rows: 1,
                     card_cols: CardCols::Text(vec![hint_cols]),
+                    clickable: true,
+                });
+            }
+            if !text_lines.is_empty() {
+                let (_, btn_col) = super::rows::user_first_line_layout(self.width);
+                let first_end = btn_col.unwrap_or(self.width);
+                let mut cols = Vec::with_capacity(text_lines.len());
+                cols.push(Some((0, first_end)));
+                for _ in 1..text_lines.len() {
+                    cols.push(Some((0, self.width)));
+                }
+                self.snapshot.cards.push(CardRegion {
+                    kind: CardKind::UserAction {
+                        message_id: message.id.clone(),
+                    },
+                    card_start: start,
+                    card_rows: text_lines.len(),
+                    card_cols: CardCols::Text(cols),
                     clickable: true,
                 });
             }

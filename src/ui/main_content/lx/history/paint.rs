@@ -668,7 +668,12 @@ fn draw_user_text(
     let bg = user_message_bg(history.surface, selected, steered, private);
     let mut current_row = start;
     let avail_w = rect.width.saturating_sub(USER_INDENT);
-    let right_limit = rect.x.saturating_add(USER_INDENT).saturating_add(avail_w);
+    let (first_avail_w, btn_col) = super::rows::user_first_line_layout(rect.width);
+    let body_right_limit = rect.x.saturating_add(USER_INDENT).saturating_add(avail_w);
+    let first_right_limit = rect
+        .x
+        .saturating_add(USER_INDENT)
+        .saturating_add(first_avail_w);
 
     for (offset, line) in text_lines.iter().enumerate() {
         let row = current_row;
@@ -680,9 +685,41 @@ fn draw_user_text(
             continue;
         };
         grid.background_row(rect.x, y, rect.width, bg);
-        grid.set_row_content_min(y, rect.x.saturating_add(USER_INDENT), line.soft_wrap);
+        let right_limit = if offset == 0 {
+            first_right_limit
+        } else {
+            body_right_limit
+        };
         if offset == 0 {
             grid.put(rect.x, y, USER_PREFIX, style::chat_user_prefix_with(bg));
+            let content_max_col = btn_col.map(|col| {
+                rect.x
+                    .saturating_sub(grid.area().x)
+                    .saturating_add(col.saturating_sub(super::rows::USER_COPY_BTN_GAP))
+            });
+            grid.set_row_meta(
+                y,
+                super::super::grid::GridRowMeta {
+                    content_min_col: rect
+                        .x
+                        .saturating_sub(grid.area().x)
+                        .saturating_add(USER_INDENT),
+                    content_max_col,
+                    selectable: true,
+                    soft_wrap: crate::ui::markdown_render::SoftWrapJoin::None,
+                },
+            );
+            if let Some(col) = btn_col {
+                grid.put_clipped(
+                    rect.x.saturating_add(col),
+                    y,
+                    crate::ui::text::TEMPLATE_BUTTON_COPY,
+                    style::muted().patch(bg),
+                    super::rows::USER_COPY_BTN_W,
+                );
+            }
+        } else {
+            grid.set_row_content_min(y, rect.x.saturating_add(USER_INDENT), line.soft_wrap);
         }
         let mut cx = rect.x.saturating_add(USER_INDENT);
         for span in &line.spans {

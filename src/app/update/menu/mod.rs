@@ -1029,6 +1029,34 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         (Some(MenuCommand::FilesRemoveFavorite), OverlayTarget::FilesFavorite { index }) => {
             super::files::remove_favorite_at(state, index);
         }
+        (
+            Some(MenuCommand::LxUserCopy),
+            OverlayTarget::LxUserMessage {
+                pane,
+                surface,
+                message_id,
+            },
+        ) => {
+            super::chat::copy_user_message(state, pane, surface, &message_id);
+        }
+        (
+            Some(MenuCommand::LxUserEditInInput),
+            OverlayTarget::LxUserMessage {
+                pane,
+                surface,
+                message_id,
+            },
+        ) => {
+            super::chat::edit_user_message_in_input(state, pane, surface, &message_id);
+        }
+        (
+            Some(MenuCommand::LxUserForkFromHere),
+            OverlayTarget::LxUserMessage {
+                pane, message_id, ..
+            },
+        ) => {
+            super::chat::fork_from_message(state, pane, message_id);
+        }
         (Some(command), target)
             if matches!(
                 target,

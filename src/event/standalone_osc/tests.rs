@@ -367,7 +367,8 @@ fn osc_sync_functions_all_respect_state_nested_in_tui_flag() {
     let mut last_state = None;
     let screen = Rect::new(0, 0, 80, 24);
 
-    sync_right_click_zone(&mut last_rc, &state, screen);
+    let mut cache = crate::ui::RenderCache::default();
+    sync_right_click_zone(&mut last_rc, &state, screen, &mut cache);
     sync_session_osc(&mut last_session, &state);
     sync_cwd_osc(&mut last_cwd, &state);
     sync_state_osc(&mut last_state, &state);

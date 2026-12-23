@@ -286,6 +286,28 @@ fn tracks_osc_777_lx_right_click_zone_and_clears_on_alt_screen_exit() {
 }
 
 #[test]
+fn tracks_osc_777_lx_multi_rect_right_click_zones() {
+    let mut term = Terminal::new(80, 24);
+    term.feed(b"\x1b[?1049h\x1b]777;lx-rc;2,1,70,2;2,8,70,1;2,18,74,3\x07");
+    assert_eq!(
+        term.lx_right_click_zones(),
+        &[
+            Rect::new(2, 1, 70, 2),
+            Rect::new(2, 8, 70, 1),
+            Rect::new(2, 18, 74, 3),
+        ]
+    );
+    assert!(term.contains_lx_right_click(10, 1));
+    assert!(term.contains_lx_right_click(10, 8));
+    assert!(term.contains_lx_right_click(10, 19));
+    assert!(!term.contains_lx_right_click(10, 5));
+
+    term.feed(b"\x1b]777;lx-rc;none\x07");
+    assert!(term.lx_right_click_zones().is_empty());
+    assert!(!term.contains_lx_right_click(10, 1));
+}
+
+#[test]
 fn tracks_osc_777_lx_session_and_survives_alt_screen_exit() {
     let mut term = Terminal::new(80, 24);
     assert_eq!(term.lx_session_id(), None);

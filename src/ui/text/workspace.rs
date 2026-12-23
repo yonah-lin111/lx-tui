@@ -398,6 +398,11 @@ pub const MENU_PROMPT_COPY: &str = "Copy content";
 pub const MENU_PROMPT_DELETE: &str = "Delete";
 pub const MENU_DOCS_NEW_DOC: &str = "New doc";
 
+/// `lx` 用户消息操作菜单项。
+pub const MENU_USER_COPY: &str = "Copy";
+pub const MENU_USER_EDIT_IN_INPUT: &str = "Edit in input";
+pub const MENU_USER_FORK_FROM_HERE: &str = "Fork from here";
+
 /// 右键菜单项行内二次确认文案。
 pub const MENU_CONFIRM_CLOSE: &str = "Confirm close";
 pub const MENU_CONFIRM_DELETE: &str = "Confirm delete";

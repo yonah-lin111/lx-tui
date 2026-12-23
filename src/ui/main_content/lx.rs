@@ -87,7 +87,7 @@ pub(crate) use history_hit::{
     LxChatHit, card_target_at, chat_hit, fold_target_at, history_anchor_before, history_anchor_row,
     history_center_target, history_rows, history_scrollbar, history_view,
     task_agents_card_target_at, task_agents_scrollbar, task_btw_scrollbar,
-    task_external_card_target_at,
+    task_external_card_target_at, user_action_at, visible_user_message_rects,
 };
 pub(crate) use slash::{item_at as slash_item_at, layout as slash_layout};
 

@@ -519,12 +519,41 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         // **顺序不能反**：`begin_lx_selection*` 内部先 `clear_selection`（会清空
         // `lx_card_press`），必须先开始选区再写 `lx_card_press`。
         if let Some(card) = target {
-            state.selection_click = None;
-            if super::super::is_ctrl_primary_click(mouse) && is_immediate_open_card(&card) {
-                apply_immediate_lx_open_card(state, pane, card);
+            if matches!(card, CardTarget::UserAction { .. }) {
+                let clicks = crate::app::selection::next_click_count(
+                    &mut state.selection_click,
+                    mouse.column,
+                    mouse.row,
+                    Instant::now(),
+                );
+                if clicks >= 2 {
+                    let unit = crate::app::selection::SelectionUnit::from_clicks(clicks);
+                    let range = state.pane_anywhere(pane).and_then(|pane_target| {
+                        ui::main_content::lx::unit_cell_range_opt(
+                            inner,
+                            &pane_target.lx,
+                            (content_row, content_col),
+                            unit,
+                            cache.pane(pane),
+                        )
+                    });
+                    if let Some((start, end)) = range {
+                        update::begin_lx_selection_range(state, pane, start, end, unit);
+                    } else {
+                        update::clear_selection(state);
+                    }
+                } else {
+                    update::begin_lx_selection(state, pane, content_row, content_col);
+                    state.lx_card_press = Some((pane, card));
+                }
             } else {
-                update::begin_lx_selection(state, pane, content_row, content_col);
-                state.lx_card_press = Some((pane, card));
+                state.selection_click = None;
+                if super::super::is_ctrl_primary_click(mouse) && is_immediate_open_card(&card) {
+                    apply_immediate_lx_open_card(state, pane, card);
+                } else {
+                    update::begin_lx_selection(state, pane, content_row, content_col);
+                    state.lx_card_press = Some((pane, card));
+                }
             }
         } else {
             let clicks = crate::app::selection::next_click_count(
@@ -627,6 +656,62 @@ pub(super) fn handle_lx_ctrl_right_click(
 
 /// 嵌套在终端窗格里的 `lx`（`LX_TUI_PANE=1`）声明了右键透传区且落点命中时，
 /// 优先将右键按鼠标上报协议转发给子 PTY，避免被外层工作区窗格右键菜单拦截。
+/// 在任意 `lx` 窗格（主聊天 / 右侧 Web / Subagent / BTW / External）内右键命中用户消息正文时，
+/// 弹出 `Message Actions` 操作菜单并返回 `true`。
+pub(super) fn handle_lx_user_message_right_click(
+    mouse: &MouseEvent,
+    state: &mut AppState,
+    geometry: &Geometry,
+    cache: &mut ui::RenderCache,
+    dirty: &mut bool,
+) -> bool {
+    if !(state.overlay.is_none() || matches!(state.overlay, Some(Overlay::Menu(_)))) {
+        return false;
+    }
+    let Some((pane, inner)) = super::super::hit::lx_pane_at(
+        state,
+        &geometry.rects,
+        &geometry.view,
+        mouse.column,
+        mouse.row,
+    ) else {
+        return false;
+    };
+    if !state.is_lx_pane(pane) {
+        return false;
+    }
+    let hit = state.pane_anywhere(pane).and_then(|target| {
+        if ui::main_content::lx::command_panel_contains(inner, &target.lx, mouse.column, mouse.row)
+        {
+            return None;
+        }
+        if target.lx.task.is_none()
+            && !ui::main_content::lx::approval_visible(&target.lx)
+            && ui::main_content::lx::ask_rect(inner, &target.lx)
+                .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
+        {
+            return None;
+        }
+        ui::main_content::lx::user_action_at(
+            inner,
+            &target.lx,
+            mouse.column,
+            mouse.row,
+            cache.pane(pane),
+        )
+    });
+    let Some((surface, message_id)) = hit else {
+        return false;
+    };
+    if update::open_user_message_menu(state, pane, surface, message_id, (mouse.column, mouse.row)) {
+        state.menu_hover = true;
+        *dirty = true;
+        return true;
+    }
+    false
+}
+
+/// 若右键落在嵌套 `lx` 终端窗格上报的右键透传区内，将其直接编码转发给嵌套 `lx` 进程。
 pub(super) fn forward_nested_lx_right_click(
     mouse: &MouseEvent,
     state: &mut AppState,
@@ -640,16 +725,14 @@ pub(super) fn forward_nested_lx_right_click(
     let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) else {
         return false;
     };
-    let Some(zone) = state
-        .pane_anywhere(pane)
-        .filter(|target| target.view == PaneView::Terminal && !target.exited)
-        .and_then(|target| target.terminal.lx_right_click_zone())
-    else {
-        return false;
-    };
     let rel_col = mouse.column.saturating_sub(inner.x);
     let rel_row = mouse.row.saturating_sub(inner.y);
-    if !zone.contains((rel_col, rel_row).into()) {
+    let hit = state.pane_anywhere(pane).is_some_and(|target| {
+        target.view == PaneView::Terminal
+            && !target.exited
+            && target.terminal.contains_lx_right_click(rel_col, rel_row)
+    });
+    if !hit {
         return false;
     }
     if super::super::wheel::forward_pane_mouse_event(state, sessions, pane, inner, mouse) {

@@ -71,6 +71,9 @@ pub(crate) fn handle_mouse_down_right(
     if lx::forward_nested_lx_right_click(mouse, state, sessions, rects, dirty) {
         return;
     }
+    if lx::handle_lx_user_message_right_click(mouse, state, geometry, cache, dirty) {
+        return;
+    }
     // 菜单打开时右键不穿透：标签、工作区项或窗格上改挂菜单，其余位置关闭。
     if matches!(state.overlay, Some(Overlay::Menu(_))) {
         if open_right_click_menu(state, rects, view, mouse.column, mouse.row) {
