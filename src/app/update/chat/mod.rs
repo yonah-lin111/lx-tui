@@ -59,6 +59,7 @@ mod task_page;
 mod thinking;
 pub mod title;
 pub mod usage;
+pub mod user_actions;
 pub mod user_shell;
 mod view;
 mod viewport;
@@ -110,7 +111,9 @@ pub use detail_rewind::{
     on_failed as on_detail_rewind_failed, on_prepared as on_detail_rewind_prepared,
     on_reload_failed as on_detail_rewind_reload_failed, on_succeeded as on_detail_rewind_succeeded,
 };
-pub use fork::{on_fork_completed, on_fork_failed, open_fork_panel};
+pub use fork::{
+    can_fork_message, fork_from_message, on_fork_completed, on_fork_failed, open_fork_panel,
+};
 pub use hooks::{
     apply_hook_review_button, apply_hook_review_key, apply_hooks_panel_enter, back_hooks_panel,
     hooks_root_for_pane, hover_hook_review, maybe_open_hook_review_for_focused_pane,
@@ -148,8 +151,8 @@ pub use permission_switch::{
 };
 pub use process::{
     activate_tool_card, apply_interaction_exit, apply_process_exit, apply_process_output,
-    apply_process_snapshot, commit_plan, open_task_for_selected_tool, reconcile_process_records,
-    restore_plan, select_adjacent_tool, settle_tool_detail, toggle_tool_detail,
+    apply_process_snapshot, commit_plan, reconcile_process_records, restore_plan,
+    settle_tool_detail, toggle_tool_detail,
 };
 pub use recap::{
     apply_recap, cancel_pending_recap, on_terminal_focus_gained, on_terminal_focus_lost,
@@ -206,6 +209,10 @@ pub use title::{
     maybe_schedule_session_title, on_prompt_block_title_generated, take_pending_session_title,
 };
 pub use usage::{apply_usage_card, set_message_usage_cards, usage_command};
+pub use user_actions::{
+    copy_user_message, edit_user_message_in_input, open_user_message_menu,
+    user_message_menu_commands, user_message_raw_text,
+};
 pub use user_shell::{
     apply_user_shell_snapshot, cancel_user_shells, on_user_shell_begun, on_user_shell_cancelled,
     on_user_shell_rejected, on_user_shell_spawn_failed, on_user_shell_spawned,

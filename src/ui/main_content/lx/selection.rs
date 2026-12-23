@@ -255,31 +255,33 @@ pub(super) fn paint_selection(
         let Ok(row_usize) = usize::try_from(content_row) else {
             continue;
         };
-        let code_row = grid.code_row_at(grid_dy);
-        if matches!(code_row, Some(super::grid::GridCodeRow::Chrome)) {
-            continue;
-        }
-        if let Some((raw_col0, raw_col1)) = row_col_bounds(row_usize, start, end, geom.rect.width) {
-            let min_col = match code_row {
-                Some(super::grid::GridCodeRow::Body { bar_col }) => {
-                    bar_col.saturating_sub(x_offset).saturating_add(1)
-                }
-                _ => 0,
-            };
-            let eff_col0 = raw_col0.max(min_col);
-            if eff_col0 > raw_col1 {
-                continue;
-            }
+        let raw_meta = grid.row_meta_at(grid_dy);
+        let local_meta = super::grid::GridRowMeta {
+            content_min_col: raw_meta.content_min_col.saturating_sub(x_offset),
+            content_max_col: raw_meta
+                .content_max_col
+                .map(|limit| limit.saturating_sub(x_offset)),
+            selectable: raw_meta.selectable,
+            soft_wrap: raw_meta.soft_wrap,
+        };
+        if let Some((eff_col0, eff_col1)) =
+            effective_row_bounds(row_usize, start, end, geom.rect.width, local_meta)
+        {
+            let max_col_limit = local_meta
+                .content_max_col
+                .map(|limit| limit.min(geom.rect.width))
+                .unwrap_or(geom.rect.width)
+                .saturating_sub(1);
             let (g_col0, g_col1) = table::align_wide_char_cols(
                 grid,
                 grid_dy,
                 x_offset.saturating_add(eff_col0),
-                x_offset.saturating_add(raw_col1),
+                x_offset.saturating_add(eff_col1),
             );
-            let col0 = g_col0.saturating_sub(x_offset).max(min_col);
-            let col1 = g_col1
+            let col0 = g_col0
                 .saturating_sub(x_offset)
-                .min(geom.rect.width.saturating_sub(1));
+                .max(local_meta.content_min_col);
+            let col1 = g_col1.saturating_sub(x_offset).min(max_col_limit);
             for dx in col0..=col1 {
                 let x = geom.rect.x.saturating_add(dx);
                 if let Some(cell) = buf.cell_mut((x, y))
@@ -460,30 +462,29 @@ pub(crate) fn unit_cell_range_opt(
         }
         return Some(range);
     }
-    let code_row = grid.code_row_at(0);
-    if matches!(code_row, Some(super::grid::GridCodeRow::Chrome)) {
+    let meta = grid.row_meta_at(0);
+    if !meta.selectable {
         return None;
     }
-    let min_col = match code_row {
-        Some(super::grid::GridCodeRow::Body { bar_col }) => bar_col.saturating_add(1),
-        _ => 0,
-    };
+    let min_col = meta.content_min_col;
+    let max_allowed = meta
+        .content_max_col
+        .map(|limit| limit.min(geom.rect.width))
+        .unwrap_or(geom.rect.width);
+    if max_allowed == 0 || min_col >= max_allowed {
+        return None;
+    }
+    let row_max_col = (max_allowed - 1).min(max_col);
     match unit {
         SelectionUnit::Character => Some((cell, cell)),
-        SelectionUnit::Line => {
-            if min_col > max_col {
-                None
-            } else {
-                Some(((cell.0, min_col), (cell.0, max_col)))
-            }
-        }
+        SelectionUnit::Line => Some(((cell.0, min_col), (cell.0, row_max_col))),
         SelectionUnit::Word => {
-            if cell.1 < min_col || min_col > max_col {
+            if cell.1 < min_col || cell.1 > row_max_col {
                 return None;
             }
             let mut tokens: Vec<(u16, u16, crate::app::selection::CharClass)> =
-                Vec::with_capacity(usize::from(geom.rect.width.saturating_sub(min_col)));
-            for x in min_col..geom.rect.width {
+                Vec::with_capacity(usize::from(max_allowed.saturating_sub(min_col)));
+            for x in min_col..max_allowed {
                 let ch = grid.cell(x, 0).ch;
                 if ch == CONTINUATION {
                     if let Some(last) = tokens.last_mut() {
@@ -496,7 +497,7 @@ pub(crate) fn unit_cell_range_opt(
             if tokens.is_empty() {
                 return None;
             }
-            let target_col = cell.1.clamp(min_col, max_col);
+            let target_col = cell.1.clamp(min_col, row_max_col);
             let idx = tokens
                 .iter()
                 .position(|(start, end, _)| *start <= target_col && target_col <= *end)
@@ -551,6 +552,7 @@ pub fn copy_text(
         .unwrap_or(0)
         .min(geom.total_rows - 1);
     let mut lines: Vec<String> = Vec::new();
+    let mut prev_reached_end = false;
     let mut chunk_start = first_row;
     while chunk_start <= last_row {
         let chunk_end = chunk_start
@@ -626,6 +628,7 @@ pub fn copy_text(
                             &plan,
                             &present_offsets,
                         ));
+                        prev_reached_end = false;
                         let table_end_in_sel = usize::try_from(plan.table_end_row.max(0))
                             .unwrap_or(row)
                             .min(last_row)
@@ -640,33 +643,63 @@ pub fn copy_text(
                     }
                 }
             }
-            let code_row = grid.code_row_at(y);
-            if matches!(code_row, Some(super::grid::GridCodeRow::Chrome)) {
+            let meta = grid.row_meta_at(y);
+            if !meta.selectable {
+                prev_reached_end = false;
                 row = row.saturating_add(1);
                 continue;
             }
-            if let Some((raw_col0, raw_col1)) = row_col_bounds(row, start, end, geom.rect.width) {
-                let min_col = match code_row {
-                    Some(super::grid::GridCodeRow::Body { bar_col }) => bar_col.saturating_add(1),
-                    _ => 0,
-                };
-                let eff_col0 = raw_col0.max(min_col);
-                if eff_col0 <= raw_col1 {
-                    let (col0, col1) = table::align_wide_char_cols(&grid, y, eff_col0, raw_col1);
-                    let mut line = String::new();
-                    for col in col0.max(min_col)..=col1 {
-                        let ch = grid.cell(col, y).ch;
-                        if ch != CONTINUATION {
-                            line.push(ch);
-                        }
+            let row_i32 = i32::try_from(row).unwrap_or(i32::MAX);
+            let max_allowed = meta
+                .content_max_col
+                .map(|limit| limit.min(geom.rect.width))
+                .unwrap_or(geom.rect.width);
+            if let Some((eff_col0, eff_col1)) =
+                effective_row_bounds(row, start, end, geom.rect.width, meta)
+            {
+                let (col0, col1) = table::align_wide_char_cols(&grid, y, eff_col0, eff_col1);
+                let clamped_col0 = col0.max(meta.content_min_col);
+                let clamped_col1 = col1.min(max_allowed.saturating_sub(1));
+                let mut line = String::new();
+                for col in clamped_col0..=clamped_col1 {
+                    let ch = grid.cell(col, y).ch;
+                    if ch != CONTINUATION {
+                        line.push(ch);
                     }
-                    lines.push(line.trim_end().to_string());
-                } else if matches!(code_row, Some(super::grid::GridCodeRow::Body { .. }))
-                    && start.0 < end.0
-                    && i32::try_from(row).is_ok_and(|r| r > start.0 && r < end.0)
-                {
-                    lines.push(String::new());
                 }
+                let raw_text = line.trim_end().to_string();
+                let started_at_content_min = clamped_col0 == meta.content_min_col;
+                let reached_row_end = row_i32 < end.0 || eff_col1 >= max_allowed.saturating_sub(1);
+                if meta.soft_wrap != crate::ui::markdown_render::SoftWrapJoin::None
+                    && prev_reached_end
+                    && started_at_content_min
+                    && let Some(prev) = lines.last_mut()
+                {
+                    match meta.soft_wrap {
+                        crate::ui::markdown_render::SoftWrapJoin::Space => {
+                            if !prev.is_empty()
+                                && !raw_text.is_empty()
+                                && !prev.chars().last().is_some_and(char::is_whitespace)
+                                && !raw_text.chars().next().is_some_and(char::is_whitespace)
+                            {
+                                prev.push(' ');
+                            }
+                            prev.push_str(&raw_text);
+                        }
+                        crate::ui::markdown_render::SoftWrapJoin::Direct => {
+                            prev.push_str(&raw_text);
+                        }
+                        crate::ui::markdown_render::SoftWrapJoin::None => {}
+                    }
+                } else {
+                    lines.push(raw_text);
+                }
+                prev_reached_end = reached_row_end;
+            } else if start.0 < end.0 && row_i32 > start.0 && row_i32 < end.0 {
+                lines.push(String::new());
+                prev_reached_end = false;
+            } else {
+                prev_reached_end = false;
             }
             row = row.saturating_add(1);
         }
@@ -741,6 +774,31 @@ fn render_chunk(
         chunk_rect.height,
     );
     history::render_source_ready(grid, body_rect, source, chunk_start, cache);
+}
+
+/// 计算单行在选区与 `GridRowMeta` 约束下的有效列区间 `(col0, col1)`（闭区间）。
+/// 不可选行或选区完全落在装饰槽内时返回 `None`。
+fn effective_row_bounds(
+    row: usize,
+    start: (i32, u16),
+    end: (i32, u16),
+    width: u16,
+    meta: super::grid::GridRowMeta,
+) -> Option<(u16, u16)> {
+    if !meta.selectable {
+        return None;
+    }
+    let (raw_col0, raw_col1) = row_col_bounds(row, start, end, width)?;
+    let max_allowed = meta
+        .content_max_col
+        .map(|limit| limit.min(width))
+        .unwrap_or(width);
+    if max_allowed == 0 || meta.content_min_col >= max_allowed {
+        return None;
+    }
+    let col0 = raw_col0.max(meta.content_min_col);
+    let col1 = raw_col1.min(max_allowed - 1);
+    (col0 <= col1).then_some((col0, col1))
 }
 
 /// 单行在选区 `(start, end)` 内的包含列范围 `(col0, col1)`（钳到 `0..width`）。

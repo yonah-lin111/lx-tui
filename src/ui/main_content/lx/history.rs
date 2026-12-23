@@ -46,7 +46,7 @@ mod recap;
 mod render;
 pub(crate) mod report;
 mod rewind;
-mod rows;
+pub(super) mod rows;
 mod snapshot;
 mod stats;
 mod sticky;

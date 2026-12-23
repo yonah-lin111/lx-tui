@@ -348,7 +348,6 @@ pub fn on_compact_reverted(
     }
     // 边界回退：按新的生效检查点重算占用（撤销后恢复压缩前的最后一条回复）。
     target.lx.chat.recompute_context_tokens(&target.lx.compact);
-    target.lx.chat.selected_compact = None;
     target.lx.rewind.clear();
     if matches!(
         target.lx.slash,
@@ -386,16 +385,14 @@ pub fn on_compact_reverted(
         }
         if let Some(other_target) = state.pane_mut_anywhere(other)
             && other_target.lx.chat.session_id.as_deref() == Some(session_id)
+            && other_target.lx.rewind.selected.is_some()
         {
-            other_target.lx.chat.selected_compact = None;
-            if other_target.lx.rewind.selected.is_some() {
-                other_target.lx.rewind.clear();
-                if matches!(
-                    other_target.lx.slash,
-                    Some(crate::app::state::SlashPanel::Rewind(_))
-                ) {
-                    other_target.lx.slash = None;
-                }
+            other_target.lx.rewind.clear();
+            if matches!(
+                other_target.lx.slash,
+                Some(crate::app::state::SlashPanel::Rewind(_))
+            ) {
+                other_target.lx.slash = None;
             }
         }
     }

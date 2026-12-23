@@ -509,7 +509,7 @@ pub(crate) fn tool_group_header_signature(
     hash.finish()
 }
 
-/// 工具折叠摘要组头的指纹：只覆盖影响单行摘要文本、状态色与展开态的字段，
+/// 工具折叠摘要组头的指纹：只覆盖影响 1..=3 行摘要文本、状态色与展开态的字段，
 /// 不包含 `loading_frame` 与悬停态（避免动画和鼠标移动触发块缓存失效）。
 pub(crate) fn tool_summary_header_signature(
     source: HistorySource<'_>,
@@ -532,19 +532,15 @@ pub(crate) fn tool_summary_header_signature(
                 hash.write_u8(0);
                 let streaming = source.chat.reasoning_streaming(message_index, idx);
                 hash.write_u8(u8::from(streaming));
-                if !streaming {
-                    hash.write_i64(part.started_at_ms.unwrap_or(-1));
-                    hash.write_i64(part.ended_at_ms.unwrap_or(-1));
-                }
             }
             AssistantStepView::Tool { call, .. } => {
                 hash.write_u8(1);
                 hash.write_str(&call.call_id);
                 hash.write_str(&call.name);
-                hash.write_str(super::super::tool::effective_status(call).as_str());
-                hash.write_u8(u8::from(
-                    super::super::tool_summary::is_shell_process_running(call),
-                ));
+                let status = super::super::tool::effective_status(call);
+                let shell_running = super::super::tool_summary::is_shell_process_running(call);
+                hash.write_str(status.as_str());
+                hash.write_u8(u8::from(shell_running));
                 if crate::mcp::is_mcp_or_resource_tool(&call.name) {
                     hash.write_str(&super::super::tool_summary::mcp_server_name(call));
                 }
@@ -559,6 +555,7 @@ pub(crate) fn tool_summary_header_signature(
                 hash.write_u8(2);
                 hash.write_str(&event.id);
                 hash.write_u8(u8::from(event.visible));
+                hash.write_u8(u8::from(message.is_attached_tool_hook(event)));
                 hash.write_str(event.status.as_str());
                 hash.write_str(event.tool_call_id.as_deref().unwrap_or(""));
             }

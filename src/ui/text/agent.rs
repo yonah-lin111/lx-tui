@@ -236,116 +236,84 @@ pub fn group_cancelled_label(count: usize) -> String {
 pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
 /// 展开态摘要行的行首指示符（与 `» ` 镜像配对、与 `● ` / `■ ` 同宽 2 列，点击该行文字区域收起，绘制时压暗）。
 pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";
-/// 摘要分句之间的连接符。
+/// 摘要计数项之间的连接符（如 `2 thoughts, 3 reads, 1 command`）。
 pub const SUMMARY_CLAUSE_SEP: &str = ", ";
 /// 运行中摘要句尾的省略号（U+2026）。
 pub const SUMMARY_ELLIPSIS: &str = "…";
 
-/// 思考分句：进行中 `thinking`；已完成 `thought for 1.2s`；无时间戳 `thought`。
-pub fn summary_thought_label(running: bool, duration_ms: i64) -> String {
-    if running {
-        return "thinking".to_string();
-    }
-    if duration_ms > 0 {
-        return format!("thought for {}", super::format_duration(duration_ms));
-    }
-    "thought".to_string()
+/// 已完成思考计数：`1 thought` / `2 thoughts`。
+pub fn summary_thought_count_label(count: usize) -> String {
+    let unit = if count == 1 { "thought" } else { "thoughts" };
+    format!("{count} {unit}")
 }
 
-/// 读取分句：`reading 2 files` / `read 2 files`。
-pub fn summary_read_label(count: usize, running: bool) -> String {
-    let suffix = if count == 1 { "file" } else { "files" };
-    let verb = if running { "reading" } else { "read" };
-    format!("{verb} {count} {suffix}")
+/// 已完成读取计数：`1 read` / `3 reads`。
+pub fn summary_read_count_label(count: usize) -> String {
+    let unit = if count == 1 { "read" } else { "reads" };
+    format!("{count} {unit}")
 }
 
-/// 搜索分句：`searching for 2 patterns` / `searched for 2 patterns`。
-pub fn summary_search_label(count: usize, running: bool) -> String {
-    let suffix = if count == 1 { "pattern" } else { "patterns" };
-    let verb = if running {
-        "searching for"
+/// 已完成搜索计数：`1 search` / `2 searches`。
+pub fn summary_search_count_label(count: usize) -> String {
+    let unit = if count == 1 { "search" } else { "searches" };
+    format!("{count} {unit}")
+}
+
+/// 已完成联网搜索计数：`1 web search` / `2 web searches`。
+pub fn summary_web_search_count_label(count: usize) -> String {
+    let unit = if count == 1 {
+        "web search"
     } else {
-        "searched for"
+        "web searches"
     };
-    format!("{verb} {count} {suffix}")
+    format!("{count} {unit}")
 }
 
-/// 联网搜索分句：`searching the web (2)` / `searched the web 2 times`。
-pub fn summary_web_search_label(count: usize, running: bool) -> String {
-    if running {
-        return if count == 1 {
-            "searching the web".to_string()
-        } else {
-            format!("searching the web ({count})")
-        };
-    }
-    if count == 1 {
-        "searched the web".to_string()
-    } else {
-        format!("searched the web {count} times")
-    }
+/// 已完成命令计数（含 `exec_command` / `write_stdin` / `inspect_command`）：`1 command` / `2 commands`。
+pub fn summary_command_count_label(count: usize) -> String {
+    let unit = if count == 1 { "command" } else { "commands" };
+    format!("{count} {unit}")
 }
 
-/// shell 分句：`running 2 shell commands` / `ran 2 shell commands`。
-pub fn summary_shell_label(count: usize, running: bool) -> String {
-    let suffix = if count == 1 {
-        "shell command"
+/// 已完成时间检查计数：`1 time check` / `2 time checks`。
+pub fn summary_curr_time_count_label(count: usize) -> String {
+    let unit = if count == 1 {
+        "time check"
     } else {
-        "shell commands"
+        "time checks"
     };
-    let verb = if running { "running" } else { "ran" };
-    format!("{verb} {count} {suffix}")
+    format!("{count} {unit}")
 }
 
-/// MCP 分句（按 server 聚合）：`calling codegraph 2 times` / `called codegraph`。
-pub fn summary_mcp_label(server: &str, count: usize, running: bool) -> String {
-    let verb = if running { "calling" } else { "called" };
-    if count == 1 {
-        format!("{verb} {server}")
-    } else {
-        format!("{verb} {server} {count} times")
-    }
+/// 已完成 MCP 工具计数（按 server 聚合，统一 `<count> <server> call(s)`）：`1 codegraph call` / `2 codegraph calls`。
+pub fn summary_mcp_count_label(server: &str, count: usize) -> String {
+    let unit = if count == 1 { "call" } else { "calls" };
+    format!("{count} {server} {unit}")
 }
 
-/// `curr_time` 分句：`checking time (2)` / `checked time 2 times`。
-pub fn summary_curr_time_label(count: usize, running: bool) -> String {
-    if running {
-        return if count == 1 {
-            "checking time".to_string()
-        } else {
-            format!("checking time ({count})")
-        };
-    }
-    if count == 1 {
-        "checked time".to_string()
-    } else {
-        format!("checked time {count} times")
-    }
+/// 已完成非 MCP 系统/辅助/自定义工具计数（不使用 `(N)`）：`1 list_agents` / `2 change_directory`。
+pub fn summary_system_tool_count_label(name: &str, count: usize) -> String {
+    format!("{count} {name}")
 }
 
-/// 未知工具分句（按工具名聚合）：`calling my_tool 2 times` / `called my_tool`。
-pub fn summary_tool_label(name: &str, count: usize, running: bool) -> String {
-    let verb = if running { "calling" } else { "called" };
-    if count == 1 {
-        format!("{verb} {name}")
-    } else {
-        format!("{verb} {name} {count} times")
+/// 尚无任何已完成项时的首个运行态短状态词（不含动态路径/参数，防止标题宽度抖动）。
+pub fn summary_busy_label(kind: &str, detail: Option<&str>) -> String {
+    match kind {
+        "thought" => "Thinking".to_string(),
+        "read" => "Reading".to_string(),
+        "search" => "Searching".to_string(),
+        "web_search" => "Searching web".to_string(),
+        "command" => "Running command".to_string(),
+        "curr_time" => "Checking time".to_string(),
+        "mcp" => match detail {
+            Some(server) if !server.is_empty() => format!("Calling {server}"),
+            _ => "Calling mcp".to_string(),
+        },
+        _ => match detail {
+            Some(name) if !name.is_empty() => format!("Running {name}"),
+            _ => "Running tool".to_string(),
+        },
     }
-}
-
-/// 把一句话的首个 ASCII 字母大写，其余字符原样保留。
-///
-/// 摘要分句按固定顺序拼接后，只有整句首字母需要大写
-/// （`called mcp, ran 1 shell command` → `Called mcp, ran 1 shell command`）。
-pub fn capitalize_ascii_sentence(text: &str) -> String {
-    let Some((index, ch)) = text.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) else {
-        return text.to_string();
-    };
-    let mut out = String::with_capacity(text.len());
-    out.push_str(&text[..index]);
-    out.push(ch.to_ascii_uppercase());
-    out.push_str(&text[index + ch.len_utf8()..]);
-    out
 }
 
 /// 新增行数：`+12`。

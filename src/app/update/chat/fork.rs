@@ -108,6 +108,99 @@ pub fn open_fork_panel(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
+/// 判定某条用户消息是否满足从该消息前分叉的条件（与 `/fork` 面板口径同源）。
+pub fn can_fork_message(state: &AppState, pane: PaneId, message_id: &str) -> bool {
+    let Some(target) = state.pane_anywhere(pane) else {
+        return false;
+    };
+    if target.view != PaneView::Lx
+        || target.lx.shell_mode()
+        || target.lx.entry == crate::app::state::LxEntry::AiWeb
+    {
+        return false;
+    }
+    if target.lx.chat.session_id.is_none() {
+        return false;
+    }
+    target.lx.chat.messages.iter().any(|message| {
+        message.id == message_id
+            && message.role == "user"
+            && message.kind == "chat"
+            && message.reports.is_empty()
+            && !message.is_build_approved()
+            && !message.is_async_answer()
+    })
+}
+
+/// 从指定用户消息前直接发起分叉（复用 `/fork` 的忙碌/加载检查与效应派发）。
+pub fn fork_from_message(state: &mut AppState, pane: PaneId, message_id: String) -> bool {
+    if super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
+    let is_automation = state.pane_anywhere(pane).is_some_and(|target| {
+        target.lx.entry == crate::app::state::LxEntry::Automation
+            || target
+                .lx
+                .chat
+                .session_id
+                .as_deref()
+                .is_some_and(crate::app::state::is_openclaw_session)
+    });
+    if is_automation {
+        return super::openclaw::fork_openclaw_session(state, pane, Some(message_id));
+    }
+    let Some(session_id) = state
+        .pane_anywhere(pane)
+        .filter(|target| {
+            target.view == PaneView::Lx
+                && !target.lx.shell_mode()
+                && target.lx.entry != crate::app::state::LxEntry::AiWeb
+        })
+        .and_then(|target| target.lx.chat.session_id.clone())
+    else {
+        crate::app::update::chat::show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            text::LX_FORK_NOTHING,
+        );
+        return true;
+    };
+    let occupied = state.all_pane_ids().into_iter().any(|other| {
+        state.pane_anywhere(other).is_some_and(|target| {
+            target.lx.chat.session_id.as_deref() == Some(session_id.as_str())
+                && (target.lx.chat.request.is_busy() || target.lx.chat.has_running_shell())
+        })
+    });
+    if occupied {
+        crate::app::update::chat::show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            text::LX_FORK_BUSY,
+        );
+        return true;
+    }
+    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
+        crate::app::update::chat::show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Error,
+            text::LX_CHAT_NO_WORKSPACE,
+        );
+        return true;
+    };
+    state
+        .effects
+        .push(crate::app::effects::Effect::ForkChatSession {
+            pane,
+            workspace,
+            session_id,
+            before: Some(message_id),
+        });
+    true
+}
+
 /// fork 完成：装好新会话后回填被选中消息的原文，并在窗格内提示。
 pub fn on_fork_completed(state: &mut AppState, pane: PaneId, restore_text: Option<&str>) -> bool {
     if let Some(target) = state.pane_mut_anywhere(pane) {

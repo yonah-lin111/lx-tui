@@ -75,7 +75,9 @@ fn fuzzy_shorthands_match_expected_agents() {
 fn dev_path_parent_directories_never_trigger_false_matches() {
     let lx_only = vec![agent(AgentKind::Lx, DEV_LX_COMMAND)];
 
-    for noise in ["oc", "ag", "cd", "projects", "target", "debug", "chat"] {
+    for noise in [
+        "oc", "ag", "cd", "users", "projects", "target", "debug", "chat",
+    ] {
         assert!(
             dialog_with(lx_only.clone(), noise)
                 .filtered_indices()
@@ -84,6 +86,14 @@ fn dev_path_parent_directories_never_trigger_false_matches() {
         );
     }
 
+    assert_eq!(
+        filtered_kinds(&dialog_with(all_agents(), "lx")).first(),
+        Some(&AgentKind::Lx)
+    );
+    assert_eq!(
+        filtered_kinds(&dialog_with(all_agents(), "lxc")).first(),
+        Some(&AgentKind::Lx)
+    );
     assert_eq!(
         filtered_kinds(&dialog_with(lx_only.clone(), "lt")),
         vec![AgentKind::Lx]

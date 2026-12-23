@@ -1,6 +1,6 @@
 //! Markdown 渲染行的软换行、显示宽度与缓存字节估算。
 
-use super::{CodeLineKind, MdLine, code_block, inline};
+use super::{CodeLineKind, MdLine, SoftWrapJoin, code_block, inline};
 
 /// 悬挂缩进续行要求保留的最少正文列宽；低于该值时放弃额外悬挂缩进以防 1 列竖排。
 const MIN_HANG_BODY_WIDTH: usize = 4;
@@ -49,6 +49,8 @@ pub(super) fn wrap_md_line(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
                 links: Vec::new(),
                 table: None,
                 code: Some(CodeLineKind::Body),
+                hang_pad: 0,
+                soft_wrap: SoftWrapJoin::None,
             });
             return;
         }
@@ -60,6 +62,9 @@ pub(super) fn wrap_md_line(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
             let spans = std::mem::take(&mut wrapped.spans);
             wrapped.spans = code_block::prepend_body_bar(spans, width);
             wrapped.code = Some(CodeLineKind::Body);
+            // 代码块保留自身缩进与原始换行，不参与软换行合并。
+            wrapped.hang_pad = 0;
+            wrapped.soft_wrap = SoftWrapJoin::None;
         }
         return;
     }
@@ -88,6 +93,7 @@ fn wrap_md_line_inner(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
     }
     let mut index = 0usize;
     let mut first = true;
+    let mut next_soft_wrap = SoftWrapJoin::None;
     while index < cells.len() {
         // 首行含标记（`• ` / `1. ` / `> ` / 树形分支），续行用悬挂缩进对齐正文起始列。
         let indent = if first { first_indent } else { cont_indent };
@@ -108,10 +114,12 @@ fn wrap_md_line_inner(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
         }
         // 未到行尾时，回退到最近一个空白之后断行（词优先）。
         let mut break_at = end;
+        let mut broke_on_ws = false;
         if end < cells.len() {
             for probe in (index..end).rev() {
                 if cells[probe].0.is_whitespace() {
                     break_at = probe + 1;
+                    broke_on_ws = true;
                     break;
                 }
             }
@@ -120,6 +128,7 @@ fn wrap_md_line_inner(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
         // 断点没越过标记宽度时改为按列硬切。
         if first && hang > 0 && break_at <= index.saturating_add(hang) {
             break_at = end;
+            broke_on_ws = false;
         }
         let (mut spans, mut links) = inline::slice_spans_and_links(&cells[index..break_at]);
         let out_indent = if !first && let Some((prefix_text, prefix_style)) = active_cont_prefix {
@@ -137,25 +146,37 @@ fn wrap_md_line_inner(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
         } else {
             u16::try_from(indent).unwrap_or(u16::MAX)
         };
-        if first
+        let hang_pad = if first {
+            0
+        } else {
+            u16::try_from(cont_indent).unwrap_or(u16::MAX)
+        };
+        let mut built = if first
             && break_at == cells.len()
             && let Some(ref table) = line.table
         {
-            out.push(MdLine::with_table_and_links(
-                out_indent,
-                spans,
-                links,
-                table.clone(),
-            ));
+            MdLine::with_table_and_links(out_indent, spans, links, table.clone())
         } else {
-            out.push(MdLine::spans_with_links(out_indent, spans, links));
-        }
+            MdLine::spans_with_links(out_indent, spans, links)
+        };
+        built.hang_pad = hang_pad;
+        built.soft_wrap = next_soft_wrap;
+        out.push(built);
+        let ended_with_ws =
+            broke_on_ws || (break_at > index && cells[break_at - 1].0.is_whitespace());
         index = break_at;
         first = false;
         // 跳过下一物理行的行首空白。
+        let mut skipped_ws = false;
         while index < cells.len() && cells[index].0 == ' ' {
             index += 1;
+            skipped_ws = true;
         }
+        next_soft_wrap = if ended_with_ws || skipped_ws {
+            SoftWrapJoin::Space
+        } else {
+            SoftWrapJoin::Direct
+        };
     }
 }
 

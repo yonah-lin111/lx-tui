@@ -23,8 +23,8 @@ pub(super) fn is_nested_lx_pane() -> bool {
     crate::pty::is_lx_tui_pane_env_active()
 }
 
-/// 计算嵌套 `lx` 需要外层转发右键的窗格相对区域：浮层打开时覆盖整屏，
-/// 否则仅在存在折叠芯片或可折叠文本选区时覆盖输入框内容区。
+/// 计算嵌套 `lx` 输入框/浮层右键透传区（向后兼容旧单矩形接口）。
+#[cfg(test)]
 pub(crate) fn desired_right_click_zone(state: &AppState, screen: Rect) -> Option<Rect> {
     if state.overlay.is_some() {
         return (!screen.is_empty()).then_some(screen);
@@ -47,26 +47,75 @@ pub(crate) fn desired_right_click_zone(state: &AppState, screen: Rect) -> Option
     }
 }
 
-/// 同步 `OSC 777;lx-rc;...` 给外层 `lx-tui` 终端窗格（仅在 `nested_in_tui` 下发送）。
-pub(super) fn sync_right_click_zone(
-    last: &mut Option<Option<Rect>>,
+/// 计算嵌套 `lx` 需要外层转发右键的全部窗格相对矩形：
+/// - 浮层打开时覆盖整屏；
+/// - 否则汇总视口内全部可见用户消息正文矩形，以及（存在折叠芯片或可折叠文本选区时的）输入框矩形。
+pub(crate) fn desired_right_click_zones(
     state: &AppState,
     screen: Rect,
+    cache: &mut ui::RenderCache,
+) -> Vec<Rect> {
+    if screen.is_empty() {
+        return Vec::new();
+    }
+    if state.overlay.is_some() {
+        return vec![screen];
+    }
+    let Some(pane_id) = state.standalone_pane_id() else {
+        return Vec::new();
+    };
+    let Some(pane) = state.pane_anywhere(pane_id) else {
+        return Vec::new();
+    };
+    let mut zones =
+        ui::main_content::lx::visible_user_message_rects(screen, &pane.lx, cache.pane(pane_id));
+    if let Some(geom) = ui::main_content::lx::input_geom(screen, &pane.lx) {
+        let editor = pane.lx.active_editor();
+        let wants_right_click = editor.projection().has_tokens()
+            || (editor.preview_selection().is_none()
+                && editor
+                    .text_selection_range()
+                    .is_some_and(|(start, end)| editor.can_wrap_range(start..end)));
+        let rect = geom.rect();
+        if wants_right_click && !rect.is_empty() {
+            zones.push(rect);
+        }
+    }
+    zones
+}
+
+/// 编码多矩形 `OSC 777;lx-rc` 序列（空集合编码为 `none`，单矩形向后兼容旧格式）。
+pub(super) fn format_right_click_zones_osc(zones: &[Rect]) -> String {
+    if zones.is_empty() {
+        return "\x1b]777;lx-rc;none\x07".to_string();
+    }
+    let mut seq = String::from("\x1b]777;lx-rc");
+    for rect in zones {
+        seq.push(';');
+        seq.push_str(&format!(
+            "{},{},{},{}",
+            rect.x, rect.y, rect.width, rect.height
+        ));
+    }
+    seq.push('\x07');
+    seq
+}
+
+/// 同步 `OSC 777;lx-rc;...` 给外层 `lx-tui` 终端窗格（仅在 `nested_in_tui` 下发送）。
+pub(super) fn sync_right_click_zone(
+    last: &mut Option<Vec<Rect>>,
+    state: &AppState,
+    screen: Rect,
+    cache: &mut ui::RenderCache,
 ) {
     if !state.nested_in_tui {
         return;
     }
-    let desired = desired_right_click_zone(state, screen);
-    if *last == Some(desired) {
+    let desired = desired_right_click_zones(state, screen, cache);
+    if last.as_ref() == Some(&desired) {
         return;
     }
-    let seq = match desired {
-        Some(rect) => format!(
-            "\x1b]777;lx-rc;{},{},{},{}\x07",
-            rect.x, rect.y, rect.width, rect.height
-        ),
-        None => "\x1b]777;lx-rc;none\x07".to_string(),
-    };
+    let seq = format_right_click_zones_osc(&desired);
     write_osc(seq.as_bytes());
     *last = Some(desired);
 }

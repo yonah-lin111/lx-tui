@@ -25,7 +25,7 @@ use super::{CardCols, STEP_GUTTER, StepKind, StepMark, USER_INDENT, USER_PREFIX,
 mod legacy;
 mod thinking;
 use thinking::draw_thinking;
-pub(crate) use thinking::{thinking_duration, thinking_header_label};
+pub(crate) use thinking::thinking_header_label;
 
 /// 块在 `Lx` 里的定位（绘制动态样式与回退路径时用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -685,7 +685,12 @@ fn draw_user_text(
     let bg = user_message_bg(history.surface, selected, steered, private);
     let mut current_row = start;
     let avail_w = rect.width.saturating_sub(USER_INDENT);
-    let right_limit = rect.x.saturating_add(USER_INDENT).saturating_add(avail_w);
+    let (first_avail_w, btn_col) = super::rows::user_first_line_layout(rect.width);
+    let body_right_limit = rect.x.saturating_add(USER_INDENT).saturating_add(avail_w);
+    let first_right_limit = rect
+        .x
+        .saturating_add(USER_INDENT)
+        .saturating_add(first_avail_w);
 
     for (offset, line) in text_lines.iter().enumerate() {
         let row = current_row;
@@ -697,8 +702,41 @@ fn draw_user_text(
             continue;
         };
         grid.background_row(rect.x, y, rect.width, bg);
+        let right_limit = if offset == 0 {
+            first_right_limit
+        } else {
+            body_right_limit
+        };
         if offset == 0 {
             grid.put(rect.x, y, USER_PREFIX, style::chat_user_prefix_with(bg));
+            let content_max_col = btn_col.map(|col| {
+                rect.x
+                    .saturating_sub(grid.area().x)
+                    .saturating_add(col.saturating_sub(super::rows::USER_COPY_BTN_GAP))
+            });
+            grid.set_row_meta(
+                y,
+                super::super::grid::GridRowMeta {
+                    content_min_col: rect
+                        .x
+                        .saturating_sub(grid.area().x)
+                        .saturating_add(USER_INDENT),
+                    content_max_col,
+                    selectable: true,
+                    soft_wrap: crate::ui::markdown_render::SoftWrapJoin::None,
+                },
+            );
+            if let Some(col) = btn_col {
+                grid.put_clipped(
+                    rect.x.saturating_add(col),
+                    y,
+                    crate::ui::text::TEMPLATE_BUTTON_COPY,
+                    style::muted().patch(bg),
+                    super::rows::USER_COPY_BTN_W,
+                );
+            }
+        } else {
+            grid.set_row_content_min(y, rect.x.saturating_add(USER_INDENT), line.soft_wrap);
         }
         let mut cx = rect.x.saturating_add(USER_INDENT);
         for span in &line.spans {
@@ -737,6 +775,11 @@ fn draw_user_text(
             && let Some(y) = visible_row(rect, scroll, row)
         {
             grid.background_row(rect.x, y, rect.width, bg);
+            grid.set_row_content_min(
+                y,
+                rect.x.saturating_add(USER_INDENT),
+                crate::ui::markdown_render::SoftWrapJoin::None,
+            );
             grid.put_clipped(
                 rect.x.saturating_add(USER_INDENT),
                 y,
@@ -817,6 +860,11 @@ fn draw_ref_lines(
         let conn_cols = USER_INDENT + 3;
         let tag_cols = conn_cols + tag_text.len() as u16;
         let label_cols = tag_cols + sep_text.len() as u16;
+        grid.set_row_content_min(
+            y,
+            rect.x.saturating_add(conn_cols),
+            crate::ui::markdown_render::SoftWrapJoin::None,
+        );
         grid.put_clipped(
             rect.x,
             y,
@@ -880,6 +928,11 @@ fn draw_assistant_ref_lines(
         }
         let conn_cols = USER_INDENT + 3;
         let prefix_cols = conn_cols + kind_prefix.len() as u16;
+        grid.set_row_content_min(
+            y,
+            rect.x.saturating_add(conn_cols),
+            crate::ui::markdown_render::SoftWrapJoin::None,
+        );
         let label_cols = u16::try_from(unicode_width::UnicodeWidthStr::width(
             ref_line.label.as_str(),
         ))
@@ -1018,6 +1071,14 @@ fn draw_markdown(
                 }
             };
             grid.set_code_row(y, code_row);
+        } else if line.table.is_none() {
+            grid.set_row_content_min(
+                y,
+                rect.x
+                    .saturating_add(STEP_GUTTER)
+                    .saturating_add(line.hang_pad),
+                line.soft_wrap,
+            );
         }
         for (value, span_style) in &line.spans {
             let draw_style = if muted_body {

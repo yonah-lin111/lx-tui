@@ -71,8 +71,9 @@ lx-tui/
                                 update/chat/session.rs：会话生命周期与 `/` 命令；
                                 update/chat/connect/：`/connect` 模态按键/鼠标导航与异步回投；
                                 update/chat/view.rs：DB 记录→步骤时间线投影；
-                                update/chat/process.rs：卡片展开/键盘选择、进程事件更新、
+                                update/chat/process.rs：卡片点击展开、进程事件更新、
                                 计划提交与重载恢复；
+                                update/chat/user_actions.rs：用户消息操作（芯片解码 Copy / 单步可撤销 Edit in input / Fork from here 与按视图能力裁剪菜单）；
                                 update/chat/user_shell.rs：本地命令提交/回执/FIFO 队列
                                 与停止（不占用模型 RequestState）；
                                 update/chat/sticky.rs：四视图置顶用户消息跳回与置顶大折叠锚定收起

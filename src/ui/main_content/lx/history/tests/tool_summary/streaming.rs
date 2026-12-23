@@ -31,7 +31,7 @@ fn trailing_thought_is_absorbed_into_preceding_summary_group() {
     assert_eq!(summary_blocks(&snap)[0].4, 2);
     assert_eq!(
         &render_lines(&lx_txt, area)[0..3],
-        &["» Thought for 300ms, ran 1 shell command", "", "● Done."]
+        &["» 1 thought, 1 command", "", "● Done."]
     );
     assert!(find_lines_absent(&lx_txt, area, "● Thought"));
 
@@ -44,10 +44,7 @@ fn trailing_thought_is_absorbed_into_preceding_summary_group() {
         ],
     )]);
     assert_eq!(layout(area, &lx_end, &mut cache()).total_rows, 2);
-    assert_eq!(
-        render_lines(&lx_end, area)[0],
-        "» Thought for 300ms, ran 1 shell command"
-    );
+    assert_eq!(render_lines(&lx_end, area)[0], "» 1 thought, 1 command");
     assert!(find_lines_absent(&lx_end, area, "● Thought"));
 }
 
@@ -61,7 +58,7 @@ fn streaming_tools_with_trailing_thinking_and_blank_text_keep_constant_rows() {
     // 1. Tool1(running) -> 2 行（摘要 1 + 呼吸 1）
     let mut lx = lx_with(vec![msg("m1", "streaming", vec![cmd(0, "c1", Run, None)])]);
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
-    assert_eq!(render_lines(&lx, area)[0], "» Running 1 shell command…");
+    assert_eq!(render_lines(&lx, area)[0], "» Running command…");
 
     // 2. Tool1(done) + Thinking(streaming) -> 仍然只有 2 行，绝不跳出独立 `● Thinking`
     lx.chat.messages[0].steps = vec![
@@ -69,10 +66,7 @@ fn streaming_tools_with_trailing_thinking_and_blank_text_keep_constant_rows() {
         part(1, streaming_reason.clone()),
     ];
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
-    assert_eq!(
-        render_lines(&lx, area)[0],
-        "» Thinking, ran 1 shell command…"
-    );
+    assert_eq!(render_lines(&lx, area)[0], "» 1 command…");
     assert!(find_lines_absent(&lx, area, "● Thinking"));
 
     // 3. Tool1(done) + Thinking(streaming) + 空白 Text + Tool2(running) -> 保持 1 组 2 行，不裂组
@@ -87,10 +81,7 @@ fn streaming_tools_with_trailing_thinking_and_blank_text_keep_constant_rows() {
         1
     );
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
-    assert_eq!(
-        render_lines(&lx, area)[0],
-        "» Thinking, running 2 shell commands…"
-    );
+    assert_eq!(render_lines(&lx, area)[0], "» 1 command…");
 
     // 4. Tool2 完成进入下一段 Thinking(streaming) -> 依然 2 行，暗相帧保持 `» ` 字形仅闪烁颜色、不改行高
     lx.chat.messages[0].steps = vec![
@@ -103,10 +94,7 @@ fn streaming_tools_with_trailing_thinking_and_blank_text_keep_constant_rows() {
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
     lx.chat.loading_frame = text::agent::STEP_BREATH_TICKS;
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
-    assert_eq!(
-        render_lines(&lx, area)[0],
-        "» Thinking, ran 2 shell commands…"
-    );
+    assert_eq!(render_lines(&lx, area)[0], "» 2 commands…");
 
     // 5. 思考完成并追加可见正文 -> 1 行摘要 + 空行 + 正文 + 呼吸行 = 4 行，全程无反弹
     lx.chat.messages[0].status = "complete".into();
@@ -117,11 +105,7 @@ fn streaming_tools_with_trailing_thinking_and_blank_text_keep_constant_rows() {
     assert_eq!(layout(area, &lx, &mut c).total_rows, 4);
     assert_eq!(
         &render_lines(&lx, area)[0..3],
-        &[
-            "» Thought for 500ms, ran 2 shell commands",
-            "",
-            "● All done."
-        ]
+        &["» 2 thoughts, 2 commands", "", "● All done."]
     );
 }
 
@@ -141,12 +125,7 @@ fn manually_expanded_leading_thought_stays_outside_collapsed_group() {
     assert_eq!(summary_blocks(&snap), vec![(3, 0, 1, false, 1)]);
     assert_eq!(
         &render_lines(&lx, area)[0..4],
-        &[
-            "● Thought · 300ms",
-            "  └─ deep thought",
-            "",
-            "» Ran 1 shell command"
-        ]
+        &["● Thought · 300ms", "  └─ deep thought", "", "» 1 command"]
     );
 }
 
@@ -154,11 +133,11 @@ fn manually_expanded_leading_thought_stays_outside_collapsed_group() {
 fn running_state_shows_present_tense_ellipsis_and_transitions_to_past() {
     let area = Rect::new(0, 0, 80, 6);
     let mut lx = lx_with(vec![msg("m1", "streaming", vec![cmd(0, "c1", Run, None)])]);
-    assert_eq!(render_lines(&lx, area)[0], "» Running 1 shell command…");
+    assert_eq!(render_lines(&lx, area)[0], "» Running command…");
 
     lx.chat.messages[0].status = "complete".into();
     lx.chat.messages[0].steps[0] = cmd(0, "c1", Done, Some(0));
-    assert_eq!(render_lines(&lx, area)[0], "» Ran 1 shell command");
+    assert_eq!(render_lines(&lx, area)[0], "» 1 command");
 
     let mut thinking = reasoning_part("pondering");
     thinking.started_at_ms = Some(1_000);
@@ -167,10 +146,7 @@ fn running_state_shows_present_tense_ellipsis_and_transitions_to_past() {
         "streaming",
         vec![part(0, thinking), rd(1, "c1", Run), rd(2, "c2", Run)],
     )]);
-    assert_eq!(
-        render_lines(&lx_mixed, area)[0],
-        "» Thinking, reading 2 files…"
-    );
+    assert_eq!(render_lines(&lx_mixed, area)[0], "» Thinking…");
 
     lx_mixed.chat.messages[0].status = "complete".into();
     lx_mixed.chat.messages[0].steps = vec![
@@ -178,10 +154,7 @@ fn running_state_shows_present_tense_ellipsis_and_transitions_to_past() {
         rd(1, "c1", Done),
         rd(2, "c2", Done),
     ];
-    assert_eq!(
-        render_lines(&lx_mixed, area)[0],
-        "» Thought for 500ms, read 2 files"
-    );
+    assert_eq!(render_lines(&lx_mixed, area)[0], "» 1 thought, 2 reads");
 }
 
 #[test]
@@ -209,7 +182,7 @@ fn click_hit_testing_hits_text_only_for_collapsed_and_expanded_headers() {
     };
 
     let _ = c.snapshot(width, &lx);
-    let cols = "» Called codebase-memory-mcp, ran 1 shell command".width() as u16;
+    let cols = "» 1 command, 1 codebase-memory-mcp call".width() as u16;
     assert_eq!(hit_at(area, &lx, &mut c, 0, 0), Some(expected.clone()));
     assert_eq!(
         hit_at(area, &lx, &mut c, 0, cols - 1),
@@ -220,7 +193,7 @@ fn click_hit_testing_hits_text_only_for_collapsed_and_expanded_headers() {
 
     assert!(lx.chat.toggle_summary_group("m1", "c1"));
     let _ = c.snapshot(width, &lx);
-    let exp_cols = "« Called codebase-memory-mcp, ran 1 shell command".width() as u16;
+    let exp_cols = "« 1 command, 1 codebase-memory-mcp call".width() as u16;
     assert_eq!(hit_at(area, &lx, &mut c, 0, 0), Some(expected.clone()));
     assert_eq!(hit_at(area, &lx, &mut c, 0, exp_cols - 1), Some(expected));
     assert_eq!(hit_at(area, &lx, &mut c, 0, exp_cols), None);
@@ -254,10 +227,7 @@ fn expand_collapse_symmetry_and_nested_cards_and_thinking_cleanup() {
 
     assert!(lx.chat.toggle_summary_group("m1", "c1"));
     let lines = render_lines(&lx, area);
-    assert_eq!(
-        lines[0],
-        "« Thought for 400ms, read 3 files, ran 1 shell command"
-    );
+    assert_eq!(lines[0], "« 1 thought, 3 reads, 1 command");
     assert_eq!(lines[1], "● Thought · 400ms");
     assert_eq!(lines[2], "");
     assert!(lines[3].starts_with("■ Run command"));
@@ -324,7 +294,7 @@ fn expand_collapse_symmetry_and_nested_cards_and_thinking_cleanup() {
     assert_eq!(layout(area, &lx, &mut c).total_rows, 2);
     assert_eq!(
         render_lines(&lx, area)[0],
-        "» Thought for 400ms, read 3 files, ran 1 shell command"
+        "» 1 thought, 3 reads, 1 command"
     );
 }
 
@@ -594,7 +564,7 @@ fn summary_header_signature_and_offscreen_roundtrip_invalidation() {
     lx_reason.chat.messages[0].steps[0] = part(0, done_reason);
     assert_ne!(sig_r_streaming, sig(&lx_reason, 2));
 
-    // (d) started_at_ms None -> Some(0) with ended_at_ms = Some(100)
+    // (d) started_at_ms 变更不再影响大折叠标题（已移除思考时长展示），缓存指纹保持稳定
     let mut p_none = reasoning_part("edge");
     p_none.ended_at_ms = Some(100);
     p_none.completed_at_ms = Some(100);
@@ -607,7 +577,7 @@ fn summary_header_signature_and_offscreen_roundtrip_invalidation() {
     if let AssistantStepView::Part { part: p, .. } = &mut lx_ts.chat.messages[0].steps[0] {
         p.started_at_ms = Some(0);
     }
-    assert_ne!(sig_ts_none, sig(&lx_ts, 2));
+    assert_eq!(sig_ts_none, sig(&lx_ts, 2));
 
     // PaneCache with coalesce_offscreen = true invalidates on BOTH expand AND subsequent collapse
     let mut msgs: Vec<ChatMessageView> = (0..10)
@@ -678,7 +648,7 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
     assert_eq!(
         &lines[0..6],
         &[
-            "« Thinking, ran 1 shell command…",
+            "« 1 command…",
             "■ Run command",
             "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
@@ -688,7 +658,7 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
     );
     assert_eq!(lines[6], "");
 
-    let streaming_cols = "« Thinking, ran 1 shell command…".width() as u16;
+    let streaming_cols = "« 1 command…".width() as u16;
     assert_eq!(
         header_row_cols(HistorySource::from(&lx), 0, 0, 3, true, width),
         vec![Some((0, streaming_cols))]
@@ -715,7 +685,7 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
     done_reason.completed_at_ms = Some(1_450);
     lx.chat.messages[0].steps[2] = part(2, done_reason);
 
-    let done_cols = "« Thought for 450ms, ran 1 shell command".width() as u16;
+    let done_cols = "« 1 thought, 1 command".width() as u16;
     assert_ne!(done_cols, streaming_cols);
     assert_eq!(
         header_row_cols(HistorySource::from(&lx), 0, 0, 3, true, width),
@@ -739,7 +709,7 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
     assert_eq!(
         &render_lines(&lx, area)[0..6],
         &[
-            "« Thought for 450ms, ran 1 shell command",
+            "« 1 thought, 1 command",
             "■ Run command",
             "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
@@ -756,7 +726,7 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
     assert_eq!(
         &render_lines(&lx, area)[0..8],
         &[
-            "« Thought for 450ms, ran 1 shell command",
+            "« 1 thought, 1 command",
             "■ Run command",
             "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
@@ -803,7 +773,7 @@ fn collapsed_tool_with_blank_text_and_streaming_thought_refreshes_hit_width_on_c
         ],
     )]);
 
-    let cols1 = "» Thinking, ran 1 shell command…".width() as u16;
+    let cols1 = "» 1 command…".width() as u16;
     let snap1 = c.snapshot(width, &lx);
     assert_eq!(
         snap1.cards[0].card_cols,
@@ -821,7 +791,7 @@ fn collapsed_tool_with_blank_text_and_streaming_thought_refreshes_hit_width_on_c
     lx.chat.messages[0].steps.push(part(3, text_part("final")));
     lx.chat.messages[0].status = "complete".into();
 
-    let cols2 = "» Thought for 450ms, ran 1 shell command".width() as u16;
+    let cols2 = "» 1 thought, 1 command".width() as u16;
     assert_eq!(
         header_row_cols(HistorySource::from(&lx), 0, 0, 3, false, width),
         vec![Some((0, cols2))]
@@ -840,6 +810,6 @@ fn collapsed_tool_with_blank_text_and_streaming_thought_refreshes_hit_width_on_c
     assert_eq!(hit_at(area, &lx, &mut c, 0, cols2), None);
     assert_eq!(
         &render_lines(&lx, area)[0..3],
-        &["» Thought for 450ms, ran 1 shell command", "", "● final"]
+        &["» 1 thought, 1 command", "", "● final"]
     );
 }

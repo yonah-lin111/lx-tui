@@ -46,6 +46,8 @@ pub(super) fn top_border_line(width: Option<usize>) -> MdLine {
         links: Vec::new(),
         table: None,
         code: Some(CodeLineKind::TopBorder),
+        hang_pad: 0,
+        soft_wrap: super::SoftWrapJoin::None,
     }
 }
 
@@ -86,6 +88,8 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
                     u16::try_from(btn_start + clipped_w).unwrap_or(u16::MAX),
                 ),
             }),
+            hang_pad: 0,
+            soft_wrap: super::SoftWrapJoin::None,
         };
     }
 
@@ -125,6 +129,8 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
             block_index,
             button_cols,
         }),
+        hang_pad: 0,
+        soft_wrap: super::SoftWrapJoin::None,
     }
 }
 
@@ -147,6 +153,8 @@ pub(super) fn render_code_line(
         links: Vec::new(),
         table: None,
         code: code_chrome.then_some(CodeLineKind::Body),
+        hang_pad: 0,
+        soft_wrap: super::SoftWrapJoin::None,
     });
 }
 

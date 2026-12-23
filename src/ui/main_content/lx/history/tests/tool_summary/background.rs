@@ -67,7 +67,7 @@ fn collapsed_summary_has_no_background() {
     );
 
     let buf = render_buf(&lx, area);
-    assert!(row_text(&buf, area, 0).starts_with("» Ran 1 shell command"));
+    assert!(row_text(&buf, area, 0).starts_with("» 1 command"));
     for row in 0..area.height {
         assert_row_bg_and_scrollbar(&buf, area, row, Color::Reset);
     }
@@ -98,7 +98,7 @@ fn expanded_summary_tints_body_only_and_keeps_header_and_outer_spacers_transpare
     let lines = render_lines(&lx, area);
     let header_row = lines
         .iter()
-        .position(|line| line.starts_with("« Ran 1 shell command"))
+        .position(|line| line.starts_with("« 1 command"))
         .expect("expanded header row");
     assert_eq!(
         body_start,
@@ -615,9 +615,16 @@ fn selection_copy_text_unchanged_inside_expanded_summary_bg() {
     let tinted = summary_bg_color();
     assert_eq!(buf[(geom.rect.x, geom.rect.y + 1)].bg, tinted);
     assert!(
-        buf[(geom.rect.x, geom.rect.y + 1)]
+        !buf[(geom.rect.x, geom.rect.y + 1)]
             .modifier
-            .contains(Modifier::REVERSED)
+            .contains(Modifier::REVERSED),
+        "左侧 2 列步骤标记槽不得被选区反显"
+    );
+    assert!(
+        buf[(geom.rect.x + 2, geom.rect.y + 1)]
+            .modifier
+            .contains(Modifier::REVERSED),
+        "正文列在展开灰底上仍正常反显"
     );
     assert!(
         !buf[(geom.rect.right(), geom.rect.y + 1)]

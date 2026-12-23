@@ -13,7 +13,6 @@ use crate::chat::events::PartKind;
 use crate::ui::{style, text};
 
 use super::super::Grid;
-use super::paint::thinking_duration;
 use super::tool::{Segment, TEXT_SAMPLE_CHARS, effective_status, put_segments, single_line};
 use super::{HistorySource, visible_row};
 
@@ -33,7 +32,7 @@ pub(crate) struct SummaryGroup {
     pub(crate) expanded: bool,
 }
 
-/// 判断工具是否纳入单行折叠摘要组（委托 [`crate::app::state::lx::chat::is_summary_collapsible_tool_name`] 唯一来源）。
+/// 判断工具是否纳入折叠摘要组（委托 [`crate::app::state::lx::chat::is_summary_collapsible_tool_name`] 唯一来源）。
 pub(crate) fn is_collapsible_tool(call: &ToolCallView) -> bool {
     crate::app::state::lx::chat::is_summary_collapsible_tool_name(&call.name)
 }
@@ -41,7 +40,7 @@ pub(crate) fn is_collapsible_tool(call: &ToolCallView) -> bool {
 /// 判断 shell 工具（`exec_command` / `write_stdin`）对应的后台/前台进程是否仍在运行。
 ///
 /// 不改变 [`effective_status`] 的已完成颜色冻结不变量，仅用于折叠摘要文案与缓存指纹：
-/// 当后台进程尚未退出（`ProcessStateView::Running`）时，摘要保持 `Running N shell commands…`。
+/// 当后台进程尚未退出（`ProcessStateView::Running`）时，摘要保持运行中省略号（如 `Running command…` / `1 command…`）。
 pub(super) fn is_shell_process_running(call: &ToolCallView) -> bool {
     if !matches!(call.name.as_str(), "exec_command" | "write_stdin") {
         return false;
@@ -72,11 +71,11 @@ pub(crate) fn scan_group(
     })
 }
 
-/// 从 MCP 工具调用中提取用于摘要展示的 server 名。
+/// 从 MCP 工具调用中提取用于摘要展示的 server 名（缺失或泛指 `"all servers"` 时归一化为 `"mcp"`）。
 pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
     if let Some(ToolDetailView::Mcp(view)) = call.detail.as_deref() {
         let server = single_line(&view.server, TEXT_SAMPLE_CHARS);
-        if !server.is_empty() {
+        if !server.is_empty() && !server.eq_ignore_ascii_case("all servers") {
             return server;
         }
     }
@@ -89,51 +88,33 @@ pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
     "mcp".to_string()
 }
 
-/// 组内统计快照（纯值，按固定桶与首次出现顺序汇总）。
+/// 组内统计快照（对齐 `opencode-v2` `activity_summary`：仅对已完成项单调计数，避免标题宽度频繁跳动）。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SummaryStats {
-    thought_count: usize,
-    thought_running: bool,
-    thought_duration_ms: i64,
-    read_count: usize,
-    read_running: bool,
-    search_count: usize,
-    search_running: bool,
-    web_search_count: usize,
-    web_search_running: bool,
-    /// `(server_name, count, any_running)` 按首次出现保序。
-    mcp_servers: Vec<(String, usize, bool)>,
-    shell_count: usize,
-    shell_running: bool,
-    curr_time_count: usize,
-    curr_time_running: bool,
-    /// `(tool_name, count, any_running)` 按首次出现保序。
-    other_tools: Vec<(String, usize, bool)>,
+    thought_done: usize,
+    read_done: usize,
+    search_done: usize,
+    web_search_done: usize,
+    command_done: usize,
+    curr_time_done: usize,
+    /// `(server_name, completed_count)` 按首次出现保序。
+    mcp_servers: Vec<(String, usize)>,
+    /// `(tool_name, completed_count)` 按首次出现保序（非 MCP 系统/辅助/自定义工具）。
+    other_tools: Vec<(String, usize)>,
     hook_count: usize,
     failed: usize,
     interrupted: usize,
     cancelled: usize,
+    any_running: bool,
+    /// 整组尚无已完成项时的首个运行态短状态 `(kind, optional_name)`。
+    first_busy: Option<(&'static str, Option<String>)>,
 }
 
-impl SummaryStats {
-    fn any_running(&self) -> bool {
-        self.thought_running
-            || self.read_running
-            || self.search_running
-            || self.web_search_running
-            || self.mcp_servers.iter().any(|(_, _, running)| *running)
-            || self.shell_running
-            || self.curr_time_running
-            || self.other_tools.iter().any(|(_, _, running)| *running)
-    }
-}
-
-fn push_named_bucket(buckets: &mut Vec<(String, usize, bool)>, key: String, running: bool) {
-    if let Some(entry) = buckets.iter_mut().find(|(existing, _, _)| *existing == key) {
+fn push_named_count(buckets: &mut Vec<(String, usize)>, key: String) {
+    if let Some(entry) = buckets.iter_mut().find(|(existing, _)| *existing == key) {
         entry.1 += 1;
-        entry.2 |= running;
     } else {
-        buckets.push((key, 1, running));
+        buckets.push((key, 1));
     }
 }
 
@@ -156,11 +137,13 @@ fn collect_stats(
         let step_index = first_step + offset;
         match step {
             AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
-                stats.thought_count += 1;
                 if source.chat.reasoning_streaming(message_index, step_index) {
-                    stats.thought_running = true;
-                } else if let Some(duration) = thinking_duration(part) {
-                    stats.thought_duration_ms = stats.thought_duration_ms.saturating_add(duration);
+                    stats.any_running = true;
+                    if stats.first_busy.is_none() {
+                        stats.first_busy = Some(("thought", None));
+                    }
+                } else {
+                    stats.thought_done += 1;
                 }
             }
             AssistantStepView::Tool { call, .. } => {
@@ -174,43 +157,44 @@ fn collect_stats(
                     status,
                     ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running
                 );
+                let shell_running = is_shell_process_running(call);
+                let active = is_running || shell_running;
                 match status {
                     ToolStatus::Failed => stats.failed += 1,
                     ToolStatus::Interrupted => stats.interrupted += 1,
                     ToolStatus::Cancelled => stats.cancelled += 1,
                     _ => {}
                 }
+                if active {
+                    stats.any_running = true;
+                    if stats.first_busy.is_none() {
+                        let busy = match call.name.as_str() {
+                            "read" => ("read", None),
+                            "search" | "glob" => ("search", None),
+                            "web_search" => ("web_search", None),
+                            "exec_command" | "write_stdin" | "inspect_command" => ("command", None),
+                            "curr_time" => ("curr_time", None),
+                            name if crate::mcp::is_mcp_or_resource_tool(name) => {
+                                ("mcp", Some(mcp_server_name(call)))
+                            }
+                            _ => ("tool", Some(single_line(&call.name, TEXT_SAMPLE_CHARS))),
+                        };
+                        stats.first_busy = Some(busy);
+                    }
+                    continue;
+                }
                 match call.name.as_str() {
-                    "read" => {
-                        stats.read_count += 1;
-                        stats.read_running |= is_running;
-                    }
-                    "search" | "glob" => {
-                        stats.search_count += 1;
-                        stats.search_running |= is_running;
-                    }
-                    "web_search" => {
-                        stats.web_search_count += 1;
-                        stats.web_search_running |= is_running;
-                    }
+                    "read" => stats.read_done += 1,
+                    "search" | "glob" => stats.search_done += 1,
+                    "web_search" => stats.web_search_done += 1,
+                    "exec_command" | "write_stdin" | "inspect_command" => stats.command_done += 1,
+                    "curr_time" => stats.curr_time_done += 1,
                     name if crate::mcp::is_mcp_or_resource_tool(name) => {
-                        push_named_bucket(
-                            &mut stats.mcp_servers,
-                            mcp_server_name(call),
-                            is_running,
-                        );
-                    }
-                    "exec_command" | "write_stdin" => {
-                        stats.shell_count += 1;
-                        stats.shell_running |= is_running || is_shell_process_running(call);
-                    }
-                    "curr_time" => {
-                        stats.curr_time_count += 1;
-                        stats.curr_time_running |= is_running;
+                        push_named_count(&mut stats.mcp_servers, mcp_server_name(call));
                     }
                     _ => {
                         let name = single_line(&call.name, TEXT_SAMPLE_CHARS);
-                        push_named_bucket(&mut stats.other_tools, name, is_running);
+                        push_named_count(&mut stats.other_tools, name);
                     }
                 }
             }
@@ -259,11 +243,12 @@ pub(crate) const MAX_SUMMARY_LINES: usize = 3;
 /// 第 2、3 行的悬挂缩进列数（与第 1 行 `» ` / `« ` 宽度对齐）。
 const CONTINUATION_INDENT: u16 = 2;
 
-/// 排版后的一行摘要：左缩进列数 + 该行带样式分段（总宽度 <= width）。
+/// 排版后的一行摘要：左缩进列数 + 带样式分段 + 与上一行的软换行连接语义（总宽度 <= width）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SummaryLine {
     indent: u16,
     segments: Vec<Segment>,
+    soft_wrap: crate::ui::markdown_render::SoftWrapJoin,
 }
 
 impl SummaryLine {
@@ -279,7 +264,64 @@ impl SummaryLine {
     }
 }
 
-/// 拆分构造摘要的三个逻辑部分：2 列前缀 + 压暗正文 + 末尾异常状态后缀。
+/// 摘要头的逻辑拆分：2 列前缀 + 稳定计数正文 + 末尾异常状态后缀。
+struct SummaryParts {
+    prefix: Segment,
+    body: String,
+    tail: Vec<Segment>,
+}
+
+/// 按固定短桶拼装单调递增计数正文（尚无完成项时回落到首个运行项短状态词）。
+fn compose_summary_body(stats: &SummaryStats) -> Option<String> {
+    let mut clauses = Vec::new();
+    if stats.thought_done > 0 {
+        clauses.push(text::agent::summary_thought_count_label(stats.thought_done));
+    }
+    if stats.read_done > 0 {
+        clauses.push(text::agent::summary_read_count_label(stats.read_done));
+    }
+    if stats.search_done > 0 {
+        clauses.push(text::agent::summary_search_count_label(stats.search_done));
+    }
+    if stats.web_search_done > 0 {
+        clauses.push(text::agent::summary_web_search_count_label(
+            stats.web_search_done,
+        ));
+    }
+    if stats.command_done > 0 {
+        clauses.push(text::agent::summary_command_count_label(stats.command_done));
+    }
+    if stats.curr_time_done > 0 {
+        clauses.push(text::agent::summary_curr_time_count_label(
+            stats.curr_time_done,
+        ));
+    }
+    for (server, n) in &stats.mcp_servers {
+        clauses.push(text::agent::summary_mcp_count_label(server, *n));
+    }
+    for (name, n) in &stats.other_tools {
+        clauses.push(text::agent::summary_system_tool_count_label(name, *n));
+    }
+
+    let mut body = if !clauses.is_empty() {
+        clauses.join(text::agent::SUMMARY_CLAUSE_SEP)
+    } else if let Some((kind, detail)) = &stats.first_busy {
+        text::agent::summary_busy_label(kind, detail.as_deref())
+    } else {
+        return None;
+    };
+
+    if stats.hook_count > 0 {
+        body.push_str(text::LX_CHAT_TOOL_STATUS_SEP);
+        body.push_str(&text::hooks::summary_hooks_label(stats.hook_count));
+    }
+    if stats.any_running {
+        body.push_str(text::agent::SUMMARY_ELLIPSIS);
+    }
+    Some(body)
+}
+
+/// 拆分构造摘要的逻辑部分：2 列前缀 + 压暗稳定计数正文 + 末尾异常状态后缀。
 fn build_parts(
     source: HistorySource<'_>,
     message_index: usize,
@@ -287,70 +329,12 @@ fn build_parts(
     count: usize,
     expanded: bool,
     animated: bool,
-) -> Option<(Segment, String, Vec<Segment>)> {
+) -> Option<SummaryParts> {
     let stats = collect_stats(source, message_index, first_step, count);
-    let mut clauses = Vec::new();
-    if stats.thought_count > 0 {
-        clauses.push(text::agent::summary_thought_label(
-            stats.thought_running,
-            stats.thought_duration_ms,
-        ));
-    }
-    if stats.read_count > 0 {
-        clauses.push(text::agent::summary_read_label(
-            stats.read_count,
-            stats.read_running,
-        ));
-    }
-    if stats.search_count > 0 {
-        clauses.push(text::agent::summary_search_label(
-            stats.search_count,
-            stats.search_running,
-        ));
-    }
-    if stats.web_search_count > 0 {
-        clauses.push(text::agent::summary_web_search_label(
-            stats.web_search_count,
-            stats.web_search_running,
-        ));
-    }
-    for (server, n, running) in &stats.mcp_servers {
-        clauses.push(text::agent::summary_mcp_label(server, *n, *running));
-    }
-    if stats.shell_count > 0 {
-        clauses.push(text::agent::summary_shell_label(
-            stats.shell_count,
-            stats.shell_running,
-        ));
-    }
-    if stats.curr_time_count > 0 {
-        clauses.push(text::agent::summary_curr_time_label(
-            stats.curr_time_count,
-            stats.curr_time_running,
-        ));
-    }
-    for (name, n, running) in &stats.other_tools {
-        clauses.push(text::agent::summary_tool_label(name, *n, *running));
-    }
-
-    if clauses.is_empty() {
-        return None;
-    }
-
-    let running = stats.any_running();
-    let mut body =
-        text::agent::capitalize_ascii_sentence(&clauses.join(text::agent::SUMMARY_CLAUSE_SEP));
-    if stats.hook_count > 0 {
-        body.push_str(text::LX_CHAT_TOOL_STATUS_SEP);
-        body.push_str(&text::hooks::summary_hooks_label(stats.hook_count));
-    }
-    if running {
-        body.push_str(text::agent::SUMMARY_ELLIPSIS);
-    }
-
+    let body = compose_summary_body(&stats)?;
     let (prefix, prefix_style) = summary_prefix(
         expanded,
-        running,
+        stats.any_running,
         source.chat.loading_frame,
         animated && source.animating,
     );
@@ -377,7 +361,11 @@ fn build_parts(
         ));
     }
 
-    Some((Segment::new(prefix, prefix_style), body, tail))
+    Some(SummaryParts {
+        prefix: Segment::new(prefix, prefix_style),
+        body,
+        tail,
+    })
 }
 
 /// 构造摘要行分段（未裁切宽度）：2 列折叠/展开前缀 + 压暗摘要正文 + 异常语义后缀。
@@ -390,15 +378,14 @@ fn build_segments(
     expanded: bool,
     animated: bool,
 ) -> Vec<Segment> {
-    let Some((prefix, body, tail)) =
-        build_parts(source, message_index, first_step, count, expanded, animated)
+    let Some(parts) = build_parts(source, message_index, first_step, count, expanded, animated)
     else {
         return Vec::new();
     };
-    let mut segments = Vec::with_capacity(2 + tail.len());
-    segments.push(prefix);
-    segments.push(Segment::new(body, style::muted()));
-    segments.extend(tail);
+    let mut segments = Vec::with_capacity(2 + parts.tail.len());
+    segments.push(parts.prefix);
+    segments.push(Segment::new(parts.body, style::muted()));
+    segments.extend(parts.tail);
     segments
 }
 
@@ -515,14 +502,19 @@ fn flatten_atoms(atoms: &[WrapAtom]) -> Vec<Segment> {
     coalesce_segments(out)
 }
 
+type WrappedLine = (Vec<Segment>, crate::ui::markdown_render::SoftWrapJoin);
+
 /// 按字符显示宽度将超宽单原子硬切到多行，绝不半写宽字符、不丢弃双宽字符或死循环。
 fn push_oversized_segments(
-    lines: &mut Vec<Vec<Segment>>,
+    lines: &mut Vec<WrappedLine>,
     curr: &mut Vec<Segment>,
+    curr_join: &mut crate::ui::markdown_render::SoftWrapJoin,
     used: &mut usize,
     segments: &[Segment],
     line_width: usize,
 ) {
+    use crate::ui::markdown_render::SoftWrapJoin;
+
     if line_width == 0 {
         return;
     }
@@ -542,7 +534,8 @@ fn push_oversized_segments(
                     if !buf.is_empty() {
                         curr.push(Segment::new(std::mem::take(&mut buf), seg.style));
                     }
-                    lines.push(coalesce_segments(std::mem::take(curr)));
+                    lines.push((coalesce_segments(std::mem::take(curr)), *curr_join));
+                    *curr_join = SoftWrapJoin::Direct;
                     *used = 0;
                 }
                 curr.push(Segment::new(text::agent::SUMMARY_ELLIPSIS, seg.style));
@@ -553,7 +546,8 @@ fn push_oversized_segments(
                 if !buf.is_empty() {
                     curr.push(Segment::new(std::mem::take(&mut buf), seg.style));
                 }
-                lines.push(coalesce_segments(std::mem::take(curr)));
+                lines.push((coalesce_segments(std::mem::take(curr)), *curr_join));
+                *curr_join = SoftWrapJoin::Direct;
                 *used = 0;
             }
             buf.push(ch);
@@ -565,13 +559,16 @@ fn push_oversized_segments(
     }
 }
 
-/// 按词/后缀边界贪心折行（单行宽 `line_width >= 1`）。
-fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
+/// 按词/后缀边界贪心折行（单行宽 `line_width >= 1`），并精确标记每行软换行连接方式。
+fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<WrappedLine> {
+    use crate::ui::markdown_render::SoftWrapJoin;
+
     if atoms.is_empty() || line_width == 0 {
         return Vec::new();
     }
-    let mut lines: Vec<Vec<Segment>> = Vec::new();
+    let mut lines: Vec<WrappedLine> = Vec::new();
     let mut curr: Vec<Segment> = Vec::new();
+    let mut curr_join = SoftWrapJoin::None;
     let mut used = 0usize;
 
     for atom in atoms {
@@ -584,6 +581,7 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
                 push_oversized_segments(
                     &mut lines,
                     &mut curr,
+                    &mut curr_join,
                     &mut used,
                     &atom.segments,
                     line_width,
@@ -594,7 +592,8 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
             curr.extend(atom.segments.iter().cloned());
             used += 1 + atom_w;
         } else {
-            lines.push(coalesce_segments(std::mem::take(&mut curr)));
+            lines.push((coalesce_segments(std::mem::take(&mut curr)), curr_join));
+            curr_join = SoftWrapJoin::Space;
             used = 0;
             if atom_w <= line_width {
                 curr.extend(atom.segments.iter().cloned());
@@ -603,6 +602,7 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
                 push_oversized_segments(
                     &mut lines,
                     &mut curr,
+                    &mut curr_join,
                     &mut used,
                     &atom.segments,
                     line_width,
@@ -611,16 +611,18 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
         }
     }
     if segments_char_cols(&curr) > 0 {
-        lines.push(coalesce_segments(curr));
+        lines.push((coalesce_segments(curr), curr_join));
     }
     lines
 }
 
-/// 将多行纯文本分段按单空格重新拼接为字符串（供末行截断）。
-fn join_lines_text(lines: &[Vec<Segment>]) -> String {
+/// 将多行纯文本分段按各行连接语义重新拼接为字符串（供末行截断）。
+fn join_lines_text(lines: &[WrappedLine]) -> String {
+    use crate::ui::markdown_render::SoftWrapJoin;
+
     let mut out = String::new();
-    for (idx, line) in lines.iter().enumerate() {
-        if idx > 0 && !out.is_empty() {
+    for (idx, (line, join)) in lines.iter().enumerate() {
+        if idx > 0 && !out.is_empty() && *join != SoftWrapJoin::Direct {
             out.push(' ');
         }
         for seg in line {
@@ -662,17 +664,20 @@ fn truncate_text_with_ellipsis(text: &str, max_cols: usize) -> String {
 }
 
 /// 给折行结果装配前缀与 2 列悬挂缩进。
-fn assemble_summary_lines(prefix: Segment, body_lines: Vec<Vec<Segment>>) -> Vec<SummaryLine> {
+fn assemble_summary_lines(prefix: Segment, body_lines: Vec<WrappedLine>) -> Vec<SummaryLine> {
+    use crate::ui::markdown_render::SoftWrapJoin;
+
     if body_lines.is_empty() {
         return vec![SummaryLine {
             indent: 0,
             segments: vec![prefix],
+            soft_wrap: SoftWrapJoin::None,
         }];
     }
     body_lines
         .into_iter()
         .enumerate()
-        .map(|(idx, line)| {
+        .map(|(idx, (line, join))| {
             if idx == 0 {
                 let mut segs = Vec::with_capacity(1 + line.len());
                 segs.push(prefix.clone());
@@ -680,11 +685,13 @@ fn assemble_summary_lines(prefix: Segment, body_lines: Vec<Vec<Segment>>) -> Vec
                 SummaryLine {
                     indent: 0,
                     segments: coalesce_segments(segs),
+                    soft_wrap: SoftWrapJoin::None,
                 }
             } else {
                 SummaryLine {
                     indent: CONTINUATION_INDENT,
                     segments: coalesce_segments(line),
+                    soft_wrap: join,
                 }
             }
         })
@@ -715,6 +722,7 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
             vec![SummaryLine {
                 indent: 0,
                 segments: fitted,
+                soft_wrap: crate::ui::markdown_render::SoftWrapJoin::None,
             }]
         };
     }
@@ -737,9 +745,10 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
         let mut out_lines = Vec::with_capacity(MAX_SUMMARY_LINES);
         out_lines.push(natural[0].clone());
         out_lines.push(natural[1].clone());
+        let rest_join = natural[2].1;
         let rest = join_lines_text(&natural[2..]);
         let truncated = truncate_text_with_ellipsis(&rest, body_width);
-        out_lines.push(vec![Segment::new(truncated, style::muted())]);
+        out_lines.push((vec![Segment::new(truncated, style::muted())], rest_join));
         return assemble_summary_lines(prefix, out_lines);
     }
 
@@ -750,10 +759,18 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
         let tail_inline = flatten_atoms(&tail_atoms);
         let mut compact = Vec::new();
         let mut curr = Vec::new();
+        let mut curr_join = crate::ui::markdown_render::SoftWrapJoin::None;
         let mut used = 0usize;
-        push_oversized_segments(&mut compact, &mut curr, &mut used, &tail_inline, body_width);
+        push_oversized_segments(
+            &mut compact,
+            &mut curr,
+            &mut curr_join,
+            &mut used,
+            &tail_inline,
+            body_width,
+        );
         if segments_char_cols(&curr) > 0 {
-            compact.push(coalesce_segments(curr));
+            compact.push((coalesce_segments(curr), curr_join));
         }
         if compact.len() <= MAX_SUMMARY_LINES {
             tail_lines = compact;
@@ -761,20 +778,24 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
             // 物理上 3 * body_width 也装不下全部后缀：前 2 行保留，第 3 行安全截断补 `…`。
             let mut fitted = Vec::with_capacity(MAX_SUMMARY_LINES);
             fitted.extend(compact.iter().take(MAX_SUMMARY_LINES - 1).cloned());
+            let rest_join = compact[MAX_SUMMARY_LINES - 1].1;
             let mut rest_segs = Vec::new();
-            for segs in &compact[MAX_SUMMARY_LINES - 1..] {
+            for (segs, _) in &compact[MAX_SUMMARY_LINES - 1..] {
                 rest_segs.extend(segs.iter().cloned());
             }
-            fitted.push(fit_single_line(
-                coalesce_segments(rest_segs),
-                u16::try_from(body_width).unwrap_or(u16::MAX),
+            fitted.push((
+                fit_single_line(
+                    coalesce_segments(rest_segs),
+                    u16::try_from(body_width).unwrap_or(u16::MAX),
+                ),
+                rest_join,
             ));
             return assemble_summary_lines(prefix, fitted);
         }
     }
 
     let body_lines = wrap_atoms(&body_atoms, body_width);
-    let first_tail = &tail_lines[0];
+    let (first_tail, first_tail_join) = &tail_lines[0];
     let first_tail_w = segments_char_cols(first_tail);
     let tail_rest = &tail_lines[1..];
     let head_slots = MAX_SUMMARY_LINES - tail_rest.len();
@@ -787,6 +808,9 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
         for line in body_lines.iter().take(full_body_rows) {
             out_lines.push(line.clone());
         }
+        let rest_join = body_lines
+            .get(full_body_rows)
+            .map_or(*first_tail_join, |(_, join)| *join);
         let rest = if body_lines.len() > full_body_rows {
             join_lines_text(&body_lines[full_body_rows..])
         } else {
@@ -799,7 +823,7 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
             shared.push(Segment::new(" ", style::muted()));
         }
         shared.extend(first_tail.iter().cloned());
-        out_lines.push(coalesce_segments(shared));
+        out_lines.push((coalesce_segments(shared), rest_join));
         out_lines.extend(tail_rest.iter().cloned());
     } else {
         // `first_tail` 几乎占满整行：后缀独占底部行，上方剩余槽位给截断正文。
@@ -810,9 +834,10 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
                 out_lines.push(line.clone());
             }
             if full_body_rows < body_lines.len() {
+                let rest_join = body_lines[full_body_rows].1;
                 let rest = join_lines_text(&body_lines[full_body_rows..]);
                 let truncated = truncate_text_with_ellipsis(&rest, body_width);
-                out_lines.push(vec![Segment::new(truncated, style::muted())]);
+                out_lines.push((vec![Segment::new(truncated, style::muted())], rest_join));
             }
         }
         out_lines.extend(tail_lines);
@@ -831,12 +856,11 @@ fn layout_header_lines(
     animated: bool,
     width: u16,
 ) -> Vec<SummaryLine> {
-    let Some((prefix, body, tail)) =
-        build_parts(source, message_index, first_step, count, expanded, animated)
+    let Some(parts) = build_parts(source, message_index, first_step, count, expanded, animated)
     else {
         return Vec::new();
     };
-    wrap_summary(prefix, &body, tail, width)
+    wrap_summary(parts.prefix, &parts.body, parts.tail, width)
 }
 
 /// 计算摘要头逐行实际文字显示列区间（0..=3 行），供快照行数与点击命中仅覆盖文字区。
@@ -887,12 +911,18 @@ pub(crate) fn draw_header(
         true,
         rect.width,
     );
-    for line in lines {
+    for (idx, line) in lines.into_iter().enumerate() {
         if let Some(y) = visible_row(rect, scroll, *row_index) {
             let x = rect.x.saturating_add(line.indent);
             let avail = rect.width.saturating_sub(line.indent);
             if avail > 0 {
                 put_segments(grid, x, y, avail, &line.segments);
+                let min_x = if idx == 0 {
+                    rect.x.saturating_add(CONTINUATION_INDENT)
+                } else {
+                    x
+                };
+                grid.set_row_content_min(y, min_x, line.soft_wrap);
             }
         }
         *row_index += 1;
@@ -913,36 +943,37 @@ pub(super) fn sticky_single_line_segments(
     if limit == 0 {
         return Vec::new();
     }
-    let Some((prefix, body, tail)) =
-        build_parts(source, message_index, first_step, count, true, animated)
-    else {
+    let Some(parts) = build_parts(source, message_index, first_step, count, true, animated) else {
         return Vec::new();
     };
-    let mut full = Vec::with_capacity(2 + tail.len());
-    full.push(prefix.clone());
-    if !body.is_empty() {
-        full.push(Segment::new(body.clone(), style::muted()));
-    }
-    full.extend(tail.clone());
-    let full = coalesce_segments(full);
+    let assemble = |body: &str| {
+        let mut segs = Vec::with_capacity(2 + parts.tail.len());
+        segs.push(parts.prefix.clone());
+        if !body.is_empty() {
+            segs.push(Segment::new(body, style::muted()));
+        }
+        segs.extend(parts.tail.iter().cloned());
+        coalesce_segments(segs)
+    };
+    let full = assemble(&parts.body);
     if segments_char_cols(&full) <= limit {
         return full;
     }
 
-    let prefix_w = segments_char_cols(std::slice::from_ref(&prefix));
-    let tail_w = segments_char_cols(&tail);
+    let prefix_w = segments_char_cols(std::slice::from_ref(&parts.prefix));
+    let tail_w = segments_char_cols(&parts.tail);
     // 优先保留完整异常后缀（如 ` · 2 failed`），只截断正文并在正文尾部补 `…`。
-    if !tail.is_empty() && prefix_w.saturating_add(tail_w).saturating_add(1) <= limit {
+    if !parts.tail.is_empty() && prefix_w.saturating_add(tail_w).saturating_add(1) <= limit {
         let body_budget = limit.saturating_sub(prefix_w).saturating_sub(tail_w);
-        let mut out = Vec::with_capacity(2 + tail.len());
-        out.push(prefix);
+        let mut out = Vec::with_capacity(2 + parts.tail.len());
+        out.push(parts.prefix);
         if body_budget > 0 {
-            let truncated = truncate_text_with_ellipsis(&body, body_budget);
+            let truncated = truncate_text_with_ellipsis(&parts.body, body_budget);
             if !truncated.is_empty() {
                 out.push(Segment::new(truncated, style::muted()));
             }
         }
-        out.extend(tail);
+        out.extend(parts.tail);
         return coalesce_segments(out);
     }
 

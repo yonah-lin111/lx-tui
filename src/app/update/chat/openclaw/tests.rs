@@ -626,7 +626,7 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
         2
     );
 
-    // Shift+Tab 切到 Interrupt；非空输入下 Alt+↑ (SelectPrevTool) 也能拉回队尾
+    // Shift+Tab 切到 Interrupt；非空输入下 Alt+↑ (RecallQueued) 也能拉回队尾
     apply_lx_input(&mut state, LxInput::PrevStep);
     assert_eq!(
         state
@@ -638,7 +638,7 @@ fn steer_queue_interrupt_cycling_recall_and_fifo_dequeue() {
         OpenClawSendMode::Interrupt
     );
     type_str(&mut state, "draft");
-    apply_lx_input(&mut state, LxInput::SelectPrevTool);
+    apply_lx_input(&mut state, LxInput::RecallQueued);
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.input,
         "queued second edited"

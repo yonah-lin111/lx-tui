@@ -84,6 +84,7 @@ pub(super) fn draw_thinking(
         let limit = rect.right();
         let label = thinking_header_label(part, streaming);
         grid.put_clipped(x, y, &label, header_style, limit.saturating_sub(x));
+        grid.set_row_content_min(y, x, crate::ui::markdown_render::SoftWrapJoin::None);
     }
     let tree = super::super::thinking_tree(rect.width);
     let body_indent = super::super::thinking_body_indent(rect.width);
@@ -122,6 +123,14 @@ pub(super) fn draw_thinking(
         let mut cx = base_x;
         if let Some(ref line_ref) = line.table {
             grid.set_table_row(cx, y, line_ref.clone());
+        } else {
+            grid.set_row_content_min(
+                y,
+                rect.x
+                    .saturating_add(body_indent)
+                    .saturating_add(line.hang_pad),
+                line.soft_wrap,
+            );
         }
         for link in &line.links {
             let start_x = base_x.saturating_add(link.start_col);

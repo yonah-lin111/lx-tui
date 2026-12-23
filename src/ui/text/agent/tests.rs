@@ -1,91 +1,50 @@
-//! Agent 文案守卫：折叠摘要分句的时态 / 单复数、组头计数与行首指示符对齐。
+//! Agent 文案守卫：折叠摘要稳定计数标签、组头计数与行首指示符对齐。
 
 use super::*;
 
 #[test]
-fn summary_thought_label_covers_running_and_duration() {
-    assert_eq!(summary_thought_label(true, 0), "thinking");
-    assert_eq!(summary_thought_label(true, 4_200), "thinking");
-    assert_eq!(summary_thought_label(false, 0), "thought");
-    assert_eq!(summary_thought_label(false, 901), "thought for 901ms");
-    assert_eq!(summary_thought_label(false, 4_200), "thought for 4.2s");
-    assert_eq!(summary_thought_label(false, 65_000), "thought for 1m 5s");
-}
-
-#[test]
-fn summary_read_label_distinguishes_tense_and_count() {
-    assert_eq!(summary_read_label(1, true), "reading 1 file");
-    assert_eq!(summary_read_label(3, true), "reading 3 files");
-    assert_eq!(summary_read_label(1, false), "read 1 file");
-    assert_eq!(summary_read_label(3, false), "read 3 files");
-}
-
-#[test]
-fn summary_search_label_distinguishes_tense_and_count() {
-    assert_eq!(summary_search_label(1, true), "searching for 1 pattern");
-    assert_eq!(summary_search_label(2, true), "searching for 2 patterns");
-    assert_eq!(summary_search_label(1, false), "searched for 1 pattern");
-    assert_eq!(summary_search_label(2, false), "searched for 2 patterns");
-}
-
-#[test]
-fn summary_web_search_label_uses_count_suffixes() {
-    assert_eq!(summary_web_search_label(1, true), "searching the web");
-    assert_eq!(summary_web_search_label(2, true), "searching the web (2)");
-    assert_eq!(summary_web_search_label(1, false), "searched the web");
+fn summary_count_labels_follow_stable_a1_and_c2_conventions() {
+    assert_eq!(summary_thought_count_label(1), "1 thought");
+    assert_eq!(summary_thought_count_label(3), "3 thoughts");
+    assert_eq!(summary_read_count_label(1), "1 read");
+    assert_eq!(summary_read_count_label(3), "3 reads");
+    assert_eq!(summary_search_count_label(1), "1 search");
+    assert_eq!(summary_search_count_label(2), "2 searches");
+    assert_eq!(summary_web_search_count_label(1), "1 web search");
+    assert_eq!(summary_web_search_count_label(3), "3 web searches");
+    assert_eq!(summary_command_count_label(1), "1 command");
+    assert_eq!(summary_command_count_label(2), "2 commands");
+    assert_eq!(summary_curr_time_count_label(1), "1 time check");
+    assert_eq!(summary_curr_time_count_label(2), "2 time checks");
+    // MCP 统一 `<count> <server> call(s)`，不使用 (N)
     assert_eq!(
-        summary_web_search_label(3, false),
-        "searched the web 3 times"
+        summary_mcp_count_label("codebase-memory-mcp", 1),
+        "1 codebase-memory-mcp call"
     );
-}
-
-#[test]
-fn summary_shell_label_distinguishes_tense_and_count() {
-    assert_eq!(summary_shell_label(1, true), "running 1 shell command");
-    assert_eq!(summary_shell_label(2, true), "running 2 shell commands");
-    assert_eq!(summary_shell_label(1, false), "ran 1 shell command");
-    assert_eq!(summary_shell_label(2, false), "ran 2 shell commands");
-}
-
-#[test]
-fn summary_mcp_label_counts_per_server() {
+    assert_eq!(summary_mcp_count_label("codegraph", 2), "2 codegraph calls");
+    // 非 MCP 系统工具不使用 (N)
     assert_eq!(
-        summary_mcp_label("codebase-memory-mcp", 1, true),
-        "calling codebase-memory-mcp"
+        summary_system_tool_count_label("change_directory", 1),
+        "1 change_directory"
     );
     assert_eq!(
-        summary_mcp_label("codegraph", 2, true),
-        "calling codegraph 2 times"
+        summary_system_tool_count_label("list_agents", 2),
+        "2 list_agents"
+    );
+    // 尚无完成项时的首个运行态短状态词
+    assert_eq!(summary_busy_label("thought", None), "Thinking");
+    assert_eq!(summary_busy_label("read", None), "Reading");
+    assert_eq!(summary_busy_label("search", None), "Searching");
+    assert_eq!(summary_busy_label("web_search", None), "Searching web");
+    assert_eq!(summary_busy_label("command", None), "Running command");
+    assert_eq!(summary_busy_label("curr_time", None), "Checking time");
+    assert_eq!(
+        summary_busy_label("mcp", Some("codegraph")),
+        "Calling codegraph"
     );
     assert_eq!(
-        summary_mcp_label("codebase-memory-mcp", 1, false),
-        "called codebase-memory-mcp"
-    );
-    assert_eq!(
-        summary_mcp_label("codegraph", 2, false),
-        "called codegraph 2 times"
-    );
-}
-
-#[test]
-fn summary_curr_time_label_matches_both_tenses() {
-    assert_eq!(summary_curr_time_label(1, true), "checking time");
-    assert_eq!(summary_curr_time_label(2, true), "checking time (2)");
-    assert_eq!(summary_curr_time_label(1, false), "checked time");
-    assert_eq!(summary_curr_time_label(2, false), "checked time 2 times");
-}
-
-#[test]
-fn summary_tool_label_falls_back_to_tool_name() {
-    assert_eq!(summary_tool_label("my_tool", 1, true), "calling my_tool");
-    assert_eq!(
-        summary_tool_label("my_tool", 2, true),
-        "calling my_tool 2 times"
-    );
-    assert_eq!(summary_tool_label("my_tool", 1, false), "called my_tool");
-    assert_eq!(
-        summary_tool_label("my_tool", 2, false),
-        "called my_tool 2 times"
+        summary_busy_label("tool", Some("list_agents")),
+        "Running list_agents"
     );
 }
 
@@ -93,22 +52,6 @@ fn summary_tool_label_falls_back_to_tool_name() {
 fn cancelled_label_matches_group_labels() {
     assert_eq!(group_cancelled_label(0), "0 cancelled");
     assert_eq!(group_cancelled_label(2), "2 cancelled");
-}
-
-#[test]
-fn capitalize_ascii_sentence_upper_cases_first_letter_only() {
-    assert_eq!(
-        capitalize_ascii_sentence("called mcp, ran 1 shell command"),
-        "Called mcp, ran 1 shell command"
-    );
-    assert_eq!(
-        capitalize_ascii_sentence("ran 1 shell command"),
-        "Ran 1 shell command"
-    );
-    assert_eq!(capitalize_ascii_sentence("read 3 files"), "Read 3 files");
-    assert_eq!(capitalize_ascii_sentence("123 abc"), "123 Abc");
-    assert_eq!(capitalize_ascii_sentence("123"), "123");
-    assert_eq!(capitalize_ascii_sentence(""), "");
 }
 
 #[test]

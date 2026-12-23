@@ -211,18 +211,18 @@ fn hit_at(area: Rect, lx: &Lx, c: &mut PaneCache, row_idx: usize, col: u16) -> O
 #[test]
 fn single_collapsible_tools_default_to_one_muted_row_without_markers() {
     let cases = [
-        (cmd(0, "c1", Done, Some(0)), "» Ran 1 shell command"),
-        (rd(0, "c1", Done), "» Read 1 file"),
-        (srch(0, "c1", Done), "» Searched for 1 pattern"),
-        (web(0, "c1", Done), "» Searched the web"),
+        (cmd(0, "c1", Done, Some(0)), "» 1 command"),
+        (rd(0, "c1", Done), "» 1 read"),
+        (srch(0, "c1", Done), "» 1 search"),
+        (web(0, "c1", Done), "» 1 web search"),
         (
             mcp(0, "c1", "mcp__codegraph__explore", "codegraph", Done),
-            "» Called codegraph",
+            "» 1 codegraph call",
         ),
-        (gen_tool(0, "c1", "curr_time"), "» Checked time"),
+        (gen_tool(0, "c1", "curr_time"), "» 1 time check"),
         (
             gen_tool(0, "c1", "custom_unknown_tool"),
-            "» Called custom_unknown_tool",
+            "» 1 custom_unknown_tool",
         ),
     ];
     let area = Rect::new(0, 0, 80, 8);
@@ -270,8 +270,8 @@ fn non_collapsible_tools_stay_expanded_and_split_groups() {
         ("ask", text::agent::VERB_TOOL_ASK),
         ("update_plan", text::agent::VERB_UPDATE_PLAN),
         ("spawn_agent", "Spawn"),
-        ("wait_agent", "Wait"),
-        ("list_agents", "List agents"),
+        ("send_input", "Send"),
+        ("resume_agent", "Resume"),
     ];
     for (name, verb) in breakers {
         let lx = lx_with(vec![msg(
@@ -295,8 +295,8 @@ fn non_collapsible_tools_stay_expanded_and_split_groups() {
             }
         )));
         let joined = render_lines(&lx, area).join("\n");
-        assert!(joined.contains("» Read 1 file") && joined.contains(verb));
-        assert!(joined.contains("» Searched for 1 pattern"));
+        assert!(joined.contains("» 1 read") && joined.contains(verb));
+        assert!(joined.contains("» 1 search"));
     }
 }
 
@@ -319,13 +319,13 @@ fn assistant_text_splits_adjacent_summary_groups() {
     assert_eq!(
         &render_lines(&lx, area)[0..7],
         &[
-            "» Read 1 file",
+            "» 1 read",
             "",
             "● Key findings:",
             "",
             "  • middle reply",
             "",
-            "» Searched for 1 pattern"
+            "» 1 search"
         ]
     );
 }
@@ -344,10 +344,7 @@ fn mixed_steps_and_intermediate_thoughts_aggregate_cleanly() {
         ],
     )]);
     assert_eq!(layout(area, &lx, &mut cache()).total_rows, 2);
-    assert_eq!(
-        render_lines(&lx, area)[0],
-        "» Thought for 901ms, ran 2 shell commands"
-    );
+    assert_eq!(render_lines(&lx, area)[0], "» 2 thoughts, 2 commands");
 }
 
 #[test]
@@ -369,7 +366,7 @@ fn mcp_and_shell_and_multiple_mcp_servers_preserve_order() {
     )]);
     assert_eq!(
         render_lines(&lx, area)[0],
-        "» Called codebase-memory-mcp, ran 1 shell command"
+        "» 1 command, 1 codebase-memory-mcp call"
     );
 
     let lx_multi = lx_with(vec![msg(
@@ -389,7 +386,7 @@ fn mcp_and_shell_and_multiple_mcp_servers_preserve_order() {
     )]);
     assert_eq!(
         render_lines(&lx_multi, area)[0],
-        "» Called codegraph 2 times, called codebase-memory-mcp"
+        "» 2 codegraph calls, 1 codebase-memory-mcp call"
     );
 }
 
@@ -409,7 +406,7 @@ fn failure_interrupted_cancelled_suffixes_and_nonzero_exit_code() {
     let line0 = row_text(&buf, area, 0);
     assert_eq!(
         line0,
-        "» Ran 3 shell commands · 1 failed · 1 interrupted · 1 cancelled"
+        "» 3 commands · 1 failed · 1 interrupted · 1 cancelled"
     );
     let fail_col = line0.find("1 failed").expect("failed") as u16;
     let int_col = line0.find("1 interrupted").expect("interrupted") as u16;
@@ -424,7 +421,7 @@ fn failure_interrupted_cancelled_suffixes_and_nonzero_exit_code() {
         "complete",
         vec![cmd(0, "c1", Done, Some(1))],
     )]);
-    assert_eq!(render_lines(&lx_exit1, area)[0], "» Ran 1 shell command");
+    assert_eq!(render_lines(&lx_exit1, area)[0], "» 1 command");
 }
 
 #[test]
@@ -443,7 +440,7 @@ fn background_process_terminal_failure_and_interruption_surface_in_summary() {
         let lx = lx_with(vec![msg("m1", "complete", vec![step])]);
         let buf = render_buf(&lx, area);
         let line0 = row_text(&buf, area, 0);
-        assert_eq!(line0, "» Ran 1 shell command");
+        assert_eq!(line0, "» 1 command");
     }
 
     for step in [
@@ -456,7 +453,7 @@ fn background_process_terminal_failure_and_interruption_surface_in_summary() {
         ws(InteractionAction::StopCommand, ProcessStateView::Stopped),
     ] {
         let lx = lx_with(vec![msg("m2", "complete", vec![step])]);
-        assert_eq!(render_lines(&lx, area)[0], "» Ran 1 shell command");
+        assert_eq!(render_lines(&lx, area)[0], "» 1 command");
     }
 }
 
@@ -483,10 +480,10 @@ fn write_stdin_and_mcp_resources_and_independent_groups() {
             ),
         ],
     )]);
-    assert_eq!(render_lines(&lx_ws, area)[0], "» Ran 3 shell commands");
+    assert_eq!(render_lines(&lx_ws, area)[0], "» 3 commands");
     assert!(lx_ws.chat.toggle_summary_group("m1", "c1"));
     let expanded = render_lines(&lx_ws, area).join("\n");
-    assert!(expanded.contains("« Ran 3 shell commands"));
+    assert!(expanded.contains("« 3 commands"));
     assert!(expanded.contains("■ Run command"));
     assert!(expanded.contains("■ Send input"));
     assert!(expanded.contains("■ Read command output"));
@@ -499,10 +496,10 @@ fn write_stdin_and_mcp_resources_and_independent_groups() {
             mcp(1, "r2", "read_resource", "docs", Done),
         ],
     )]);
-    assert_eq!(render_lines(&lx_res, area)[0], "» Called docs 2 times");
+    assert_eq!(render_lines(&lx_res, area)[0], "» 2 docs calls");
     assert!(lx_res.chat.toggle_summary_group("m2", "r1"));
     let res_expanded = render_lines(&lx_res, area).join("\n");
-    assert!(res_expanded.contains("« Called docs 2 times"));
+    assert!(res_expanded.contains("« 2 docs calls"));
     assert!(res_expanded.contains("■ MCP · 2 calls"));
 
     for sep in [
@@ -518,7 +515,7 @@ fn write_stdin_and_mcp_resources_and_independent_groups() {
         assert!(lx_two.chat.summary_is_expanded("m3", "g1"));
         assert!(!lx_two.chat.summary_is_expanded("m3", "g2"));
         let joined = render_lines(&lx_two, area).join("\n");
-        assert!(joined.contains("« Read 1 file") && joined.contains("» Searched for 1 pattern"));
+        assert!(joined.contains("« 1 read") && joined.contains("» 1 search"));
 
         assert!(lx_two.chat.toggle_summary_group("m3", "g2"));
         assert!(
@@ -690,7 +687,7 @@ fn narrow_expanded_header_and_zwj_sanitized_server_name() {
         let buf = render_buf(&lx_zwj, area);
         let line0 = row_text(&buf, area, 0);
         assert!(!line0.contains('\n') && !line0.contains('\t'));
-        assert!(line0.starts_with("» Called team "));
+        assert!(line0.starts_with("» 1 team "));
         for (row_idx, expected_cols) in row_cols.iter().enumerate() {
             let rendered_cells = (0..width)
                 .rev()

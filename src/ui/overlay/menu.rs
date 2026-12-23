@@ -147,6 +147,7 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
         OverlayTarget::DocsTree => text::RIGHT_TAB_DOCS_LABEL.to_string(),
         OverlayTarget::FilesPanel => text::files::RIGHT_TAB_FILES_LABEL.to_string(),
         OverlayTarget::FilesFavorite { .. } => text::files::FILES_FAVORITES_LABEL.to_string(),
+        OverlayTarget::LxUserMessage { .. } => String::new(),
     }
 }
 
@@ -384,6 +385,9 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 MenuCommand::WrapAsLog => text::MENU_FOLD_AS_LOG,
                 MenuCommand::WrapAsCustom(_) => text::MENU_FOLD_AS_TEXT,
                 MenuCommand::UnwrapPasteTag => text::MENU_UNWRAP_PASTE_TAG,
+                MenuCommand::LxUserCopy => text::MENU_USER_COPY,
+                MenuCommand::LxUserEditInInput => text::MENU_USER_EDIT_IN_INPUT,
+                MenuCommand::LxUserForkFromHere => text::MENU_USER_FORK_FROM_HERE,
             };
             Cow::Borrowed(static_label)
         })

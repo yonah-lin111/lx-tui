@@ -370,3 +370,47 @@ fn hidden_row_below_window_is_not_hit() {
         "窗口外的行不命中"
     );
 }
+
+#[test]
+fn builtin_lx_renders_clean_label_without_host_binary_path() {
+    let dialog = make_dialog(
+        vec![agent(
+            AgentKind::Lx,
+            "'/Users/yonah/projects/agent/lx-tui/target/debug/lx-tui' chat",
+        )],
+        0,
+    );
+    let (lines, _, _) = draw(&dialog, 80, 24);
+    let shell = new_agent_shell(SCREEN, 1).expect("shell");
+    let row = &lines[usize::from(shell.inner.y + 2)];
+    assert!(
+        row.contains("❯ lx"),
+        "内置 lx 应完整显示干净的 lx，实际行: {row:?}"
+    );
+    assert!(
+        !row.contains("/Users/") && !row.contains("target/") && !row.contains('…'),
+        "内置 lx 不应显示宿主绝对路径或截断省略号，实际行: {row:?}"
+    );
+}
+
+#[test]
+fn long_external_command_truncates_right_side_without_crushing_label() {
+    let dialog = make_dialog(
+        vec![agent(
+            AgentKind::OpenCode,
+            "very-long-custom-opencode-wrapper-binary-name-exceeding-modal-width",
+        )],
+        0,
+    );
+    let (lines, _, _) = draw(&dialog, 80, 24);
+    let shell = new_agent_shell(SCREEN, 1).expect("shell");
+    let row = &lines[usize::from(shell.inner.y + 2)];
+    assert!(
+        row.contains("❯ opencode"),
+        "左侧 label 必须完整保留，不被超长命令挤压成省略号，实际行: {row:?}"
+    );
+    assert!(
+        row.contains("very-long-custom") && row.contains('…'),
+        "右侧超长命令应在剩余空间内截断展示，实际行: {row:?}"
+    );
+}

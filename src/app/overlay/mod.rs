@@ -509,6 +509,12 @@ pub enum OverlayTarget {
         pane: PaneId,
         raw_range: std::ops::Range<usize>,
     },
+    /// `lx` 聊天历史用户消息操作菜单目标（覆盖主聊天 / Subagent / BTW / External 四视图）。
+    LxUserMessage {
+        pane: PaneId,
+        surface: crate::app::state::StickyTargetSurface,
+        message_id: String,
+    },
     /// 右侧 `Files` 磁盘浏览器面板右键菜单目标。
     FilesPanel,
     /// 右侧 `Files` 底部收藏栏条目右键菜单目标。
@@ -659,6 +665,12 @@ pub enum MenuCommand {
     FilesShowHidden,
     /// 右侧 Files 面板右键：隐藏隐藏文件。
     FilesHideHidden,
+    /// `lx` 用户消息操作菜单：复制解码后的纯文本正文。
+    LxUserCopy,
+    /// `lx` 用户消息操作菜单：回填至当前输入框编辑（保留芯片与 `@` 引用，单步可撤销）。
+    LxUserEditInInput,
+    /// `lx` 用户消息操作菜单：从该消息前分叉出新会话。
+    LxUserForkFromHere,
 }
 
 impl MenuCommand {

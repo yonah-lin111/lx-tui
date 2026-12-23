@@ -111,7 +111,7 @@ Composer (`lx` pane):
 - `@` opens mentions; `/` opens commands; `Ctrl/Cmd+Z` / `Ctrl/Cmd+Y` undo and redo; `Ctrl/Cmd+C` clears the draft (or copies when a selection exists); `Ctrl/Cmd+X` cuts; `Ctrl/Cmd+Shift+A` selects all.
 - `Ctrl+U` / `Ctrl+K` delete to line start / end; `Ctrl+W` deletes a word backward; `Ctrl+A` / `Ctrl+E` go to line start / end.
 - `↑` / `↓` browse prompt history when no panel is open; `↓` on an empty draft opens the background task page.
-- `Ctrl+O` opens the background task panel focused on the current tool/process card; `Alt+↑` / `Alt+↓` select adjacent tool cards.
+- Tool cards and folded summaries are toggled by clicking their header; in Automation mode, `Alt+↑` recalls the last queued message.
 - `Tab` queues the current draft as input for the running turn.
 - `Ctrl+T` cycles the current model's thinking level (when supported). Thinking blocks are toggled by clicking their header.
 - `Esc` closes the active panel or overlay without sending; with no panel open it stops the current turn (and exits an idle shell).

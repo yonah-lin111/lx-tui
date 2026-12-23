@@ -184,11 +184,11 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
         "detail must start at first transcript item: {detail_text}"
     );
     assert!(!detail_text.contains("[opencode]"));
-    // 思考 + 非 edit/write 工具默认折叠为单行摘要（`» Thought for 1.1s, ran 1 shell command`）。
+    // 思考 + 非 edit/write 工具默认折叠为摘要（`» 1 thought, 1 command`）。
     assert!(
         detail_lines
             .iter()
-            .any(|line| line.starts_with("» Thought for 1.1s, ran 1 shell command")),
+            .any(|line| line.starts_with("» 1 thought, 1 command")),
         "summary row missing: {detail_text}"
     );
     assert!(
@@ -242,7 +242,7 @@ fn external_tab_renders_upper_transcript_items_and_lower_run_list() {
     assert!(
         expanded_lines
             .iter()
-            .any(|line| line.starts_with("« Thought for 1.1s, ran 1 shell command")),
+            .any(|line| line.starts_with("« 1 thought, 1 command")),
         "expanded summary row missing: {expanded_text}"
     );
     assert!(
@@ -801,7 +801,7 @@ fn external_detail_tool_header_exposes_a_click_target() {
     let lines = render_lines(&lx, 80, 24);
     let summary_y = lines
         .iter()
-        .position(|line| line.contains("» Read 1 file"))
+        .position(|line| line.contains("» 1 read"))
         .expect("summary row") as u16;
     let mut cache = history::PaneCache::default();
     let summary_target =
@@ -897,8 +897,8 @@ fn external_detail_folds_thought_and_shell_tools_while_keeping_edit_outside() {
 
     let detail = draw_detail_lines(80, 20, &lx).join("\n");
     assert!(
-        detail.contains("» Thought for 1.1s, ran 3 shell commands"),
-        "expected Claude-style folded summary:\n{detail}"
+        detail.contains("» 1 thought, 3 commands"),
+        "expected folded summary:\n{detail}"
     );
     assert!(
         detail.contains("■ edit src/lib.rs"),

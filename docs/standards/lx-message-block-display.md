@@ -156,7 +156,7 @@
 - 再次点击 `«` 收起，并同步清空该组区间内已置 `true` 的 `thinking_toggled`，整组干净收回。
 - 折叠态下用户已手动展开的 `Thought` 留在组外继续可读；组本身展开时，组内相邻 `Thought` 稳定保留在组内，不会因点开内部思考被弹出。
 - 主对话、Subagent 详情页、BTW 线程三处行为一致；展开状态只存内存，不落库、不改 `SCHEMA_VERSION`，切会话或 `/resume` 后默认全部折叠。
-- 既有 `Ctrl+O` 语义不变。
+- 摘要组与子卡片折展统一由鼠标点击驱动（已移除消息列表 `Ctrl+O` 与 `Alt+↑/↓` 选卡快捷键）。
 
 ## 4. 工具清单
 
@@ -563,8 +563,8 @@ MCP 卡片是**纯身份卡**：只回答“哪个 server、调了哪个 tool、
 
 - 标题行只显示方块、动词 `Change directory` 与可选状态（`· already in directory` / `· running` / `· failed` 等），不拼接长路径参数。
 - 树体直接展示、不折叠隐藏详情：存在 `reason` 时首行优先展示 `├─ reason: <reason>`（仅取首行，浅黄参数色 `style::chat_tool_param()`），随后按 `├─ from: <abbreviated_from>`、`└─ to: <abbreviated_to>` 使用 `style::muted()` 展示；运行中无结果详情时回退显示参数中的 `reason` 与 `to`；失败/中断时 `└─` 显示单行错误原因（`style::text()`）。
-- 不参与同名合并分组（连续调用各自成卡），也不纳入 §3.5 工具折叠摘要组并打断相邻摘要组。
-- 无可展开内容（`has_more` 恒为 `false`），不登记点击面，无 `… N more lines`；`^o`（`Ctrl+O`）为 no-op（不打开后台任务页）。
+- 不参与同名合并分组（连续调用各自成卡）；按 B1 规则纳入 §3.5 工具折叠摘要组，展开后逐条展示。
+- 无可展开内容（`has_more` 恒为 `false`），不登记点击面，无 `… N more lines`。
 - 工具调用产生的 `CwdSwitchSource::Tool` 记录不进入 §6.7 系统事件时间线，避免与本卡片重复展示。
 
 ### 5.13 未知工具

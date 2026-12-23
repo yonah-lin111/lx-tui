@@ -391,7 +391,7 @@ fn v01_mouse_click_summary_toggles_expand_and_collapse_end_to_end() {
 
     let inner = h.screen();
     let buf = h.render();
-    let body = "Called codebase-memory-mcp, ran 1 shell command";
+    let body = "1 command, 1 codebase-memory-mcp call";
     let expected = format!("» {body}");
     let (sum_col, sum_row) = find_text_pos(&buf, inner, &expected).expect("summary visible");
     let (line_text, _) = row_text_with_cols(&buf, inner, sum_row);
@@ -448,7 +448,7 @@ fn v02_mouse_click_trailing_blank_space_does_not_toggle_summary() {
 
     let inner = h.screen();
     let buf = h.render();
-    let summary = "» Called codebase-memory-mcp, ran 1 shell command";
+    let summary = "» 1 command, 1 codebase-memory-mcp call";
     let (sum_col, sum_row) = find_text_pos(&buf, inner, summary).expect("summary row");
     let blank_col = (sum_col + summary.width() as u16 + 6).min(inner.right() - 2);
 
@@ -472,12 +472,8 @@ fn v03_mouse_drag_selection_on_summary_copies_without_toggling() {
 
     let inner = h.screen();
     let buf = h.render();
-    let (sum_col, sum_row) = find_text_pos(
-        &buf,
-        inner,
-        "» Called codebase-memory-mcp, ran 1 shell command",
-    )
-    .expect("summary row");
+    let (sum_col, sum_row) =
+        find_text_pos(&buf, inner, "» 1 command, 1 codebase-memory-mcp call").expect("summary row");
 
     h.mouse(MouseEventKind::Down(MouseButton::Left), sum_col, sum_row);
     h.mouse(
@@ -492,7 +488,7 @@ fn v03_mouse_drag_selection_on_summary_copies_without_toggling() {
     let range = sel.range().expect("selection range");
     let copied = h.copy_selection(range);
     assert!(
-        copied.contains("Called co"),
+        copied.contains("1 command"),
         "copied text should contain dragged summary substring: {copied:?}"
     );
     assert!(!h.chat().summary_is_expanded("m1", "c1"));
@@ -513,11 +509,11 @@ fn v04_expanded_inner_thought_and_card_work_and_collapse_resets_inner_thought() 
     let inner = h.screen();
     let buf = h.render();
     let (sum_col, sum_row) =
-        find_text_pos(&buf, inner, "» Thought for 320ms, ran 2 shell commands").expect("summary");
+        find_text_pos(&buf, inner, "» 1 thought, 2 commands").expect("summary");
 
     h.click(sum_col + 1, sum_row);
     let exp_buf = h.render();
-    assert!(find_row(&exp_buf, inner, "« Thought for 320ms, ran 2 shell commands").is_some());
+    assert!(find_row(&exp_buf, inner, "« 1 thought, 2 commands").is_some());
     let (thought_col, thought_row) =
         find_text_pos(&exp_buf, inner, "● Thought · 320ms").expect("inner thought row");
     assert!(find_row(&exp_buf, inner, "■ Run command · 2 calls").is_some());
@@ -537,12 +533,8 @@ fn v04_expanded_inner_thought_and_card_work_and_collapse_resets_inner_thought() 
 
     let thought_buf = h.render();
     assert!(find_row(&thought_buf, inner, "secret reasoning").is_some());
-    let (top_col, top_row) = find_text_pos(
-        &thought_buf,
-        inner,
-        "« Thought for 320ms, ran 2 shell commands",
-    )
-    .expect("expanded summary header");
+    let (top_col, top_row) = find_text_pos(&thought_buf, inner, "« 1 thought, 2 commands")
+        .expect("expanded summary header");
 
     // Collapsing the top summary header collapses the entire group and resets inner thought.
     h.click(top_col, top_row);
@@ -550,14 +542,7 @@ fn v04_expanded_inner_thought_and_card_work_and_collapse_resets_inner_thought() 
     assert!(!h.chat().reasoning_expanded(0, 0));
 
     let final_buf = h.render();
-    assert!(
-        find_row(
-            &final_buf,
-            inner,
-            "» Thought for 320ms, ran 2 shell commands"
-        )
-        .is_some()
-    );
+    assert!(find_row(&final_buf, inner, "» 1 thought, 2 commands").is_some());
     assert!(find_row(&final_buf, inner, "secret reasoning").is_none());
     assert!(find_row(&final_buf, inner, "● Thought · 320ms").is_none());
 }
@@ -605,7 +590,7 @@ fn v05_subagent_and_btw_panels_toggle_summary_via_mouse_events() {
 
     let inner = h.screen();
     let agents_buf = h.render();
-    let ag_body = "Read 2 files, searched for 1 pattern";
+    let ag_body = "2 reads, 1 search";
     let ag_sum = format!("» {ag_body}");
     let (ag_col, ag_row) = find_text_pos(&agents_buf, inner, &ag_sum).expect("agents summary");
 
@@ -652,7 +637,7 @@ fn v05_subagent_and_btw_panels_toggle_summary_via_mouse_events() {
     }
 
     let btw_buf = h.render();
-    let btw_body = "Ran 1 shell command";
+    let btw_body = "1 command";
     let btw_sum = format!("» {btw_body}");
     let (btw_col, btw_row) = find_text_pos(&btw_buf, inner, &btw_sum).expect("btw summary");
 
@@ -694,7 +679,7 @@ fn v05_subagent_and_btw_panels_toggle_summary_via_mouse_events() {
 }
 
 #[test]
-fn v06_ctrl_o_keeps_existing_behavior_without_toggling_summary() {
+fn v06_ctrl_o_and_alt_arrows_are_noop_in_history() {
     let mut h = Harness::new(vec![
         read_step(0, "c-read"),
         edit_step_with_diff(1, "c-edit"),
@@ -702,47 +687,15 @@ fn v06_ctrl_o_keeps_existing_behavior_without_toggling_summary() {
 
     let inner = h.screen();
     let before = h.render();
-    assert!(find_row(&before, inner, "» Read 1 file").is_some());
+    assert!(find_row(&before, inner, "» 1 read").is_some());
     assert!(find_row(&before, inner, "■ Edit").is_some());
 
     h.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    h.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    h.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
     assert!(!h.chat().summary_is_expanded("m1", "c-read"));
-    assert!(h.chat().detail_is_expanded("m1", "c-edit"));
-
-    let after = h.render();
-    assert!(find_row(&after, inner, "» Read 1 file").is_some());
-    assert!(find_row(&after, inner, "new_value();").is_some());
-
-    // Also cover `[edit, search]` (collapsible tool AFTER `edit`): Ctrl+O skips hidden `search`
-    // and toggles the visible `edit` diff, and Alt+Up/Down never selects the hidden `search`.
-    let mut h2 = Harness::new(vec![
-        edit_step_with_diff(0, "c-edit"),
-        search_step(1, "c-search"),
-    ]);
-    let inner2 = h2.screen();
-    let before2 = h2.render();
-    assert!(find_row(&before2, inner2, "■ Edit").is_some());
-    assert!(find_row(&before2, inner2, "» Searched for 1 pattern").is_some());
-
-    h2.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
-    assert_eq!(
-        h2.chat().selected_tool,
-        Some(("m1".into(), "c-edit".into()))
-    );
-    h2.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
-    assert_eq!(
-        h2.chat().selected_tool,
-        Some(("m1".into(), "c-edit".into()))
-    );
-
-    h2.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    assert!(h2.chat().detail_is_expanded("m1", "c-edit"));
-    assert!(!h2.chat().detail_is_expanded("m1", "c-search"));
-    assert!(!h2.chat().summary_is_expanded("m1", "c-search"));
-
-    let after2 = h2.render();
-    assert!(find_row(&after2, inner2, "new_value();").is_some());
-    assert!(find_row(&after2, inner2, "» Searched for 1 pattern").is_some());
+    assert!(!h.chat().detail_is_expanded("m1", "c-edit"));
+    assert!(h.state.pane_anywhere(h.pane).unwrap().lx.task.is_none());
 }
 
 #[test]
@@ -826,7 +779,7 @@ fn v07_db_record_resume_replay_matches_live_collapse_and_preserves_edit() {
 
     let inner = h.screen();
     let buf = h.render();
-    let body = "Thought for 450ms, read 1 file, searched for 1 pattern, called codegraph, ran 1 shell command";
+    let body = "1 thought, 1 read, 1 search, 1 command, 1 codegraph call";
     let expected = format!("» {body}");
     let (sum_col, sum_row) = find_text_pos(&buf, inner, &expected).expect("replayed summary");
     assert!(buf[(sum_col, sum_row)].modifier.contains(Modifier::DIM));
@@ -866,14 +819,7 @@ fn v08_streaming_tense_failure_nonzero_exit_and_trailing_thought_e2e() {
 
     let inner = h.screen();
     let streaming_buf = h.render();
-    assert!(
-        find_row(
-            &streaming_buf,
-            inner,
-            "» Thinking, running 1 shell command…"
-        )
-        .is_some()
-    );
+    assert!(find_row(&streaming_buf, inner, "» Thinking…").is_some());
 
     h.state
         .pane_mut_anywhere(h.pane)
@@ -893,7 +839,7 @@ fn v08_streaming_tense_failure_nonzero_exit_and_trailing_thought_e2e() {
     );
 
     let done_buf = h.render();
-    let expected = "» Thought for 4.5s, ran 2 shell commands · 1 failed";
+    let expected = "» 2 thoughts, 2 commands · 1 failed";
     let (sum_col, sum_row) =
         find_text_pos(&done_buf, inner, expected).expect("settled summary with 1 failed");
     let (fail_col, _) = find_text_pos(&done_buf, inner, "1 failed").expect("1 failed token");
@@ -912,12 +858,8 @@ fn v08_streaming_tense_failure_nonzero_exit_and_trailing_thought_e2e() {
     let exp_buf = h.render();
     assert!(find_row(&exp_buf, inner, "● Thought · 4.0s").is_some());
     assert!(find_row(&exp_buf, inner, "● Thought · 500ms").is_some());
-    let (exp_col, exp_row) = find_text_pos(
-        &exp_buf,
-        inner,
-        "« Thought for 4.5s, ran 2 shell commands · 1 failed",
-    )
-    .expect("expanded header");
+    let (exp_col, exp_row) = find_text_pos(&exp_buf, inner, "« 2 thoughts, 2 commands · 1 failed")
+        .expect("expanded header");
     h.click(exp_col + 1, exp_row);
     let col_buf = h.render();
     assert!(find_row(&col_buf, inner, expected).is_some());
@@ -936,15 +878,15 @@ fn v09_narrow_viewport_and_wide_cjk_mcp_server_wrap_up_to_three_lines_and_click_
 
     let inner = h.screen();
     let buf = h.render();
-    let (sum_col, sum_row) = find_text_pos(&buf, inner, "» Called").expect("summary header");
+    let (sum_col, sum_row) = find_text_pos(&buf, inner, "» 1 command").expect("summary header");
     let (line_text, _) = row_text_with_cols(&buf, inner, sum_row);
     assert!(line_text.width() <= usize::from(inner.width));
     let matching_rows: Vec<String> = area_lines(&buf, inner)
         .into_iter()
         .filter(|l| {
             l.contains("代码")
-                || l.contains("Called")
-                || l.contains("shell")
+                || l.contains("called")
+                || l.contains("command")
                 || l.contains("failed")
         })
         .collect();
@@ -961,7 +903,7 @@ fn v09_narrow_viewport_and_wide_cjk_mcp_server_wrap_up_to_three_lines_and_click_
     h.click(sum_col + 2, sum_row + 1);
     assert!(h.chat().summary_is_expanded("m1", "c1"));
     let exp_buf = h.render();
-    assert!(find_row(&exp_buf, inner, "« Called").is_some());
+    assert!(find_row(&exp_buf, inner, "« 1 command").is_some());
     assert!(find_row(&exp_buf, inner, "■ MCP").is_some());
 }
 
@@ -998,7 +940,7 @@ fn v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e() {
     // Part A: Multi-screen non-follow anchor stability across Main, Agents, and BTW.
     // 1. Main chat
     let mut h = Harness::with_screen(Rect::new(0, 0, 100, 22), Vec::new());
-    let main_body = "Read 1 file, ran 1 shell command";
+    let main_body = "1 read, 1 command";
     let main_col_hdr = format!("» {main_body}");
     let main_exp_hdr = format!("« {main_body}");
     h.state
@@ -1085,7 +1027,7 @@ fn v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e() {
             ..Default::default()
         });
     }
-    let ag_body = "Read 1 file, searched for 1 pattern";
+    let ag_body = "1 read, 1 search";
     let ag_col_hdr = format!("» {ag_body}");
     let ag_exp_hdr = format!("« {ag_body}");
     let mut ag_buf = h.render();
@@ -1128,7 +1070,7 @@ fn v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e() {
     assert_eq!(find_row(&ag_col_buf, ag_out, &ag_col_hdr), Some(ag_row));
 
     // 3. BTW thread (TaskTab::Btw)
-    let btw_body = "Ran 1 shell command";
+    let btw_body = "1 command";
     let btw_col_hdr = format!("» {btw_body}");
     let btw_exp_hdr = format!("« {btw_body}");
     {
@@ -1240,7 +1182,7 @@ fn v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e() {
     let s_inner = hs.screen();
     let s_buf0 = hs.render();
     let (s_col, s_row) =
-        find_text_pos(&s_buf0, s_inner, "» Thought for 300ms, read 1 file").expect("init summary");
+        find_text_pos(&s_buf0, s_inner, "» 1 thought, 1 read").expect("init summary");
     hs.click(s_col + 1, s_row);
     assert!(hs.chat().summary_is_expanded("m-stream", "c1"));
 
@@ -1275,12 +1217,8 @@ fn v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e() {
     assert!(find_row(&s_buf3, s_inner, "initial thought").is_some());
     assert!(find_row(&s_buf3, s_inner, "appended thought").is_some());
     assert!(find_row(&s_buf3, s_inner, "■ Search").is_some());
-    let (hdr_col, hdr_row) = find_text_pos(
-        &s_buf3,
-        s_inner,
-        "« Thought for 700ms, read 1 file, searched for 1 pattern",
-    )
-    .expect("updated expanded header");
+    let (hdr_col, hdr_row) = find_text_pos(&s_buf3, s_inner, "« 2 thoughts, 1 read, 1 search")
+        .expect("updated expanded header");
 
     hs.click(hdr_col + 1, hdr_row);
     assert!(!hs.chat().summary_is_expanded("m-stream", "c1"));
@@ -1288,14 +1226,7 @@ fn v10_multi_screen_non_follow_anchor_and_streaming_collapse_e2e() {
     assert!(!hs.chat().reasoning_expanded(0, 2));
 
     let s_final = hs.render();
-    assert!(
-        find_row(
-            &s_final,
-            s_inner,
-            "» Thought for 700ms, read 1 file, searched for 1 pattern"
-        )
-        .is_some()
-    );
+    assert!(find_row(&s_final, s_inner, "» 2 thoughts, 1 read, 1 search").is_some());
     assert!(find_row(&s_final, s_inner, "initial thought").is_none());
     assert!(find_row(&s_final, s_inner, "appended thought").is_none());
     assert!(find_row(&s_final, s_inner, "■ Read").is_none());
@@ -1326,7 +1257,7 @@ fn v11_trailing_streaming_thought_blinks_chevron_freezes_on_ask_and_toggles_e2e(
     }
 
     let inner = h.screen();
-    let body = "Thinking, ran 1 shell command…";
+    let body = "1 command…";
     let collapsed = format!("» {body}");
 
     // 1. Bright phase (loading_frame = 0): glyph stays `»` with running body style.
@@ -1472,7 +1403,7 @@ fn v11_long_and_background_shell_commands_stay_in_summary_after_reply() {
     ]);
     let inner = h.screen();
     let buf = h.render();
-    let summary = "» Ran 2 shell commands";
+    let summary = "» 2 commands";
     assert!(find_row(&buf, inner, summary).is_some());
     assert!(
         find_row(&buf, inner, "■ Run command").is_none(),
@@ -1508,9 +1439,7 @@ fn v11_long_and_background_shell_commands_stay_in_summary_after_reply() {
     let bg_buf = h_bg.render();
     let bg_lines = area_lines(&bg_buf, h_bg.screen());
     assert!(
-        bg_lines
-            .iter()
-            .any(|line| line.contains("Running 2 shell commands…")),
+        bg_lines.iter().any(|line| line.contains("» 1 command…")),
         "后台运行中的 shell 命令不得脱离大折叠且应显示 Running 摘要: {bg_lines:?}"
     );
     assert!(
@@ -1530,8 +1459,7 @@ fn v11_long_and_background_shell_commands_stay_in_summary_after_reply() {
     assert!(
         err_lines
             .iter()
-            .any(|line| line
-                .contains("Ran 3 shell commands · 1 failed · 1 interrupted · 1 cancelled")),
+            .any(|line| line.contains("3 commands · 1 failed · 1 interrupted · 1 cancelled")),
         "异常态 shell 命令应留在摘要组并保留异常后缀: {err_lines:?}"
     );
     assert!(

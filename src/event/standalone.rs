@@ -183,7 +183,7 @@ async fn run_loop(
 
     let mut last_size: Option<(u16, u16)> = None;
     let mut last_title: Option<String> = None;
-    let mut last_rc_zone: Option<Option<Rect>> = None;
+    let mut last_rc_zone: Option<Vec<Rect>> = None;
     let mut last_session_osc: Option<Option<String>> = None;
     let mut last_cwd_osc: Option<Option<String>> = None;
     let mut last_state_osc: Option<crate::detect::AgentState> = None;
@@ -399,7 +399,7 @@ async fn run_loop(
             update::resolve_task_external_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_task_btw_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_ask_list_window(state, &geometry.rects);
-            standalone_osc::sync_right_click_zone(&mut last_rc_zone, state, screen);
+            standalone_osc::sync_right_click_zone(&mut last_rc_zone, state, screen, &mut ui_cache);
             ui_cache.begin_frame();
             let drawn = tui.draw(|frame| {
                 ui::render_cached(frame, state, &config, &mut ui_cache);

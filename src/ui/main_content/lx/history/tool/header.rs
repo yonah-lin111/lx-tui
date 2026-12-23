@@ -293,6 +293,15 @@ pub(in crate::ui::main_content::lx::history) fn put_segments(
     width: u16,
     segments: &[Segment],
 ) {
+    if let Some(first) = segments.first()
+        && matches!(first.text.as_str(), "■ " | "□ " | "● " | "○ ")
+    {
+        grid.set_row_content_min(
+            y,
+            x.saturating_add(super::super::STEP_GUTTER),
+            crate::ui::markdown_render::SoftWrapJoin::None,
+        );
+    }
     let right = x.saturating_add(width);
     let mut cx = x;
     for segment in segments {

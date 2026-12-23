@@ -53,12 +53,36 @@ impl Glyph {
     }
 }
 
+/// 网格中单行的选区与复制边界元数据（所有列偏移均相对 `Grid.area.x`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GridRowMeta {
+    /// 可选正文起始列（包含）：跳过左侧装饰槽（`● `、`> `、`├─ `、`│  `、`▎`、悬挂空白等）。
+    pub(crate) content_min_col: u16,
+    /// 可选正文结束列（不包含）；`None` 表示延伸至网格右缘（如用户消息首行设为 `[❐]` 左缘）。
+    pub(crate) content_max_col: Option<u16>,
+    /// 是否允许被选中与复制；`false` 表示纯装饰行（如代码块顶边/头部、纯 `  │  ` 组分隔行）。
+    pub(crate) selectable: bool,
+    /// 本行与上一行的软换行连接方式。
+    pub(crate) soft_wrap: crate::ui::markdown_render::SoftWrapJoin,
+}
+
+impl Default for GridRowMeta {
+    fn default() -> Self {
+        Self {
+            content_min_col: 0,
+            content_max_col: None,
+            selectable: true,
+            soft_wrap: crate::ui::markdown_render::SoftWrapJoin::None,
+        }
+    }
+}
+
 /// 可写字符网格（坐标为绝对屏幕坐标）。
 pub(crate) struct Grid {
     area: Rect,
     cells: Vec<Glyph>,
     table_rows: Vec<Option<GridTableRow>>,
-    code_rows: Vec<Option<GridCodeRow>>,
+    row_meta: Vec<GridRowMeta>,
     link_rows: Vec<Vec<GridLinkSpan>>,
 }
 
@@ -68,7 +92,7 @@ impl Grid {
             area,
             cells: vec![Glyph::blank(); usize::from(area.width) * usize::from(area.height)],
             table_rows: vec![None; usize::from(area.height)],
-            code_rows: vec![None; usize::from(area.height)],
+            row_meta: vec![GridRowMeta::default(); usize::from(area.height)],
             link_rows: vec![Vec::new(); usize::from(area.height)],
         }
     }
@@ -99,20 +123,64 @@ impl Grid {
             .and_then(Option::as_ref)
     }
 
-    /// 登记第 `y` 行的代码块装饰元数据。
+    /// 登记第 `y` 行的代码块装饰元数据（写入 `row_meta`）。
     pub(super) fn set_code_row(&mut self, y: u16, row: GridCodeRow) {
         if y < self.area.y {
             return;
         }
         let dy = y - self.area.y;
         if dy < self.area.height {
-            self.code_rows[usize::from(dy)] = Some(row);
+            let idx = usize::from(dy);
+            self.row_meta[idx] = match row {
+                GridCodeRow::Chrome => GridRowMeta {
+                    selectable: false,
+                    ..GridRowMeta::default()
+                },
+                GridCodeRow::Body { bar_col } => GridRowMeta {
+                    content_min_col: bar_col.saturating_add(1),
+                    content_max_col: None,
+                    selectable: true,
+                    soft_wrap: crate::ui::markdown_render::SoftWrapJoin::None,
+                },
+            };
         }
     }
 
-    /// 读取相对行 `dy`（`0..area.height`）的代码块行元数据。
-    pub(super) fn code_row_at(&self, dy: u16) -> Option<GridCodeRow> {
-        self.code_rows.get(usize::from(dy)).copied().flatten()
+    /// 登记第 `y` 行的选区与复制元数据。
+    pub(crate) fn set_row_meta(&mut self, y: u16, meta: GridRowMeta) {
+        if y < self.area.y {
+            return;
+        }
+        let dy = y - self.area.y;
+        if dy < self.area.height {
+            self.row_meta[usize::from(dy)] = meta;
+        }
+    }
+
+    /// 便捷登记第 `y` 行的正文起始绝对列与软换行连接语义。
+    pub(crate) fn set_row_content_min(
+        &mut self,
+        y: u16,
+        abs_min_x: u16,
+        soft_wrap: crate::ui::markdown_render::SoftWrapJoin,
+    ) {
+        self.set_row_meta(
+            y,
+            GridRowMeta {
+                content_min_col: abs_min_x.saturating_sub(self.area.x),
+                content_max_col: None,
+                selectable: true,
+                soft_wrap,
+            },
+        );
+    }
+
+    /// 读取相对行 `dy`（`0..area.height`）的选区与复制元数据。
+    pub(super) fn row_meta_at(&self, dy: u16) -> GridRowMeta {
+        self.row_meta
+            .get(usize::from(dy))
+            .copied()
+            .unwrap_or_default()
     }
 
     /// 登记第 `y` 行屏幕列 `[x, x + cols)` 的超链接热区（自动裁剪到 `area` 范围内）。

@@ -2,6 +2,42 @@ use super::*;
 use crate::app::state::lx::chat::{ChatPartView, ToolCallView};
 use crate::chat::events::PartKind;
 
+impl LxChat {
+    /// 测试辅助：判定工具当前是否处于未展开的大折叠摘要组内。
+    fn tool_hidden_by_collapsed_summary(&self, message_id: &str, call_id: &str) -> bool {
+        let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
+            return false;
+        };
+        let message = &self.messages[message_index];
+        if message.role == "user" {
+            return false;
+        }
+        let Some(target_idx) = message.steps.iter().position(
+            |step| matches!(step, AssistantStepView::Tool { call, .. } if call.call_id == call_id),
+        ) else {
+            return false;
+        };
+        let AssistantStepView::Tool { call, .. } = &message.steps[target_idx] else {
+            return false;
+        };
+        if !self.is_summary_collapsible_tool(message, call) {
+            return false;
+        }
+        let mut step_index = 0usize;
+        while step_index < message.steps.len() {
+            if let Some(group) = self.scan_summary_group_in(message_index, message, step_index) {
+                if target_idx >= group.start && target_idx < group.end {
+                    return !group.expanded;
+                }
+                step_index = group.end;
+            } else {
+                step_index += 1;
+            }
+        }
+        false
+    }
+}
+
 fn assistant_message(id: &str, sequence: i64, steps: Vec<AssistantStepView>) -> ChatMessageView {
     ChatMessageView {
         id: id.into(),
@@ -515,10 +551,43 @@ fn scan_summary_group_rejects_leading_manual_thought_and_bridges_newline_whitesp
 }
 
 #[test]
-fn change_directory_is_excluded_from_summary_collapsible_tools() {
-    assert!(!is_summary_collapsible_tool_name("change_directory"));
-    assert!(is_summary_collapsible_tool_name("read"));
-    assert!(is_summary_collapsible_tool_name("exec_command"));
+fn b1_auxiliary_tools_are_included_in_summary_collapsible_tools() {
+    for collapsible in [
+        "change_directory",
+        "list_agents",
+        "close_agent",
+        "interrupt_agent",
+        "cancel_agent_input",
+        "wait_agent",
+        "preview",
+        "inspect_command",
+        "read",
+        "exec_command",
+    ] {
+        assert!(
+            is_summary_collapsible_tool_name(collapsible),
+            "{collapsible} should be collapsible"
+        );
+    }
+    for standalone in [
+        "edit",
+        "apply_patch",
+        "write",
+        "ask",
+        "ask_async",
+        "update_plan",
+        "enter_plan",
+        "request_build",
+        "spawn_agent",
+        "send_input",
+        "resume_agent",
+        "hybrid_agent",
+    ] {
+        assert!(
+            !is_summary_collapsible_tool_name(standalone),
+            "{standalone} should remain standalone"
+        );
+    }
 }
 
 fn hook_step(

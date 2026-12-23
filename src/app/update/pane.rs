@@ -195,8 +195,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         lx.entry == super::super::state::LxEntry::Automation
             && !lx.openclaw.queued.is_empty()
             && no_panel
-            && (command == LxInput::SelectPrevTool
-                || (command == LxInput::Up && lx.input.is_empty()))
+            && (command == LxInput::RecallQueued || (command == LxInput::Up && lx.input.is_empty()))
     });
     if automation_recall {
         super::chat::openclaw::recall_last_queued_message(state, pane_id);
@@ -662,17 +661,8 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         {
             super::chat::cycle_thinking_variant(state, pane_id);
         }
-        // Ctrl+O：打开后台任务面板并定位到当前（或最近一张）进程卡片；
-        // Alt+↑/↓ 切换键盘选择。三者都只改窗格内的展示状态，不转发给后台 shell。
-        LxInput::ToggleToolDetail => {
-            super::chat::open_task_for_selected_tool(state, pane_id);
-        }
-        LxInput::SelectPrevTool => {
-            super::chat::select_adjacent_tool(state, pane_id, false);
-        }
-        LxInput::SelectNextTool => {
-            super::chat::select_adjacent_tool(state, pane_id, true);
-        }
+        // Alt+↑ 仅在 Automation 队列非空分支生效，其余情况静默忽略。
+        LxInput::RecallQueued => {}
         // Automation 模式下 Shift+Tab（`PrevStep`）在无输入面板打开时循环切换
         // `Steer → Queue → Interrupt`；`@` 提及、refer、`/` 与粘贴面板打开时不得穿透。
         LxInput::PrevStep

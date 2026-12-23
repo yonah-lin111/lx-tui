@@ -310,7 +310,7 @@ fn change_directory_never_collapses_into_summary_or_groups() {
     cd2.position = 1;
 
     assert!(!is_groupable(&cd1));
-    assert!(!crate::app::state::lx::chat::is_summary_collapsible_tool_name("change_directory"));
+    assert!(crate::app::state::lx::chat::is_summary_collapsible_tool_name("change_directory"));
 
     let mut read1 = tool_call("read", ToolStatus::Completed, Some(read_summary()), None);
     read1.call_id = "r-1".into();
@@ -370,79 +370,27 @@ fn change_directory_never_collapses_into_summary_or_groups() {
         .filter(|hit| matches!(hit.kind, CardKind::ToolSummary { .. }))
         .count();
     assert_eq!(
-        summary_hits, 2,
-        "前后两个 read 各自独立成摘要，中间不吞掉 cd"
+        summary_hits, 1,
+        "B1 规则下 read 与 change_directory 合并为单个大折叠摘要"
     );
 
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut cache);
-    let text = grid_text(&grid, area);
+    let collapsed = grid_text(&grid, area);
+    assert!(
+        collapsed.contains("» 2 reads, 2 change_directory"),
+        "{collapsed}"
+    );
+
+    assert!(lx.chat.toggle_summary_group("a1", "r-1"));
+    let mut grid_exp = Grid::new(area);
+    render(&mut grid_exp, area, &lx, 0, &mut cache);
+    let text = grid_text(&grid_exp, area);
     assert!(text.contains("■ Change directory"), "{text}");
     assert!(text.contains("└─ /ws/a → /ws/b"), "{text}");
     assert!(text.contains("└─ /ws/b → /ws/c"), "{text}");
     assert!(
         !text.contains("2 calls"),
         "不得把连续 change_directory 合并"
-    );
-}
-
-#[test]
-fn ctrl_o_is_noop_for_change_directory_without_opening_task_panel() {
-    let mut state = crate::app::state::AppState::demo();
-    let pane = state.active_tab().layout.focus();
-    let cd = cwd_call(
-        ToolStatus::Completed,
-        r#"{"directory":"/ws/b"}"#,
-        Some(CwdToolDetailView {
-            from: "/ws/a".into(),
-            to: "/ws/b".into(),
-            changed: true,
-            reason: Some("move".into()),
-        }),
-        None,
-    );
-
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.view = crate::app::state::PaneView::Lx;
-        target.lx.chat.messages.push(ChatMessageView {
-            sequence: 0,
-            id: "a1".into(),
-            kind: "chat".into(),
-            role: "assistant".into(),
-            status: "complete".into(),
-            turn_index: 0,
-            shell: None,
-            steps: vec![AssistantStepView::Tool {
-                position: 0,
-                call: cd,
-            }],
-            model_label: None,
-            error_code: None,
-            input_tokens: None,
-            output_tokens: None,
-            cache_read_tokens: None,
-            turn_output_tokens: None,
-            decode_ms: None,
-            duration_ms: None,
-            reports: Vec::new(),
-            attachments: Vec::new(),
-            turn_context: None,
-        });
-    }
-    assert!(
-        !crate::app::update::select_adjacent_tool(&mut state, pane, true),
-        "直接完整展示的 change_directory 不参与 Alt+↑/↓ 展开导航"
-    );
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.chat.selected_tool = Some(("a1".into(), "call-cd".into()));
-    }
-    assert!(
-        !crate::app::update::open_task_for_selected_tool(&mut state, pane),
-        "^o 对直接完整展示的 change_directory 为 no-op"
-    );
-    let target = state.pane_anywhere(pane).expect("pane");
-    assert!(
-        target.lx.task.is_none(),
-        "^o 对 change_directory 不得打开后台任务页"
     );
 }

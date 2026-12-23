@@ -579,6 +579,23 @@ pub(crate) fn draw(
             }
             segments.extend(row.segments.iter().cloned());
             put_segments(grid, rect.x, y, rect.width, &segments);
+            let prefix_cols = u16::try_from(row.prefix.width()).unwrap_or(u16::MAX);
+            let has_content = row.segments.iter().any(|s| !s.text.trim().is_empty());
+            if !has_content && !row.prefix.is_empty() {
+                grid.set_row_meta(
+                    y,
+                    crate::ui::main_content::lx::grid::GridRowMeta {
+                        selectable: false,
+                        ..Default::default()
+                    },
+                );
+            } else if prefix_cols > 0 {
+                grid.set_row_content_min(
+                    y,
+                    rect.x.saturating_add(prefix_cols),
+                    crate::ui::markdown_render::SoftWrapJoin::None,
+                );
+            }
         }
         *row_index += 1;
     }
