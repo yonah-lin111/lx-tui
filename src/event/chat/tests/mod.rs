@@ -615,6 +615,7 @@ fn tool_calls(calls: &[(&str, &str, &str, usize)], usage: Option<(i64, i64)>) ->
         deltas.push(ChatDelta::ToolInputEnded {
             call_id: (*call_id).into(),
             arguments_json: (*arguments).into(),
+            provider_metadata_json: None,
         });
     }
     if let Some((input, output)) = usage {

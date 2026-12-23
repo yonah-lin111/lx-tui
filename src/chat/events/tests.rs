@@ -52,6 +52,7 @@ fn payload_bytes_counts_text_and_tool_arguments() {
         ChatDelta::ToolInputEnded {
             call_id: "c".into(),
             arguments_json: "{}".into(),
+            provider_metadata_json: None,
         }
         .payload_bytes(),
         2

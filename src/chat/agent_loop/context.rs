@@ -322,10 +322,25 @@ impl ModelContext {
     /// 随后按 ordinal 顺序追加工具调用（结构必须保留，不能拼进文本）。
     ///
     /// 参数不是 JSON 对象时跳过该调用（`ready_calls` 已保证对象，这里只做防御）。
+    #[allow(dead_code)]
     pub(super) fn push_response(&mut self, text: String, calls: &[ReadyToolCall]) {
-        if !text.is_empty() {
-            self.items.push(ModelItem::AssistantText(text));
-        }
+        let parts = if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![ModelItem::AssistantText(text)]
+        };
+        self.push_response_parts(parts, calls);
+    }
+
+    /// 追加一次模型响应：按流内真实顺序保留思考块、签名正文与工具调用（含 `provider_metadata_json`）。
+    pub(super) fn push_response_items(&mut self, items: Vec<ModelItem>) {
+        self.items.extend(items);
+    }
+
+    /// 追加一次模型响应：按流内顺序保留思考块、签名正文与工具调用（含 `provider_metadata_json`）。
+    #[allow(dead_code)]
+    pub(super) fn push_response_parts(&mut self, parts: Vec<ModelItem>, calls: &[ReadyToolCall]) {
+        self.items.extend(parts);
         for call in calls {
             let Ok(input) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) else {
                 tracing::debug!(
@@ -340,6 +355,7 @@ impl ModelContext {
                 call_id: call.call_id.clone(),
                 name: call.name.clone(),
                 input,
+                provider_metadata_json: call.provider_metadata_json.clone(),
             });
         }
     }

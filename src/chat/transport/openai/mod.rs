@@ -175,7 +175,8 @@ fn messages_of(request: &ChatRequest, require_reasoning: bool) -> Result<Vec<Val
     let mut pending_media: Vec<crate::chat::events::ModelImage> = Vec::new();
     for block in history_blocks(&request.items)? {
         match block {
-            HistoryBlock::Text { role, text } => {
+            HistoryBlock::Reasoning { .. } => continue,
+            HistoryBlock::Text { role, text, .. } => {
                 flush_tool_media(&mut messages, &mut pending_media);
                 let mut message = json!({"role": role.as_str(), "content": text});
                 // Kimi / DeepSeek 开启 thinking 时要求所有历史 assistant 消息都带
@@ -223,6 +224,7 @@ fn messages_of(request: &ChatRequest, require_reasoning: bool) -> Result<Vec<Val
                 call_id,
                 name,
                 input,
+                ..
             } => {
                 flush_tool_media(&mut messages, &mut pending_media);
                 // assistant 的 tool_calls 消息：`arguments` 是 **JSON 字符串**（只序列化一次）。
@@ -313,8 +315,11 @@ fn flush_tool_media(messages: &mut Vec<Value>, pending: &mut Vec<crate::chat::ev
 /// Chat Completions SSE 解码器。
 #[derive(Debug, Default)]
 pub struct Decoder {
-    /// 正文内嵌标签拆分器（reasoning_content 直接进 reasoning，不二次扫描）。
+    /// 正文内嵌标签拆分器（仅在未观测到原生结构化推理字段时启用）。
     splitter: TagSplitter,
+    /// 本响应是否已收到非空原生结构化推理字段（`reasoning_content`/`reasoning`/`reasoning_text`/`reasoning_details`）。
+    /// 一旦置为 `true`，说明上游已采用结构化字段拆分思考，后续 `delta.content` 不再经 `TagSplitter` 二次扫描。
+    saw_structured_reasoning: bool,
     /// 已发出的终态（防重复）。
     finished: bool,
     /// 已收到 usage。
@@ -368,6 +373,10 @@ impl StreamDecoder for Decoder {
                         .and_then(Value::as_str)
                         .filter(|text| !text.is_empty())
                     {
+                        if !self.saw_structured_reasoning && !self.splitter.is_in_reasoning() {
+                            out.extend(segments_to_deltas(self.splitter.finish()));
+                            self.saw_structured_reasoning = true;
+                        }
                         out.push(reasoning_delta(text));
                         emitted_reasoning = true;
                     }
@@ -377,12 +386,20 @@ impl StreamDecoder for Decoder {
                     && let Some(details) = delta.get("reasoning_details").and_then(Value::as_array)
                 {
                     for item in details {
-                        if let Some(text) = item
+                        let text = item
                             .get("text")
-                            .or_else(|| item.get("summary"))
                             .and_then(Value::as_str)
                             .filter(|text| !text.is_empty())
-                        {
+                            .or_else(|| {
+                                item.get("summary")
+                                    .and_then(Value::as_str)
+                                    .filter(|text| !text.is_empty())
+                            });
+                        if let Some(text) = text {
+                            if !self.saw_structured_reasoning && !self.splitter.is_in_reasoning() {
+                                out.extend(segments_to_deltas(self.splitter.finish()));
+                                self.saw_structured_reasoning = true;
+                            }
                             out.push(reasoning_delta(text));
                         }
                     }
@@ -392,8 +409,16 @@ impl StreamDecoder for Decoder {
                     .and_then(Value::as_str)
                     .filter(|text| !text.is_empty())
                 {
-                    // 正文可能内嵌 <think> 标签：经状态机拆分。
-                    out.extend(segments_to_deltas(self.splitter.feed(text)));
+                    if self.saw_structured_reasoning {
+                        out.push(ChatDelta::Part(crate::chat::events::PartDelta {
+                            kind: crate::chat::events::PartKind::Text,
+                            text: text.into(),
+                            metadata: None,
+                        }));
+                    } else {
+                        // 无原生结构化推理字段的旧兼容网关：经 Markdown 感知状态机拆分。
+                        out.extend(segments_to_deltas(self.splitter.feed(text)));
+                    }
                 }
                 // 工具调用分片：按 index 合并，跨帧拼接 id/name/arguments。
                 if let Some(calls) = delta
@@ -424,8 +449,12 @@ impl StreamDecoder for Decoder {
     }
 
     fn finish(&mut self) -> Vec<ChatDelta> {
-        // 冲刷半截标签残余；终态由 client 统一追加。
-        segments_to_deltas(self.splitter.finish())
+        // 已切到结构化推理路径时不再有待冲刷标签；否则冲刷半截标签残余。
+        if self.saw_structured_reasoning {
+            Vec::new()
+        } else {
+            segments_to_deltas(self.splitter.finish())
+        }
     }
 
     fn has_completion(&self) -> bool {
@@ -555,6 +584,7 @@ impl Decoder {
             out.push(ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                provider_metadata_json: None,
             });
         }
         out.push(ChatDelta::ResponseFinished {
@@ -581,6 +611,7 @@ impl Decoder {
             out.push(ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                provider_metadata_json: None,
             });
         }
         out.push(ChatDelta::ResponseFinished {

@@ -865,20 +865,34 @@ fn report_body(handle: &SubagentHandle) -> String {
     crate::chat::agent::truncate_report_body(&texts.join("\n\n"))
 }
 
-/// 取单条 assistant 消息末尾连续 `Text` part（遇工具或思考块即止，若结尾全是工具则回退最近文本块）。
-fn last_text_segment(message: &crate::app::state::ChatMessageView) -> Option<String> {
-    let mut chunks = Vec::new();
+/// 取单条 assistant 消息最后一次工具调用之后的全部非空 `Text` part 拼接
+/// （跳过中间穿插的 `Reasoning`，仅在 `Tool` 边界截断；若结尾全是工具则回退最近工具段之前的文本）。
+/// 跨 `Reasoning` 拼接时若边界两侧均无空白则补 `\n\n` 防粘连；相邻 `Text`（如签名拆分）直连。
+pub(super) fn last_text_segment(message: &crate::app::state::ChatMessageView) -> Option<String> {
+    let mut chunks: Vec<(&str, bool)> = Vec::new();
     let mut found = false;
+    let mut saw_reasoning_after = false;
     for step in message.steps.iter().rev() {
         match step {
             crate::app::state::AssistantStepView::Part { part, .. }
-                if part.kind == crate::chat::events::PartKind::Text
-                    && (!part.content.trim().is_empty() || found) =>
+                if part.kind == crate::chat::events::PartKind::Text =>
             {
-                chunks.push(part.content.as_str());
+                if part.content.trim().is_empty() {
+                    if found && !saw_reasoning_after {
+                        chunks.push((part.content.as_str(), false));
+                    }
+                    continue;
+                }
+                chunks.push((part.content.as_str(), saw_reasoning_after));
                 found = true;
+                saw_reasoning_after = false;
             }
-            _ if found => break,
+            crate::app::state::AssistantStepView::Part { part, .. }
+                if part.kind == crate::chat::events::PartKind::Reasoning && found =>
+            {
+                saw_reasoning_after = true;
+            }
+            crate::app::state::AssistantStepView::Tool { .. } if found => break,
             _ => {}
         }
     }
@@ -886,7 +900,17 @@ fn last_text_segment(message: &crate::app::state::ChatMessageView) -> Option<Str
         return None;
     }
     chunks.reverse();
-    let joined = chunks.concat();
+    let mut joined = String::new();
+    for (idx, (chunk, separated_after)) in chunks.iter().enumerate() {
+        joined.push_str(chunk);
+        if *separated_after
+            && let Some((next_chunk, _)) = chunks.get(idx + 1)
+            && !joined.chars().last().is_some_and(char::is_whitespace)
+            && !next_chunk.chars().next().is_some_and(char::is_whitespace)
+        {
+            joined.push_str("\n\n");
+        }
+    }
     (!joined.trim().is_empty()).then_some(joined)
 }
 

@@ -1494,6 +1494,78 @@ async fn custom_role_resumes_after_it_is_removed_from_config() {
     assert_eq!(resumed_id, agent_id);
     assert_eq!(status, "running");
 }
+
+#[test]
+fn event_last_text_segment_merges_post_tool_text_and_skips_interstitial_reasoning() {
+    use crate::app::state::{AssistantStepView, ChatMessageView, ChatPartView, ToolCallView};
+    use crate::chat::events::PartKind;
+
+    let part_step = |position: i64, kind: PartKind, content: &str| AssistantStepView::Part {
+        position,
+        part: ChatPartView {
+            kind,
+            content: content.into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+    };
+    let tool_step = |position: i64| AssistantStepView::Tool {
+        position,
+        call: ToolCallView::new(format!("c-{position}"), "read", position),
+    };
+    let make_msg = |id: &str, steps: Vec<AssistantStepView>| ChatMessageView {
+        id: id.into(),
+        sequence: 1,
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "complete".into(),
+        turn_index: 0,
+        shell: None,
+        steps,
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_context: None,
+    };
+
+    let msg = make_msg(
+        "a1",
+        vec![
+            part_step(0, PartKind::Text, "preamble before tool"),
+            tool_step(1),
+            part_step(2, PartKind::Text, "Part A."),
+            part_step(3, PartKind::Reasoning, "interstitial thought"),
+            part_step(4, PartKind::Text, "Part B"),
+            part_step(5, PartKind::Text, " continued"),
+        ],
+    );
+    assert_eq!(
+        super::settle::last_text_segment(&msg).as_deref(),
+        Some("Part A.\n\nPart B continued")
+    );
+
+    let trailing = make_msg(
+        "a2",
+        vec![
+            part_step(0, PartKind::Text, "report before trailing tool"),
+            part_step(1, PartKind::Reasoning, "thought"),
+            tool_step(2),
+        ],
+    );
+    assert_eq!(
+        super::settle::last_text_segment(&trailing).as_deref(),
+        Some("report before trailing tool")
+    );
+}
 mod reliability;
 mod sandbox;
 mod wait_filter;

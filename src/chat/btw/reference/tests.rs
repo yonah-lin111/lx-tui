@@ -61,6 +61,7 @@ fn heavy_tool(idx: usize) -> ToolCallRecord {
         completed_at_ms: Some(1),
         duration_ms: Some(1),
         model_output: Some(format!("TOOL_OUT_{idx}_") + &"X".repeat(1900)),
+        provider_metadata_json: None,
     }
 }
 

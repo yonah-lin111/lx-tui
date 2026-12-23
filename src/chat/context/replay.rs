@@ -69,11 +69,42 @@ fn interrupted_tool_names(assistant: &ChatMessage) -> Vec<&str> {
     pairs.into_iter().map(|(_, name)| name).collect()
 }
 
+/// 目标模型标识（用于 `sameModel` 签名与思考回放隔离判定）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReplayModel<'a> {
+    pub provider: &'a str,
+    pub model: &'a str,
+}
+
+impl<'a> ReplayModel<'a> {
+    pub(crate) fn new(provider: &'a str, model: &'a str) -> Self {
+        Self { provider, model }
+    }
+
+    pub(crate) fn from_snapshot(model: &'a crate::db::chat::ModelSnapshot) -> Self {
+        Self {
+            provider: model.provider.as_str(),
+            model: model.model.as_str(),
+        }
+    }
+}
+
+fn is_same_model(message: &ChatMessage, target: Option<ReplayModel<'_>>) -> bool {
+    let Some(target) = target else {
+        return false;
+    };
+    message.model_provider.as_deref() == Some(target.provider)
+        && message.model_id.as_deref() == Some(target.model)
+}
+
 /// 按 `turn_index` 把消息分组，收集可回放的聊天轮次与终态本地命令。
 ///
 /// 分组按消息顺序（`sequence` 升序）扫描；同轮多条消息取第一条 user 与第一条 assistant，
 /// 与旧「相邻完整对」行为等价（旧会话每轮恒为相邻两条）。
-pub(super) fn plan_turns(messages: &[ChatMessage]) -> Vec<PlannedTurn> {
+pub(super) fn plan_turns(
+    messages: &[ChatMessage],
+    target: Option<ReplayModel<'_>>,
+) -> Vec<PlannedTurn> {
     let mut planned = Vec::new();
     let mut index = 0;
     while index < messages.len() {
@@ -107,13 +138,26 @@ pub(super) fn plan_turns(messages: &[ChatMessage]) -> Vec<PlannedTurn> {
         if user.status != "complete" || !is_replayable_assistant_status(&assistant.status) {
             continue;
         }
-        planned.push(plan_turn(user, assistant));
+        planned.push(plan_turn(user, assistant, target));
     }
     planned
 }
 
+/// 判断是否为纯空白的 assistant 正文项（含 `AssistantText` 与 `AssistantSignedText`）。
+pub(crate) fn is_blank_assistant_text(item: &ModelItem) -> bool {
+    matches!(
+        item,
+        ModelItem::AssistantText(text) | ModelItem::AssistantSignedText { text, .. }
+            if text.trim().is_empty()
+    )
+}
+
 /// 展开单轮：user 正文 + assistant 有序步骤 + token 估算。
-fn plan_turn(user: &ChatMessage, assistant: &ChatMessage) -> PlannedTurn {
+fn plan_turn(
+    user: &ChatMessage,
+    assistant: &ChatMessage,
+    target: Option<ReplayModel<'_>>,
+) -> PlannedTurn {
     let mut user_text = message_text_of(user);
     // skill 只在当轮注入全文；历史回放给一行来源摘要，不重新读文件。同一目标只回放一次。
     let mut replayed_skills = std::collections::HashSet::new();
@@ -133,13 +177,11 @@ fn plan_turn(user: &ChatMessage, assistant: &ChatMessage) -> PlannedTurn {
         }
     }
     let mut assistant_text = message_text_of(assistant);
-    let mut items = assistant_items(assistant);
+    let mut items = assistant_items_for_model(assistant, target);
     if let Some(marker) = turn_status_marker(assistant) {
         // 中断/失败且零产出或仅含空白时，剥离空/纯空白 AssistantText，
         // 避免向模型发送空或空白 assistant 气泡（Anthropic 会返回 400）；随后追加英文状态标记（UserText）。
-        items.retain(
-            |item| !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty()),
-        );
+        items.retain(|item| !is_blank_assistant_text(item));
         items.push(ModelItem::UserText(marker.clone()));
         // 同步维护旧纯文本视图 `turns`，保持 user/assistant 严格交替且语义一致。
         if !assistant_text.is_empty() {
@@ -246,22 +288,34 @@ fn plan_user_shell(message: &ChatMessage) -> Option<PlannedTurn> {
     })
 }
 
-/// assistant 的有序模型项：把 `parts` 与 `tools` 按 `position` 合并成唯一时间线。
+/// assistant 的有序模型项：把 `parts` 与 `tools` 按 `position` 合并成唯一时间线（跨模型保守口径）。
+#[allow(dead_code)]
+pub(crate) fn assistant_items(message: &ChatMessage) -> Vec<ModelItem> {
+    assistant_items_for_model(message, None)
+}
+
+/// assistant 的有序模型项（带目标模型 `sameModel` 隔离与中断尾部保护）：
 ///
-/// - `text` part → `AssistantText`（相邻正文合并成一条，保持顺序）；
-/// - `reasoning` part → 不回放；
-/// - 可回放的工具 → `AssistantToolCall` **紧随**同 `call_id` 的 `ToolResult`
-///   （失败结果 `is_error = true`）；一次工具对在四类协议里都能编码成
-///   「assistant tool_use/tool_calls」+「其后的 tool_result / tool / functionResponse」；
-/// - 其他工具状态（pending/running/cancelled/interrupted）→ 不产生任何 item。
+/// - `same_model == true`：
+///   - `reasoning` part → `AssistantReasoning`（中断/失败消息尾部无后续输出时丢弃孤立思考；保留带签名的空思考块）；
+///   - `text` part → 有元数据且非中断尾部时保留为 `AssistantSignedText`，其余连续纯文本合并为 `AssistantText`；
+///   - 可回放工具 → `AssistantToolCall`（携带 `provider_metadata_json`）+ `ToolResult`；
+/// - `same_model == false`：
+///   - 跳过所有 `reasoning` part（避免跨模型把 DeepSeek 等历史冗长思考塞进新模型上下文）；
+///   - 剥离 `text` 与 `tool` 的 `provider_metadata_json`（由协议层兜底如 `skip_thought_signature_validator`）。
 ///
 /// 不变量：结果必须紧邻其调用，且任何文本都不得插进这一对之间（禁止 orphan result）。
-pub(crate) fn assistant_items(message: &ChatMessage) -> Vec<ModelItem> {
+pub(crate) fn assistant_items_for_model(
+    message: &ChatMessage,
+    target: Option<ReplayModel<'_>>,
+) -> Vec<ModelItem> {
     /// 合并后的时间线步骤（借用消息内的 part / tool）。
     enum Step<'a> {
         Part(&'a crate::db::chat::ChatPart),
         Tool(&'a ToolCallRecord),
     }
+    let same_model = is_same_model(message, target);
+    let is_cut = message.status != "complete";
     // position 在两条表内共用同一编号空间（DB 事务保证唯一），稳定排序即为真实顺序。
     let mut steps: Vec<(i64, Step<'_>)> = message
         .parts
@@ -275,18 +329,74 @@ pub(crate) fn assistant_items(message: &ChatMessage) -> Vec<ModelItem> {
         )
         .collect();
     steps.sort_by_key(|(position, _)| *position);
+
+    // 预计算每个位置之后是否存在可回放工具或非空正文（供 `is_cut` 尾部孤立思考判定）。
+    let mut has_following_output = vec![false; steps.len()];
+    let mut seen_output = false;
+    for (idx, (_, step)) in steps.iter().enumerate().rev() {
+        has_following_output[idx] = seen_output;
+        match step {
+            Step::Part(part) if part.kind == "text" && !part.content.trim().is_empty() => {
+                seen_output = true;
+            }
+            Step::Tool(tool) if replay_pair(tool, false).is_some() => {
+                seen_output = true;
+            }
+            _ => {}
+        }
+    }
+
     let mut items: Vec<ModelItem> = Vec::new();
     let mut text = String::new();
-    for (_, step) in steps {
+    for (idx, (_, step)) in steps.into_iter().enumerate() {
         match step {
-            Step::Part(part) => {
-                if part.kind == "text" {
+            Step::Part(part) if part.kind == "reasoning" => {
+                if !same_model {
+                    continue;
+                }
+                if is_cut && !has_following_output[idx] {
+                    continue;
+                }
+                let meta = part
+                    .provider_metadata_json
+                    .as_deref()
+                    .filter(|raw| !raw.is_empty())
+                    .map(ToOwned::to_owned);
+                if part.content.is_empty() && meta.is_none() {
+                    continue;
+                }
+                if !text.is_empty() {
+                    items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
+                }
+                items.push(ModelItem::AssistantReasoning {
+                    text: part.content.clone(),
+                    provider_metadata_json: meta,
+                });
+            }
+            Step::Part(part) if part.kind == "text" => {
+                let meta = if same_model && (!is_cut || has_following_output[idx]) {
+                    part.provider_metadata_json
+                        .as_deref()
+                        .filter(|raw| !raw.is_empty())
+                } else {
+                    None
+                };
+                if let Some(meta) = meta {
+                    if !text.is_empty() {
+                        items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
+                    }
+                    items.push(ModelItem::AssistantSignedText {
+                        text: part.content.clone(),
+                        provider_metadata_json: meta.to_string(),
+                    });
+                } else {
                     text.push_str(&part.content);
                 }
             }
+            Step::Part(_) => {}
             Step::Tool(tool) => {
                 // 不可回放的调用跳过；文本缓冲先冲刷，保持「text, call, result, text」顺序。
-                let Some((call, result)) = replay_pair(tool) else {
+                let Some((call, result)) = replay_pair(tool, same_model) else {
                     continue;
                 };
                 if !text.is_empty() {
@@ -379,7 +489,7 @@ fn describe_change_json(change: &serde_json::Value) -> String {
 ///
 /// 只有 `completed` / `failed` 且参数为 JSON 对象、且有可判定结果内容的调用才回放；
 /// 其余状态（pending/running/cancelled/interrupted）与非法参数一律跳过，绝不伪造结果。
-fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
+fn replay_pair(tool: &ToolCallRecord, include_metadata: bool) -> Option<(ModelItem, ModelItem)> {
     // 写前自动目录切换（`auto-cd:<cid>`）仅作时间线内联工具展示，模型上下文由 `agent_cwd_switch`
     // 的 `<system-update>` 与父调用 `model_output` 尾注承担，不向供应商伪造未生成的 call/result 对。
     if crate::chat::tools::cwd::auto_switch_parent_call_id(&tool.call_id).is_some() {
@@ -444,6 +554,14 @@ fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
             call_id: call_id.clone(),
             name: tool.name.clone(),
             input,
+            provider_metadata_json: if include_metadata {
+                tool.provider_metadata_json
+                    .as_deref()
+                    .filter(|raw| !raw.is_empty())
+                    .map(ToOwned::to_owned)
+            } else {
+                None
+            },
         },
         ModelItem::ToolResult {
             call_id,
@@ -457,7 +575,10 @@ fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
 /// 单条模型项的 token 估算（含工具参数与结果内容）。
 fn item_tokens(item: &ModelItem) -> u64 {
     match item {
-        ModelItem::UserText(text) | ModelItem::AssistantText(text) => estimate_tokens(text) as u64,
+        ModelItem::UserText(text)
+        | ModelItem::AssistantText(text)
+        | ModelItem::AssistantSignedText { text, .. }
+        | ModelItem::AssistantReasoning { text, .. } => estimate_tokens(text) as u64,
         ModelItem::UserContent { text, images } => {
             (estimate_tokens(text) as u64) + (images.len() as u64) * 1600
         }
@@ -465,6 +586,7 @@ fn item_tokens(item: &ModelItem) -> u64 {
             call_id,
             name,
             input,
+            ..
         } => {
             // `input` 已解析为 JSON 值；按序列化长度估算（与 wire 编码同量级）。
             let arguments = input.to_string();

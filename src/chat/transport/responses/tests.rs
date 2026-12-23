@@ -47,6 +47,7 @@ fn tool_request() -> ChatRequest {
             call_id: "call_a".into(),
             name: "read".into(),
             input: json!({"path": "src/main.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_a".into(),
@@ -107,6 +108,7 @@ fn trace(deltas: &[ChatDelta]) -> Vec<String> {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some(format!("ended:{call_id}:{arguments_json}")),
             ChatDelta::ResponseFinished { stop } => Some(format!("response:{stop:?}")),
             ChatDelta::Finished { reason } => Some(format!("finished:{}", reason.as_str())),
@@ -356,6 +358,7 @@ fn two_function_calls_keep_output_index_order() {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some((call_id.clone(), arguments_json.clone())),
             _ => None,
         })
@@ -535,6 +538,7 @@ fn malformed_arguments_defer_on_done_and_wrapped_json_normalizes() {
     assert!(deltas.contains(&ChatDelta::ToolInputEnded {
         call_id: "call_b".into(),
         arguments_json: r#"{"path":"a.rs"}"#.into(),
+        provider_metadata_json: None,
     }));
 }
 
@@ -813,6 +817,7 @@ fn tool_result_images_are_encoded_as_input_image_parts() {
             call_id: "call_img".into(),
             name: "mcp__x__screenshot".into(),
             input: json!({}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_img".into(),
@@ -838,4 +843,35 @@ fn tool_result_images_are_encoded_as_input_image_parts() {
             .as_str()
             .is_some_and(|url| url.starts_with("data:image/png;base64,"))
     );
+}
+
+#[test]
+fn native_responses_text_with_think_tags_never_splits_into_reasoning() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"type":"response.output_text.delta","delta":"Literal `<think>` and <thinking> stay text."}"#,
+            r#"{"type":"response.completed","response":{"status":"completed"}}"#,
+        ],
+    );
+    let reasoning: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        reasoning.is_empty(),
+        "expected no reasoning, got: {reasoning}"
+    );
+    assert_eq!(text, "Literal `<think>` and <thinking> stay text.");
 }

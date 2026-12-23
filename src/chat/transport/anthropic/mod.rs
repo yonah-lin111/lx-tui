@@ -24,12 +24,8 @@ use super::super::transport::tools::{
     HistoryBlock, ToolCallBuffer, anthropic_tools, arguments_string, history_blocks,
     normalize_or_defer_arguments, protocol_error,
 };
-use super::{
-    StreamDecoder, TransportRequest, join_url, json_i64, json_str, reasoning_delta,
-    segments_to_deltas,
-};
+use super::{StreamDecoder, TransportRequest, join_url, json_i64, json_str, reasoning_delta};
 use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, PartDelta, PartKind, StopReason};
-use crate::chat::thinking::TagSplitter;
 
 /// Anthropic API 基础 URL。
 const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
@@ -374,7 +370,8 @@ fn messages_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
     let mut messages: Vec<Value> = Vec::new();
     for block in history_blocks(&request.items)? {
         match block {
-            HistoryBlock::Text { role, text } => {
+            HistoryBlock::Reasoning { .. } => continue,
+            HistoryBlock::Text { role, text, .. } => {
                 push_block(
                     &mut messages,
                     role.as_str(),
@@ -407,6 +404,7 @@ fn messages_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
                 call_id,
                 name,
                 input,
+                ..
             } => {
                 push_block(
                     &mut messages,
@@ -503,7 +501,6 @@ fn message_has_tool_result(message: &Value) -> bool {
 /// Messages SSE 解码器。
 #[derive(Debug, Default)]
 pub struct Decoder {
-    splitter: TagSplitter,
     finished: bool,
     /// content_block_index -> part 顺序号（signature 绑定用）。
     block_positions: Vec<Option<usize>>,
@@ -692,7 +689,12 @@ impl StreamDecoder for Decoder {
                     match delta_type {
                         "text_delta" => {
                             if let Some(text) = json_str(delta, "text") {
-                                out.extend(segments_to_deltas(self.splitter.feed(text)));
+                                // 原生结构化思考协议：正文不经过 TagSplitter，避免字面量 `<think>` 误切。
+                                out.push(ChatDelta::Part(PartDelta {
+                                    kind: PartKind::Text,
+                                    text: text.into(),
+                                    metadata: None,
+                                }));
                             }
                         }
                         "thinking_delta" => {
@@ -741,6 +743,7 @@ impl StreamDecoder for Decoder {
                             out.push(ChatDelta::ToolInputEnded {
                                 call_id,
                                 arguments_json,
+                                provider_metadata_json: None,
                             });
                         }
                     }
@@ -804,7 +807,7 @@ impl StreamDecoder for Decoder {
     }
 
     fn finish(&mut self) -> Vec<ChatDelta> {
-        segments_to_deltas(self.splitter.finish())
+        Vec::new()
     }
 
     fn has_completion(&self) -> bool {
@@ -852,6 +855,7 @@ impl Decoder {
                     out.push(ChatDelta::ToolInputEnded {
                         call_id,
                         arguments_json,
+                        provider_metadata_json: None,
                     });
                 }
                 ModelStepStop::TruncatedToolCalls

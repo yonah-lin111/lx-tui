@@ -180,6 +180,7 @@ fn tool_step(call_id: &str, name: &str, args: &str) -> StreamOutcome {
             ChatDelta::ToolInputEnded {
                 call_id: call_id.into(),
                 arguments_json: args.into(),
+                provider_metadata_json: None,
             },
             ChatDelta::ResponseFinished {
                 stop: ModelStepStop::ToolCalls,

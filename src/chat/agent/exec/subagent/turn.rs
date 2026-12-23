@@ -322,6 +322,7 @@ impl ExecSubagentPool {
                 title: title.to_string(),
                 started_at_ms,
                 parts: Vec::new(),
+                tool_positions: Vec::new(),
                 next_position: 0,
                 open_part_index: None,
                 cancel_tx,
@@ -397,19 +398,22 @@ impl ExecSubagentPool {
                     .checkpoint(&self.workspace, &handle.child_assistant_id, &handle.parts)
                     .map_err(|error| tool_failed("tool call pending record failed", error.code()))
                     .and_then(|()| {
-                        db.begin_tool_call(
+                        db.begin_tool_call_with_metadata(
                             &self.workspace,
                             child_session_id,
                             child_assistant_id,
                             &call.call_id,
                             &call.name,
                             &call.arguments_json,
+                            None,
+                            call.provider_metadata_json.as_deref(),
                         )
                         .map_err(|error| {
                             tool_failed("tool call pending record failed", error.code())
                         })
                     })
                     .and_then(|ticket| {
+                        handle.tool_positions.push(ticket.position);
                         handle.next_position =
                             handle.next_position.max(ticket.position.saturating_add(1));
                         db.mark_tool_running(&self.workspace, &ticket)

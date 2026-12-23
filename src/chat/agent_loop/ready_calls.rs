@@ -67,6 +67,7 @@ pub(super) fn ready_calls(deltas: &[ChatDelta], truncated: bool) -> Result<Vec<S
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                provider_metadata_json,
             } => {
                 let Some(index) = open.iter().position(|call| call.call_id == *call_id) else {
                     return Err(TOOL_PROTOCOL_ERROR_CODE.to_string());
@@ -83,6 +84,7 @@ pub(super) fn ready_calls(deltas: &[ChatDelta], truncated: bool) -> Result<Vec<S
                             name: call.name,
                             arguments_json: "{}".to_string(),
                             ordinal: call.ordinal,
+                            provider_metadata_json: provider_metadata_json.clone(),
                         },
                         malformed_error: Some(error),
                     });
@@ -101,6 +103,7 @@ pub(super) fn ready_calls(deltas: &[ChatDelta], truncated: bool) -> Result<Vec<S
                             name: call.name,
                             arguments_json: normalized,
                             ordinal: call.ordinal,
+                            provider_metadata_json: provider_metadata_json.clone(),
                         },
                         malformed_error: None,
                     }),
@@ -115,6 +118,7 @@ pub(super) fn ready_calls(deltas: &[ChatDelta], truncated: bool) -> Result<Vec<S
                                 name: call.name,
                                 arguments_json: "{}".to_string(),
                                 ordinal: call.ordinal,
+                                provider_metadata_json: provider_metadata_json.clone(),
                             },
                             malformed_error: Some(error),
                         });

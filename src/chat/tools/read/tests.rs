@@ -724,3 +724,86 @@ fn read_tool_rejects_image_when_model_does_not_support_image_input() {
         other => panic!("expected Failed, got {other:?}"),
     }
 }
+
+#[test]
+fn read_not_found_includes_cwd_and_suggests_shallow_subdirectory_match() {
+    let fixture = Fixture::new("read-shallow-subdir");
+    fixture.write("lx-verify/sample_parser.rs", "pub const X: usize = 1;\n");
+
+    let result = execute(&fixture.ctx(), "read", r#"{"path":"sample_parser.rs"}"#);
+    match &result {
+        ToolExecutionResult::Failed { code, message, .. } => {
+            assert_eq!(*code, ToolErrorCode::NotFound);
+            assert!(
+                message.contains("current working directory:"),
+                "should include cwd hint: {message}"
+            );
+            assert!(
+                message.contains("lx-verify/sample_parser.rs"),
+                "should suggest shallow subdirectory match: {message}"
+            );
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+}
+
+#[test]
+fn read_not_found_diagnoses_missing_intermediate_folder_within_workspace() {
+    let fixture = Fixture::new("read-missing-folder");
+    fixture.write("sub_real/sample.rs", "fn main() {}\n");
+
+    let result = execute(&fixture.ctx(), "read", r#"{"path":"sub_rea/sample.rs"}"#);
+    match &result {
+        ToolExecutionResult::Failed { code, message, .. } => {
+            assert_eq!(*code, ToolErrorCode::NotFound);
+            assert!(
+                message.contains("does not exist. The nearest existing folder is"),
+                "should report missing folder and nearest parent: {message}"
+            );
+            assert!(
+                message.contains("sub_real"),
+                "should suggest similar sibling folder: {message}"
+            );
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+}
+
+#[test]
+fn read_not_found_blocks_parent_traversal_and_prioritizes_shallow_match_over_same_ext() {
+    let fixture = Fixture::new("read-boundary-and-priority");
+    // 根目录放 6 个无关 .rs 文件（>= MAX_SUGGEST_RESULTS），验证不会饿死一级子目录精确同名文件。
+    for i in 0..6 {
+        fixture.write(&format!("unrelated_{i}.rs"), "fn f() {}\n");
+    }
+    fixture.write("lx-verify/sample_parser.rs", "pub const X: usize = 1;\n");
+
+    let res = execute(&fixture.ctx(), "read", r#"{"path":"sample_parser.rs"}"#);
+    match &res {
+        ToolExecutionResult::Failed { code, message, .. } => {
+            assert_eq!(*code, ToolErrorCode::NotFound);
+            assert!(
+                message.contains("lx-verify/sample_parser.rs"),
+                "shallow exact filename match must not be starved by same_ext: {message}"
+            );
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+
+    // `../` 逃逸路径不得触发工作区外目录诊断。
+    let escape = execute(
+        &fixture.ctx(),
+        "read",
+        r#"{"path":"../nonexistent_outside_dir_xyz/file.rs"}"#,
+    );
+    match &escape {
+        ToolExecutionResult::Failed { code, message, .. } => {
+            assert_eq!(*code, ToolErrorCode::NotFound);
+            assert!(
+                !message.contains("The nearest existing folder is"),
+                "must not diagnose folders outside cwd via ../: {message}"
+            );
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+}

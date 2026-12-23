@@ -782,6 +782,7 @@ async fn child_tool_handshake_works_after_the_pane_is_gone() {
             name: "read".into(),
             arguments_json: r#"{"path":"a.txt"}"#.into(),
             ordinal: 0,
+            provider_metadata_json: None,
         },
         reply,
     );

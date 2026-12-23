@@ -70,7 +70,8 @@ impl LxChat {
         let Some(message) = self.streaming_message_mut() else {
             return cleared_retry;
         };
-        // 签名元数据（text 为空）绑定到同 kind 的相邻 part，不新建空块、也不关闭思考。
+        // 签名元数据（text 为空）：优先绑定到同 kind 且无签名的相邻 part；
+        // 若无相邻同 kind 块（例如工具调用后或独立尾部 thoughtSignature），新建保留元数据的空 part，不静默丢弃。
         if let Some(meta) = metadata.as_ref()
             && text.is_empty()
         {
@@ -82,8 +83,16 @@ impl LxChat {
                 part.provider_metadata_json = Some(serde_json::to_string(meta).unwrap_or_default());
                 return true;
             }
-            // 无同 kind 相邻块：不创建空 part（与旧行为一致）。
-            return cleared_retry;
+            close_open_reasoning(message, now);
+            message.push_part(ChatPartView {
+                kind,
+                content: String::new(),
+                provider_metadata_json: Some(serde_json::to_string(meta).unwrap_or_default()),
+                started_at_ms: Some(now),
+                ended_at_ms: Some(now),
+                completed_at_ms: None,
+            });
+            return true;
         }
         // 相邻同 kind 的纯文本增量：只改原 part，position 不变。
         if metadata.is_none()

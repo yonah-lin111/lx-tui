@@ -52,6 +52,7 @@ fn tool_request() -> ChatRequest {
             call_id: "gemini-7-0-0-read".into(),
             name: "read".into(),
             input: json!({"path": "a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "gemini-7-0-0-read".into(),
@@ -63,6 +64,7 @@ fn tool_request() -> ChatRequest {
             call_id: "gemini-7-0-1-write".into(),
             name: "write".into(),
             input: json!({"path": "b.rs", "content": ""}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "gemini-7-0-1-write".into(),
@@ -122,6 +124,7 @@ fn trace(deltas: &[ChatDelta]) -> Vec<String> {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some(format!("ended:{call_id}:{arguments_json}")),
             ChatDelta::ResponseFinished { stop } => Some(format!("response:{stop:?}")),
             ChatDelta::Finished { reason } => Some(format!("finished:{}", reason.as_str())),
@@ -275,6 +278,7 @@ fn user_text_after_function_response_starts_new_content() {
             call_id: "gemini-1-0-0-read".into(),
             name: "read".into(),
             input: json!({"path": "a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "gemini-1-0-0-read".into(),
@@ -310,11 +314,13 @@ fn consecutive_function_responses_stay_in_one_content() {
             call_id: "gemini-1-0-0-read".into(),
             name: "read".into(),
             input: json!({"path": "a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::AssistantToolCall {
             call_id: "gemini-1-0-1-read".into(),
             name: "read".into(),
             input: json!({"path": "b.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "gemini-1-0-0-read".into(),
@@ -348,6 +354,7 @@ fn synthesized_call_ids_never_reach_the_wire() {
         call_id: "gemini-42-0-0-read".into(),
         name: "read".into(),
         input: json!({"path": "a.rs"}),
+        provider_metadata_json: None,
     };
     req.items[2] = ModelItem::ToolResult {
         call_id: "gemini-42-0-0-read".into(),
@@ -383,7 +390,7 @@ fn synthesized_call_ids_never_reach_the_wire() {
         !body.to_string().contains("gemini-42"),
         "合成 call ID 泄漏进请求体：{body}"
     );
-    assert!(!body.to_string().contains("call_id"));
+    assert!(!body["contents"].to_string().contains("call_id"));
 }
 
 #[test]
@@ -679,6 +686,7 @@ fn function_call_with_non_object_args_defers_and_double_string_unwraps() {
     assert!(deltas.contains(&ChatDelta::ToolInputEnded {
         call_id: "gemini-7-0-0-read".into(),
         arguments_json: r#"{"path":"a.rs"}"#.into(),
+        provider_metadata_json: None,
     }));
 }
 
@@ -1061,6 +1069,7 @@ fn tool_result_images_use_function_response_parts() {
             call_id: "call_img".into(),
             name: "mcp__x__screenshot".into(),
             input: json!({}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_img".into(),
@@ -1112,4 +1121,228 @@ fn google_tools_trims_unsupported_json_schema_keywords_for_mcp_tools() {
     assert!(decl.get("$ref").is_none(), "{decl}");
     assert!(decl["properties"]["q"].get("minLength").is_none(), "{decl}");
     assert_eq!(decl["properties"]["q"]["type"], "string");
+}
+
+#[test]
+fn native_google_text_with_think_tags_never_splits_into_reasoning() {
+    let mut decoder = decoder();
+    let frame = json!({
+        "candidates": [{
+            "content": {
+                "parts": [{
+                    "text": "Conclusion: opencode-v2 never strips `<think>` or <thinking> tags from Gemini text."
+                }]
+            },
+            "finishReason": "STOP"
+        }]
+    })
+    .to_string();
+    let deltas = decode_all(&mut decoder, &[&frame]);
+    let reasoning: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        reasoning.is_empty(),
+        "expected no reasoning, got: {reasoning}"
+    );
+    assert_eq!(
+        text,
+        "Conclusion: opencode-v2 never strips `<think>` or <thinking> tags from Gemini text."
+    );
+}
+
+#[test]
+fn decode_frame_captures_thought_signature_on_reasoning_text_empty_part_and_function_call() {
+    let mut decoder = decoder();
+    let frame1 = json!({
+        "candidates": [{
+            "content": {
+                "parts": [
+                    {"text": "thinking...", "thought": true, "thoughtSignature": "sig-reason"},
+                    {"text": "", "thought": true, "thoughtSignature": "sig-reason-tail"},
+                    {"text": "answer", "thoughtSignature": "sig-text"},
+                    {"functionCall": {"name": "read", "args": {"path": "a.rs"}}, "thoughtSignature": "sig-call"}
+                ]
+            },
+            "finishReason": "STOP"
+        }]
+    })
+    .to_string();
+    let deltas = decode_all(&mut decoder, &[&frame1]);
+    let part_metas: Vec<(PartKind, String, Option<String>)> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) => Some((
+                p.kind,
+                p.text.clone(),
+                p.metadata
+                    .as_ref()
+                    .and_then(|v| v.get("google"))
+                    .and_then(|g| g.get("thoughtSignature"))
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        part_metas,
+        vec![
+            (
+                PartKind::Reasoning,
+                "thinking...".into(),
+                Some("sig-reason".into())
+            ),
+            (
+                PartKind::Reasoning,
+                "".into(),
+                Some("sig-reason-tail".into())
+            ),
+            (PartKind::Text, "answer".into(), Some("sig-text".into())),
+        ]
+    );
+    let call_meta = deltas.iter().find_map(|d| match d {
+        ChatDelta::ToolInputEnded {
+            provider_metadata_json,
+            ..
+        } => provider_metadata_json.clone(),
+        _ => None,
+    });
+    assert_eq!(
+        extract_google_signature(call_meta.as_deref()).as_deref(),
+        Some("sig-call")
+    );
+}
+
+#[test]
+fn contents_of_replays_thought_signatures_and_parallel_call_fallback_parity() {
+    let mut req = request();
+    req.turns = Vec::new();
+    let sig_r = encode_google_signature("sig-r").expect("sig");
+    let sig_t = encode_google_signature("sig-t").expect("sig");
+    let sig_c1 = encode_google_signature("sig-c1").expect("sig");
+    req.items = vec![
+        ModelItem::UserText("go".into()),
+        ModelItem::AssistantReasoning {
+            text: "plan".into(),
+            provider_metadata_json: Some(sig_r),
+        },
+        ModelItem::AssistantSignedText {
+            text: "calling tools".into(),
+            provider_metadata_json: sig_t,
+        },
+        ModelItem::AssistantToolCall {
+            call_id: "c1".into(),
+            name: "read".into(),
+            input: json!({"path": "a.rs"}),
+            provider_metadata_json: Some(sig_c1),
+        },
+        ModelItem::AssistantToolCall {
+            call_id: "c2".into(),
+            name: "read".into(),
+            input: json!({"path": "b.rs"}),
+            provider_metadata_json: None,
+        },
+        ModelItem::ToolResult {
+            call_id: "c1".into(),
+            content: "ok1".into(),
+            is_error: false,
+            images: Vec::new(),
+        },
+        ModelItem::ToolResult {
+            call_id: "c2".into(),
+            content: "ok2".into(),
+            is_error: false,
+            images: Vec::new(),
+        },
+        // 下一轮无签名 tool call：应兜底 skip_thought_signature_validator。
+        ModelItem::AssistantToolCall {
+            call_id: "c3".into(),
+            name: "read".into(),
+            input: json!({"path": "c.rs"}),
+            provider_metadata_json: None,
+        },
+        ModelItem::ToolResult {
+            call_id: "c3".into(),
+            content: "ok3".into(),
+            is_error: false,
+            images: Vec::new(),
+        },
+    ];
+    let body = body_of(&req);
+    let contents = body["contents"].as_array().expect("contents");
+    let base = system_rule_prefix(&body);
+    let model_parts = contents[base + 1]["parts"].as_array().expect("model parts");
+    assert_eq!(model_parts.len(), 4);
+    assert_eq!(model_parts[0]["thought"], true);
+    assert_eq!(model_parts[0]["thoughtSignature"], "sig-r");
+    assert_eq!(model_parts[1]["text"], "calling tools");
+    assert_eq!(model_parts[1]["thoughtSignature"], "sig-t");
+    assert_eq!(model_parts[2]["thoughtSignature"], "sig-c1");
+    assert!(
+        model_parts[3].get("thoughtSignature").is_none(),
+        "sibling unsigned call after signed call must omit sentinel"
+    );
+    let next_model_parts = contents[base + 3]["parts"]
+        .as_array()
+        .expect("next model parts");
+    assert_eq!(
+        next_model_parts[0]["thoughtSignature"],
+        SKIP_THOUGHT_SIGNATURE_VALIDATOR
+    );
+}
+
+#[test]
+fn fit_thinking_budget_clamps_to_half_max_tokens_with_512_floor() {
+    assert_eq!(fit_thinking_budget(0, Some(1024)), 0);
+    assert_eq!(fit_thinking_budget(-1, Some(1024)), -1);
+    assert_eq!(fit_thinking_budget(16_000, None), 16_000);
+    assert_eq!(fit_thinking_budget(4_000, Some(10_000)), 4_000);
+    assert_eq!(fit_thinking_budget(16_000, Some(10_000)), 5_000);
+    assert_eq!(fit_thinking_budget(16_000, Some(600)), 512);
+    assert_eq!(fit_thinking_budget(300, Some(600)), 300);
+    assert_eq!(fit_thinking_budget(16_000, Some(512)), 0);
+    assert_eq!(fit_thinking_budget(300, Some(500)), 0);
+}
+
+#[test]
+fn contents_of_skips_empty_or_foreign_provider_reasoning_blocks() {
+    let mut req = request();
+    req.turns = Vec::new();
+    let google_sig = encode_google_signature("sig-g").expect("sig");
+    req.items = vec![
+        ModelItem::UserText("hi".into()),
+        ModelItem::AssistantReasoning {
+            text: String::new(),
+            provider_metadata_json: None,
+        },
+        ModelItem::AssistantReasoning {
+            text: "claude thought".into(),
+            provider_metadata_json: Some(r#"{"signature":"anth-sig"}"#.into()),
+        },
+        ModelItem::AssistantReasoning {
+            text: String::new(),
+            provider_metadata_json: Some(google_sig),
+        },
+        ModelItem::AssistantText("ok".into()),
+    ];
+    let body = body_of(&req);
+    let contents = body["contents"].as_array().expect("contents");
+    let base = system_rule_prefix(&body);
+    let model_parts = contents[base + 1]["parts"].as_array().expect("model parts");
+    assert_eq!(model_parts.len(), 2, "only google-signed reasoning + text");
+    assert_eq!(model_parts[0]["thought"], true);
+    assert_eq!(model_parts[0]["thoughtSignature"], "sig-g");
+    assert_eq!(model_parts[1]["text"], "ok");
 }

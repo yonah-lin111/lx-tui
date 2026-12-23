@@ -78,6 +78,7 @@ fn can_retry_is_closed_by_any_tool_input_event() {
         ChatDelta::ToolInputEnded {
             call_id: "c".into(),
             arguments_json: "{}".into(),
+            provider_metadata_json: None,
         },
     ] {
         assert!(

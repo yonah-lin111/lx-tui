@@ -679,3 +679,108 @@ fn tool_source_cwd_switches_are_never_replayed_as_system_updates() {
         ]
     );
 }
+
+#[test]
+fn same_model_replays_reasoning_and_signatures_while_cross_model_drops_them() {
+    use crate::chat::context::{ReplayModel, assistant_items_for_model};
+    use crate::db::chat::ChatPart;
+
+    let sig_r = r#"{"google":{"thoughtSignature":"sig-r"}}"#.to_string();
+    let sig_t = r#"{"google":{"thoughtSignature":"sig-t"}}"#.to_string();
+    let sig_c = r#"{"google":{"thoughtSignature":"sig-c"}}"#.to_string();
+
+    let mut msg = message("a-gem", 1, 0, "assistant", "complete", "");
+    msg.model_provider = Some("google".into());
+    msg.model_id = Some("gemini-4-neon".into());
+    msg.parts = vec![
+        ChatPart {
+            position: 0,
+            kind: "reasoning".into(),
+            content: "deep thought".into(),
+            provider_metadata_json: Some(sig_r.clone()),
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+        ChatPart {
+            position: 2,
+            kind: "text".into(),
+            content: "final answer".into(),
+            provider_metadata_json: Some(sig_t.clone()),
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+    ];
+    let mut t = tool(
+        1,
+        "c1",
+        "read",
+        "completed",
+        r#"{"path":"a.rs"}"#,
+        Some(r#"{"ok":true}"#),
+        None,
+    );
+    t.provider_metadata_json = Some(sig_c.clone());
+    msg.tools = vec![t];
+
+    // 同模型：保留 reasoning、签名正文与签名工具调用。
+    let same = assistant_items_for_model(&msg, Some(ReplayModel::new("google", "gemini-4-neon")));
+    assert!(matches!(
+        &same[0],
+        ModelItem::AssistantReasoning { text, provider_metadata_json }
+            if text == "deep thought" && provider_metadata_json.as_deref() == Some(sig_r.as_str())
+    ));
+    assert!(matches!(
+        &same[1],
+        ModelItem::AssistantToolCall { provider_metadata_json, .. }
+            if provider_metadata_json.as_deref() == Some(sig_c.as_str())
+    ));
+    assert!(matches!(
+        &same[3],
+        ModelItem::AssistantSignedText { text, provider_metadata_json }
+            if text == "final answer" && provider_metadata_json == &sig_t
+    ));
+
+    // 跨模型：跳过历史 reasoning，剥离正文与工具调用上的供应商签名。
+    let cross = assistant_items_for_model(
+        &msg,
+        Some(ReplayModel::new("opencode-go", "deepseek-v4.1-flash")),
+    );
+    assert!(
+        !cross
+            .iter()
+            .any(|item| matches!(item, ModelItem::AssistantReasoning { .. })),
+        "cross-model replay must skip historical reasoning"
+    );
+    assert!(matches!(
+        &cross[0],
+        ModelItem::AssistantToolCall {
+            provider_metadata_json: None,
+            ..
+        }
+    ));
+    assert_eq!(cross[2], ModelItem::AssistantText("final answer".into()));
+
+    // 中断消息：同模型下丢弃尾部孤立 reasoning 且剥离尾部正文签名。
+    let mut cut_msg = msg.clone();
+    cut_msg.status = "interrupted".into();
+    cut_msg.parts.push(ChatPart {
+        position: 3,
+        kind: "reasoning".into(),
+        content: "orphan tail thought".into(),
+        provider_metadata_json: Some(sig_r.clone()),
+        started_at_ms: None,
+        ended_at_ms: None,
+        completed_at_ms: None,
+    });
+    let cut_items =
+        assistant_items_for_model(&cut_msg, Some(ReplayModel::new("google", "gemini-4-neon")));
+    assert!(
+        !cut_items.iter().any(|item| matches!(
+            item,
+            ModelItem::AssistantReasoning { text, .. } if text == "orphan tail thought"
+        )),
+        "interrupted trailing orphan reasoning must be dropped"
+    );
+}

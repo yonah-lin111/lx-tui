@@ -81,6 +81,7 @@ async fn finish_child_tool_backfills_shadow_chat_result_and_handles_cancel() {
             name: "read".into(),
             arguments_json: "{}".into(),
             ordinal: 0,
+            provider_metadata_json: None,
         },
         begin_tx,
     );
@@ -141,6 +142,7 @@ async fn finish_child_tool_backfills_shadow_chat_result_and_handles_cancel() {
             name: "read".into(),
             arguments_json: "{}".into(),
             ordinal: 1,
+            provider_metadata_json: None,
         },
         begin_tx,
     );

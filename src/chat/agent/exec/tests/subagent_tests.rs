@@ -1203,3 +1203,39 @@ async fn headless_wait_all_filters_delivered_and_idle_resumed_but_reincludes_reu
         result_for("c-wait-2")
     );
 }
+
+#[test]
+fn exec_last_text_body_merges_post_tool_text_and_skips_interstitial_reasoning() {
+    use crate::chat::agent::exec::subagent::last_text_body;
+    use crate::db::chat::ChatPart;
+
+    let part = |position: i64, kind: &str, content: &str| ChatPart {
+        position,
+        kind: kind.into(),
+        content: content.into(),
+        provider_metadata_json: None,
+        started_at_ms: None,
+        ended_at_ms: None,
+        completed_at_ms: None,
+    };
+
+    // 1. 跨 reasoning 的无边界空白正文补 `\n\n`，同段相邻正文直连，且排除工具前过程独白。
+    let parts = vec![
+        part(0, "text", "preamble before tool"),
+        part(2, "text", "Part A."),
+        part(3, "reasoning", "interstitial thought"),
+        part(4, "text", "Part B"),
+        part(5, "text", " continued"),
+    ];
+    assert_eq!(last_text_body(&parts, &[1]), "Part A.\n\nPart B continued");
+
+    // 2. 结尾全是工具调用时回退到工具前的文本。
+    let trailing_tool_parts = vec![
+        part(0, "text", "report before trailing tool"),
+        part(1, "reasoning", "trailing thought"),
+    ];
+    assert_eq!(
+        last_text_body(&trailing_tool_parts, &[2]),
+        "report before trailing tool"
+    );
+}

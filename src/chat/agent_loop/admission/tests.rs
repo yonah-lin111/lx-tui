@@ -19,6 +19,7 @@ fn call(name: &str, args: serde_json::Value) -> ReadyToolCall {
         name: name.into(),
         arguments_json: args.to_string(),
         ordinal: 0,
+        provider_metadata_json: None,
     }
 }
 

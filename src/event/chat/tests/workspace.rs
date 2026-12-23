@@ -95,6 +95,7 @@ async fn tool_pending_uses_session_workspace_not_execution_cwd() {
         name: "write".into(),
         arguments_json: r#"{"path":"/tmp/lx-outside-test.txt","content":"x"}"#.into(),
         ordinal: 0,
+        provider_metadata_json: None,
     };
     let (reply, receiver) = oneshot::channel();
     begin_tool(

@@ -110,7 +110,7 @@ impl ExecSubagentPool {
             let (files_changed, changed_paths) = db
                 .list_changed_paths(&self.workspace, child_session_id, child_user_message_id)
                 .unwrap_or_default();
-            let mut body = last_text_body(&handle.parts);
+            let mut body = last_text_body(&handle.parts, &handle.tool_positions);
             // 非正常收尾或 Explorer 触顶无工具总结（`partial_reason == Some("step_limit")`）：
             // 即使已有正文也补上半程汇报头，让父 agent 明确这是截断/未查全结果。
             let is_step_limit_partial = summary.partial_reason.as_deref() == Some("step_limit");
@@ -800,13 +800,65 @@ fn db_outcome(outcome: &LoopOutcome) -> TurnOutcome {
     }
 }
 
-fn last_text_body(parts: &[ChatPart]) -> String {
-    parts
+/// 取本轮最后一次工具调用之后的全部非空 `text` part 拼接
+/// （跳过中间穿插的 `reasoning`，仅在工具边界截断；若结尾全是工具则回退最近工具段之前的文本）。
+/// 跨 `reasoning` 拼接时若边界两侧均无空白则补 `\n\n` 防粘连；相邻 `text`（如签名拆分）直连。
+/// 调用方保证 `parts` 与 `tool_positions` 的 `position` 互不冲突（DB 事务保证唯一）。
+pub(crate) fn last_text_body(parts: &[ChatPart], tool_positions: &[i64]) -> String {
+    enum Entry<'a> {
+        Part(&'a ChatPart),
+        Tool,
+    }
+    let mut timeline: Vec<(i64, Entry<'_>)> = parts
         .iter()
-        .rev()
-        .find(|part| part.kind == "text" && !part.content.trim().is_empty())
-        .map(|part| part.content.clone())
-        .unwrap_or_default()
+        .map(|part| (part.position, Entry::Part(part)))
+        .chain(tool_positions.iter().map(|&pos| (pos, Entry::Tool)))
+        .collect();
+    timeline.sort_by_key(|(pos, _)| *pos);
+
+    let mut chunks: Vec<(&str, bool)> = Vec::new();
+    let mut found = false;
+    let mut saw_reasoning_after = false;
+    for (_, entry) in timeline.into_iter().rev() {
+        match entry {
+            Entry::Part(part) if part.kind == "text" => {
+                if part.content.trim().is_empty() {
+                    if found && !saw_reasoning_after {
+                        chunks.push((part.content.as_str(), false));
+                    }
+                    continue;
+                }
+                chunks.push((part.content.as_str(), saw_reasoning_after));
+                found = true;
+                saw_reasoning_after = false;
+            }
+            Entry::Part(part) if part.kind == "reasoning" && found => {
+                saw_reasoning_after = true;
+            }
+            Entry::Tool if found => break,
+            _ => {}
+        }
+    }
+    if !found {
+        return String::new();
+    }
+    chunks.reverse();
+    let mut joined = String::new();
+    for (idx, (chunk, separated_after)) in chunks.iter().enumerate() {
+        joined.push_str(chunk);
+        if *separated_after
+            && let Some((next_chunk, _)) = chunks.get(idx + 1)
+            && !joined.chars().last().is_some_and(char::is_whitespace)
+            && !next_chunk.chars().next().is_some_and(char::is_whitespace)
+        {
+            joined.push_str("\n\n");
+        }
+    }
+    if joined.trim().is_empty() {
+        String::new()
+    } else {
+        joined
+    }
 }
 
 /// 本轮已结算的工具调用数（半程汇报正文用）。

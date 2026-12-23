@@ -29,17 +29,70 @@ use super::super::transport::tools::{
     HistoryBlock, Role, ToolCallBuffer, arguments_string, google_tools, history_blocks,
     normalize_or_defer_arguments, protocol_error,
 };
-use super::{
-    StreamDecoder, TransportRequest, json_i64, json_str, reasoning_delta, segments_to_deltas,
-};
-use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, StopReason};
-use crate::chat::thinking::TagSplitter;
+use super::{StreamDecoder, TransportRequest, json_i64, json_str};
+use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, PartDelta, PartKind, StopReason};
 
 /// Gemini API 基础 URL。
 const GOOGLE_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 
 /// Google 官方文档规定的历史 `functionCall` 重放哨兵签名（原始 `thoughtSignature` 未落库时使用）。
 const SKIP_THOUGHT_SIGNATURE_VALIDATOR: &str = "skip_thought_signature_validator";
+
+/// Gemini 2.5 Flash-Lite 等模型要求的最小正思考预算（对齐 opencode-v2）。
+const MIN_THINKING_BUDGET: i64 = 512;
+
+/// 构造 Google 命名空间元数据 JSON 值：`{"google":{"thoughtSignature":"..."}}`。
+pub(crate) fn encode_google_signature_value(signature: &str) -> Option<Value> {
+    let trimmed = signature.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "google": { "thoughtSignature": trimmed }
+    }))
+}
+
+/// 构造落库用的 Google 命名空间元数据字符串：`{"google":{"thoughtSignature":"..."}}`。
+#[cfg(test)]
+pub(crate) fn encode_google_signature(signature: &str) -> Option<String> {
+    encode_google_signature_value(signature).map(|value| value.to_string())
+}
+
+/// 从 `provider_metadata_json` 提取 `google.thoughtSignature`；非法 JSON、空白串或其他供应商元数据返回 `None`。
+pub(crate) fn extract_google_signature(metadata_json: Option<&str>) -> Option<String> {
+    let raw = metadata_json?;
+    let value: Value = serde_json::from_str(raw).ok()?;
+    value
+        .get("google")
+        .and_then(|google| google.get("thoughtSignature"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|sig| !sig.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// 按 `max_tokens / 2` 限幅思考预算（对齐 opencode-v2 `shared.ts:196-197` 并增加小窗口上界保护）。
+/// - `budget <= 0`（关闭或动态 `-1`）或未设置 `max_tokens` 时原样透传；
+/// - `max_tokens <= MIN_THINKING_BUDGET` 时返回 `0`（无法同时满足最小思考预算与留出可见输出预算）；
+/// - 其余情况夹在 `[MIN_THINKING_BUDGET, max_tokens - 1]` 且绝不反超请求 `budget`。
+pub(crate) fn fit_thinking_budget(budget: i64, max_tokens: Option<u64>) -> i64 {
+    if budget <= 0 {
+        return budget;
+    }
+    let Some(max_tokens) = max_tokens else {
+        return budget;
+    };
+    if max_tokens <= MIN_THINKING_BUDGET as u64 {
+        return 0;
+    }
+    let half = (max_tokens / 2) as i64;
+    let upper = (max_tokens - 1) as i64;
+    if budget <= half {
+        budget
+    } else {
+        half.max(MIN_THINKING_BUDGET).min(upper).min(budget)
+    }
+}
 
 /// 构造 streamGenerateContent 请求。
 pub fn build(
@@ -80,8 +133,15 @@ pub fn build(
     let mut generation_config = serde_json::Map::new();
     if let Some(params) = &request.variant_params {
         let mut thinking_config = serde_json::Map::new();
+        let max_tokens = params
+            .get("maxOutputTokens")
+            .or_else(|| params.get("maxTokens"))
+            .and_then(Value::as_u64);
         if let Some(budget) = params.get("thinkingBudget").and_then(Value::as_i64) {
-            thinking_config.insert("thinkingBudget".into(), json!(budget));
+            thinking_config.insert(
+                "thinkingBudget".into(),
+                json!(fit_thinking_budget(budget, max_tokens)),
+            );
         }
         if let Some(include) = params.get("includeThoughts").and_then(Value::as_bool) {
             thinking_config.insert("includeThoughts".into(), json!(include));
@@ -103,7 +163,10 @@ pub fn build(
                         "xhigh" | "max" => 24576,
                         _ => 16000,
                     };
-                    thinking_config.insert("thinkingBudget".into(), json!(budget));
+                    thinking_config.insert(
+                        "thinkingBudget".into(),
+                        json!(fit_thinking_budget(budget, max_tokens)),
+                    );
                 }
             } else {
                 // 透传 xhigh / max 等上游新增等级，对齐 opencode-v2 gemini 协议。
@@ -154,12 +217,44 @@ fn contents_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
             .collect());
     }
     let mut contents: Vec<Value> = Vec::new();
+    // 对齐 opencode-v2 `gemini.ts:334`：同一 model turn 中并发调用首个带真实签名时，
+    // 后续无签名兄弟调用合法，不再重复补哨兵；遇到 user 消息/工具结果时重置。
+    let mut has_signed_tool_call = false;
     for block in history_blocks(&request.items)? {
         match block {
-            HistoryBlock::Text { role, text } => {
-                push_parts(&mut contents, google_role(role), json!({"text": text}));
+            HistoryBlock::Reasoning {
+                text,
+                provider_metadata_json,
+            } => {
+                let sig = extract_google_signature(provider_metadata_json.as_deref());
+                // 无 Google 签名的空块或携带其他供应商元数据的思考块不发给 Gemini。
+                if sig.is_none() && (text.is_empty() || provider_metadata_json.is_some()) {
+                    continue;
+                }
+                let mut part = json!({"text": text, "thought": true});
+                if let Some(sig) = sig {
+                    part["thoughtSignature"] = json!(sig);
+                }
+                push_parts(&mut contents, "model", part);
+            }
+            HistoryBlock::Text {
+                role,
+                text,
+                provider_metadata_json,
+            } => {
+                if role == Role::User {
+                    has_signed_tool_call = false;
+                }
+                let mut part = json!({"text": text});
+                if role == Role::Assistant
+                    && let Some(sig) = extract_google_signature(provider_metadata_json.as_deref())
+                {
+                    part["thoughtSignature"] = json!(sig);
+                }
+                push_parts(&mut contents, google_role(role), part);
             }
             HistoryBlock::UserContent { text, images } => {
+                has_signed_tool_call = false;
                 use base64::Engine;
                 if !text.is_empty() {
                     push_parts(&mut contents, "user", json!({"text": text}));
@@ -183,19 +278,30 @@ fn contents_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
                 call_id: _,
                 name,
                 input,
+                provider_metadata_json,
             } => {
                 // model functionCall part：args 是 JSON 对象。
                 // 内部合成的 call ID 不写进供应商字段（Gemini 无原生 ID）。
-                // Gemini 3+ 要求历史重放的 functionCall 携带 thoughtSignature；
-                // 对齐 opencode-dev，使用官方哨兵 `skip_thought_signature_validator`。
-                push_parts(
-                    &mut contents,
-                    "model",
-                    json!({
-                        "functionCall": {"name": name, "args": input},
-                        "thoughtSignature": SKIP_THOUGHT_SIGNATURE_VALIDATOR,
-                    }),
-                );
+                // 对齐 opencode-v2 `gemini.ts:362-368`：优先使用真实 thoughtSignature；
+                // 同 turn 尚无带签名工具调用时兜底官方哨兵 `skip_thought_signature_validator`。
+                let real_sig = extract_google_signature(provider_metadata_json.as_deref());
+                let effective_sig = match real_sig {
+                    Some(sig) => {
+                        has_signed_tool_call = true;
+                        Some(sig)
+                    }
+                    None if !has_signed_tool_call => {
+                        Some(SKIP_THOUGHT_SIGNATURE_VALIDATOR.to_string())
+                    }
+                    None => None,
+                };
+                let mut part = json!({
+                    "functionCall": {"name": name, "args": input},
+                });
+                if let Some(sig) = effective_sig {
+                    part["thoughtSignature"] = json!(sig);
+                }
+                push_parts(&mut contents, "model", part);
             }
             HistoryBlock::ToolResult {
                 call_id: _,
@@ -204,6 +310,7 @@ fn contents_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
                 is_error,
                 images,
             } => {
+                has_signed_tool_call = false;
                 // user functionResponse part：`response` 包装携带结构化结果。
                 // 失败结果用 `error` 键显式标注（不与成功结果混淆）。
                 let response = if is_error {
@@ -326,7 +433,6 @@ fn is_function_response(part: &Value) -> bool {
 /// Gemini SSE 解码器：每帧是一个完整 JSON（非事件流），含 candidates parts。
 #[derive(Debug, Default)]
 pub struct Decoder {
-    splitter: TagSplitter,
     finished: bool,
     /// 本次模型响应的进程内唯一序号（并进合成 call ID，保证跨响应唯一）。
     response_seq: u64,
@@ -363,12 +469,13 @@ impl Decoder {
         ordinal
     }
 
-    /// 处理一个 `functionCall` part：去重后一次性发出 Started + Ended。
+    /// 处理一个 `functionCall` part：去重后一次性发出 Started + Ended（携带可选 `thoughtSignature` 元数据）。
     fn absorb_function_call(
         &mut self,
         candidate: usize,
         part: usize,
         call: &Value,
+        provider_metadata_json: Option<String>,
         out: &mut Vec<ChatDelta>,
     ) -> Result<(), String> {
         let name = call
@@ -405,6 +512,7 @@ impl Decoder {
         out.push(ChatDelta::ToolInputEnded {
             call_id,
             arguments_json,
+            provider_metadata_json,
         });
         Ok(())
     }
@@ -487,25 +595,43 @@ impl StreamDecoder for Decoder {
                     .cloned()
                     .unwrap_or_default();
                 for (part_index, part) in parts.iter().enumerate() {
+                    let sig_value = part
+                        .get("thoughtSignature")
+                        .and_then(Value::as_str)
+                        .and_then(encode_google_signature_value);
                     // 只有**非 null 对象**才是 functionCall 调用体；部分端点/网关会在
                     // 纯文本 part 里带 `"functionCall": null` 占位，不能据此报协议错误。
                     if let Some(call) = part.get("functionCall").filter(|call| call.is_object()) {
-                        self.absorb_function_call(candidate_index, part_index, call, &mut out)?;
+                        let sig_json = sig_value.map(|value| value.to_string());
+                        self.absorb_function_call(
+                            candidate_index,
+                            part_index,
+                            call,
+                            sig_json,
+                            &mut out,
+                        )?;
                         continue;
                     }
                     let thought = part
                         .get("thought")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    let Some(text) = json_str(part, "text") else {
+                    let text = part.get("text").and_then(Value::as_str).unwrap_or("");
+                    if text.is_empty() && sig_value.is_none() {
                         continue;
-                    };
-                    if thought {
-                        // thought part：独立 reasoning（不进标签状态机）。
-                        out.push(reasoning_delta(text));
-                    } else {
-                        out.extend(segments_to_deltas(self.splitter.feed(text)));
                     }
+                    // 对齐 opencode-v2：原生 Gemini 仅以 `part.thought` 布尔值区分思考与正文，
+                    // 不经过 TagSplitter，避免正文中的 `<think>` / `<thinking>` 误切进思考块。
+                    let kind = if thought {
+                        PartKind::Reasoning
+                    } else {
+                        PartKind::Text
+                    };
+                    out.push(ChatDelta::Part(PartDelta {
+                        kind,
+                        text: text.to_string(),
+                        metadata: sig_value,
+                    }));
                 }
                 // finishReason：正常完成 / 安全拦截 / 未知（等待客户端兜底）。
                 if let Some(reason) = json_str(candidate, "finishReason") {
@@ -531,7 +657,7 @@ impl StreamDecoder for Decoder {
     }
 
     fn finish(&mut self) -> Vec<ChatDelta> {
-        segments_to_deltas(self.splitter.finish())
+        Vec::new()
     }
 
     fn has_completion(&self) -> bool {

@@ -272,8 +272,40 @@ pub(super) fn start_stream(
         {
             append_summary(&mut summary, &ext_summary);
         }
-        let db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
+        let mut db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
         let hook_db_ws = config_root.as_deref().or(workspace_root.as_deref());
+        // 用 DB 真相回填每条历史消息的 `model_provider`/`model_id` 与工具 `provider_metadata_json`
+        // （`ChatMessageView` 仅存 UI 展示标签，不含原始 provider/model ID，回填后 `replay::is_same_model`
+        // 才能在 TUI 主聊、`/resume`、`/fork` 后准确识别同模型并保留思考与 `thoughtSignature`）。
+        if let Some(ws) = hook_db_ws
+            && let Some(db) = persistence.database()
+            && let Ok(Some(stored)) = db.load_chat_session(ws, &key.session)
+        {
+            let mut meta_by_msg: std::collections::HashMap<&str, &crate::db::chat::ChatMessage> =
+                std::collections::HashMap::with_capacity(stored.len());
+            for row in &stored {
+                meta_by_msg.insert(row.external_id.as_str(), row);
+            }
+            for msg in &mut db_messages {
+                if let Some(row) = meta_by_msg.get(msg.external_id.as_str()) {
+                    if msg.model_provider.is_none() {
+                        msg.model_provider = row.model_provider.clone();
+                    }
+                    if msg.model_id.is_none() {
+                        msg.model_id = row.model_id.clone();
+                    }
+                    for tool in &mut msg.tools {
+                        if tool.provider_metadata_json.is_none()
+                            && let Some(stored_tool) =
+                                row.tools.iter().find(|t| t.call_id == tool.call_id)
+                        {
+                            tool.provider_metadata_json =
+                                stored_tool.provider_metadata_json.clone();
+                        }
+                    }
+                }
+            }
+        }
         let hook_contexts = hook_db_ws
             .and_then(|ws| persistence.load_hook_contexts(ws, &key.session).ok())
             .unwrap_or_default();

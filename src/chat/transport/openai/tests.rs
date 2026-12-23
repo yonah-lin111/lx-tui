@@ -53,6 +53,7 @@ fn tool_request() -> ChatRequest {
             call_id: "call_a".into(),
             name: "read".into(),
             input: json!({"path": "src/main.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_a".into(),
@@ -120,6 +121,7 @@ fn tool_trace(deltas: &[ChatDelta]) -> Vec<String> {
             ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
+                ..
             } => Some(format!("ended:{call_id}:{arguments_json}")),
             ChatDelta::ResponseFinished { stop } => Some(format!("response:{stop:?}")),
             ChatDelta::Finished { reason } => Some(format!("finished:{}", reason.as_str())),
@@ -298,11 +300,13 @@ fn preamble_and_tool_calls_merge_into_single_assistant_message() {
             call_id: "call_a".into(),
             name: "read".into(),
             input: json!({"path": "src/a.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::AssistantToolCall {
             call_id: "call_b".into(),
             name: "read".into(),
             input: json!({"path": "src/b.rs"}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "call_a".into(),
@@ -1327,11 +1331,13 @@ fn tool_result_images_flush_as_one_user_media_message() {
             call_id: "a".into(),
             name: "mcp__x__a".into(),
             input: json!({}),
+            provider_metadata_json: None,
         },
         ModelItem::AssistantToolCall {
             call_id: "b".into(),
             name: "mcp__x__b".into(),
             input: json!({}),
+            provider_metadata_json: None,
         },
         ModelItem::ToolResult {
             call_id: "a".into(),
@@ -1395,4 +1401,106 @@ fn prompt_cache_key_only_for_official_endpoints() {
     let built = build("https://api.openai.com/v1", Some("key"), &request, false).expect("disabled");
     let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
     assert!(body.get("prompt_cache_key").is_none(), "关闭后不发送");
+}
+
+#[test]
+fn structured_reasoning_bypasses_tag_splitter_for_subsequent_content() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"reasoning_content":"step 1"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"Literal <think>inside</think> stays text."},"finish_reason":"stop"}]}"#,
+        ],
+    );
+    let reasoning: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasoning, "step 1");
+    assert_eq!(text, "Literal <think>inside</think> stays text.");
+}
+
+#[test]
+fn empty_reasoning_content_placeholder_still_allows_legacy_tag_splitting() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"reasoning_content":"","content":"<think>legacy</think>Final `<think>`."},"finish_reason":"stop"}]}"#,
+        ],
+    );
+    let reasoning: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasoning, "legacy");
+    assert_eq!(text, "Final `<think>`.");
+}
+
+#[test]
+fn reasoning_details_empty_text_falls_back_to_summary_and_late_reasoning_keeps_closing_tag() {
+    let mut d1 = Decoder::default();
+    let deltas1 = decode_all(
+        &mut d1,
+        &[
+            r#"{"choices":[{"delta":{"reasoning_details":[{"text":"","summary":"sum-1"}]}}]}"#,
+            r#"{"choices":[{"delta":{"content":"Literal <think>x</think>"},"finish_reason":"stop"}]}"#,
+        ],
+    );
+    let r1: String = deltas1
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let t1: String = deltas1
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(r1, "sum-1");
+    assert_eq!(t1, "Literal <think>x</think>");
+
+    // 若已在 `<think>` 标签思考块内收到迟到的 `reasoning_content`，后续 `</think>` 仍必须被闭合，不泄漏进正文。
+    let mut d2 = Decoder::default();
+    let deltas2 = decode_all(
+        &mut d2,
+        &[
+            r#"{"choices":[{"delta":{"content":"<think>draft"}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_content":"late"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"</think>final"},"finish_reason":"stop"}]}"#,
+        ],
+    );
+    let t2: String = deltas2
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(t2, "final");
 }

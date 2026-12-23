@@ -352,7 +352,7 @@ impl Database {
         let mut tools_statement = self.conn.prepare(
             r#"SELECT call_id, message_id, name, arguments_json, position, status,
                       result_json, error_text, started_at_ms, completed_at_ms, duration_ms,
-                      model_output
+                      model_output, provider_metadata_json
                FROM agent_tool_call WHERE session_id = ?1
                ORDER BY message_id, position"#,
         )?;

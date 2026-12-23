@@ -58,6 +58,7 @@ struct ToolRow {
     completed_at_ms: Option<i64>,
     duration_ms: Option<i64>,
     model_output: Option<String>,
+    provider_metadata_json: Option<String>,
 }
 
 struct AttachmentRow {
@@ -205,7 +206,8 @@ pub(super) fn copy_tools(
     let mut statement = conn.prepare(
         r#"SELECT t.message_id, t.call_id, t.namespace, t.name,
                   t.arguments_json, t.position, t.status, t.result_json, t.error_text,
-                  t.started_at_ms, t.completed_at_ms, t.duration_ms, t.model_output
+                  t.started_at_ms, t.completed_at_ms, t.duration_ms, t.model_output,
+                  t.provider_metadata_json
            FROM agent_tool_call t
            JOIN agent_message m ON m.external_id = t.message_id
            WHERE m.session_id = ?1 AND m.sequence < ?2
@@ -227,6 +229,7 @@ pub(super) fn copy_tools(
                 completed_at_ms: row.get(10)?,
                 duration_ms: row.get(11)?,
                 model_output: row.get(12)?,
+                provider_metadata_json: row.get(13)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -238,8 +241,8 @@ pub(super) fn copy_tools(
             r#"INSERT INTO agent_tool_call
                    (external_id, session_id, message_id, call_id, namespace, name, arguments_json,
                     position, status, result_json, error_text, started_at_ms, completed_at_ms,
-                    duration_ms, model_output)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"#,
+                    duration_ms, model_output, provider_metadata_json)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"#,
             params![
                 new_external_id("tool"),
                 new_session_id,
@@ -260,6 +263,7 @@ pub(super) fn copy_tools(
                 row.model_output
                     .as_deref()
                     .map(|value| rewrite(value, image_rewrite)),
+                row.provider_metadata_json,
             ],
         )?;
     }

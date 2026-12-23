@@ -248,7 +248,10 @@ fn remove_item_or_pair(items: &mut Vec<ModelItem>, remove_at: usize) {
 /// 一条结构化历史项的字符数（估算上下文占用用）。
 fn item_chars(item: &ModelItem) -> usize {
     match item {
-        ModelItem::UserText(text) | ModelItem::AssistantText(text) => text.chars().count(),
+        ModelItem::UserText(text)
+        | ModelItem::AssistantText(text)
+        | ModelItem::AssistantSignedText { text, .. }
+        | ModelItem::AssistantReasoning { text, .. } => text.chars().count(),
         ModelItem::UserContent { text, images } => text.chars().count() + images.len() * 6400,
         ModelItem::AssistantToolCall { name, input, .. } => {
             name.chars().count()
@@ -265,11 +268,15 @@ fn render_item_for_compact(item: &ModelItem) -> String {
     match item {
         ModelItem::UserText(text) => format!("### User\n{text}\n\n"),
         ModelItem::UserContent { text, .. } => format!("### User\n{text}\n\n"),
-        ModelItem::AssistantText(text) => format!("### Assistant\n{text}\n\n"),
+        ModelItem::AssistantReasoning { .. } => String::new(),
+        ModelItem::AssistantText(text) | ModelItem::AssistantSignedText { text, .. } => {
+            format!("### Assistant\n{text}\n\n")
+        }
         ModelItem::AssistantToolCall {
             call_id,
             name,
             input,
+            ..
         } => format!(
             "### Tool call `{name}` ({call_id})\nargs: {}\n\n",
             serde_json::to_string(input).unwrap_or_default()

@@ -9,6 +9,8 @@
 
 mod context;
 mod settle;
+#[cfg(test)]
+pub(crate) use settle::last_text_body;
 mod turn;
 
 pub(super) use context::known_subagent_lines;
@@ -87,6 +89,8 @@ struct ChildHandle {
     title: String,
     started_at_ms: i64,
     parts: Vec<ChatPart>,
+    /// 本轮已落位工具调用的时间线位置（供 `last_text_body` 按工具边界截断过程独白）。
+    tool_positions: Vec<i64>,
     next_position: i64,
     open_part_index: Option<usize>,
     cancel_tx: watch::Sender<bool>,

@@ -501,7 +501,12 @@ pub(crate) fn assemble_child_context_with_permission(
         .filter(|msg| msg.sequence > start_after && msg.external_id != current_user_message_id)
         .collect();
 
-    let planned = plan_child_historical_turns(&retained, &turn_items_map, supports_image_input);
+    let planned = plan_child_historical_turns(
+        &retained,
+        &turn_items_map,
+        supports_image_input,
+        crate::chat::context::ReplayModel::from_snapshot(model),
+    );
     // 非克隆子轮来自 `agent_subagent_input`；当前轮若已落库也会计入，故按是否包含当前消息
     // 调整阈值。该判断基于完整历史，不受 compact 检查点裁剪影响。
     let non_cloned_user_count = messages
@@ -850,6 +855,7 @@ fn plan_child_historical_turns<'a>(
     messages: &'a [&'a ChatMessage],
     turn_items_map: &'a HashMap<String, Vec<PersistedInputItem>>,
     supports_image_input: bool,
+    target_model: crate::chat::context::ReplayModel<'_>,
 ) -> Vec<PlannedChildTurn<'a>> {
     let mut planned = Vec::new();
     let mut index = 0;
@@ -892,11 +898,10 @@ fn plan_child_historical_turns<'a>(
             Vec::new()
         };
         let mut assistant_text = message_text(assistant);
-        let mut assistant_items = crate::chat::context::assistant_items(assistant);
+        let mut assistant_items =
+            crate::chat::context::assistant_items_for_model(assistant, Some(target_model));
         if let Some(marker) = crate::chat::context::turn_status_marker(assistant) {
-            assistant_items.retain(
-                |item| !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty()),
-            );
+            assistant_items.retain(|item| !crate::chat::context::is_blank_assistant_text(item));
             assistant_items.push(ModelItem::UserText(marker.clone()));
             if !assistant_text.is_empty() {
                 assistant_text.push('\n');
@@ -960,7 +965,10 @@ fn estimate_items_tokens(items: &[ModelItem]) -> u64 {
     let mut tokens = 0u64;
     for item in items {
         let step = match item {
-            ModelItem::UserText(text) | ModelItem::AssistantText(text) => {
+            ModelItem::UserText(text)
+            | ModelItem::AssistantText(text)
+            | ModelItem::AssistantSignedText { text, .. }
+            | ModelItem::AssistantReasoning { text, .. } => {
                 crate::chat::context::estimate_tokens(text) as u64
             }
             ModelItem::UserContent { text, images } => (crate::chat::context::estimate_tokens(text)
@@ -970,6 +978,7 @@ fn estimate_items_tokens(items: &[ModelItem]) -> u64 {
                 call_id,
                 name,
                 input,
+                ..
             } => {
                 let args = input.to_string();
                 (crate::chat::context::estimate_tokens(call_id)

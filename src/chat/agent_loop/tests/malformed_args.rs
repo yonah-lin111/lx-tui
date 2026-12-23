@@ -12,6 +12,7 @@ fn malformed_step(call_id: &str, name: &str, raw_args: &str, ordinal: usize) -> 
         ChatDelta::ToolInputEnded {
             call_id: call_id.into(),
             arguments_json: raw_args.into(),
+            provider_metadata_json: None,
         },
         ChatDelta::ResponseFinished {
             stop: ModelStepStop::ToolCalls,
@@ -130,6 +131,7 @@ async fn mixed_step_executes_valid_calls_and_fails_malformed_without_io() {
         ChatDelta::ToolInputEnded {
             call_id: "c0_read".into(),
             arguments_json: r#"{"path":"a.txt"}"#.into(),
+            provider_metadata_json: None,
         },
         // 故意用只读工具名 `read` 传畸形 JSON，验证 `can_parallel()` 不会误将其并入并行批次。
         ChatDelta::ToolInputStarted {
@@ -140,6 +142,7 @@ async fn mixed_step_executes_valid_calls_and_fails_malformed_without_io() {
         ChatDelta::ToolInputEnded {
             call_id: "c1_bad_read".into(),
             arguments_json: r#"{"path":"bad"#.into(),
+            provider_metadata_json: None,
         },
         ChatDelta::ToolInputStarted {
             call_id: "c2_bad_edit".into(),
@@ -149,6 +152,7 @@ async fn mixed_step_executes_valid_calls_and_fails_malformed_without_io() {
         ChatDelta::ToolInputEnded {
             call_id: "c2_bad_edit".into(),
             arguments_json: r#"not json"#.into(),
+            provider_metadata_json: None,
         },
         ChatDelta::ToolInputStarted {
             call_id: "c3_read".into(),
@@ -158,6 +162,7 @@ async fn mixed_step_executes_valid_calls_and_fails_malformed_without_io() {
         ChatDelta::ToolInputEnded {
             call_id: "c3_read".into(),
             arguments_json: r#"{"path":"c.txt"}"#.into(),
+            provider_metadata_json: None,
         },
         ChatDelta::ResponseFinished {
             stop: ModelStepStop::ToolCalls,
@@ -303,6 +308,7 @@ async fn truncated_tool_calls_never_execute_zero_arg_or_closed_calls_and_recover
         ChatDelta::ToolInputEnded {
             call_id: "c_read".into(),
             arguments_json: r#"{"path":"a.txt"}"#.into(),
+            provider_metadata_json: None,
         },
         ChatDelta::ToolInputStarted {
             call_id: "c_time".into(),
@@ -312,6 +318,7 @@ async fn truncated_tool_calls_never_execute_zero_arg_or_closed_calls_and_recover
         ChatDelta::ToolInputEnded {
             call_id: "c_time".into(),
             arguments_json: String::new(),
+            provider_metadata_json: None,
         },
         ChatDelta::ResponseFinished {
             stop: ModelStepStop::TruncatedToolCalls,
@@ -390,6 +397,7 @@ async fn three_consecutive_truncated_tool_steps_trip_circuit_breaker() {
             ChatDelta::ToolInputEnded {
                 call_id: call_id.into(),
                 arguments_json: String::new(),
+                provider_metadata_json: None,
             },
             ChatDelta::ResponseFinished {
                 stop: ModelStepStop::TruncatedToolCalls,

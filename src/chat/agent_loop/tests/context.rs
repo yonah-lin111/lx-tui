@@ -18,6 +18,7 @@ fn context_with_history(cwd: &Path) -> ModelContext {
                     call_id: "call_history".into(),
                     name: "read".into(),
                     input: serde_json::json!({"path": "old.txt"}),
+                    provider_metadata_json: None,
                 },
                 ModelItem::ToolResult {
                     call_id: "call_history".into(),

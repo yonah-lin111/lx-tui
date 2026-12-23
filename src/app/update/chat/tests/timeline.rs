@@ -124,6 +124,7 @@ fn tool_input_deltas_accumulate_and_end_moves_to_pending() {
         &[ChatDelta::ToolInputEnded {
             call_id: "call-1".into(),
             arguments_json: r#"{"path":"a.rs"}"#.into(),
+            provider_metadata_json: None,
         }],
     );
     let target = state.pane_anywhere(pane).unwrap();
@@ -213,6 +214,7 @@ fn finished_settles_reasoning_and_open_tools() {
             ChatDelta::ToolInputEnded {
                 call_id: "call-1".into(),
                 arguments_json: r#"{"path":"a.rs"}"#.into(),
+                provider_metadata_json: None,
             },
         ],
     );
@@ -267,6 +269,7 @@ fn stale_generation_tool_events_do_not_pollute_new_turn() {
             ChatDelta::ToolInputEnded {
                 call_id: "stale-call".into(),
                 arguments_json: r#"{"path":"x"}"#.into(),
+                provider_metadata_json: None,
             },
         ],
     ));
@@ -321,6 +324,7 @@ fn finish_snapshot_keeps_real_positions() {
             ChatDelta::ToolInputEnded {
                 call_id: "call-1".into(),
                 arguments_json: r#"{"path":"a.rs"}"#.into(),
+                provider_metadata_json: None,
             },
             ChatDelta::Part(PartDelta {
                 kind: PartKind::Text,
@@ -454,6 +458,7 @@ fn session_loaded_merges_parts_and_tools_by_position() {
                 completed_at_ms: Some(20),
                 duration_ms: Some(10),
                 model_output: None,
+                provider_metadata_json: None,
             }],
             attachments: Vec::new(),
             turn_stats: Default::default(),

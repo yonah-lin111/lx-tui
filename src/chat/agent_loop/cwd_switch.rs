@@ -237,6 +237,7 @@ where
         name: "change_directory".to_string(),
         arguments_json: cd_args,
         ordinal: call.ordinal,
+        provider_metadata_json: None,
     };
     let cd_ticket = match host.begin_tool(cd_call).await {
         Ok(ticket) => ticket,

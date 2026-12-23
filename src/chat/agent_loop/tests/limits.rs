@@ -649,6 +649,7 @@ async fn file_tools_executor_writes_through_spawn_blocking() {
         name: "write".into(),
         arguments_json: r#"{"path":"out.txt","content":"ok"}"#.into(),
         ordinal: 0,
+        provider_metadata_json: None,
     };
     let result = FileTools.execute(fixture.path(), &call).await;
     assert!(!result.is_failure(), "{result:?}");

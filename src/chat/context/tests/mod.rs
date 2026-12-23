@@ -94,6 +94,7 @@ fn tool(
         completed_at_ms: None,
         duration_ms: None,
         model_output: None,
+        provider_metadata_json: None,
     }
 }
 
@@ -189,6 +190,7 @@ fn turn_with_tool(text_before: &str, call_id: &str, text_after: &str) -> Vec<Cha
 #[derive(Debug, PartialEq, Eq)]
 enum ItemView {
     User(String),
+    Reasoning(String),
     Assistant(String),
     Call(String, String),
     Result(String, bool),
@@ -201,7 +203,10 @@ fn item_views(items: &[ModelItem]) -> Vec<ItemView> {
         .map(|item| match item {
             ModelItem::UserText(text) => ItemView::User(text.clone()),
             ModelItem::UserContent { text, .. } => ItemView::User(text.clone()),
-            ModelItem::AssistantText(text) => ItemView::Assistant(text.clone()),
+            ModelItem::AssistantReasoning { text, .. } => ItemView::Reasoning(text.clone()),
+            ModelItem::AssistantText(text) | ModelItem::AssistantSignedText { text, .. } => {
+                ItemView::Assistant(text.clone())
+            }
             ModelItem::AssistantToolCall { call_id, name, .. } => {
                 ItemView::Call(call_id.clone(), name.clone())
             }
@@ -233,7 +238,9 @@ fn assert_no_orphan_results(items: &[ModelItem]) {
             }
             ModelItem::UserText(_)
             | ModelItem::UserContent { .. }
-            | ModelItem::AssistantText(_) => {}
+            | ModelItem::AssistantReasoning { .. }
+            | ModelItem::AssistantText(_)
+            | ModelItem::AssistantSignedText { .. } => {}
         }
     }
     assert_eq!(calls.len(), results.len(), "每个调用恰有一个结果");
