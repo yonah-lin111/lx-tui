@@ -171,3 +171,66 @@ fn empty_input_produces_nothing() {
     assert_eq!(run(&[""]), Vec::new());
     assert_eq!(run(&[]), Vec::new());
 }
+
+#[test]
+fn inline_code_spans_ignore_literal_think_tags() {
+    let input = "Report: neither `<think>` nor ``<thinking>`` or `</think>` should toggle reasoning.";
+    assert_eq!(
+        joined(&run(&[input])),
+        vec![(PartKind::Text, input.to_string())]
+    );
+    // 逐字符流式喂入与整段喂入结果完全一致。
+    let chunks: Vec<String> = input.chars().map(|ch| ch.to_string()).collect();
+    let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+    assert_eq!(
+        joined(&run(&refs)),
+        vec![(PartKind::Text, input.to_string())]
+    );
+}
+
+#[test]
+fn fenced_code_blocks_ignore_literal_think_tags_and_resume_after_close() {
+    let input = "Before:\n```xml\n<think>literal inside fence</think>\n```\n<think>real thought</think>After\n~~~\n<thinking>tilde fence</thinking>\n~~~\nDone.";
+    let expected = vec![
+        (
+            PartKind::Text,
+            "Before:\n```xml\n<think>literal inside fence</think>\n```\n".to_string(),
+        ),
+        (PartKind::Reasoning, "real thought".to_string()),
+        (
+            PartKind::Text,
+            "After\n~~~\n<thinking>tilde fence</thinking>\n~~~\nDone.".to_string(),
+        ),
+    ];
+    assert_eq!(joined(&run(&[input])), expected);
+
+    // 逐字符分片喂入与整段完全等价。
+    let chunks: Vec<String> = input.chars().map(|ch| ch.to_string()).collect();
+    let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+    assert_eq!(joined(&run(&refs)), expected);
+}
+
+#[test]
+fn unclosed_stray_backtick_resets_at_paragraph_boundary() {
+    let input = "Typo with stray ` backtick.\n\n<think>recovered thought</think>Final.";
+    assert_eq!(
+        joined(&run(&[input])),
+        vec![
+            (PartKind::Text, "Typo with stray ` backtick.\n\n".into()),
+            (PartKind::Reasoning, "recovered thought".into()),
+            (PartKind::Text, "Final.".into()),
+        ]
+    );
+}
+
+#[test]
+fn closing_tag_inside_inline_code_within_reasoning_does_not_end_reasoning() {
+    let input = "<think>Check `</think>` marker</think>Visible.";
+    assert_eq!(
+        joined(&run(&[input])),
+        vec![
+            (PartKind::Reasoning, "Check `</think>` marker".into()),
+            (PartKind::Text, "Visible.".into()),
+        ]
+    );
+}

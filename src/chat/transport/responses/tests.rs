@@ -844,3 +844,31 @@ fn tool_result_images_are_encoded_as_input_image_parts() {
             .is_some_and(|url| url.starts_with("data:image/png;base64,"))
     );
 }
+
+#[test]
+fn native_responses_text_with_think_tags_never_splits_into_reasoning() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"type":"response.output_text.delta","delta":"Literal `<think>` and <thinking> stay text."}"#,
+            r#"{"type":"response.completed","response":{"status":"completed"}}"#,
+        ],
+    );
+    let reasoning: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(reasoning.is_empty(), "expected no reasoning, got: {reasoning}");
+    assert_eq!(text, "Literal `<think>` and <thinking> stay text.");
+}

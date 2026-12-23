@@ -1085,6 +1085,37 @@ fn explicit_cache_breakpoints_are_capped_and_never_mark_thinking() {
 }
 
 #[test]
+fn native_anthropic_text_with_think_tags_never_splits_into_reasoning() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Literal `<think>` and <thinking> stay text."}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ],
+    );
+    let reasoning: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(reasoning.is_empty(), "expected no reasoning, got: {reasoning}");
+    assert_eq!(text, "Literal `<think>` and <thinking> stay text.");
+}
+
+#[test]
 fn cache_control_marks_system_instructions_and_skips_empty_blocks() {
     let mut req = request();
     // 长系统提示触发 `<system-instructions>` 拆分：断点落在 messages[0] 而非短 system。
