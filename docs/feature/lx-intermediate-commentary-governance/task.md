@@ -1,7 +1,7 @@
 # `lx` 中间正文独白治理与 `ToolSummary` 智能分层任务清单
 
 > - **对应设计文档**：`docs/feature/lx-intermediate-commentary-governance/design.md`
-> - **状态**：已完成（T1–T4 已按任务粒度提交）
+> - **状态**：已完成并合并到 `dev`（T1–T5 及 review 修复已全部提交）
 > - **数据库迁移**：无
 
 ---

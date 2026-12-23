@@ -1,6 +1,6 @@
 # `lx` 中间正文独白治理与 `ToolSummary` 智能分层设计
 
-> - **状态**：已实施（T1–T4 已在 `.worktrees/lx-intermediate-commentary-governance` 完成提交）
+> - **状态**：已合并到 `dev`（T1–T5 及 P1–P3 review 修复全部完成）
 > - **日期**：2026-12-23
 > - **目标模块**：`src/chat/prompt.rs`、`src/app/state/lx/chat/queries.rs`、`src/ui/main_content/lx/history/{render.rs,paint.rs,tool_summary.rs}`
 > - **相关规范**：
