@@ -1402,3 +1402,58 @@ fn prompt_cache_key_only_for_official_endpoints() {
     let body: serde_json::Value = serde_json::from_str(&built.body).expect("json");
     assert!(body.get("prompt_cache_key").is_none(), "关闭后不发送");
 }
+
+#[test]
+fn structured_reasoning_bypasses_tag_splitter_for_subsequent_content() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"reasoning_content":"step 1"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"Literal <think>inside</think> stays text."},"finish_reason":"stop"}]}"#,
+        ],
+    );
+    let reasoning: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasoning, "step 1");
+    assert_eq!(text, "Literal <think>inside</think> stays text.");
+}
+
+#[test]
+fn empty_reasoning_content_placeholder_still_allows_legacy_tag_splitting() {
+    let mut decoder = Decoder::default();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"choices":[{"delta":{"reasoning_content":"","content":"<think>legacy</think>Final `<think>`."},"finish_reason":"stop"}]}"#,
+        ],
+    );
+    let reasoning: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Reasoning => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let text: String = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::Part(p) if p.kind == PartKind::Text => Some(p.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasoning, "legacy");
+    assert_eq!(text, "Final `<think>`.");
+}

@@ -315,8 +315,11 @@ fn flush_tool_media(messages: &mut Vec<Value>, pending: &mut Vec<crate::chat::ev
 /// Chat Completions SSE 解码器。
 #[derive(Debug, Default)]
 pub struct Decoder {
-    /// 正文内嵌标签拆分器（reasoning_content 直接进 reasoning，不二次扫描）。
+    /// 正文内嵌标签拆分器（仅在未观测到原生结构化推理字段时启用）。
     splitter: TagSplitter,
+    /// 本响应是否已收到非空原生结构化推理字段（`reasoning_content`/`reasoning`/`reasoning_text`/`reasoning_details`）。
+    /// 一旦置为 `true`，说明上游已采用结构化字段拆分思考，后续 `delta.content` 不再经 `TagSplitter` 二次扫描。
+    saw_structured_reasoning: bool,
     /// 已发出的终态（防重复）。
     finished: bool,
     /// 已收到 usage。
@@ -370,6 +373,10 @@ impl StreamDecoder for Decoder {
                         .and_then(Value::as_str)
                         .filter(|text| !text.is_empty())
                     {
+                        if !self.saw_structured_reasoning {
+                            out.extend(segments_to_deltas(self.splitter.finish()));
+                            self.saw_structured_reasoning = true;
+                        }
                         out.push(reasoning_delta(text));
                         emitted_reasoning = true;
                     }
@@ -385,6 +392,10 @@ impl StreamDecoder for Decoder {
                             .and_then(Value::as_str)
                             .filter(|text| !text.is_empty())
                         {
+                            if !self.saw_structured_reasoning {
+                                out.extend(segments_to_deltas(self.splitter.finish()));
+                                self.saw_structured_reasoning = true;
+                            }
                             out.push(reasoning_delta(text));
                         }
                     }
@@ -394,8 +405,16 @@ impl StreamDecoder for Decoder {
                     .and_then(Value::as_str)
                     .filter(|text| !text.is_empty())
                 {
-                    // 正文可能内嵌 <think> 标签：经状态机拆分。
-                    out.extend(segments_to_deltas(self.splitter.feed(text)));
+                    if self.saw_structured_reasoning {
+                        out.push(ChatDelta::Part(crate::chat::events::PartDelta {
+                            kind: crate::chat::events::PartKind::Text,
+                            text: text.into(),
+                            metadata: None,
+                        }));
+                    } else {
+                        // 无原生结构化推理字段的旧兼容网关：经 Markdown 感知状态机拆分。
+                        out.extend(segments_to_deltas(self.splitter.feed(text)));
+                    }
                 }
                 // 工具调用分片：按 index 合并，跨帧拼接 id/name/arguments。
                 if let Some(calls) = delta
@@ -426,8 +445,12 @@ impl StreamDecoder for Decoder {
     }
 
     fn finish(&mut self) -> Vec<ChatDelta> {
-        // 冲刷半截标签残余；终态由 client 统一追加。
-        segments_to_deltas(self.splitter.finish())
+        // 已切到结构化推理路径时不再有待冲刷标签；否则冲刷半截标签残余。
+        if self.saw_structured_reasoning {
+            Vec::new()
+        } else {
+            segments_to_deltas(self.splitter.finish())
+        }
     }
 
     fn has_completion(&self) -> bool {
