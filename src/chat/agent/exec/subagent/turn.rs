@@ -322,6 +322,7 @@ impl ExecSubagentPool {
                 title: title.to_string(),
                 started_at_ms,
                 parts: Vec::new(),
+                tool_positions: Vec::new(),
                 next_position: 0,
                 open_part_index: None,
                 cancel_tx,
@@ -412,6 +413,7 @@ impl ExecSubagentPool {
                         })
                     })
                     .and_then(|ticket| {
+                        handle.tool_positions.push(ticket.position);
                         handle.next_position =
                             handle.next_position.max(ticket.position.saturating_add(1));
                         db.mark_tool_running(&self.workspace, &ticket)
