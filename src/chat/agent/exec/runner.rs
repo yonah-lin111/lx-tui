@@ -421,13 +421,15 @@ impl ExecRunner<'_> {
             tracing::warn!(target: "lx::exec", call_id = %call.call_id, code = error.code(), "tool timeline checkpoint failed");
             return fail_reply(reply, BEGIN_TOOL_FAILED_CODE, error.code());
         }
-        let ticket = match self.db.begin_tool_call(
+        let ticket = match self.db.begin_tool_call_with_metadata(
             &self.workspace,
             &self.session_id,
             &self.assistant_id,
             &call.call_id,
             &call.name,
             &call.arguments_json,
+            None,
+            call.provider_metadata_json.as_deref(),
         ) {
             Ok(ticket) => ticket,
             Err(error) => {

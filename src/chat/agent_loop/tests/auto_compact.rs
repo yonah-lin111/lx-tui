@@ -50,6 +50,7 @@ fn case_b_high_cache_usage_never_double_counts_cache_or_covered_assistant_items(
             name: "read".into(),
             arguments_json: format!(r#"{{"path":"{}"}}"#, "a".repeat(20_000)),
             ordinal: 0,
+            provider_metadata_json: None,
         }],
     );
     ctx.record_measured_step(Usage {
@@ -113,6 +114,7 @@ async fn case_c_main_turn_auto_compacts_mid_turn_and_preserves_tail_without_orph
                 name: "read".into(),
                 arguments_json: r#"{"path":"src/lib.rs"}"#.into(),
                 ordinal: i,
+                provider_metadata_json: None,
             }],
         );
         let body = if i == 4 {
@@ -265,6 +267,7 @@ fn apply_auto_compact_skips_synthetic_injections_and_retains_full_4_call_paralle
             name: "read".into(),
             arguments_json: r#"{"path":"old.rs"}"#.into(),
             ordinal: 0,
+            provider_metadata_json: None,
         }],
     );
     ctx.push_tool_result("early", "old-body".into(), false, Vec::new());
@@ -277,6 +280,7 @@ fn apply_auto_compact_skips_synthetic_injections_and_retains_full_4_call_paralle
             name: "read".into(),
             arguments_json: format!(r#"{{"path":"f{i}.rs"}}"#),
             ordinal: i,
+            provider_metadata_json: None,
         })
         .collect();
     ctx.push_response(String::new(), &calls);

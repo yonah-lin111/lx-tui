@@ -55,6 +55,7 @@ fn call(name: &str, arguments: &str) -> ReadyToolCall {
         name: name.to_string(),
         arguments_json: arguments.to_string(),
         ordinal: 0,
+        provider_metadata_json: None,
     }
 }
 

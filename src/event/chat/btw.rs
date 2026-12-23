@@ -697,13 +697,15 @@ pub(crate) fn begin_tool(
         }));
         return true;
     }
-    let ticket = match persistence.begin_tool_call(
+    let ticket = match persistence.begin_tool_call_with_metadata(
         &workspace,
         &child_session,
         &assistant_id,
         &storage_call_id,
         &call.name,
         &call.arguments_json,
+        None,
+        call.provider_metadata_json.as_deref(),
     ) {
         Ok(ticket) => ticket,
         Err(error) => {

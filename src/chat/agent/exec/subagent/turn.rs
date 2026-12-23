@@ -397,13 +397,15 @@ impl ExecSubagentPool {
                     .checkpoint(&self.workspace, &handle.child_assistant_id, &handle.parts)
                     .map_err(|error| tool_failed("tool call pending record failed", error.code()))
                     .and_then(|()| {
-                        db.begin_tool_call(
+                        db.begin_tool_call_with_metadata(
                             &self.workspace,
                             child_session_id,
                             child_assistant_id,
                             &call.call_id,
                             &call.name,
                             &call.arguments_json,
+                            None,
+                            call.provider_metadata_json.as_deref(),
                         )
                         .map_err(|error| {
                             tool_failed("tool call pending record failed", error.code())

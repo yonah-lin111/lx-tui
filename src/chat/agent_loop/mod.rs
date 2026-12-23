@@ -27,9 +27,10 @@ use tokio::sync::{oneshot, watch};
 
 use crate::chat::client::StreamOutcome;
 use crate::chat::compact::AutoCompactNotice;
-#[cfg(test)]
-use crate::chat::events::ChatDelta;
-use crate::chat::events::{ChatRequest, ModelStepStop, StopReason, TOOL_ARGUMENTS_INVALID_CODE};
+use crate::chat::events::{
+    ChatDelta, ChatRequest, ModelItem, ModelStepStop, PartKind, StopReason,
+    TOOL_ARGUMENTS_INVALID_CODE,
+};
 use crate::chat::tools::ask::{AskAnswers, AskQuestion};
 use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 #[cfg(test)]
@@ -57,8 +58,6 @@ pub use tool_executor::{FileTools, ToolExecutor};
 mod tool_batch;
 use tool_batch::{call_allowed, cancel_unstarted};
 
-#[cfg(test)]
-use crate::chat::events::ModelItem;
 use auto_compact::maybe_auto_compact;
 use context::compact_summary_prompt;
 
@@ -97,6 +96,8 @@ pub struct ReadyToolCall {
     pub arguments_json: String,
     /// 供应商响应内顺序（同一响应内的结算顺序即此顺序；执行可乱序完成）。
     pub ordinal: usize,
+    /// 供应商专属工具调用元数据（如 Gemini `{"google":{"thoughtSignature":"..."}}`）。
+    pub provider_metadata_json: Option<String>,
 }
 
 /// 事件层 ack 失败的两类原因。
@@ -774,7 +775,8 @@ where
         let ready_for_context: Vec<ReadyToolCall> =
             step_calls.iter().map(|item| item.call.clone()).collect();
         let last_assistant_msg = assistant_text(&outcome.deltas);
-        context.push_response(last_assistant_msg.clone(), &ready_for_context);
+        let step_parts = response_parts(&outcome.deltas);
+        context.push_response_parts(step_parts, &ready_for_context);
         if let Some(measured) = step_usage(&outcome.deltas) {
             context.record_measured_step(measured);
         }
@@ -1384,6 +1386,95 @@ where
             context.push_user_context(summary_note);
         }
     }
+}
+
+/// 将本步流式 `Part` 增量按到达顺序折叠为同轮上下文 `ModelItem`（保留思考块与供应商签名元数据）。
+fn response_parts(deltas: &[ChatDelta]) -> Vec<ModelItem> {
+    let mut parts: Vec<ModelItem> = Vec::new();
+    for delta in deltas {
+        let ChatDelta::Part(part) = delta else {
+            continue;
+        };
+        let meta = part
+            .metadata
+            .as_ref()
+            .and_then(|value| serde_json::to_string(value).ok())
+            .filter(|raw| !raw.is_empty());
+        match part.kind {
+            PartKind::Reasoning => {
+                if part.text.is_empty() {
+                    if let Some(meta) = meta {
+                        if let Some(ModelItem::AssistantReasoning {
+                            provider_metadata_json,
+                            ..
+                        }) = parts.last_mut()
+                            && provider_metadata_json.is_none()
+                        {
+                            *provider_metadata_json = Some(meta);
+                        } else {
+                            parts.push(ModelItem::AssistantReasoning {
+                                text: String::new(),
+                                provider_metadata_json: Some(meta),
+                            });
+                        }
+                    }
+                    continue;
+                }
+                if meta.is_none()
+                    && let Some(ModelItem::AssistantReasoning {
+                        text,
+                        provider_metadata_json,
+                    }) = parts.last_mut()
+                    && provider_metadata_json.is_none()
+                {
+                    text.push_str(&part.text);
+                    continue;
+                }
+                parts.push(ModelItem::AssistantReasoning {
+                    text: part.text.clone(),
+                    provider_metadata_json: meta,
+                });
+            }
+            PartKind::Text => {
+                if part.text.is_empty() {
+                    if let Some(meta) = meta {
+                        let upgraded = if let Some(last) = parts.last_mut() {
+                            if let ModelItem::AssistantText(existing) = last {
+                                let existing_text = std::mem::take(existing);
+                                *last = ModelItem::AssistantSignedText {
+                                    text: existing_text,
+                                    provider_metadata_json: meta.clone(),
+                                };
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if !upgraded {
+                            parts.push(ModelItem::AssistantSignedText {
+                                text: String::new(),
+                                provider_metadata_json: meta,
+                            });
+                        }
+                    }
+                    continue;
+                }
+                if let Some(meta) = meta {
+                    parts.push(ModelItem::AssistantSignedText {
+                        text: part.text.clone(),
+                        provider_metadata_json: meta,
+                    });
+                } else if let Some(ModelItem::AssistantText(existing)) = parts.last_mut() {
+                    existing.push_str(&part.text);
+                } else {
+                    parts.push(ModelItem::AssistantText(part.text.clone()));
+                }
+            }
+        }
+    }
+    parts
 }
 
 /// 规范化 `list_agents` 的筛选参数键（忽略空白与键序），用于同父轮内相同快照去重。

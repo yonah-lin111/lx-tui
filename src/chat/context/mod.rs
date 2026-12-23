@@ -43,8 +43,8 @@ pub(crate) use limits::TRUNCATED_MARKER;
 pub use limits::{MAX_TOOL_RESULT_REPLAY_BYTES, truncate_result_for_replay};
 use replay::{PlannedTurn, plan_turns, planned_tokens};
 pub(crate) use replay::{
-    ReplayModel, assistant_items, assistant_items_for_model, is_replayable_assistant_status,
-    strip_ui_diff_json, turn_status_marker,
+    ReplayModel, assistant_items_for_model, is_replayable_assistant_status, strip_ui_diff_json,
+    turn_status_marker,
 };
 pub use switches::wrap_hook_context;
 

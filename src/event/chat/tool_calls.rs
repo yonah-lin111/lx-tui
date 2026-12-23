@@ -62,7 +62,7 @@ pub(crate) fn begin_tool(
         super::timeline::tool_position_in_chat(&pane.lx.chat, &assistant_id, &call.call_id)
     });
     // ① pending 事务提交：失败即不执行文件 IO，本轮失败。
-    let ticket = match persistence.begin_tool_call_at(
+    let ticket = match persistence.begin_tool_call_with_metadata(
         &workspace,
         &key.session,
         &assistant_id,
@@ -70,6 +70,7 @@ pub(crate) fn begin_tool(
         &call.name,
         &call.arguments_json,
         preferred_position,
+        call.provider_metadata_json.as_deref(),
     ) {
         Ok(ticket) => ticket,
         Err(error) => {

@@ -731,6 +731,7 @@ async fn auto_switch_before_edit_relocates_patch_and_read_versions() {
                 name: "read".into(),
                 arguments_json: r#"{"path":".worktrees/feat/src/lib.rs"}"#.into(),
                 ordinal: 0,
+                provider_metadata_json: None,
             },
         )
         .await;

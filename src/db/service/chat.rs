@@ -343,6 +343,32 @@ impl Persistence {
         )
     }
 
+    /// 记录一次工具调用的 pending 行（可选复用时间线位置并写入供应商元数据）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_tool_call_with_metadata(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        message_id: &str,
+        call_id: &str,
+        name: &str,
+        arguments_json: &str,
+        preferred_position: Option<i64>,
+        provider_metadata_json: Option<&str>,
+    ) -> crate::db::Result<crate::db::chat::ToolCallTicket> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.begin_tool_call_with_metadata(
+            workspace,
+            session_id,
+            message_id,
+            call_id,
+            name,
+            arguments_json,
+            preferred_position,
+            provider_metadata_json,
+        )
+    }
+
     /// pending -> running；失败时调用方不得执行文件 IO。
     pub fn mark_tool_running(
         &self,

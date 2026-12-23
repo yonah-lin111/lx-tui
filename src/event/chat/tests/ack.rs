@@ -426,6 +426,7 @@ async fn stale_generation_events_do_not_pollute_the_new_turn() {
                 name: "write".into(),
                 arguments_json: r#"{"path":"stale.txt","content":"x"}"#.into(),
                 ordinal: 0,
+                provider_metadata_json: None,
             },
             reply,
         },
@@ -646,6 +647,7 @@ async fn abandoning_a_pending_begin_records_cancelled_not_pending() {
             name: "read".into(),
             arguments_json: r#"{"path":"a.txt"}"#.into(),
             ordinal: 0,
+            provider_metadata_json: None,
         },
         reply,
     );

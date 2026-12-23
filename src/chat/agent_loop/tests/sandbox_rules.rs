@@ -48,6 +48,7 @@ fn exec_call(command: &str, extra: &str) -> ReadyToolCall {
             serde_json::to_string(command).expect("command json")
         ),
         ordinal: 0,
+        provider_metadata_json: None,
     }
 }
 
@@ -470,6 +471,7 @@ async fn maybe_retry_skips_write_stdin_even_with_permission_denied() {
         name: "write_stdin".into(),
         arguments_json: r#"{"session_id":1,"chars":"x\n"}"#.into(),
         ordinal: 0,
+        provider_metadata_json: None,
     };
     let ticket = ToolCallTicket {
         session_id: "s".into(),
@@ -610,6 +612,7 @@ async fn update_sandbox_plan_swaps_visible_plan_and_file_write_edit_checks() {
         })
         .to_string(),
         ordinal: 0,
+        provider_metadata_json: None,
     };
     let edit_call = ReadyToolCall {
         call_id: "call-edit-1".into(),
@@ -619,6 +622,7 @@ async fn update_sandbox_plan_swaps_visible_plan_and_file_write_edit_checks() {
         })
         .to_string(),
         ordinal: 1,
+        provider_metadata_json: None,
     };
     let ticket = ToolCallTicket {
         session_id: "chat-sandbox-swap".into(),
@@ -678,6 +682,7 @@ async fn update_sandbox_plan_swaps_visible_plan_and_file_write_edit_checks() {
         })
         .to_string(),
         ordinal: 2,
+        provider_metadata_json: None,
     };
     let second_edit_call = ReadyToolCall {
         call_id: "call-edit-2".into(),
@@ -687,6 +692,7 @@ async fn update_sandbox_plan_swaps_visible_plan_and_file_write_edit_checks() {
         })
         .to_string(),
         ordinal: 3,
+        provider_metadata_json: None,
     };
     let ticket2 = ToolCallTicket {
         session_id: "chat-sandbox-swap".into(),
