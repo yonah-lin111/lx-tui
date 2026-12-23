@@ -1,6 +1,6 @@
 # Gemini 思考签名往返、原生传输去标签与 Subagent 报告完整性任务清单
 
-> - 状态：阶段一至四及桌面实测补充修复已完成，正在执行 `review.md` P0–P3 修复项
+> - 状态：全部阶段（T1.1–T4.3、T6.1–T6.6）已完成并通过精确校验，合入 `dev`
 > - 设计依据：`docs/feature/gemini-thinking-signature-and-subagent-report-integrity/design.md`、`review.md`
 > - 代码规范：`docs/standards/code-writing-standards.md`（生产代码禁止 `unwrap()`/`expect()`；所有单元测试必须放外部 `tests.rs` 或 `tests/` 目录）
 

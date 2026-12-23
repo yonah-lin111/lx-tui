@@ -1,6 +1,6 @@
 # Gemini 思考签名往返、原生传输去标签与 Subagent 报告完整性设计方案
 
-> - 状态：实施完成并进入 Review 修复阶段（Grill Me 5 项 + 补充 2 项边界已收口，详见 `review.md`）
+> - 状态：已完成并合入 `dev`（Grill Me 5 项 + 桌面复测 2 项 + Review P0–P3 全部闭环，详见 `review.md`）
 > - 归属目录：`docs/feature/gemini-thinking-signature-and-subagent-report-integrity/`
 > - 取证来源：`~/.lx-t-dev/db/lx.db`（`sess-18f34af2e1a0dd88-b`、`sess-18f3bd7298a18338-0`）与 `/Users/yonah/projects/agent/opencode-v2`
 > - 遵循规范：`docs/standards/code-writing-standards.md`、`docs/standards/project-directory-structure.md`、`docs/standards/tui-design-requirements.md`

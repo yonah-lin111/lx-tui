@@ -1,5 +1,6 @@
 # Gemini 思考签名、原生传输去标签、Subagent 报告与 Read 诊断 Code Review
 
+> - 状态：全部 P0–P3 已修复并通过 274 项受影响模块单测与 `clippy -D warnings`
 > - 评审范围：`git diff dev...HEAD`（工作区 `.worktrees/gemini-thinking-signature-and-subagent-report-integrity`）
 > - 评审方式：3 个并行只读 `explore` subagent 分域审查（DB/回放/agent_loop、Transport/TagSplitter、Subagent 结算/Read 工具/文档一致性）
 > - 规范核对：生产代码无新增 `unwrap()` / `expect()`；模型/UI 可见文案无中文泄漏；所有测试均位于外部测试文件
