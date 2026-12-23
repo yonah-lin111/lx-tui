@@ -865,7 +865,8 @@ fn report_body(handle: &SubagentHandle) -> String {
     crate::chat::agent::truncate_report_body(&texts.join("\n\n"))
 }
 
-/// 取单条 assistant 消息末尾连续 `Text` part（遇工具或思考块即止，若结尾全是工具则回退最近文本块）。
+/// 取单条 assistant 消息最后一次工具调用之后的全部非空 `Text` part 拼接
+/// （跳过中间穿插的 `Reasoning`，仅在 `Tool` 边界截断；若结尾全是工具则回退最近工具段之前的文本）。
 fn last_text_segment(message: &crate::app::state::ChatMessageView) -> Option<String> {
     let mut chunks = Vec::new();
     let mut found = false;
@@ -878,7 +879,7 @@ fn last_text_segment(message: &crate::app::state::ChatMessageView) -> Option<Str
                 chunks.push(part.content.as_str());
                 found = true;
             }
-            _ if found => break,
+            crate::app::state::AssistantStepView::Tool { .. } if found => break,
             _ => {}
         }
     }
