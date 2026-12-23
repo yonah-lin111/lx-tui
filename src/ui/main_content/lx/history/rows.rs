@@ -31,6 +31,7 @@ pub(crate) struct UserTextSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UserTextLine {
     pub spans: Vec<UserTextSpan>,
+    pub soft_wrap: crate::ui::markdown_render::SoftWrapJoin,
 }
 
 impl UserTextLine {
@@ -138,33 +139,47 @@ pub(crate) fn wrap_user_projection(
     let proj = Projection::new(display_text, expanded);
     let avail = usize::from(width.max(1));
     let proj_text = proj.text();
-    let mut row_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut row_ranges: Vec<(usize, usize, crate::ui::markdown_render::SoftWrapJoin)> = Vec::new();
     let mut line_start = 0usize;
 
     for segment in proj_text.split('\n') {
         let line_end = line_start + segment.len();
         if segment.is_empty() {
-            row_ranges.push((line_start, line_end));
+            row_ranges.push((
+                line_start,
+                line_end,
+                crate::ui::markdown_render::SoftWrapJoin::None,
+            ));
         } else {
             let mut row_start = line_start;
             let mut col = 0usize;
+            let mut next_join = crate::ui::markdown_render::SoftWrapJoin::None;
             for (offset, ch) in segment.char_indices() {
                 let absolute = line_start + offset;
                 let cell = ch.width().unwrap_or(1).max(1);
                 if col > 0 && col + cell > avail {
-                    row_ranges.push((row_start, absolute));
+                    row_ranges.push((row_start, absolute, next_join));
+                    let ended_with_ws = proj_text[row_start..absolute]
+                        .chars()
+                        .last()
+                        .is_some_and(char::is_whitespace);
+                    next_join = if ended_with_ws {
+                        crate::ui::markdown_render::SoftWrapJoin::Space
+                    } else {
+                        crate::ui::markdown_render::SoftWrapJoin::Direct
+                    };
                     row_start = absolute;
                     col = 0;
                 }
                 col += cell;
             }
-            row_ranges.push((row_start, line_end));
+            row_ranges.push((row_start, line_end, next_join));
         }
         line_start = line_end + 1;
     }
 
     let mut lines = Vec::with_capacity(row_ranges.len());
-    for &(row_start, row_end) in &row_ranges {
+    for &(row_start, row_end, soft_wrap) in &row_ranges {
         let mut spans: Vec<UserTextSpan> = Vec::new();
         for (offset, ch) in proj_text[row_start..row_end].char_indices() {
             let disp_pos = row_start + offset;
@@ -202,7 +217,7 @@ pub(crate) fn wrap_user_projection(
                 spans.push(UserTextSpan { text, kind });
             }
         }
-        lines.push(UserTextLine { spans });
+        lines.push(UserTextLine { spans, soft_wrap });
     }
 
     let mut paste_spans = Vec::new();
@@ -216,7 +231,7 @@ pub(crate) fn wrap_user_projection(
         else {
             continue;
         };
-        let overlaps = |(rs, re): &(usize, usize)| {
+        let overlaps = |(rs, re, _): &(usize, usize, crate::ui::markdown_render::SoftWrapJoin)| {
             if *rs == *re {
                 *rs >= seg.display.start && *rs < seg.display.end
             } else {
@@ -227,7 +242,7 @@ pub(crate) fn wrap_user_projection(
             row_ranges.iter().position(overlaps),
             row_ranges.iter().rposition(overlaps),
         ) {
-            let (first_rs, first_re) = row_ranges[first];
+            let (first_rs, first_re, _) = row_ranges[first];
             let seg_first_start = seg.display.start.clamp(first_rs, first_re);
             let prefix_w: usize = proj_text[first_rs..seg_first_start]
                 .chars()
@@ -236,7 +251,7 @@ pub(crate) fn wrap_user_projection(
             let first_col =
                 super::USER_INDENT.saturating_add(u16::try_from(prefix_w).unwrap_or(u16::MAX));
 
-            let (last_rs, last_re) = row_ranges[last];
+            let (last_rs, last_re, _) = row_ranges[last];
             let seg_last_end = seg.display.end.clamp(last_rs, last_re);
             let end_w: usize = proj_text[last_rs..seg_last_end]
                 .chars()

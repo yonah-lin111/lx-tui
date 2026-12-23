@@ -306,7 +306,7 @@ fn adjacent_border_snapping_and_cross_block_selection_work_cleanly() {
     );
     assert_eq!(
         full_copy,
-        "● 前置说明段落\n\n模块\t描述\n核心\t负责调度与状态同步\n\n  后置总结段落"
+        "前置说明段落\n\n模块\t描述\n核心\t负责调度与状态同步\n\n后置总结段落"
     );
 }
 
@@ -635,7 +635,7 @@ fn copy_text_on_code_block_skips_chrome_rows_and_strips_left_bar() {
     );
     assert_eq!(
         copied,
-        "● Intro line\nfn main() {\n    let x = 1;\n\n    println!(\"{x}\");\n}\n\n  Outro line"
+        "Intro line\nfn main() {\n    let x = 1;\n\n    println!(\"{x}\");\n}\n\nOutro line"
     );
 
     // 2. 仅在顶边行（row=1）、头部行（row=2）或单行左侧 `▎` 栏列（row=3, col=0..=2）上框选/双击时，
@@ -723,7 +723,7 @@ fn copy_text_keeps_code_body_when_selection_endpoints_are_left_of_bar() {
         "端点都在左侧时中间代码正文仍应被复制：{copied:?}"
     );
     assert!(
-        copied.starts_with("● Intro line\n"),
+        copied.starts_with("Intro line\n"),
         "代码块前的正文应保留：{copied:?}"
     );
 

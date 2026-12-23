@@ -41,6 +41,18 @@ pub use wrap::display_width;
 pub(crate) use wrap::md_bytes;
 use wrap::{char_width, wrap_md_line};
 
+/// 视觉行与上一视觉行之间的软换行连接语义（供选区复制还原逻辑行）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SoftWrapJoin {
+    /// 逻辑行首行（硬换行或块起点），复制时前置 `\n`。
+    #[default]
+    None,
+    /// 在宽字符/长单词边界硬切产生的软换行续行，复制时直接无缝拼接（不插 `\n`、不插空格）。
+    Direct,
+    /// 在空白字符处断行并消费/裁掉断行空格的软换行续行，复制时补回单个空格 `' '` 拼接。
+    Space,
+}
+
 /// 渲染出的一行：左缩进列 + 多色分段（拼接即该行纯文本）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct MdLine {
@@ -58,6 +70,10 @@ pub struct MdLine {
     pub table: Option<TableLineRef>,
     /// 若该行属于启用了边框与复制按钮的代码块，记录其代码块行角色。
     pub code: Option<CodeLineKind>,
+    /// 该视觉行在 `STEP_GUTTER` 之后额外属于纯排版悬挂对齐（非正文语义缩进）的列数。
+    pub hang_pad: u16,
+    /// 本视觉行相对上一视觉行的软换行连接方式。
+    pub soft_wrap: SoftWrapJoin,
 }
 
 impl MdLine {
@@ -71,6 +87,8 @@ impl MdLine {
             links: Vec::new(),
             table: None,
             code: None,
+            hang_pad: 0,
+            soft_wrap: SoftWrapJoin::None,
         }
     }
 
@@ -93,6 +111,8 @@ impl MdLine {
             links,
             table: None,
             code: None,
+            hang_pad: 0,
+            soft_wrap: SoftWrapJoin::None,
         }
     }
 
@@ -111,6 +131,8 @@ impl MdLine {
             links,
             table: Some(table),
             code: None,
+            hang_pad: 0,
+            soft_wrap: SoftWrapJoin::None,
         }
     }
 
@@ -140,6 +162,8 @@ impl MdLine {
             links,
             table: None,
             code: None,
+            hang_pad: 0,
+            soft_wrap: SoftWrapJoin::None,
         }
     }
 

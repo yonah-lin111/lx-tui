@@ -680,6 +680,7 @@ fn draw_user_text(
             continue;
         };
         grid.background_row(rect.x, y, rect.width, bg);
+        grid.set_row_content_min(y, rect.x.saturating_add(USER_INDENT), line.soft_wrap);
         if offset == 0 {
             grid.put(rect.x, y, USER_PREFIX, style::chat_user_prefix_with(bg));
         }
@@ -720,6 +721,11 @@ fn draw_user_text(
             && let Some(y) = visible_row(rect, scroll, row)
         {
             grid.background_row(rect.x, y, rect.width, bg);
+            grid.set_row_content_min(
+                y,
+                rect.x.saturating_add(USER_INDENT),
+                crate::ui::markdown_render::SoftWrapJoin::None,
+            );
             grid.put_clipped(
                 rect.x.saturating_add(USER_INDENT),
                 y,
@@ -800,6 +806,11 @@ fn draw_ref_lines(
         let conn_cols = USER_INDENT + 3;
         let tag_cols = conn_cols + tag_text.len() as u16;
         let label_cols = tag_cols + sep_text.len() as u16;
+        grid.set_row_content_min(
+            y,
+            rect.x.saturating_add(conn_cols),
+            crate::ui::markdown_render::SoftWrapJoin::None,
+        );
         grid.put_clipped(
             rect.x,
             y,
@@ -994,6 +1005,14 @@ fn draw_markdown(
                 }
             };
             grid.set_code_row(y, code_row);
+        } else if line.table.is_none() {
+            grid.set_row_content_min(
+                y,
+                rect.x
+                    .saturating_add(STEP_GUTTER)
+                    .saturating_add(line.hang_pad),
+                line.soft_wrap,
+            );
         }
         for (value, span_style) in &line.spans {
             for ch in value.chars() {

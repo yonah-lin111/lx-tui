@@ -55,7 +55,7 @@ fn copy_text_keeps_wide_chars_once() {
         ((0, 0), (0, area.width - 1)),
         &mut PaneCache::default(),
     );
-    assert_eq!(text, "> 你谁");
+    assert_eq!(text, "你谁");
 }
 
 #[test]
@@ -101,10 +101,13 @@ fn copy_text_excludes_scrollbar_and_extracts_offscreen_rows() {
     // 即使当前视口钉在底部（顶部几条消息已滚出屏幕），跨屏内容行选区仍能完整提取且不含滚动条 `▐`。
     let text = copy_text(area, &lx, ((0, 0), (30, 99)), &mut PaneCache::default());
     assert!(
-        text.contains("> 消息-00"),
-        "滚出视口的首条消息可复制：{text}"
+        text.contains("消息-00") && !text.contains("> 消息-00"),
+        "滚出视口的首条消息可复制且不含 `> ` 前缀：{text}"
     );
-    assert!(text.contains("> 消息-14"), "当前视口末条消息可复制：{text}");
+    assert!(
+        text.contains("消息-14") && !text.contains("> 消息-14"),
+        "当前视口末条消息可复制且不含 `> ` 前缀：{text}"
+    );
     assert!(!text.contains('▐'), "复制结果不得包含滚动条字符：{text}");
 }
 
@@ -160,10 +163,16 @@ fn selection_highlight_tracks_content_scroll_and_skips_scrollbar() {
     let mut buf = Buffer::empty(area);
     let _ = render(area, &mut buf, &lx, false, Some(&sel), &mut cache);
     assert!(
-        buf[(geom.rect.x, geom.rect.y + 2)]
+        !buf[(geom.rect.x, geom.rect.y + 2)]
             .modifier
             .contains(Modifier::REVERSED),
-        "scroll=0 时内容第 2 行显示在视口第 2 行并反显"
+        "左侧 `> ` 装饰槽不得被选区反显"
+    );
+    assert!(
+        buf[(geom.rect.x + 2, geom.rect.y + 2)]
+            .modifier
+            .contains(Modifier::REVERSED),
+        "scroll=0 时内容第 2 行正文列显示在视口第 2 行并反显"
     );
     let scrollbar_x = geom.rect.right();
     assert!(
@@ -178,13 +187,13 @@ fn selection_highlight_tracks_content_scroll_and_skips_scrollbar() {
     let mut buf2 = Buffer::empty(area);
     let _ = render(area, &mut buf2, &lx, false, Some(&sel), &mut cache);
     assert!(
-        buf2[(geom.rect.x, geom.rect.y + 1)]
+        buf2[(geom.rect.x + 2, geom.rect.y + 1)]
             .modifier
             .contains(Modifier::REVERSED),
-        "scroll=1 时内容第 2 行随视口移到第 1 行并保持反显"
+        "scroll=1 时内容第 2 行正文列随视口移到第 1 行并保持反显"
     );
     assert!(
-        !buf2[(geom.rect.x, geom.rect.y + 2)]
+        !buf2[(geom.rect.x + 2, geom.rect.y + 2)]
             .modifier
             .contains(Modifier::REVERSED),
         "视口第 2 行已变成内容第 3 行，不再反显"
@@ -307,5 +316,103 @@ fn copy_text_blank_selection_is_empty() {
             &mut PaneCache::default()
         ),
         ""
+    );
+}
+
+#[test]
+fn copy_text_strips_gutter_and_merges_soft_wrapped_assistant_and_nested_list() {
+    let area = Rect::new(0, 0, 32, 24);
+    let mut lx = Lx::new();
+    lx.chat.messages.push(ChatMessageView {
+        sequence: 0,
+        id: "a1".into(),
+        role: "assistant".into(),
+        status: "complete".into(),
+        turn_index: 0,
+        kind: "chat".into(),
+        shell: None,
+        steps: vec![crate::app::state::AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: crate::chat::events::PartKind::Text,
+                content: "alpha beta gamma delta epsilon zeta\n\n- top item\n  - nested item wrapped onto next visual line\n\n中文无空格超长句子测试无缝拼接不被插入多余空格".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    let mut cache = PaneCache::default();
+    let copied = copy_text(area, &lx, ((0, 0), (20, 31)), &mut cache);
+    assert_eq!(
+        copied,
+        "alpha beta gamma delta epsilon zeta\n\n• top item\n  • nested item wrapped onto next visual line\n\n中文无空格超长句子测试无缝拼接不被插入多余空格",
+        "复制应去除左侧 2 列装饰槽与悬挂空白、合并软换行，同时保留嵌套列表缩进与段落空行"
+    );
+
+    // 三击选行跳过左侧 `● ` 装饰槽（min_col = 2）。
+    let line_range = unit_cell_range_opt(
+        area,
+        &lx,
+        (0, 5),
+        crate::app::selection::SelectionUnit::Line,
+        &mut cache,
+    )
+    .expect("line range");
+    assert_eq!(line_range.0.1, 2, "三击选行起点应跳过 2 列 STEP_GUTTER");
+}
+
+#[test]
+fn copy_text_strips_user_prefix_merges_soft_wrap_and_keeps_hard_newlines() {
+    let area = Rect::new(0, 0, 24, 16);
+    let mut lx = Lx::new();
+    lx.chat.messages.push(ChatMessageView {
+        sequence: 0,
+        id: "u1".into(),
+        role: "user".into(),
+        status: "complete".into(),
+        turn_index: 0,
+        kind: "chat".into(),
+        shell: None,
+        steps: vec![crate::app::state::AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: crate::chat::events::PartKind::Text,
+                content: "first line wraps cleanly across width\nsecond hard line".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    let mut cache = PaneCache::default();
+    let copied = copy_text(area, &lx, ((0, 0), (10, 23)), &mut cache);
+    assert_eq!(
+        copied, "first line wraps cleanly across width\nsecond hard line",
+        "用户消息复制应去掉 `> ` 与续行缩进，还原软换行并保留硬换行"
     );
 }

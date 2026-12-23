@@ -1091,12 +1091,23 @@ pub(crate) fn draw_header(
         true,
         rect.width,
     );
-    for line in lines {
+    for (idx, line) in lines.into_iter().enumerate() {
         if let Some(y) = visible_row(rect, scroll, *row_index) {
             let x = rect.x.saturating_add(line.indent);
             let avail = rect.width.saturating_sub(line.indent);
             if avail > 0 {
                 put_segments(grid, x, y, avail, &line.segments);
+                let min_x = if idx == 0 {
+                    rect.x.saturating_add(CONTINUATION_INDENT)
+                } else {
+                    x
+                };
+                let soft_wrap = if idx == 0 {
+                    crate::ui::markdown_render::SoftWrapJoin::None
+                } else {
+                    crate::ui::markdown_render::SoftWrapJoin::Space
+                };
+                grid.set_row_content_min(y, min_x, soft_wrap);
             }
         }
         *row_index += 1;
