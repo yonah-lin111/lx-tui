@@ -199,13 +199,35 @@ fn compact_transition_clears_active_resizing_drag_and_hover() {
 }
 
 #[test]
-fn toggle_actions_are_ignored_during_compact() {
+fn toggle_sidebar_and_prompt_switch_compact_panels_without_mutating_desktop_snapshot() {
+    let config = crate::config::Config::default();
     let mut state = AppState::demo();
+    state.sidebar_collapsed = true;
+    state.prompt_collapsed = false;
     compact_state(&mut state);
+    assert_eq!(state.compact_panel(), None);
+
+    // ToggleSidebar 切入左栏再切回 Chat。
     crate::app::update::apply(crate::app::actions::Action::ToggleSidebar, &mut state);
+    assert_eq!(state.compact_panel(), Some(CompactPanel::Left));
+    crate::app::update::apply(crate::app::actions::Action::ToggleSidebar, &mut state);
+    assert_eq!(state.compact_panel(), None);
+
+    // TogglePrompt 切入右栏再从右栏直切左栏再切回 Chat。
     crate::app::update::apply(crate::app::actions::Action::TogglePrompt, &mut state);
+    assert_eq!(state.compact_panel(), Some(CompactPanel::Right));
+    crate::app::update::apply(crate::app::actions::Action::ToggleSidebar, &mut state);
+    assert_eq!(state.compact_panel(), Some(CompactPanel::Left));
+    crate::app::update::apply(crate::app::actions::Action::ToggleSidebar, &mut state);
+    assert_eq!(state.compact_panel(), None);
+
+    // TogglePanes 在紧凑态维持忽略。
     crate::app::update::apply(crate::app::actions::Action::TogglePanes, &mut state);
-    assert!(!state.sidebar_collapsed);
+    assert!(!state.panes_collapsed);
+
+    // 退出紧凑态后，原桌面折叠快照完好无损。
+    crate::app::update::sync_compact_layout(&mut state, config.narrow_width + 1, &config);
+    assert!(state.sidebar_collapsed);
     assert!(!state.prompt_collapsed);
     assert!(!state.panes_collapsed);
 }

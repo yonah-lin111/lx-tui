@@ -1117,5 +1117,60 @@ fn docs_focus_routes_editor_save_copy_cut_and_never_leaks_to_pty() {
         assert!(!matches!(res, Some(Routed::Pane(_))));
     }
 }
+
+#[test]
+fn alt_1_and_alt_2_route_panel_toggles_except_in_pty_or_overlay() {
+    use crate::app::state::FocusedContainer;
+
+    let mode = TermMode::empty();
+    let alt_1 = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT);
+    let alt_2 = KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT);
+
+    // Sidebar / Prompt / Docs / Todo / Web / Files 与 lx 窗格均路由为 ToggleSidebar / TogglePrompt。
+    for (focus, pane_lx) in [
+        (FocusedContainer::Sidebar, false),
+        (FocusedContainer::Panes, true),
+        (FocusedContainer::Prompt, false),
+        (FocusedContainer::Docs, false),
+        (FocusedContainer::Todo, false),
+        (FocusedContainer::Web, false),
+        (FocusedContainer::Files, false),
+    ] {
+        assert_eq!(
+            super::route_for_pane(alt_1, mode, focus, None, pane_lx, false),
+            Some(Routed::Action(Action::ToggleSidebar)),
+            "focus={focus:?}, pane_lx={pane_lx}"
+        );
+        assert_eq!(
+            super::route_for_pane(alt_2, mode, focus, None, pane_lx, false),
+            Some(Routed::Action(Action::TogglePrompt)),
+            "focus={focus:?}, pane_lx={pane_lx}"
+        );
+    }
+
+    // 原生 PTY 终端焦点下不拦截 Alt+1 / Alt+2，保持透传给终端。
+    assert!(matches!(
+        super::route_for_pane(alt_1, mode, FocusedContainer::Panes, None, false, false),
+        Some(Routed::Pane(_))
+    ));
+    assert!(matches!(
+        super::route_for_pane(alt_2, mode, FocusedContainer::Panes, None, false, false),
+        Some(Routed::Pane(_))
+    ));
+
+    // Overlay 打开时不拦截为 ToggleSidebar / TogglePrompt。
+    assert!(!matches!(
+        super::route_for_pane(
+            alt_1,
+            mode,
+            FocusedContainer::Prompt,
+            Some(OverlayKind::Menu),
+            false,
+            false
+        ),
+        Some(Routed::Action(Action::ToggleSidebar))
+    ));
+}
+
 mod agent_title;
 mod process_keys;
