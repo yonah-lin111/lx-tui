@@ -59,3 +59,86 @@ fn v55_upgrades_to_v56_and_adds_provider_metadata_json_column() {
         .expect("integrity_check");
     assert_eq!(integrity, "ok");
 }
+
+#[test]
+fn tool_call_provider_metadata_roundtrips_and_survives_fork() {
+    use std::path::Path;
+
+    use crate::db::chat::{ModelSnapshot, ToolCallResult, TurnOutcome, Usage};
+
+    let db = Database::open_in_memory().expect("open in memory");
+    let workspace = Path::new("/tmp/lx-v56-ws");
+    db.ensure_workspace(workspace).expect("ensure workspace");
+    let model = ModelSnapshot {
+        provider: "google".into(),
+        model: "gemini-4-neon".into(),
+        variant: Some("high".into()),
+    };
+    let turn = db
+        .begin_turn(workspace, None, "run read", &model)
+        .expect("begin turn");
+    let meta = r#"{"google":{"thoughtSignature":"sig-tool-1"}}"#;
+    let ticket = db
+        .begin_tool_call_with_metadata(
+            workspace,
+            &turn.session_id,
+            &turn.assistant_message_id,
+            "call-1",
+            "read",
+            r#"{"path":"src/lib.rs"}"#,
+            Some(0),
+            Some(meta),
+        )
+        .expect("begin tool call with metadata");
+    db.mark_tool_running(workspace, &ticket)
+        .expect("mark running");
+    db.finish_tool_call(
+        workspace,
+        &ticket,
+        &ToolCallResult::completed(Some(r#"{"ok":true}"#.into())),
+    )
+    .expect("finish tool call");
+
+    let loaded = db
+        .load_chat_session(workspace, &turn.session_id)
+        .expect("load session")
+        .expect("session exists");
+    let assistant = loaded
+        .iter()
+        .find(|m| m.external_id == turn.assistant_message_id)
+        .expect("assistant message");
+    assert_eq!(assistant.tools.len(), 1);
+    assert_eq!(
+        assistant.tools[0].provider_metadata_json.as_deref(),
+        Some(meta)
+    );
+
+    let tools = db
+        .load_tool_calls_for_session(workspace, &turn.session_id)
+        .expect("load tools");
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].provider_metadata_json.as_deref(), Some(meta));
+
+    db.finish(
+        workspace,
+        &turn.assistant_message_id,
+        &[],
+        &TurnOutcome::Complete {
+            stop_reason: Some("complete".into()),
+        },
+        Usage::default(),
+    )
+    .expect("finish turn");
+
+    let forked = db
+        .fork_chat_session(workspace, &turn.session_id, None)
+        .expect("fork session");
+    let forked_tools = db
+        .load_tool_calls_for_session(workspace, &forked.session_id)
+        .expect("load forked tools");
+    assert_eq!(forked_tools.len(), 1);
+    assert_eq!(
+        forked_tools[0].provider_metadata_json.as_deref(),
+        Some(meta)
+    );
+}

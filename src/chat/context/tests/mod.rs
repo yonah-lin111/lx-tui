@@ -94,6 +94,7 @@ fn tool(
         completed_at_ms: None,
         duration_ms: None,
         model_output: None,
+        provider_metadata_json: None,
     }
 }
 

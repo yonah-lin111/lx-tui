@@ -263,6 +263,7 @@ fn reloaded_message_subtracts_ask_tool_waiting_duration() {
             completed_at_ms: Some(12_000),
             duration_ms: Some(10_000),
             model_output: None,
+            provider_metadata_json: None,
         }],
         attachments: Vec::new(),
         turn_stats: Default::default(),

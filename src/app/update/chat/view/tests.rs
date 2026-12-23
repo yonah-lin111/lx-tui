@@ -31,6 +31,7 @@ fn tool(position: i64, call_id: &str, name: &str, status: &str) -> ToolCallRecor
         completed_at_ms: Some(200),
         duration_ms: Some(100),
         model_output: None,
+        provider_metadata_json: None,
     }
 }
 

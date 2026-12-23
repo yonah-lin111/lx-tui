@@ -372,6 +372,7 @@ fn db_tool(
         completed_at_ms: Some(1_100),
         duration_ms: Some(100),
         model_output: None,
+        provider_metadata_json: None,
     }
 }
 

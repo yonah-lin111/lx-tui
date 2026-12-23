@@ -37,6 +37,8 @@ pub struct ToolCallRecord {
     pub duration_ms: Option<i64>,
     /// 模型可见结果文本（同轮采样与历史回放共用）；v34 之前的旧行为 NULL。
     pub model_output: Option<String>,
+    /// 供应商专属元数据（如 Gemini `{"google":{"thoughtSignature":"..."}}`）；v56 新增。
+    pub provider_metadata_json: Option<String>,
 }
 
 /// pending 落库成功后的执行票据；只有持有 ticket 才能推进该次调用。
@@ -146,6 +148,31 @@ impl Database {
         arguments_json: &str,
         preferred_position: Option<i64>,
     ) -> Result<ToolCallTicket> {
+        self.begin_tool_call_with_metadata(
+            workspace,
+            session_id,
+            message_id,
+            call_id,
+            name,
+            arguments_json,
+            preferred_position,
+            None,
+        )
+    }
+
+    /// 记录一次工具调用的 pending 行（可选复用时间线位置并写入供应商元数据）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_tool_call_with_metadata(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        message_id: &str,
+        call_id: &str,
+        name: &str,
+        arguments_json: &str,
+        preferred_position: Option<i64>,
+        provider_metadata_json: Option<&str>,
+    ) -> Result<ToolCallTicket> {
         if arguments_json.len() > MAX_TOOL_ARGUMENT_BYTES {
             return Err(DbError::ToolArgumentTooLarge);
         }
@@ -204,8 +231,8 @@ impl Database {
             .execute(
                 r#"INSERT INTO agent_tool_call
                    (external_id, session_id, message_id, call_id, name, arguments_json,
-                    position, status, started_at_ms)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)"#,
+                    position, status, started_at_ms, provider_metadata_json)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9)"#,
                 params![
                     new_external_id("tool"),
                     session_id,
@@ -215,6 +242,7 @@ impl Database {
                     arguments_json,
                     position,
                     started_at_ms,
+                    provider_metadata_json,
                 ],
             )
             .map_err(classify_insert_error)?;
@@ -349,7 +377,7 @@ impl Database {
         let mut statement = self.conn.prepare(
             r#"SELECT t.call_id, t.message_id, t.name, t.arguments_json, t.position, t.status,
                       t.result_json, t.error_text, t.started_at_ms, t.completed_at_ms, t.duration_ms,
-                      t.model_output
+                      t.model_output, t.provider_metadata_json
                FROM agent_tool_call t
                JOIN agent_message m ON m.external_id = t.message_id
                WHERE t.session_id = ?1
@@ -381,7 +409,8 @@ impl Database {
 }
 
 /// 列名顺序固定：call_id, message_id, name, arguments_json, position, status,
-/// result_json, error_text, started_at_ms, completed_at_ms, duration_ms。
+/// result_json, error_text, started_at_ms, completed_at_ms, duration_ms, model_output,
+/// provider_metadata_json。
 pub(super) fn read_tool_call_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ToolCallRecord> {
     Ok(ToolCallRecord {
         call_id: row.get(0)?,
@@ -396,6 +425,7 @@ pub(super) fn read_tool_call_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
         completed_at_ms: row.get(9)?,
         duration_ms: row.get(10)?,
         model_output: row.get(11)?,
+        provider_metadata_json: row.get(12)?,
     })
 }
 

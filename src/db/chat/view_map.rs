@@ -59,6 +59,7 @@ pub fn chat_message_tool_views(
                 completed_at_ms: None,
                 duration_ms: None,
                 model_output: call.model_output.clone(),
+                provider_metadata_json: None,
             }),
             crate::app::state::AssistantStepView::Part { .. }
             | crate::app::state::AssistantStepView::Hook { .. }

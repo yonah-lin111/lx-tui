@@ -62,6 +62,7 @@ fn tool(
         completed_at_ms: Some(1),
         duration_ms: Some(1),
         model_output: model_output.map(str::to_string),
+        provider_metadata_json: None,
     }
 }
 
