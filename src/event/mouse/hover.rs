@@ -396,7 +396,13 @@ pub(crate) fn handle_mouse_moved(
     let right_tab_hover = if hovering_toast || (state.prompt_collapsed && !view.compact) {
         None
     } else {
-        ui::right_panel::tab_at(view.right_panel, mouse.column, mouse.row)
+        ui::right_panel::tab_at_scrolled(
+            view.right_panel,
+            state.right_tab,
+            state.right_tab_scroll,
+            mouse.column,
+            mouse.row,
+        )
     };
     if update::set_right_tab_hover(state, right_tab_hover) {
         *dirty = true;

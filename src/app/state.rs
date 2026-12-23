@@ -219,6 +219,8 @@ pub struct AppState {
     pub right_tab: RightTab,
     /// 鼠标悬停的 tab（仅未激活那个会显示悬停反馈）。
     pub right_tab_hover: Option<RightTab>,
+    /// 右侧容器顶边框 Tab 水平滚动起始下标（窄宽放不下全部 5 个 Tab 时生效）。
+    pub right_tab_scroll: usize,
     /// 右侧容器全局 `Web` 面板的稳定标识（不加入工作区布局树，不启动 PTY）。
     pub right_web_id: PaneId,
     /// 右侧容器全局 `Web` 面板载荷（纯 Web 模式 `Lx` 对话，跨工作区与 Tab 保活）。
@@ -550,6 +552,7 @@ impl AppState {
             prompt_left: false,
             right_tab: RightTab::Prompt,
             right_tab_hover: None,
+            right_tab_scroll: 0,
             right_web_id: PaneId::alloc(),
             right_web: Pane::right_web(),
             docs: Prompt::new_docs(PaneId::alloc()),

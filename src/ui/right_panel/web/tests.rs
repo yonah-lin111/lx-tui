@@ -98,17 +98,8 @@ fn right_panel_web_renders_welcome_and_reports_cursor_when_focused() {
     );
     assert!(!compact_text.contains("[▶]"), "{compact_text}");
     assert!(!compact_text.contains("[pin]"), "{compact_text}");
-    let compact_view = crate::ui::layout::compute_with_panel(
-        compact_area,
-        &compact_cfg,
-        state.sidebar_collapsed,
-        state.sidebar_width,
-        state.prompt_collapsed,
-        state.prompt_width,
-        state.prompt_left,
-        state.panes_collapsed,
-        state.compact_panel(),
-    );
+    let compact_view =
+        crate::ui::layout::compute_for_state(compact_area, &compact_cfg, &state);
     assert_eq!(
         compact_buf[(
             compact_view.compact_right_button.x,
