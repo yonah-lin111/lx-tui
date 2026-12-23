@@ -469,6 +469,12 @@ pub(crate) fn detail_of(
                 crate::app::state::AskDetailView::from_async_questions(questions),
             ))
         }
+        ToolExecutionResult::Read { skill: Some(_), .. } => {
+            crate::app::state::ToolDetailView::from_tool(
+                result_json,
+                arguments_json.unwrap_or("{}"),
+            )
+        }
         ToolExecutionResult::Edit { .. }
         | ToolExecutionResult::Write { .. }
         | ToolExecutionResult::Failed { .. } => {

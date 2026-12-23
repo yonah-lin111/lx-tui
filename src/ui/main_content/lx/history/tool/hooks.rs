@@ -95,7 +95,9 @@ fn header_cols_of(call: &ToolCallView, width: u16) -> Option<(u16, u16)> {
         None if super::work_mode::is_work_mode_tool_name(&call.name) => {
             super::work_mode::header_cols(call, width)
         }
-        Some(ToolDetailView::File(_)) | None => super::file_summary::header_cols(call, width),
+        Some(ToolDetailView::File(_)) | Some(ToolDetailView::Skill(_)) | None => {
+            super::file_summary::header_cols(call, width)
+        }
     }
 }
 

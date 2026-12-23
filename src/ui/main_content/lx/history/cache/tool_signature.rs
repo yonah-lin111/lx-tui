@@ -345,6 +345,9 @@ pub(super) fn tool_signature(
                 }
             }
         }
+        Some(ToolDetailView::Skill(_)) => {
+            hash.write_u8(14);
+        }
     }
 }
 

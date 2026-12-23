@@ -192,6 +192,13 @@ pub(crate) fn derive_tool_detail(
                     .map(ToolDetailView::WebSearch)
             })
             .flatten()
+    } else if name == "read" {
+        result_json
+            .and_then(|json| {
+                crate::app::state::SkillDetailView::from_result_json(json, arguments_json)
+            })
+            .or_else(|| crate::app::state::SkillDetailView::from_arguments(arguments_json))
+            .map(ToolDetailView::Skill)
     } else {
         ToolDetailView::from_tool(result_json, arguments_json)
             .or_else(|| ToolDetailView::file_detail(result_json))

@@ -178,7 +178,9 @@ pub(super) fn rows_with_group(
         None if work_mode::is_work_mode_tool_name(&call.name) => {
             work_mode::rows(call, width, folds.body)
         }
-        Some(crate::app::state::ToolDetailView::File(_)) | None => {
+        Some(crate::app::state::ToolDetailView::File(_))
+        | Some(crate::app::state::ToolDetailView::Skill(_))
+        | None => {
             HEADER_ROWS + file_summary::detail_rows_with_group(call, width, folds.body, in_group)
         }
     }
@@ -583,7 +585,9 @@ pub(super) fn draw_animated(
             );
             return;
         }
-        Some(crate::app::state::ToolDetailView::File(_)) | None => {}
+        Some(crate::app::state::ToolDetailView::File(_))
+        | Some(crate::app::state::ToolDetailView::Skill(_))
+        | None => {}
     }
     if rect.width == 0 {
         return;
@@ -721,7 +725,9 @@ pub(super) fn has_expandable_content_with_group(
         }
         None if call.name == "change_directory" => cwd::has_more(call, width),
         None if work_mode::is_work_mode_tool_name(&call.name) => work_mode::has_more(call, width),
-        Some(crate::app::state::ToolDetailView::File(_)) | None => {
+        Some(crate::app::state::ToolDetailView::File(_))
+        | Some(crate::app::state::ToolDetailView::Skill(_))
+        | None => {
             file_summary::detail_content_rows_with_group(call, width, true, in_group)
                 > file_summary::detail_content_rows_with_group(call, width, false, in_group)
         }
@@ -1071,7 +1077,9 @@ pub(super) fn card_regions_with_group(
                 clickable: true,
             }]
         }
-        Some(crate::app::state::ToolDetailView::File(_)) | None => {
+        Some(crate::app::state::ToolDetailView::File(_))
+        | Some(crate::app::state::ToolDetailView::Skill(_))
+        | None => {
             // 展开前后行数不变就不登记：留下一个点了没反应的点击面只会误导。
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();

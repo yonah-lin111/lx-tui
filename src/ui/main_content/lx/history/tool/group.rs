@@ -104,7 +104,9 @@ pub(crate) fn display_verb(call: &ToolCallView) -> String {
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
             super::file_diff::verb_of(call).to_string()
         }
-        Some(ToolDetailView::File(_)) | None => super::verb_label(call),
+        Some(ToolDetailView::File(_)) | Some(ToolDetailView::Skill(_)) | None => {
+            super::verb_label(call)
+        }
     }
 }
 
@@ -430,7 +432,7 @@ pub(crate) fn draw_body_animated(
         None if super::work_mode::is_work_mode_tool_name(&call.name) => {
             super::work_mode::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
-        Some(ToolDetailView::File(_)) | None => {
+        Some(ToolDetailView::File(_)) | Some(ToolDetailView::Skill(_)) | None => {
             super::file_summary::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
     }
