@@ -43,7 +43,8 @@ pub(crate) use limits::TRUNCATED_MARKER;
 pub use limits::{MAX_TOOL_RESULT_REPLAY_BYTES, truncate_result_for_replay};
 use replay::{PlannedTurn, plan_turns, planned_tokens};
 pub(crate) use replay::{
-    assistant_items, is_replayable_assistant_status, strip_ui_diff_json, turn_status_marker,
+    ReplayModel, assistant_items, assistant_items_for_model, is_replayable_assistant_status,
+    strip_ui_diff_json, turn_status_marker,
 };
 pub use switches::wrap_hook_context;
 
@@ -206,7 +207,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         .filter(|message| message.sequence > start_after)
         .cloned()
         .collect();
-    let mut planned = plan_turns(&retained);
+    let mut planned = plan_turns(&retained, Some(ReplayModel::from_snapshot(input.model)));
     strip_old_tool_images(&mut planned);
     if !input.supports_image_input {
         strip_all_tool_images(&mut planned);

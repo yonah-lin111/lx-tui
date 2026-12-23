@@ -151,7 +151,13 @@ impl ExecSubagentPool {
                 }
                 _ => items.push(ModelItem::UserText(user_text)),
             }
-            let mut assistant_items = crate::chat::context::assistant_items(assistant);
+            let mut assistant_items = crate::chat::context::assistant_items_for_model(
+                assistant,
+                Some(crate::chat::context::ReplayModel::new(
+                    &child_model.provider,
+                    &child_model.model,
+                )),
+            );
             if let Some(marker) = status_marker {
                 assistant_items.retain(|item| {
                     !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty())
