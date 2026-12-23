@@ -123,8 +123,8 @@
 | 类别 | 步骤 | 行为 |
 | --- | --- | --- |
 | 纳入折叠 | `read` / `search` / `web_search` / `curr_time` / `exec_command` / `write_stdin` / MCP（含 resources 桥接）/ 未知工具 | 计入摘要组 |
-| 条件纳入 | 未手动展开的 `Thought`（`PartKind::Reasoning`），且与至少 1 个可折叠工具相邻 | 吸收进组（`Thought for 900ms`）；独立存在时保持 `● Thought · 320ms` 原样 |
-| 保持展开（打断分组） | 助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
+| 条件纳入 | 未手动展开的 `Thought`（`PartKind::Reasoning`），且与至少 1 个可折叠工具相邻；**夹在可折叠工具之间的短非结构化过程独白**（`PartKind::Text`，非流式末尾、非空行数 `<= 2`、字符数 `<= 220`、无标题/列表/代码块/表格/引用/流程图干线） | 思考计入摘要头（`Thought for 900ms`）；短独白折叠态不污染摘要头计数，展开态按 `style::muted()` 压暗渲染并共享 `chat_summary_expanded_bg()` 浅灰底 |
+| 保持展开（打断分组） | 首句方向说明、多行/结构化关键发现与末尾/非折叠工具前的助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
 
 - 门槛：组内 **>= 1** 个可折叠工具即折叠（`» Ran 1 shell command`），不需要满 2 个调用。
 - 尾部 `Thought` 不吸收：组止于最后一个可折叠工具之后，`Run command → Thought → 正文` 的尾随思考仍是独立思考块（流式时照常显示 `● Thinking` 呼吸）。

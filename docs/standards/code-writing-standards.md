@@ -20,6 +20,7 @@
 - 不提第三方品牌（`Codex`/`OpenAI`/`Anthropic` 等），不承诺项目没有的能力（沙箱、审批、MCP、图片）。
 - **agent 身份名固定为 `lx`，不可变、不可配置**（`chat::prompt::AGENT_NAME` 是唯一来源）；禁止通过环境变量、命令行参数、设置项或模型输出去改名。提示首行必须与 `AGENT_NAME` 一致（有测试锁定）；确实要改名等于换 agent，必须同时递增 `PROMPT_VERSION`、更新提示正文/测试/文档。
 - 系统提示的章节结构对齐 codex `base_instructions`（personality / language / AGENTS.md / responsiveness / planning / task execution / validation / ambition vs precision / progress / final message / tools / workspace）；改结构时同步改 `PROMPT_VERSION` 与对应测试。
+- **中间正文阶段/发现驱动纪律**：`## Responsiveness` 要求多步任务首轮工具调用前最多 1 句简短方向说明（简单查询跳过），严禁播报常规 `read`/`search`/查图/`edit`/验证命令，推理留在 thinking 通道；仅在开启新主要阶段、具体发现、权衡/阻塞或计划变更时发 1 句更新。`## Presenting your work and final message` 要求最终回答必须完全自包含（不依赖先前进度播报）。
 - 默认回复语言跟随用户当前输入的语言：提示中写明“不自作主张切换语言，只有用户明确要求才改用指定语言”，不得把某一种语言钉死为默认值。
 - 提示是每次请求的固定开销：系统提示预算 12 KiB、含环境快照的完整提示 16 KiB，超限由测试拦截。
 - **单条 system 消息不得超过 2000 长度单位，单位是 UTF-16 码元**（不是 Unicode 字符：代理跑在 JS 里，emoji 计 2）。实测 9router 的 CodeBuddy CN 执行器（`cbcn/*` 模型）会把超长 system 消息**整条替换**成中性提示，模型随即自称「混元 / AI 助手」，lx 的身份与全部规则失效。
