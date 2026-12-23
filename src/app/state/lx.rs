@@ -68,8 +68,8 @@ pub use chat::{
     McpDetailView, McpImageView, ModelsSnapshot, OriginalImageDownloadState, PendingShell,
     PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, QueuedSubmission,
     RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, SkillDetailView,
-    StickyTargetSurface, SubagentDetailView, ToolCallView, ToolDetailView, ToolStatus,
-    ToolSummary, UserShellView, WebSearchDetailView, WorkModeToolDetailView,
+    StickyTargetSurface, SubagentDetailView, ToolCallView, ToolDetailView, ToolStatus, ToolSummary,
+    UserShellView, WebSearchDetailView, WorkModeToolDetailView,
 };
 pub use compact::{CompactNoticeView, LxCompact};
 pub use composer::DetailComposer;

@@ -37,13 +37,8 @@ fn source_tag(view: &SkillDetailView) -> &str {
     match view.source.as_str() {
         "system" => "system",
         "agents" => "agents",
-        "lx" => {
-            if view.scope == "project" {
-                "project"
-            } else {
-                "user"
-            }
-        }
+        "lx" if view.scope == "project" => "project",
+        "lx" => "user",
         other if !other.is_empty() => other,
         _ => "user",
     }

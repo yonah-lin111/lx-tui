@@ -73,7 +73,10 @@ fn left_button_shows_star_when_agent_working_and_fills_when_sidebar_focused() {
     assert_eq!(v.compact_left_button.width, 5);
     let buffer = draw(&state, 120, 24);
     let nav = row(&buffer, 0, 120);
-    assert!(nav.starts_with(text::COMPACT_LEFT_ACTIVE_LABEL), "got: {nav}");
+    assert!(
+        nav.starts_with(text::COMPACT_LEFT_ACTIVE_LABEL),
+        "got: {nav}"
+    );
 
     state.set_focus(FocusedContainer::Sidebar);
     let v = view(&state, 120, 24);

@@ -142,7 +142,11 @@ pub fn tab_bar_layout(panel: Rect, active: RightTab, scroll: usize) -> RightTabB
     let tabs_start = left_rect.right();
     let tabs_end = right_rect.x;
     let tabs_budget = tabs_end.saturating_sub(tabs_start);
-    let min_single = ALL_RIGHT_TABS.iter().map(|t| tab_width(*t)).max().unwrap_or(0);
+    let min_single = ALL_RIGHT_TABS
+        .iter()
+        .map(|t| tab_width(*t))
+        .max()
+        .unwrap_or(0);
 
     if right_rect.x <= left_rect.right() || tabs_budget < min_single {
         // 极窄降级：能完整放下当前激活 Tab 时仅显示它；连单个完整 Tab 都放不下则不画任何 Tab。
@@ -167,7 +171,9 @@ pub fn tab_bar_layout(panel: Rect, active: RightTab, scroll: usize) -> RightTabB
         }
     }
     let effective_scroll = scroll.min(max_scroll);
-    let end = fit_tabs_end(effective_scroll, tabs_budget).max(effective_scroll + 1).min(ALL_RIGHT_TABS.len());
+    let end = fit_tabs_end(effective_scroll, tabs_budget)
+        .max(effective_scroll + 1)
+        .min(ALL_RIGHT_TABS.len());
 
     let mut tabs = Vec::with_capacity(end.saturating_sub(effective_scroll));
     let mut x = tabs_start;
@@ -241,10 +247,10 @@ pub fn tab_hit(
     {
         return Some(RightTabHit::ScrollRight);
     }
-    layout
-        .tabs
-        .into_iter()
-        .find_map(|(tab, rect)| rect.contains((column, row).into()).then_some(RightTabHit::Tab(tab)))
+    layout.tabs.into_iter().find_map(|(tab, rect)| {
+        rect.contains((column, row).into())
+            .then_some(RightTabHit::Tab(tab))
+    })
 }
 
 /// 携带状态命中 tab；未命中或落在滚动按钮上返回 None。

@@ -197,8 +197,8 @@ fn expanded_card_shows_description_path_and_capped_preview_with_bg_only_on_conte
 fn narrow_cjk_and_long_path_rows_match_drawn_rows_exactly() {
     let mut view = sample_view();
     view.description = "这是一段用于测试窄屏折行与行高严格一致性的中文技能说明文本".into();
-    view.path = "/very/long/nested/directory/structure/.lx-t-dev/skills/.system/lx-grill/SKILL.md"
-        .into();
+    view.path =
+        "/very/long/nested/directory/structure/.lx-t-dev/skills/.system/lx-grill/SKILL.md".into();
     let call = skill_call(ToolStatus::Completed, view.clone(), None);
 
     for width in [12u16, 20, 32, 48, 80] {

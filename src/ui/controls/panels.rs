@@ -155,8 +155,12 @@ pub fn prompt_pin_at(view: &layout::ViewLayout, state: &AppState, column: u16, r
             state.right_tab,
             crate::app::state::RightTab::Prompt | crate::app::state::RightTab::Todo
         )
-        && prompt_pin_button_in(view.right_panel, state.prompt_pinned.is_some(), view.compact)
-            .is_some_and(|area| area.contains((column, row).into()))
+        && prompt_pin_button_in(
+            view.right_panel,
+            state.prompt_pinned.is_some(),
+            view.compact,
+        )
+        .is_some_and(|area| area.contains((column, row).into()))
 }
 
 /// 在面板底边与 agents 表头绘制折叠按钮与 prompt 钉住按钮，必须晚于面板内容渲染。

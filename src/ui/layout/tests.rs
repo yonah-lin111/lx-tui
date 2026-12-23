@@ -244,9 +244,7 @@ fn compact_exit_button_degrades_progressively_with_width() {
 
     let medium_compact = compute_for_state(Rect::new(0, 0, 40, 24), &config, &state);
     assert_eq!(medium_compact.compact_exit_button.width, 3);
-    assert!(
-        medium_compact.compact_right_button.right() < medium_compact.compact_exit_button.x
-    );
+    assert!(medium_compact.compact_right_button.right() < medium_compact.compact_exit_button.x);
 
     let tiny_compact = compute_for_state(Rect::new(0, 0, 24, 24), &config, &state);
     assert_eq!(tiny_compact.compact_exit_button.width, 0);

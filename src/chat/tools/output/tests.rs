@@ -1610,12 +1610,12 @@ fn read_skill_meta_only_serializes_when_present_and_preserves_model_text() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
-        skill: Some(crate::skills::SkillReadMeta {
+        skill: Some(Box::new(crate::skills::SkillReadMeta {
             name: "lx-grill".into(),
             description: "Interview the user".into(),
             scope: "user".into(),
             source: "system".into(),
-        }),
+        })),
     };
 
     assert_eq!(format_for_model(&base), format_for_model(&with_skill));

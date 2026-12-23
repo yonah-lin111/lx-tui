@@ -216,10 +216,9 @@ pub fn match_registered_skill_path_cached_in_entries(
     if !is_skill_file_name(file_name) {
         return None;
     }
-    if let Some(entry) = entries
-        .iter()
-        .find(|entry| entry.path == candidate || same_skill_parent_and_name(&entry.path, &candidate))
-    {
+    if let Some(entry) = entries.iter().find(|entry| {
+        entry.path == candidate || same_skill_parent_and_name(&entry.path, &candidate)
+    }) {
         return Some(SkillReadMeta::from_entry(entry));
     }
     // 兼容目录级 symlink 别名：要求位于已知 skill 根下且父目录名唯一命中。

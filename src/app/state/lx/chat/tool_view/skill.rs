@@ -128,8 +128,8 @@ impl SkillDetailView {
             .get("truncated")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let range = (start_line > 0 && end_line >= start_line)
-            .then(|| format!("{start_line}-{end_line}"));
+        let range =
+            (start_line > 0 && end_line >= start_line).then(|| format!("{start_line}-{end_line}"));
         let read_lines = if start_line > 0 && end_line >= start_line {
             Some(end_line.saturating_sub(start_line).saturating_add(1))
         } else {
@@ -206,10 +206,7 @@ fn extract_preview(content: &str, start_line: usize) -> (Vec<String>, usize) {
         .unwrap_or(body_slice.len());
     let trimmed = &body_slice[start..];
     if trimmed.len() <= PREVIEW_LINE_CAP {
-        (
-            trimmed.iter().map(|line| (*line).to_string()).collect(),
-            0,
-        )
+        (trimmed.iter().map(|line| (*line).to_string()).collect(), 0)
     } else {
         let preview = trimmed[..PREVIEW_LINE_CAP]
             .iter()

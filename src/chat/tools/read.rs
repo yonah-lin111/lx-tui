@@ -218,7 +218,7 @@ fn read_file(
         std::fs::read(target).map_err(|error| path::map_io_error(&error, "read", target))?;
     let source = SourceText::parse(&bytes)?;
     let total_lines = source.lines.len();
-    let skill = crate::skills::match_registered_skill_path(target);
+    let skill = crate::skills::match_registered_skill_path(target).map(Box::new);
     // 常规非软链文件直接复用已读字节构造 RawImage（避免重复读盘 3 次）；
     // 仅符号链接需额外读取目录项自身的链接目标元数据。
     let version = if let Some(reads) = ctx.reads.as_ref() {
@@ -413,7 +413,7 @@ fn read_large_file_slice(
             offset_past_eof: (offset > seen_lines && (seen_lines > 0 || offset > 1))
                 .then_some(offset),
             large_file_slice: false,
-            skill: crate::skills::match_registered_skill_path(target),
+            skill: crate::skills::match_registered_skill_path(target).map(Box::new),
         });
     }
 
@@ -435,7 +435,7 @@ fn read_large_file_slice(
         image: None,
         offset_past_eof: None,
         large_file_slice: true,
-        skill: crate::skills::match_registered_skill_path(target),
+        skill: crate::skills::match_registered_skill_path(target).map(Box::new),
     })
 }
 

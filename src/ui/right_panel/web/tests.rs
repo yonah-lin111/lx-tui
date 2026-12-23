@@ -98,8 +98,7 @@ fn right_panel_web_renders_welcome_and_reports_cursor_when_focused() {
     );
     assert!(!compact_text.contains("[▶]"), "{compact_text}");
     assert!(!compact_text.contains("[pin]"), "{compact_text}");
-    let compact_view =
-        crate::ui::layout::compute_for_state(compact_area, &compact_cfg, &state);
+    let compact_view = crate::ui::layout::compute_for_state(compact_area, &compact_cfg, &state);
     assert_eq!(
         compact_buf[(
             compact_view.compact_right_button.x,

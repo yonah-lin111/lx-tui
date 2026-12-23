@@ -136,7 +136,10 @@ pub fn compute_with_panel(
     compact_panel: Option<CompactPanel>,
 ) -> ViewLayout {
     if area.width > 0 && area.width <= config.narrow_width {
-        return compact_layout(area, CompactHeaderSpec::default_for(compact_panel, area.width));
+        return compact_layout(
+            area,
+            CompactHeaderSpec::default_for(compact_panel, area.width),
+        );
     }
     let sidebar_width = resolved_sidebar_width(area, config, sidebar_collapsed, sidebar_width);
     let left_panel = Rect {
