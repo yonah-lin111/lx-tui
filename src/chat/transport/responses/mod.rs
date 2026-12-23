@@ -24,9 +24,8 @@ use super::super::transport::tools::{
     HistoryBlock, ToolCallBuffer, arguments_string, history_blocks, normalize_or_defer_arguments,
     openai_responses_tools, protocol_error,
 };
-use super::{StreamDecoder, TransportRequest, join_url, json_i64, json_str, segments_to_deltas};
+use super::{StreamDecoder, TransportRequest, join_url, json_i64, json_str};
 use crate::chat::events::{ChatDelta, ChatRequest, ModelStepStop, PartDelta, PartKind, StopReason};
-use crate::chat::thinking::TagSplitter;
 
 /// 官方 Responses API 基础 URL。
 const OFFICIAL_BASE: &str = "https://api.openai.com/v1";
@@ -233,7 +232,6 @@ fn input_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
 /// Responses SSE 解码器。
 #[derive(Debug, Default)]
 pub struct Decoder {
-    splitter: TagSplitter,
     finished: bool,
     /// 跨帧工具参数缓冲（按 `output_index` 聚合；每响应独立实例）。
     calls: ToolCallBuffer,
@@ -255,7 +253,12 @@ impl StreamDecoder for Decoder {
         match event {
             "response.output_text.delta" => {
                 if let Some(text) = json_str(&value, "delta") {
-                    out.extend(segments_to_deltas(self.splitter.feed(text)));
+                    // 原生结构化思考协议：正文不经过 TagSplitter，避免字面量 `<think>` 误切。
+                    out.push(ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: text.into(),
+                        metadata: None,
+                    }));
                 }
             }
             // summary reasoning：独立 reasoning part，带 summary 来源元数据。
@@ -432,7 +435,7 @@ impl StreamDecoder for Decoder {
     }
 
     fn finish(&mut self) -> Vec<ChatDelta> {
-        segments_to_deltas(self.splitter.finish())
+        Vec::new()
     }
 
     fn has_completion(&self) -> bool {
