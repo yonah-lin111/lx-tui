@@ -288,6 +288,189 @@ fn unbind_all_prompt_todo_pages_effect_clears_rows_in_every_workspace() {
 }
 
 #[test]
+fn unbind_all_effect_clears_loaded_tree_bindings_and_snapshot() {
+    let (mut service, mut state, cwd, _db_path) = trusted_service("unbind-loaded-tree");
+    let database = service.db.as_ref().expect("db");
+    database
+        .create_prompt_with_bindings(
+            &cwd,
+            None,
+            "Open",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "body".into(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-race".into())),
+            }],
+        )
+        .expect("seed bound prompt");
+    service.pump(&mut state);
+    let page_id = state.workspaces[0].prompt_panel.tree.items()[0].pages[0]
+        .id
+        .saved()
+        .expect("saved page");
+    assert_eq!(
+        state.workspaces[0].prompt_panel.tree.items()[0].pages[0].todo_binding,
+        Some(PromptTodoBinding::Item("todo-race".into()))
+    );
+    service.load_todos(&mut state);
+    assert_eq!(state.todo.saved_prompt_bindings().len(), 1);
+
+    state.effects.push(Effect::UnbindAllPromptTodoPages {
+        targets: vec![PromptTodoBinding::Item("todo-race".into())],
+    });
+    assert!(service.pump(&mut state));
+    let page = state.workspaces[0].prompt_panel.tree.items()[0]
+        .page(PromptPageId::Saved(page_id))
+        .expect("page");
+    assert_eq!(
+        page.todo_binding, None,
+        "异步重载后按 target 清内存树防复活"
+    );
+    assert!(state.todo.saved_prompt_bindings().is_empty());
+}
+
+#[test]
+fn save_draft_effect_syncs_superseded_binding_in_other_loaded_workspace() {
+    let (mut service, mut state, cwd, _db_path) = trusted_service("save-draft-cross-ws");
+    let other_cwd = workspace_path("save-draft-cross-ws-other");
+    let other_prompt_id = {
+        let db = service.db.as_ref().expect("db");
+        db.create_prompt_with_bindings(
+            &other_cwd,
+            None,
+            "Other Bound",
+            &[PromptPageInput {
+                name: "Page 1".into(),
+                content: "other".into(),
+                todo_binding: Some(PromptTodoBinding::Item("todo-draft-race".into())),
+            }],
+        )
+        .expect("seed other prompt")
+        .0
+    };
+    state
+        .workspaces
+        .push(crate::app::state::Workspace::single_terminal(
+            "other".into(),
+            Some(other_cwd.clone()),
+        ));
+    let other_prompts = service
+        .db
+        .as_ref()
+        .expect("db")
+        .list_prompts(&other_cwd)
+        .expect("list other");
+    crate::app::update::apply_prompt_tree(&mut state, 1, &other_cwd, Vec::new(), other_prompts);
+    assert_eq!(
+        state.workspaces[1]
+            .prompt_panel
+            .tree
+            .item(other_prompt_id)
+            .expect("item")
+            .pages[0]
+            .todo_binding,
+        Some(PromptTodoBinding::Item("todo-draft-race".into()))
+    );
+
+    state.effects.push(Effect::SaveDraft {
+        workspace: cwd.clone(),
+        folder_id: None,
+        name: "Winner".into(),
+        pages: vec![PromptPageDraft {
+            name: "Page 1".into(),
+            content: "winner".into(),
+            todo_binding: Some(PromptTodoBinding::Item("todo-draft-race".into())),
+        }],
+        active: 0,
+    });
+    assert!(service.pump(&mut state));
+    assert_eq!(
+        state.workspaces[1]
+            .prompt_panel
+            .tree
+            .item(other_prompt_id)
+            .expect("item")
+            .pages[0]
+            .todo_binding,
+        None,
+        "SaveDraft 事务抢占后必须同步其它已打开工作区内存树"
+    );
+}
+
+#[test]
+fn load_todos_convergence_clears_loaded_tree_duplicate_pages() {
+    let (mut service, mut state, cwd, _db_path) = trusted_service("load-converge-tree");
+    let database = service.db.as_ref().expect("db");
+    let prompt_a = database
+        .create_prompt(&cwd, None, "A", &[("Page 1".into(), "a".into())])
+        .expect("create a");
+    let prompt_b = database
+        .create_prompt(&cwd, None, "B", &[("Page 1".into(), "b".into())])
+        .expect("create b");
+    let prompts = database.list_prompts(&cwd).expect("list");
+    let page_of = |id: i64| -> i64 {
+        prompts
+            .iter()
+            .find(|prompt| prompt.id == id)
+            .expect("prompt")
+            .pages[0]
+            .id
+    };
+    let page_a = page_of(prompt_a);
+    let page_b = page_of(prompt_b);
+    for (page_id, age) in [(page_a, "-100 seconds"), (page_b, "-5 seconds")] {
+        database
+            .conn
+            .execute(
+                "UPDATE workspace_prompt_page
+                 SET todo_binding_kind = 'item', todo_binding_id = 'todo-tree-dup',
+                     updated_at = datetime('now', ?1)
+                 WHERE id = ?2",
+                rusqlite::params![age, page_id],
+            )
+            .expect("raw duplicate binding");
+    }
+    service.pump(&mut state);
+    assert_eq!(
+        state.workspaces[0]
+            .prompt_panel
+            .tree
+            .item(prompt_a)
+            .expect("a")
+            .page(PromptPageId::Saved(page_a))
+            .expect("page a")
+            .todo_binding,
+        Some(PromptTodoBinding::Item("todo-tree-dup".into())),
+        "重载首先按 DB 现状进入内存树"
+    );
+    service.load_todos(&mut state);
+    assert_eq!(
+        state.workspaces[0]
+            .prompt_panel
+            .tree
+            .item(prompt_a)
+            .expect("a")
+            .page(PromptPageId::Saved(page_a))
+            .expect("page a")
+            .todo_binding,
+        None,
+        "收敛后旧页内存树绑定同步清空"
+    );
+    assert_eq!(
+        state.workspaces[0]
+            .prompt_panel
+            .tree
+            .item(prompt_b)
+            .expect("b")
+            .page(PromptPageId::Saved(page_b))
+            .expect("page b")
+            .todo_binding,
+        Some(PromptTodoBinding::Item("todo-tree-dup".into()))
+    );
+    assert_eq!(state.todo.saved_prompt_bindings().len(), 1);
+}
+
+#[test]
 fn delete_workspace_history_refreshes_saved_prompt_bindings_and_open_tree() {
     let (mut service, mut state, open_cwd, _db_path) = trusted_service("del-ws-bindings");
     let closed = workspace_path("del-ws-bindings-closed");
@@ -949,7 +1132,8 @@ fn set_prompt_page_todo_binding_effect_steals_conflicting_page_everywhere() {
                 todo_binding: Some(PromptTodoBinding::Item("todo-x".into())),
             }],
         )
-        .expect("create a");
+        .expect("create a")
+        .0;
     let prompt_b = database
         .create_prompt_with_bindings(
             &cwd,
@@ -961,7 +1145,8 @@ fn set_prompt_page_todo_binding_effect_steals_conflicting_page_everywhere() {
                 todo_binding: Some(PromptTodoBinding::Item("todo-y".into())),
             }],
         )
-        .expect("create b");
+        .expect("create b")
+        .0;
     let prompts = database.list_prompts(&cwd).expect("list");
     let page_a = prompts
         .iter()

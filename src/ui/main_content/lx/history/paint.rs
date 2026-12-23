@@ -628,6 +628,17 @@ pub(crate) fn user_message_bg(
     }
 }
 
+/// 用户消息 token 样式：编辑器同款语义色叠加气泡底色；
+/// 无前景色的 token（如 `CodeBlock` / `Marker`）回落正文前景，避免落到终端默认色。
+pub(super) fn user_token_style(kind: crate::ui::markdown::TokenKind, bg: Style) -> Style {
+    let token = crate::ui::right_panel::prompt::token_style(kind);
+    if token.fg.is_none() {
+        style::chat_user_text_with(bg).patch(token)
+    } else {
+        token.patch(bg)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_user_text(
     grid: &mut Grid,
@@ -679,9 +690,7 @@ fn draw_user_text(
             }
             let span_style = match &span.kind {
                 UserSpanKind::Plain => style::chat_user_text_with(bg),
-                UserSpanKind::Token(kind) => {
-                    crate::ui::right_panel::prompt::token_style(*kind).patch(bg)
-                }
+                UserSpanKind::Token(kind) => user_token_style(*kind, bg),
                 UserSpanKind::CollapsedChip(kind) => {
                     style::pasted_chip_with(kind, history.custom_paste_items)
                 }

@@ -69,6 +69,19 @@ fn page_binding(page_id: i64, binding: PromptTodoBinding) -> PromptTodoPageBindi
 }
 
 #[test]
+fn blank_group_id_does_not_expand_members() {
+    let mut panel = TodoPanel::new();
+    let mut record =
+        TodoRecord::new("empty-group", TodoStatus::Todo, 0).with_group_id(Some(String::new()));
+    record.id = "todo-empty".into();
+    panel.replace(vec![record]);
+    assert_eq!(
+        panel.binding_targets_for_binding(&PromptTodoBinding::Group(String::new())),
+        vec![PromptTodoBinding::Group(String::new())]
+    );
+}
+
+#[test]
 fn saved_prompt_binding_snapshot_helpers_respect_targets_and_keep_page() {
     let mut panel = grouped_panel();
     panel.replace_saved_prompt_bindings(vec![

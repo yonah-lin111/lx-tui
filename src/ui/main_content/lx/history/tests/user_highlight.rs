@@ -29,7 +29,10 @@ fn assert_cell_bg(buf: &Buffer, x: u16, bg: Option<Color>) {
 }
 
 fn token_fg(kind: TokenKind) -> Color {
-    token_style(kind).fg.unwrap_or(Color::Reset)
+    token_style(kind)
+        .fg
+        .or_else(|| style::md_read_body().fg)
+        .unwrap_or(Color::Reset)
 }
 
 #[test]
@@ -129,11 +132,12 @@ fn user_message_highlight_keeps_plain_cells_regression() {
 #[test]
 fn user_message_highlight_preserves_surface_backgrounds() {
     let raw = "**bold** plain";
-    let surfaces: [(&str, Option<Color>); 4] = [
+    let surfaces: [(&str, Option<Color>); 5] = [
         ("main", style::chat_user_bg().bg),
         ("steer", style::chat_user_steer_bg().bg),
         ("private", style::chat_user_private_bg().bg),
         ("btw", style::chat_user_btw_bg().bg),
+        ("rewind", style::chat_user_target_bg().bg),
     ];
 
     for (label, expected_bg) in surfaces {
@@ -152,9 +156,12 @@ fn user_message_highlight_preserves_surface_backgrounds() {
             _ => crate::ui::main_content::lx::history::HistorySurface::Main,
         };
         let compact = LxCompact::default();
-        let source =
+        let mut source =
             crate::ui::main_content::lx::history::HistorySource::from_chat(&chat, &compact)
                 .with_surface(surface);
+        if label == "rewind" {
+            source.selected_rewind = Some((crate::app::state::RewindTargetKind::Turn, "user-1"));
+        }
         let area = Rect::new(0, 0, 40, 4);
         let mut grid = Grid::new(area);
         let mut cache = cache();

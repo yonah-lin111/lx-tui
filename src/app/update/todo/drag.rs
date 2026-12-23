@@ -110,6 +110,13 @@ pub fn finish_todo_drag(state: &mut AppState) -> bool {
                 state.run_stats.todos_completed += 1;
             }
             sync_current_date_todos(state);
+            if let Some(group_id) = state
+                .todo
+                .selected_item()
+                .and_then(|item| item.group_id.clone())
+            {
+                super::prompt::converge_prompt_bindings_for_group(state, &group_id);
+            }
             crate::app::update::sync_all_bound_pages_from_todos(state);
         }
     }

@@ -119,6 +119,8 @@ pub enum Effect {
         binding: Option<crate::db::PromptTodoBinding>,
     },
     /// 批量清除所有匹配 Todo 目标的 Prompt 页绑定（跨工作区，含未打开/未载入工作区）。
+    ///
+    /// 触发源：Todo 面板 `Unbind prompt`，以及 Temp 页抢占已保存页绑定时的 DB 排他清理。
     UnbindAllPromptTodoPages {
         targets: Vec<crate::db::PromptTodoBinding>,
     },

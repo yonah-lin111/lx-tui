@@ -177,6 +177,9 @@ impl TodoPanel {
 
     /// 聚合组全部成员 id（全作用域查找；不含组外条目）。
     fn group_member_ids(&self, group_id: &str) -> Vec<String> {
+        if group_id.trim().is_empty() {
+            return Vec::new();
+        }
         let matches = |record: &&TodoRecord| record.group_id.as_deref() == Some(group_id);
         self.items
             .iter()
@@ -196,7 +199,11 @@ impl TodoPanel {
     /// 聚合组为 `Group(group_id)` 加全部成员的 `Item(id)`（散落的成员绑定也算命中）。
     pub fn binding_targets_for_record(&self, record: &TodoRecord) -> Vec<PromptTodoBinding> {
         let mut targets = Vec::new();
-        if let Some(group_id) = record.group_id.as_deref() {
+        if let Some(group_id) = record
+            .group_id
+            .as_deref()
+            .filter(|group_id| !group_id.trim().is_empty())
+        {
             push_unique(&mut targets, PromptTodoBinding::Group(group_id.to_string()));
             for member in self.group_member_ids(group_id) {
                 push_unique(&mut targets, PromptTodoBinding::Item(member));
@@ -216,8 +223,10 @@ impl TodoPanel {
         match binding {
             PromptTodoBinding::Group(group_id) => {
                 let mut targets = vec![PromptTodoBinding::Group(group_id.clone())];
-                for member in self.group_member_ids(group_id) {
-                    push_unique(&mut targets, PromptTodoBinding::Item(member));
+                if !group_id.trim().is_empty() {
+                    for member in self.group_member_ids(group_id) {
+                        push_unique(&mut targets, PromptTodoBinding::Item(member));
+                    }
                 }
                 targets
             }
@@ -301,6 +310,48 @@ impl AppState {
             }
         }
         (changed, cleared_saved)
+    }
+
+    /// 清除所有工作区已载入内存树中命中 targets 的已保存页绑定（不动 Temp 页），
+    /// 返回被清掉的已保存页 id（供 DB 事务/异步重载后的内存同步）。
+    pub(crate) fn clear_saved_prompt_bindings_for_targets(
+        &mut self,
+        targets: &[PromptTodoBinding],
+    ) -> Vec<i64> {
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let mut cleared = Vec::new();
+        for workspace in &mut self.workspaces {
+            let item_ids: Vec<i64> = workspace
+                .prompt_panel
+                .tree
+                .items()
+                .iter()
+                .map(|item| item.id)
+                .collect();
+            for item_id in item_ids {
+                let Some(item) = workspace.prompt_panel.tree.item_mut(item_id) else {
+                    continue;
+                };
+                for page in &mut item.pages {
+                    let PromptPageId::Saved(page_id) = page.id else {
+                        continue;
+                    };
+                    if page
+                        .todo_binding
+                        .as_ref()
+                        .is_some_and(|binding| targets.contains(binding))
+                    {
+                        page.todo_binding = None;
+                        if !cleared.contains(&page_id) {
+                            cleared.push(page_id);
+                        }
+                    }
+                }
+            }
+        }
+        cleared
     }
 
     /// 按已保存页 id 清除所有工作区内存树里的绑定（DB 侧已被事务清除后的同步）。

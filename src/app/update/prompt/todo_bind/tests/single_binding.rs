@@ -239,6 +239,42 @@ fn group_and_member_item_bindings_conflict_and_same_page_rebind_survives() {
 }
 
 #[test]
+fn saved_page_without_persistence_key_does_not_clear_other_bindings() {
+    let mut state = seed_two_prompts();
+    assert!(edit_prompt_item(&mut state, 0, 20));
+    assert!(set_current_page_todo_binding(
+        &mut state,
+        Some(PromptTodoBinding::Item("todo-login".into()))
+    ));
+    state.effects.clear();
+
+    state.workspaces[0].cwd = None;
+    state.workspaces[0].git = None;
+    assert!(edit_prompt_item(&mut state, 0, 10));
+    assert!(
+        !set_current_page_todo_binding(
+            &mut state,
+            Some(PromptTodoBinding::Item("todo-login".into()))
+        ),
+        "无持久化键的 Saved 页必须直接拒绝，避免只清内存不落库"
+    );
+    assert_eq!(
+        page_binding(&state, 20, 200),
+        Some(PromptTodoBinding::Item("todo-login".into())),
+        "其它工作区/页绑定不得被误清"
+    );
+    assert_eq!(
+        state
+            .todo
+            .saved_prompt_bindings()
+            .iter()
+            .map(|entry| entry.page_id)
+            .collect::<Vec<_>>(),
+        vec![200]
+    );
+}
+
+#[test]
 fn saved_binding_steals_temp_page_without_db_unbind_effect() {
     let mut state = seed_two_prompts();
     let temp_id = match state.workspaces[0].prompt_panel.editing {

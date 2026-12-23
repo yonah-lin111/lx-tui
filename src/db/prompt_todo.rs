@@ -60,10 +60,12 @@ fn conflict_targets_for_binding(
     match binding {
         PromptTodoBinding::Group(group_id) => {
             push_unique_binding(&mut targets, PromptTodoBinding::Group(group_id.clone()));
-            let mut statement = conn.prepare("SELECT id FROM todo WHERE group_id = ?1")?;
-            let rows = statement.query_map(params![group_id], |row| row.get::<_, String>(0))?;
-            for row in rows {
-                push_unique_binding(&mut targets, PromptTodoBinding::Item(row?));
+            if !group_id.trim().is_empty() {
+                let mut statement = conn.prepare("SELECT id FROM todo WHERE group_id = ?1")?;
+                let rows = statement.query_map(params![group_id], |row| row.get::<_, String>(0))?;
+                for row in rows {
+                    push_unique_binding(&mut targets, PromptTodoBinding::Item(row?));
+                }
             }
         }
         PromptTodoBinding::Item(id) => {
@@ -130,7 +132,7 @@ fn clear_conflicting_pages(
     Ok(cleared)
 }
 
-/// 收敛扫描读取的原始绑定行。
+/// 快照/收敛扫描读取的原始绑定行。
 struct RawPromptTodoBindingRow {
     workspace_path: String,
     prompt_id: i64,
@@ -138,6 +140,41 @@ struct RawPromptTodoBindingRow {
     kind: Option<String>,
     id: Option<String>,
     updated_at: i64,
+}
+
+/// 查询全部非空绑定行，按 `updated_at DESC, page_id DESC` 排序。
+///
+/// `w.path IS NULL` 的无路径遗留工作区不进入快照模型（快照需要稳定路径键），
+/// 但 `clear_conflicting_pages` 仍会按 `(kind, id)` 清理其绑定行。
+fn query_raw_prompt_todo_binding_rows(
+    conn: &rusqlite::Connection,
+) -> Result<Vec<RawPromptTodoBindingRow>> {
+    let mut statement = conn.prepare(
+        r#"SELECT w.path, p.id, pg.id, pg.todo_binding_kind, pg.todo_binding_id,
+                  COALESCE(CAST(strftime('%s', pg.updated_at) AS INTEGER), 0)
+           FROM workspace_prompt_page pg
+           JOIN workspace_prompt p ON p.id = pg.prompt_id
+           JOIN workspace w ON w.external_id = p.workspace_id
+           WHERE pg.todo_binding_kind IS NOT NULL
+             AND pg.todo_binding_id IS NOT NULL
+             AND w.path IS NOT NULL
+           ORDER BY 6 DESC, pg.id DESC"#,
+    )?;
+    let mapped = statement.query_map([], |row| {
+        Ok(RawPromptTodoBindingRow {
+            workspace_path: row.get(0)?,
+            prompt_id: row.get(1)?,
+            page_id: row.get(2)?,
+            kind: row.get(3)?,
+            id: row.get(4)?,
+            updated_at: row.get(5)?,
+        })
+    })?;
+    let mut rows = Vec::new();
+    for row in mapped {
+        rows.push(row?);
+    }
+    Ok(rows)
 }
 
 /// 将工作区路径规范化为绑定快照口径（远程逻辑键原样保留）。
@@ -176,7 +213,7 @@ impl Database {
         folder_id: Option<i64>,
         name: &str,
         pages: &[PromptPageInput],
-    ) -> Result<i64> {
+    ) -> Result<(i64, Vec<i64>)> {
         self.ensure_workspace(workspace)?;
         let workspace_external = self
             .workspace_external_id(workspace)?
@@ -219,10 +256,15 @@ impl Database {
         )?;
         let prompt_id = transaction.last_insert_rowid();
         let mut first_page_id = 0;
+        let mut cleared = Vec::new();
         for (position, page) in pages.iter().enumerate() {
             if let Some(binding) = page.todo_binding.as_ref() {
                 let targets = conflict_targets_for_binding(&transaction, binding)?;
-                clear_conflicting_pages(&transaction, &targets, None)?;
+                for page_id in clear_conflicting_pages(&transaction, &targets, None)? {
+                    if !cleared.contains(&page_id) {
+                        cleared.push(page_id);
+                    }
+                }
             }
             let binding_kind = page.todo_binding.as_ref().map(PromptTodoBinding::kind_str);
             let binding_id = page.todo_binding.as_ref().map(PromptTodoBinding::target_id);
@@ -248,17 +290,17 @@ impl Database {
             params![first_page_id, prompt_id],
         )?;
         transaction.commit()?;
-        Ok(prompt_id)
+        Ok((prompt_id, cleared))
     }
 
-    /// 追加一页到末尾（可选携带 Todo 绑定）并设为当前页，返回新页 id。
+    /// 追加一页到末尾（可选携带 Todo 绑定）并设为当前页，返回新页 id 与被抢占的旧页 id。
     pub fn create_prompt_page_with_binding(
         &self,
         prompt_id: i64,
         name: &str,
         content: &str,
         todo_binding: Option<&PromptTodoBinding>,
-    ) -> Result<i64> {
+    ) -> Result<(i64, Vec<i64>)> {
         let transaction = self.write_transaction()?;
         let exists: Option<i64> = transaction
             .query_row(
@@ -270,10 +312,12 @@ impl Database {
         if exists.is_none() {
             return Err(DbError::PromptMissing);
         }
-        if let Some(binding) = todo_binding {
+        let cleared = if let Some(binding) = todo_binding {
             let targets = conflict_targets_for_binding(&transaction, binding)?;
-            clear_conflicting_pages(&transaction, &targets, None)?;
-        }
+            clear_conflicting_pages(&transaction, &targets, None)?
+        } else {
+            Vec::new()
+        };
         let position: i64 = transaction.query_row(
             "SELECT COALESCE(MAX(position) + 1, 0) FROM workspace_prompt_page WHERE prompt_id = ?1",
             params![prompt_id],
@@ -300,7 +344,7 @@ impl Database {
             params![id, prompt_id],
         )?;
         transaction.commit()?;
-        Ok(id)
+        Ok((id, cleared))
     }
 
     /// 更新一页的 Todo 绑定关系（传 `None` 表示解绑），并在同一事务内排他清除其它冲突页绑定。
@@ -338,32 +382,17 @@ impl Database {
     /// 只返回 `todo_binding_kind/todo_binding_id` 均非空的页；按 `updated_at DESC,
     /// page_id DESC` 排序，供 Todo 面板的 `Open prompt` 选择最新绑定页。
     pub fn list_all_prompt_todo_bindings(&self) -> Result<Vec<PromptTodoPageBinding>> {
-        let mut statement = self.conn.prepare(
-            r#"SELECT w.path, p.id, pg.id, pg.todo_binding_kind, pg.todo_binding_id,
-                      COALESCE(CAST(strftime('%s', pg.updated_at) AS INTEGER), 0)
-               FROM workspace_prompt_page pg
-               JOIN workspace_prompt p ON p.id = pg.prompt_id
-               JOIN workspace w ON w.external_id = p.workspace_id
-               WHERE pg.todo_binding_kind IS NOT NULL
-                 AND pg.todo_binding_id IS NOT NULL
-                 AND w.path IS NOT NULL
-               ORDER BY 6 DESC, pg.id DESC"#,
-        )?;
-        let rows = statement.query_map([], |row| {
-            let binding_kind: Option<String> = row.get(3)?;
-            let binding_id: Option<String> = row.get(4)?;
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                binding_kind,
-                binding_id,
-                row.get::<_, i64>(5)?,
-            ))
-        })?;
+        let rows = query_raw_prompt_todo_binding_rows(&self.conn)?;
         let mut bindings = Vec::new();
-        for row in rows {
-            let (workspace_path, prompt_id, page_id, kind, id, updated_at) = row?;
+        for RawPromptTodoBindingRow {
+            workspace_path,
+            prompt_id,
+            page_id,
+            kind,
+            id,
+            updated_at,
+        } in rows
+        {
             if let Some(binding) = decode_prompt_todo_binding(kind, id) {
                 bindings.push(PromptTodoPageBinding {
                     workspace_path: canonical_prompt_workspace_path(PathBuf::from(workspace_path)),
@@ -378,37 +407,11 @@ impl Database {
     }
 
     /// 全库绑定快照收敛：按 `updated_at DESC, page_id DESC` 每冲突等价类保留最新一页，
-    /// 其余页置空 `todo_binding_*` 并落库；返回保留下来的绑定列表。
-    pub fn converge_prompt_todo_bindings(&self) -> Result<Vec<PromptTodoPageBinding>> {
+    /// 其余页（含无法解码的脏绑定）置空 `todo_binding_*` 并落库；
+    /// 返回保留下来的绑定列表与被清空页 id。
+    pub fn converge_prompt_todo_bindings(&self) -> Result<(Vec<PromptTodoPageBinding>, Vec<i64>)> {
         let transaction = self.write_transaction()?;
-        let rows: Vec<RawPromptTodoBindingRow> = {
-            let mut statement = transaction.prepare(
-                r#"SELECT w.path, p.id, pg.id, pg.todo_binding_kind, pg.todo_binding_id,
-                          COALESCE(CAST(strftime('%s', pg.updated_at) AS INTEGER), 0)
-                   FROM workspace_prompt_page pg
-                   JOIN workspace_prompt p ON p.id = pg.prompt_id
-                   JOIN workspace w ON w.external_id = p.workspace_id
-                   WHERE pg.todo_binding_kind IS NOT NULL
-                     AND pg.todo_binding_id IS NOT NULL
-                     AND w.path IS NOT NULL
-                   ORDER BY 6 DESC, pg.id DESC"#,
-            )?;
-            let mapped = statement.query_map([], |row| {
-                Ok(RawPromptTodoBindingRow {
-                    workspace_path: row.get(0)?,
-                    prompt_id: row.get(1)?,
-                    page_id: row.get(2)?,
-                    kind: row.get(3)?,
-                    id: row.get(4)?,
-                    updated_at: row.get(5)?,
-                })
-            })?;
-            let mut rows = Vec::new();
-            for row in mapped {
-                rows.push(row?);
-            }
-            rows
-        };
+        let rows = query_raw_prompt_todo_binding_rows(&transaction)?;
         let mut claimed = HashSet::new();
         let mut duplicates = Vec::new();
         let mut bindings = Vec::new();
@@ -422,6 +425,7 @@ impl Database {
         } in rows
         {
             let Some(binding) = decode_prompt_todo_binding(kind, id) else {
+                duplicates.push(page_id);
                 continue;
             };
             let targets = conflict_targets_for_binding(&transaction, &binding)?;
@@ -440,7 +444,7 @@ impl Database {
                 updated_at,
             });
         }
-        for page_id in duplicates {
+        for page_id in &duplicates {
             transaction.execute(
                 "UPDATE workspace_prompt_page
                  SET todo_binding_kind = NULL, todo_binding_id = NULL,
@@ -450,7 +454,7 @@ impl Database {
             )?;
         }
         transaction.commit()?;
-        Ok(bindings)
+        Ok((bindings, duplicates))
     }
 
     /// 清除所有匹配给定绑定目标的 Prompt 页 Todo 绑定（跨工作区批量解绑）。

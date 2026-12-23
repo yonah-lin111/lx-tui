@@ -199,6 +199,10 @@ pub fn set_current_page_todo_binding(
         }
     };
 
+    // Saved 页没有持久化键时无法写库/同步快照，先拒绝以免只清了其它工作区内存却无法落库。
+    if matches!(current, EditingPageIdentity::Saved { .. }) && workspace_key.is_none() {
+        return false;
+    }
     let mut superseded_for_temp = Vec::new();
     if let Some(new_binding) = binding.as_ref() {
         let targets = state.todo.binding_targets_for_binding(new_binding);
@@ -215,13 +219,13 @@ pub fn set_current_page_todo_binding(
             .saved_prompt_bindings()
             .iter()
             .any(|entry| targets.contains(&entry.binding));
-        let (_, cleared_saved_ids) =
+        let (memory_changed, cleared_saved_ids) =
             state.clear_prompt_bindings_for_targets(&targets, keep_saved_page, keep_temp);
         state
             .todo
             .remove_saved_prompt_bindings_for_targets_except(&targets, keep_saved_page);
         if matches!(current, EditingPageIdentity::Temp { .. })
-            && (had_saved_conflict || !cleared_saved_ids.is_empty())
+            && (had_saved_conflict || memory_changed || !cleared_saved_ids.is_empty())
         {
             superseded_for_temp = targets;
         }
