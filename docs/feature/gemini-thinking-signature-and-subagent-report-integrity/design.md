@@ -1,6 +1,6 @@
 # Gemini 思考签名往返、原生传输去标签与 Subagent 报告完整性设计方案
 
-> - 状态：待审核（Grill Me 5 项边界已收口，待用户确认后实施）
+> - 状态：实施完成并进入 Review 修复阶段（Grill Me 5 项 + 补充 2 项边界已收口，详见 `review.md`）
 > - 归属目录：`docs/feature/gemini-thinking-signature-and-subagent-report-integrity/`
 > - 取证来源：`~/.lx-t-dev/db/lx.db`（`sess-18f34af2e1a0dd88-b`、`sess-18f3bd7298a18338-0`）与 `/Users/yonah/projects/agent/opencode-v2`
 > - 遵循规范：`docs/standards/code-writing-standards.md`、`docs/standards/project-directory-structure.md`、`docs/standards/tui-design-requirements.md`
@@ -426,6 +426,20 @@ fn last_text_segment(message: &crate::app::state::ChatMessageView) -> Option<Str
   - 结尾全是工具调用 `text -> tool` → 回退取工具前的 `text`。
 
 ---
+
+### 3.7 补充修复：OpenAI 结构化推理旁路与 `read` 工具 `NotFound` 诊断
+
+1. **OpenAI 兼容传输结构化推理旁路（`src/chat/transport/openai/mod.rs`）**：
+   - `Decoder` 新增 `saw_structured_reasoning: bool`：一旦本响应收到非空原生结构化推理字段（`reasoning_content` / `reasoning` / `reasoning_text` / `reasoning_details`，且当前不处于标签思考块内），先冲刷 `splitter` 残余并置位，后续 `delta.content` 直出 `PartKind::Text` 不再经过 `TagSplitter`；空串占位（如 `reasoning_content: ""`）仍允许旧网关走 Markdown 感知 `TagSplitter`。
+2. **`read` 工具 `NotFound` 诊断增强（`src/chat/tools/read.rs`）**：
+   - 报错统一附带 `(current working directory: <cwd>)`；
+   - 缺失中间父目录时，经词法归一化 `normalize_lexical` 校验严格位于 `ctx.cwd` 内，向上定位首个缺失目录与最近存在父目录并给出相似目录名建议；
+   - 父目录存在且词法归一化后位于 `ctx.cwd` 内时，在 `rank <= 1` 兄弟匹配之后、`same_ext`（`rank = 2`）兜底之前执行有界 1 级子目录同名文件探测（先收集上限 512 排序再截断 64，跳过隐藏与构建噪音目录），仅提供 `Did you mean:` 建议、绝不静默代读。
+3. **实现细节与实际符号对齐说明**：
+   - `ModelItem` 保留 `AssistantText(String)`，新增 `AssistantReasoning { text, provider_metadata_json }` 与 `AssistantSignedText { text, provider_metadata_json }`；
+   - `ReplayModel { provider, model }` + `assistant_items_for_model`；`ChatMessageView` / `ToolCallView` 透传 `model_provider`、`model_id` 与 `provider_metadata_json` 以保障 TUI 主聊同模型回放；
+   - `google::build` 从 `variant_params` 的 `maxOutputTokens`/`maxTokens` 读取上限并执行 `fit_thinking_budget`（`max_tokens <= 512` 返回 `0`，否则夹在 `[512, max_tokens - 1]` 且不超请求 `budget`）；
+   - `ChildHandle` 使用 `tool_positions: Vec<i64>` 记录 DB 分配的 `ticket.position`，并与 `event/chat/subagent/settle.rs` 共用「跨 `Reasoning` 补 `\n\n`、同段签名拆分用 `""` 直连」的报告拼接规则。
 
 ## 4. 风险与兼容性评估
 

@@ -1,7 +1,7 @@
 # Gemini 思考签名往返、原生传输去标签与 Subagent 报告完整性任务清单
 
-> - 状态：待审核（待用户确认 `design.md` 与本任务清单后开始编码）
-> - 设计依据：`docs/feature/gemini-thinking-signature-and-subagent-report-integrity/design.md`
+> - 状态：阶段一至四及桌面实测补充修复已完成，正在执行 `review.md` P0–P3 修复项
+> - 设计依据：`docs/feature/gemini-thinking-signature-and-subagent-report-integrity/design.md`、`review.md`
 > - 代码规范：`docs/standards/code-writing-standards.md`（生产代码禁止 `unwrap()`/`expect()`；所有单元测试必须放外部 `tests.rs` 或 `tests/` 目录）
 
 ---
@@ -161,6 +161,27 @@
   4. 结尾全为工具 `Text(报告) -> Tool` → 回退提取工具前的报告。
 
 ---
+
+## 阶段六：桌面实测补充修复与 Code Review（P0–P3）修复
+
+### T6.1 OpenAI 结构化推理旁路与 `read` 工具 `NotFound` 诊断（已完成）
+- `0bea190f`：`openai::Decoder` 增加 `saw_structured_reasoning` 旁路 `TagSplitter`。
+- `abef47e9`：`read.rs` 增加 `cwd` 提示、缺失目录诊断与 1 级子目录建议。
+
+### T6.2 Review P0-1 修复：TUI `view_map` 透传 `model_provider`/`model_id` 与工具 `provider_metadata_json`
+- 涉及文件：`src/app/state/lx/chat/steps.rs`、`src/app/update/chat/view.rs`、`src/app/update/chat/mod.rs`、`src/app/update/chat/subagent.rs`、`src/app/state/lx/chat/stream.rs`、`src/db/chat/view_map.rs`、`src/app/update/chat/daemon/projection.rs`。
+
+### T6.3 Review P1-2 / P1-3 / P1-4 / P2-2 / P2-3 修复：流式签名顺序、空签名保留与中断清理
+- 涉及文件：`src/chat/agent_loop/mod.rs`、`src/chat/agent_loop/context.rs`、`src/app/state/lx/chat/stream.rs`、`src/chat/agent/exec/runner.rs`、`src/chat/context/replay.rs`、`src/event/chat/subagent/context.rs`、`src/chat/agent/exec/subagent/context.rs`。
+
+### T6.4 Review P1-5 / P1-6 / P2-4 / P2-5 / P3-1 修复：Google/OpenAI 协议边界与 `TagSplitter` CommonMark 围栏
+- 涉及文件：`src/chat/transport/google/mod.rs`、`src/chat/transport/openai/mod.rs`、`src/chat/thinking/mod.rs`。
+
+### T6.5 Review P1-1 / P2-1 / P2-6 / P3-2 / P3-3 修复：`read.rs` 路径归一化与优先级、Subagent 跨思考分隔符
+- 涉及文件：`src/chat/tools/read.rs`、`src/event/chat/subagent/settle.rs`、`src/chat/agent/exec/subagent/settle.rs`。
+
+### T6.6 Review 修复单元测试与全量精确校验
+- 补齐上述全部 P0–P3 修复对应的外部单元测试并运行 `cargo fmt`、`cargo clippy --lib --tests -- -D warnings` 与目标 `cargo test`。
 
 ## 阶段五：精确校验与收尾
 
