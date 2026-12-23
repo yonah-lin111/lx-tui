@@ -314,40 +314,6 @@ impl LxChat {
         true
     }
 
-    /// 该工具当前是否正处于未展开折叠摘要组内（屏幕上不可见）。
-    #[cfg(test)]
-    pub fn tool_hidden_by_collapsed_summary(&self, message_id: &str, call_id: &str) -> bool {
-        let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
-            return false;
-        };
-        let message = &self.messages[message_index];
-        if message.role == "user" {
-            return false;
-        }
-        let Some(target_idx) = message.steps.iter().position(
-            |step| matches!(step, AssistantStepView::Tool { call, .. } if call.call_id == call_id),
-        ) else {
-            return false;
-        };
-        let AssistantStepView::Tool { call, .. } = &message.steps[target_idx] else {
-            return false;
-        };
-        if !self.is_summary_collapsible_tool(message, call) {
-            return false;
-        }
-        let mut step_index = 0usize;
-        while step_index < message.steps.len() {
-            if let Some(group) = self.scan_summary_group_in(message_index, message, step_index) {
-                if target_idx >= group.start && target_idx < group.end {
-                    return !group.expanded;
-                }
-                step_index = group.end;
-            } else {
-                step_index += 1;
-            }
-        }
-        false
-    }
     /// 切换 thinking 块展开状态（记录显式选择，覆盖流中自动展开）。
     ///
     /// `step_index` 为时间线步骤下标（与 [`Self::reasoning_expanded`] 同口径）。

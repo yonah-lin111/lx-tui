@@ -55,22 +55,6 @@ fn cancelled_label_matches_group_labels() {
 }
 
 #[test]
-fn capitalize_ascii_sentence_upper_cases_first_letter_only() {
-    assert_eq!(
-        capitalize_ascii_sentence("called mcp, ran 1 shell command"),
-        "Called mcp, ran 1 shell command"
-    );
-    assert_eq!(
-        capitalize_ascii_sentence("ran 1 shell command"),
-        "Ran 1 shell command"
-    );
-    assert_eq!(capitalize_ascii_sentence("read 3 files"), "Read 3 files");
-    assert_eq!(capitalize_ascii_sentence("123 abc"), "123 Abc");
-    assert_eq!(capitalize_ascii_sentence("123"), "123");
-    assert_eq!(capitalize_ascii_sentence(""), "");
-}
-
-#[test]
 fn summary_prefixes_align_to_two_column_gutter() {
     use unicode_width::UnicodeWidthStr;
     assert_eq!(SUMMARY_COLLAPSED_PREFIX, "» ");

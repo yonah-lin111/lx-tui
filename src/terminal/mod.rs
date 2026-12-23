@@ -101,9 +101,12 @@ impl Perform for ClearWatcher {
                 if params.len() == 3 && params[2] == b"none" {
                     self.lx_rc_update = Some(Vec::new());
                 } else {
+                    /// 单次 `OSC 777;lx-rc` 允许登记的最大右键透传矩形数量，防止异常子进程无界分配。
+                    const MAX_LX_RIGHT_CLICK_ZONES: usize = 64;
                     let zones: Vec<Rect> = params[2..]
                         .iter()
                         .filter_map(|part| parse_lx_rc_rect(part))
+                        .take(MAX_LX_RIGHT_CLICK_ZONES)
                         .collect();
                     if !zones.is_empty() {
                         self.lx_rc_update = Some(zones);

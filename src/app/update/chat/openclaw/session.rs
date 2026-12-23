@@ -672,6 +672,18 @@ pub fn fork_openclaw_session(
     if super::super::session::block_if_session_loading(state, pane, true) {
         return true;
     }
+    let occupied = state.pane_anywhere(pane).is_some_and(|target| {
+        target.lx.chat.request.is_busy() || target.lx.chat.has_running_shell()
+    });
+    if occupied {
+        crate::app::update::chat::show_lx_hint(
+            state,
+            pane,
+            crate::app::state::InputHintLevel::Warning,
+            crate::ui::text::LX_FORK_BUSY,
+        );
+        return true;
+    }
     let Some((gateway_id, session_key, agent_id, entry_id, refill_text)) =
         state.pane_anywhere(pane).and_then(|target| {
             let sid = target.lx.chat.session_id.as_deref()?;
@@ -714,7 +726,6 @@ pub fn fork_openclaw_session(
 
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.slash = None;
-        target.lx.clear();
         target.lx.openclaw.pending_fork_refill = Some((session_key.clone(), refill_text.clone()));
     }
     state.effects.push(Effect::OpenClawForkSession {

@@ -118,17 +118,18 @@ pub(crate) fn wrap(content: &str, width: u16) -> Vec<String> {
     out
 }
 
-/// 用户消息首行右端 `[❐]` 复制按钮的列宽（3 列）与左侧间隔（1 列）。
+/// 用户消息首行右端 `[c]` 复制按钮的列宽（3 列）与左侧间隔（1 列）。
 pub(crate) const USER_COPY_BTN_W: u16 = 3;
 pub(crate) const USER_COPY_BTN_GAP: u16 = 1;
 
-/// 计算用户消息首行正文可用列宽与 `[❐]` 按钮起始列（相对内容区左缘）。
-/// 当 `content_width >= USER_INDENT + 1 + USER_COPY_BTN_GAP + USER_COPY_BTN_W`（即 `>= 7`）时
-/// 在首行右端预留 `[❐]` 按钮并返回 `Some(btn_col)`；窄屏自动隐藏按钮。
+/// 计算用户消息首行正文可用列宽与 `[c]` 按钮起始列（相对内容区左缘）。
+/// 当 `content_width >= USER_INDENT + 2 + USER_COPY_BTN_GAP + USER_COPY_BTN_W`（即 `>= 8`，
+/// 确保首行正文至少容纳一个双宽 CJK 字符）时在首行右端预留 `[c]` 按钮并返回 `Some(btn_col)`；
+/// 窄屏自动隐藏按钮。
 pub(crate) fn user_first_line_layout(content_width: u16) -> (u16, Option<u16>) {
     let avail = content_width.saturating_sub(super::USER_INDENT);
     let reserve = USER_COPY_BTN_GAP.saturating_add(USER_COPY_BTN_W);
-    if avail > reserve {
+    if avail >= reserve.saturating_add(2) {
         let first_avail = avail - reserve;
         let btn_col = content_width.saturating_sub(USER_COPY_BTN_W);
         (first_avail, Some(btn_col))
@@ -139,7 +140,7 @@ pub(crate) fn user_first_line_layout(content_width: u16) -> (u16, Option<u16>) {
 
 /// 将用户消息文本按折叠/展开投影与内容区总列宽软换行为视觉行，并计算每个粘贴芯片的行区间。
 ///
-/// 首行自动扣减 `[❐]` 按钮预留宽（与 `paint::draw_user_text` 1:1 同源），后续行使用完整正文宽。
+/// 首行自动扣减 `[c]` 按钮预留宽（与 `paint::draw_user_text` 1:1 同源），后续行使用完整正文宽。
 pub(crate) fn wrap_user_projection(
     display_text: &str,
     expanded: &ExpandedPastes,

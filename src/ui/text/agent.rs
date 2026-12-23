@@ -316,21 +316,6 @@ pub fn summary_busy_label(kind: &str, detail: Option<&str>) -> String {
     }
 }
 
-/// 把一句话的首个 ASCII 字母大写，其余字符原样保留。
-///
-/// 摘要分句按固定顺序拼接后，只有整句首字母需要大写
-/// （`called mcp, ran 1 shell command` → `Called mcp, ran 1 shell command`）。
-pub fn capitalize_ascii_sentence(text: &str) -> String {
-    let Some((index, ch)) = text.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) else {
-        return text.to_string();
-    };
-    let mut out = String::with_capacity(text.len());
-    out.push_str(&text[..index]);
-    out.push(ch.to_ascii_uppercase());
-    out.push_str(&text[index + ch.len_utf8()..]);
-    out
-}
-
 /// 新增行数：`+12`。
 pub fn added_label(count: usize) -> String {
     format!("{TOOL_DIFF_ADD_PREFIX}{count}")

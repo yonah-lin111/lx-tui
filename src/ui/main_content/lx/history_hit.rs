@@ -412,7 +412,7 @@ pub fn chat_hit(
         .map(LxChatHit::CopyCode)
 }
 
-/// 在指定历史数据源与滚动视口下命中用户消息首行右端 `[❐]` 复制按钮，
+/// 在指定历史数据源与滚动视口下命中用户消息首行右端 `[c]` 复制按钮，
 /// 返回解码 `<pasted-...>` 芯片后的纯文本正文（空文本返回 `None`）。
 pub(crate) fn user_copy_at_source(
     body: Rect,
@@ -451,7 +451,7 @@ pub(crate) fn user_copy_at_source(
             let message = source
                 .messages
                 .iter()
-                .find(|m| entry.id.as_deref() == Some(m.id.as_str()))?;
+                .find(|m| entry.id.as_deref() == Some(m.id.as_str()) && m.role == "user")?;
             let decoded = crate::app::paste::expand_pasted_text(&message.text());
             return (!decoded.is_empty()).then_some(decoded);
         }
@@ -523,10 +523,10 @@ pub fn user_action_at(
 }
 
 /// 收集当前历史视口内所有可见用户消息正文区的屏幕矩形（供嵌套 `lx` `OSC 777;lx-rc` 多矩形透传）。
+/// 自动剔除顶部置顶行（`view.sticky` / `view.sticky_summary`）覆盖的坐标，避免右键置顶行被误透传。
 pub fn visible_user_message_rects(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Vec<Rect> {
-    let (body, scroll, source) = if let Some((rect, _, source)) = task_detail_source(area, lx) {
-        let view = history::view_source_ready(rect, source, cache);
-        (view.body, view.scroll, source)
+    let (view, source) = if let Some((rect, _, source)) = task_detail_source(area, lx) {
+        (history::view_source_ready(rect, source, cache), source)
     } else {
         if !chat_geometry_is_live(lx) {
             return Vec::new();
@@ -534,17 +534,27 @@ pub fn visible_user_message_rects(area: Rect, lx: &Lx, cache: &mut PaneCache) ->
         let Some(view) = history_view_ready(area, lx, cache) else {
             return Vec::new();
         };
-        (view.body, view.scroll, history::HistorySource::from(lx))
+        (view, history::HistorySource::from(lx))
     };
+    let (body, scroll) = (view.body, view.scroll);
     let content = history::content_rect(body);
     if content.width == 0 || content.height == 0 {
         return Vec::new();
     }
+    let mut sticky_bottom_y = content.y;
+    if let Some(sticky) = history::sticky_rect(&view) {
+        sticky_bottom_y = sticky_bottom_y.max(sticky.rect.bottom());
+    }
+    if let Some(summary) = view.sticky_summary.as_ref() {
+        sticky_bottom_y = sticky_bottom_y.max(summary.rect.bottom());
+    }
+    let sticky_rows = usize::from(sticky_bottom_y.saturating_sub(content.y));
+    let visible_first = scroll.saturating_add(sticky_rows);
     let snapshot = cache.snapshot_ready_source(content.width, source);
     let view_end = scroll.saturating_add(usize::from(content.height));
     let mut rects = Vec::new();
     for entry in &snapshot.entries {
-        if entry.end <= scroll || entry.start >= view_end {
+        if entry.end <= visible_first || entry.start >= view_end {
             continue;
         }
         for block in &entry.blocks {
@@ -552,7 +562,7 @@ pub fn visible_user_message_rects(area: Rect, lx: &Lx, cache: &mut PaneCache) ->
                 if text_lines.is_empty() {
                     continue;
                 }
-                let first = block.start.max(scroll);
+                let first = block.start.max(visible_first);
                 let last = block.start.saturating_add(text_lines.len()).min(view_end);
                 if last > first {
                     let y = content

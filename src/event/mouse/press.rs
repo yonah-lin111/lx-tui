@@ -111,6 +111,24 @@ pub(crate) fn handle_mouse_down_left(
             return;
         }
     }
+    // 双击用户消息正文选词：第 1 次左键单击松开会打开 LxUserMessage 菜单；
+    // 若紧接着在双击时间窗口内于同一坐标再次左键按下，关闭该菜单并穿透到正文触发双击选词。
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_ref()
+        && matches!(
+            menu.target,
+            crate::app::overlay::OverlayTarget::LxUserMessage { .. }
+        )
+        && state.selection_click.is_some_and(|(at, col, row, clicks)| {
+            clicks == 1
+                && col == mouse.column
+                && row == mouse.row
+                && Instant::now().saturating_duration_since(at)
+                    <= crate::app::selection::SELECTION_CLICK_WINDOW
+        })
+    {
+        state.overlay = None;
+        *dirty = true;
+    }
     if state.overlay.is_some() {
         if overlay_scrollbar::handle_overlay_scrollbar_press(state, *screen, mouse, dirty) {
             return;

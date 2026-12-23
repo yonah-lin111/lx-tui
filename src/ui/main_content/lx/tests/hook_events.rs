@@ -480,9 +480,9 @@ fn inline_hook_step_renders_between_tool_and_text_with_context_injected_tag() {
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &lx, false, None, &mut cache);
     let collapsed = buffer_lines(&buf, area).join("\n");
-    assert!(collapsed.contains("» Read 1 file · 1 hook"), "{collapsed}");
+    assert!(collapsed.contains("» 1 read · 1 hook"), "{collapsed}");
     assert!(!collapsed.contains("◆ Hook"), "{collapsed}");
-    let sum_pos = collapsed.find("» Read 1 file").expect("summary rendered");
+    let sum_pos = collapsed.find("» 1 read").expect("summary rendered");
     let text_pos = collapsed.find("final answer").expect("text rendered");
     assert!(sum_pos < text_pos, "{collapsed}");
 
@@ -591,13 +591,13 @@ fn consecutive_hooks_merge_into_group_and_tool_hooks_attach_via_form3() {
         turn_context: None,
     });
 
-    // 默认折叠态：整段合并为一条摘要行 `» Read 1 file, ran 1 shell command · 4 hooks`
+    // 默认折叠态：整段合并为一条摘要行 `» 1 read, 1 command · 4 hooks`
     let mut cache = PaneCache::default();
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &lx, false, None, &mut cache);
     let collapsed = buffer_lines(&buf, area).join("\n");
     assert!(
-        collapsed.contains("» Read 1 file, ran 1 shell command · 4 hooks"),
+        collapsed.contains("» 1 read, 1 command · 4 hooks"),
         "{collapsed}"
     );
     assert!(!collapsed.contains("◆"), "{collapsed}");

@@ -564,7 +564,7 @@ fn summary_header_signature_and_offscreen_roundtrip_invalidation() {
     lx_reason.chat.messages[0].steps[0] = part(0, done_reason);
     assert_ne!(sig_r_streaming, sig(&lx_reason, 2));
 
-    // (d) started_at_ms None -> Some(0) with ended_at_ms = Some(100)
+    // (d) started_at_ms 变更不再影响大折叠标题（已移除思考时长展示），缓存指纹保持稳定
     let mut p_none = reasoning_part("edge");
     p_none.ended_at_ms = Some(100);
     p_none.completed_at_ms = Some(100);
@@ -577,7 +577,7 @@ fn summary_header_signature_and_offscreen_roundtrip_invalidation() {
     if let AssistantStepView::Part { part: p, .. } = &mut lx_ts.chat.messages[0].steps[0] {
         p.started_at_ms = Some(0);
     }
-    assert_ne!(sig_ts_none, sig(&lx_ts, 2));
+    assert_eq!(sig_ts_none, sig(&lx_ts, 2));
 
     // PaneCache with coalesce_offscreen = true invalidates on BOTH expand AND subsequent collapse
     let mut msgs: Vec<ChatMessageView> = (0..10)

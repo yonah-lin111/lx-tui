@@ -6,13 +6,12 @@ use crate::app::overlay::{Menu, MenuCommand, Overlay, OverlayTarget};
 use crate::app::state::{AppState, PaneView, StickyTargetSurface};
 use crate::tiling::PaneId;
 
-/// 按视图归属查找目标用户消息的原始正文（保留 `<pasted-...>` 标签与 `@` 引用）。
-pub fn user_message_raw_text(
-    state: &AppState,
+fn find_user_message<'a>(
+    state: &'a AppState,
     pane: PaneId,
     surface: StickyTargetSurface,
     message_id: &str,
-) -> Option<String> {
+) -> Option<&'a crate::app::state::ChatMessageView> {
     let target = state.pane_anywhere(pane)?;
     if target.view != PaneView::Lx {
         return None;
@@ -34,7 +33,28 @@ pub fn user_message_raw_text(
     messages
         .iter()
         .find(|message| message.id == message_id && message.role == "user")
-        .map(|message| message.text())
+}
+
+/// 按视图归属查找目标用户消息的原始正文（保留 `<pasted-...>` 标签与 `@` 引用）。
+pub fn user_message_raw_text(
+    state: &AppState,
+    pane: PaneId,
+    surface: StickyTargetSurface,
+    message_id: &str,
+) -> Option<String> {
+    find_user_message(state, pane, surface, message_id).map(|message| message.text())
+}
+
+fn user_message_can_edit(
+    state: &AppState,
+    pane: PaneId,
+    surface: StickyTargetSurface,
+    message_id: &str,
+) -> bool {
+    surface != StickyTargetSurface::TaskExternal
+        && find_user_message(state, pane, surface, message_id).is_some_and(|message| {
+            message.kind == "chat" && !message.is_build_approved() && !message.is_async_answer()
+        })
 }
 
 /// 复制用户消息解码后的纯文本正文（把所有 `<pasted-...>` 芯片还原为原始正文），
@@ -126,7 +146,7 @@ pub fn user_message_menu_commands(
     }
     let mut commands = Vec::with_capacity(3);
     commands.push(MenuCommand::LxUserCopy);
-    if surface != StickyTargetSurface::TaskExternal {
+    if user_message_can_edit(state, pane, surface, message_id) {
         commands.push(MenuCommand::LxUserEditInInput);
     }
     if surface == StickyTargetSurface::MainChat

@@ -668,7 +668,7 @@ pub fn copy_text(
                     }
                 }
                 let raw_text = line.trim_end().to_string();
-                let started_at_content_min = eff_col0 == meta.content_min_col;
+                let started_at_content_min = clamped_col0 == meta.content_min_col;
                 let reached_row_end = row_i32 < end.0 || eff_col1 >= max_allowed.saturating_sub(1);
                 if meta.soft_wrap != crate::ui::markdown_render::SoftWrapJoin::None
                     && prev_reached_end

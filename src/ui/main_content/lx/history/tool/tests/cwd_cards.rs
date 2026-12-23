@@ -310,7 +310,7 @@ fn change_directory_never_collapses_into_summary_or_groups() {
     cd2.position = 1;
 
     assert!(!is_groupable(&cd1));
-    assert!(!crate::app::state::lx::chat::is_summary_collapsible_tool_name("change_directory"));
+    assert!(crate::app::state::lx::chat::is_summary_collapsible_tool_name("change_directory"));
 
     let mut read1 = tool_call("read", ToolStatus::Completed, Some(read_summary()), None);
     read1.call_id = "r-1".into();
@@ -370,13 +370,22 @@ fn change_directory_never_collapses_into_summary_or_groups() {
         .filter(|hit| matches!(hit.kind, CardKind::ToolSummary { .. }))
         .count();
     assert_eq!(
-        summary_hits, 2,
-        "前后两个 read 各自独立成摘要，中间不吞掉 cd"
+        summary_hits, 1,
+        "B1 规则下 read 与 change_directory 合并为单个大折叠摘要"
     );
 
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut cache);
-    let text = grid_text(&grid, area);
+    let collapsed = grid_text(&grid, area);
+    assert!(
+        collapsed.contains("» 2 reads, 2 change_directory"),
+        "{collapsed}"
+    );
+
+    assert!(lx.chat.toggle_summary_group("a1", "r-1"));
+    let mut grid_exp = Grid::new(area);
+    render(&mut grid_exp, area, &lx, 0, &mut cache);
+    let text = grid_text(&grid_exp, area);
     assert!(text.contains("■ Change directory"), "{text}");
     assert!(text.contains("└─ /ws/a → /ws/b"), "{text}");
     assert!(text.contains("└─ /ws/b → /ws/c"), "{text}");

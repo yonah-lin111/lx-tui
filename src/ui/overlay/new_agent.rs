@@ -264,7 +264,8 @@ fn display_command<'a>(agent: &'a crate::detect::InstalledAgent, label: &str) ->
     if agent.kind == crate::detect::AgentKind::Lx {
         return None;
     }
-    (agent.command != label).then_some(agent.command.as_str())
+    let cmd = agent.command.trim();
+    (!cmd.is_empty() && cmd != label).then_some(cmd)
 }
 
 /// 单行候选：左侧稳定 Agent 标签优先完整展示，右侧在命中名与标签不同时按剩余空间截断显示实际命令。
@@ -317,9 +318,10 @@ fn render_row(
     ];
 
     if let Some(raw_cmd) = display_command(agent, raw_label) {
-        // 至少保留 1 列间隔 + 1 列命令内容才展示右侧命令；超宽按剩余空间截断，绝不挤压左侧 label。
+        // 至少保留 1 列间隔 + 有效命令展示空间（避免 remain == 2 时只渲染无意义的 `" …"`）；
+        // 超宽按剩余空间截断，绝不挤压左侧 label。
         let remain = content_budget.saturating_sub(label_w);
-        if remain >= 2 {
+        if remain >= 3 || (remain == 2 && raw_cmd.width() <= 1) {
             let cmd_budget = remain - 1;
             let cmd = text::ellipsize_width(raw_cmd, cmd_budget);
             let cmd_w = cmd.width();

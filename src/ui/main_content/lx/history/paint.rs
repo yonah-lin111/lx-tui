@@ -911,6 +911,11 @@ fn draw_assistant_ref_lines(
         }
         let conn_cols = USER_INDENT + 3;
         let prefix_cols = conn_cols + kind_prefix.len() as u16;
+        grid.set_row_content_min(
+            y,
+            rect.x.saturating_add(conn_cols),
+            crate::ui::markdown_render::SoftWrapJoin::None,
+        );
         let label_cols = u16::try_from(unicode_width::UnicodeWidthStr::width(
             ref_line.label.as_str(),
         ))

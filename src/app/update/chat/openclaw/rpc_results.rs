@@ -524,6 +524,7 @@ pub(super) fn on_rpc_result(
                 target.lx.chat.status.streaming = false;
                 target.lx.chat.session_id = Some(format_openclaw_session_id(gateway_id, &new_key));
                 target.lx.chat.loading_session = true;
+                target.lx.clear();
                 if let Some(refill_text) = refill
                     && !refill_text.is_empty()
                 {

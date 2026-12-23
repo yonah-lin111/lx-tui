@@ -32,7 +32,7 @@ pub(crate) struct SummaryGroup {
     pub(crate) expanded: bool,
 }
 
-/// 判断工具是否纳入单行折叠摘要组（委托 [`crate::app::state::lx::chat::is_summary_collapsible_tool_name`] 唯一来源）。
+/// 判断工具是否纳入折叠摘要组（委托 [`crate::app::state::lx::chat::is_summary_collapsible_tool_name`] 唯一来源）。
 pub(crate) fn is_collapsible_tool(call: &ToolCallView) -> bool {
     crate::app::state::lx::chat::is_summary_collapsible_tool_name(&call.name)
 }
@@ -40,7 +40,7 @@ pub(crate) fn is_collapsible_tool(call: &ToolCallView) -> bool {
 /// 判断 shell 工具（`exec_command` / `write_stdin`）对应的后台/前台进程是否仍在运行。
 ///
 /// 不改变 [`effective_status`] 的已完成颜色冻结不变量，仅用于折叠摘要文案与缓存指纹：
-/// 当后台进程尚未退出（`ProcessStateView::Running`）时，摘要保持 `Running N shell commands…`。
+/// 当后台进程尚未退出（`ProcessStateView::Running`）时，摘要保持运行中省略号（如 `Running command…` / `1 command…`）。
 pub(super) fn is_shell_process_running(call: &ToolCallView) -> bool {
     if !matches!(call.name.as_str(), "exec_command" | "write_stdin") {
         return false;
@@ -71,11 +71,11 @@ pub(crate) fn scan_group(
     })
 }
 
-/// 从 MCP 工具调用中提取用于摘要展示的 server 名。
+/// 从 MCP 工具调用中提取用于摘要展示的 server 名（缺失或泛指 `"all servers"` 时归一化为 `"mcp"`）。
 pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
     if let Some(ToolDetailView::Mcp(view)) = call.detail.as_deref() {
         let server = single_line(&view.server, TEXT_SAMPLE_CHARS);
-        if !server.is_empty() {
+        if !server.is_empty() && !server.eq_ignore_ascii_case("all servers") {
             return server;
         }
     }
@@ -243,11 +243,12 @@ pub(crate) const MAX_SUMMARY_LINES: usize = 3;
 /// 第 2、3 行的悬挂缩进列数（与第 1 行 `» ` / `« ` 宽度对齐）。
 const CONTINUATION_INDENT: u16 = 2;
 
-/// 排版后的一行摘要：左缩进列数 + 该行带样式分段（总宽度 <= width）。
+/// 排版后的一行摘要：左缩进列数 + 带样式分段 + 与上一行的软换行连接语义（总宽度 <= width）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SummaryLine {
     indent: u16,
     segments: Vec<Segment>,
+    soft_wrap: crate::ui::markdown_render::SoftWrapJoin,
 }
 
 impl SummaryLine {
@@ -501,14 +502,19 @@ fn flatten_atoms(atoms: &[WrapAtom]) -> Vec<Segment> {
     coalesce_segments(out)
 }
 
+type WrappedLine = (Vec<Segment>, crate::ui::markdown_render::SoftWrapJoin);
+
 /// 按字符显示宽度将超宽单原子硬切到多行，绝不半写宽字符、不丢弃双宽字符或死循环。
 fn push_oversized_segments(
-    lines: &mut Vec<Vec<Segment>>,
+    lines: &mut Vec<WrappedLine>,
     curr: &mut Vec<Segment>,
+    curr_join: &mut crate::ui::markdown_render::SoftWrapJoin,
     used: &mut usize,
     segments: &[Segment],
     line_width: usize,
 ) {
+    use crate::ui::markdown_render::SoftWrapJoin;
+
     if line_width == 0 {
         return;
     }
@@ -528,7 +534,8 @@ fn push_oversized_segments(
                     if !buf.is_empty() {
                         curr.push(Segment::new(std::mem::take(&mut buf), seg.style));
                     }
-                    lines.push(coalesce_segments(std::mem::take(curr)));
+                    lines.push((coalesce_segments(std::mem::take(curr)), *curr_join));
+                    *curr_join = SoftWrapJoin::Direct;
                     *used = 0;
                 }
                 curr.push(Segment::new(text::agent::SUMMARY_ELLIPSIS, seg.style));
@@ -539,7 +546,8 @@ fn push_oversized_segments(
                 if !buf.is_empty() {
                     curr.push(Segment::new(std::mem::take(&mut buf), seg.style));
                 }
-                lines.push(coalesce_segments(std::mem::take(curr)));
+                lines.push((coalesce_segments(std::mem::take(curr)), *curr_join));
+                *curr_join = SoftWrapJoin::Direct;
                 *used = 0;
             }
             buf.push(ch);
@@ -551,13 +559,16 @@ fn push_oversized_segments(
     }
 }
 
-/// 按词/后缀边界贪心折行（单行宽 `line_width >= 1`）。
-fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
+/// 按词/后缀边界贪心折行（单行宽 `line_width >= 1`），并精确标记每行软换行连接方式。
+fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<WrappedLine> {
+    use crate::ui::markdown_render::SoftWrapJoin;
+
     if atoms.is_empty() || line_width == 0 {
         return Vec::new();
     }
-    let mut lines: Vec<Vec<Segment>> = Vec::new();
+    let mut lines: Vec<WrappedLine> = Vec::new();
     let mut curr: Vec<Segment> = Vec::new();
+    let mut curr_join = SoftWrapJoin::None;
     let mut used = 0usize;
 
     for atom in atoms {
@@ -570,6 +581,7 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
                 push_oversized_segments(
                     &mut lines,
                     &mut curr,
+                    &mut curr_join,
                     &mut used,
                     &atom.segments,
                     line_width,
@@ -580,7 +592,8 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
             curr.extend(atom.segments.iter().cloned());
             used += 1 + atom_w;
         } else {
-            lines.push(coalesce_segments(std::mem::take(&mut curr)));
+            lines.push((coalesce_segments(std::mem::take(&mut curr)), curr_join));
+            curr_join = SoftWrapJoin::Space;
             used = 0;
             if atom_w <= line_width {
                 curr.extend(atom.segments.iter().cloned());
@@ -589,6 +602,7 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
                 push_oversized_segments(
                     &mut lines,
                     &mut curr,
+                    &mut curr_join,
                     &mut used,
                     &atom.segments,
                     line_width,
@@ -597,16 +611,18 @@ fn wrap_atoms(atoms: &[WrapAtom], line_width: usize) -> Vec<Vec<Segment>> {
         }
     }
     if segments_char_cols(&curr) > 0 {
-        lines.push(coalesce_segments(curr));
+        lines.push((coalesce_segments(curr), curr_join));
     }
     lines
 }
 
-/// 将多行纯文本分段按单空格重新拼接为字符串（供末行截断）。
-fn join_lines_text(lines: &[Vec<Segment>]) -> String {
+/// 将多行纯文本分段按各行连接语义重新拼接为字符串（供末行截断）。
+fn join_lines_text(lines: &[WrappedLine]) -> String {
+    use crate::ui::markdown_render::SoftWrapJoin;
+
     let mut out = String::new();
-    for (idx, line) in lines.iter().enumerate() {
-        if idx > 0 && !out.is_empty() {
+    for (idx, (line, join)) in lines.iter().enumerate() {
+        if idx > 0 && !out.is_empty() && *join != SoftWrapJoin::Direct {
             out.push(' ');
         }
         for seg in line {
@@ -648,17 +664,20 @@ fn truncate_text_with_ellipsis(text: &str, max_cols: usize) -> String {
 }
 
 /// 给折行结果装配前缀与 2 列悬挂缩进。
-fn assemble_summary_lines(prefix: Segment, body_lines: Vec<Vec<Segment>>) -> Vec<SummaryLine> {
+fn assemble_summary_lines(prefix: Segment, body_lines: Vec<WrappedLine>) -> Vec<SummaryLine> {
+    use crate::ui::markdown_render::SoftWrapJoin;
+
     if body_lines.is_empty() {
         return vec![SummaryLine {
             indent: 0,
             segments: vec![prefix],
+            soft_wrap: SoftWrapJoin::None,
         }];
     }
     body_lines
         .into_iter()
         .enumerate()
-        .map(|(idx, line)| {
+        .map(|(idx, (line, join))| {
             if idx == 0 {
                 let mut segs = Vec::with_capacity(1 + line.len());
                 segs.push(prefix.clone());
@@ -666,11 +685,13 @@ fn assemble_summary_lines(prefix: Segment, body_lines: Vec<Vec<Segment>>) -> Vec
                 SummaryLine {
                     indent: 0,
                     segments: coalesce_segments(segs),
+                    soft_wrap: SoftWrapJoin::None,
                 }
             } else {
                 SummaryLine {
                     indent: CONTINUATION_INDENT,
                     segments: coalesce_segments(line),
+                    soft_wrap: join,
                 }
             }
         })
@@ -701,6 +722,7 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
             vec![SummaryLine {
                 indent: 0,
                 segments: fitted,
+                soft_wrap: crate::ui::markdown_render::SoftWrapJoin::None,
             }]
         };
     }
@@ -723,9 +745,10 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
         let mut out_lines = Vec::with_capacity(MAX_SUMMARY_LINES);
         out_lines.push(natural[0].clone());
         out_lines.push(natural[1].clone());
+        let rest_join = natural[2].1;
         let rest = join_lines_text(&natural[2..]);
         let truncated = truncate_text_with_ellipsis(&rest, body_width);
-        out_lines.push(vec![Segment::new(truncated, style::muted())]);
+        out_lines.push((vec![Segment::new(truncated, style::muted())], rest_join));
         return assemble_summary_lines(prefix, out_lines);
     }
 
@@ -736,10 +759,18 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
         let tail_inline = flatten_atoms(&tail_atoms);
         let mut compact = Vec::new();
         let mut curr = Vec::new();
+        let mut curr_join = crate::ui::markdown_render::SoftWrapJoin::None;
         let mut used = 0usize;
-        push_oversized_segments(&mut compact, &mut curr, &mut used, &tail_inline, body_width);
+        push_oversized_segments(
+            &mut compact,
+            &mut curr,
+            &mut curr_join,
+            &mut used,
+            &tail_inline,
+            body_width,
+        );
         if segments_char_cols(&curr) > 0 {
-            compact.push(coalesce_segments(curr));
+            compact.push((coalesce_segments(curr), curr_join));
         }
         if compact.len() <= MAX_SUMMARY_LINES {
             tail_lines = compact;
@@ -747,20 +778,24 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
             // 物理上 3 * body_width 也装不下全部后缀：前 2 行保留，第 3 行安全截断补 `…`。
             let mut fitted = Vec::with_capacity(MAX_SUMMARY_LINES);
             fitted.extend(compact.iter().take(MAX_SUMMARY_LINES - 1).cloned());
+            let rest_join = compact[MAX_SUMMARY_LINES - 1].1;
             let mut rest_segs = Vec::new();
-            for segs in &compact[MAX_SUMMARY_LINES - 1..] {
+            for (segs, _) in &compact[MAX_SUMMARY_LINES - 1..] {
                 rest_segs.extend(segs.iter().cloned());
             }
-            fitted.push(fit_single_line(
-                coalesce_segments(rest_segs),
-                u16::try_from(body_width).unwrap_or(u16::MAX),
+            fitted.push((
+                fit_single_line(
+                    coalesce_segments(rest_segs),
+                    u16::try_from(body_width).unwrap_or(u16::MAX),
+                ),
+                rest_join,
             ));
             return assemble_summary_lines(prefix, fitted);
         }
     }
 
     let body_lines = wrap_atoms(&body_atoms, body_width);
-    let first_tail = &tail_lines[0];
+    let (first_tail, first_tail_join) = &tail_lines[0];
     let first_tail_w = segments_char_cols(first_tail);
     let tail_rest = &tail_lines[1..];
     let head_slots = MAX_SUMMARY_LINES - tail_rest.len();
@@ -773,6 +808,9 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
         for line in body_lines.iter().take(full_body_rows) {
             out_lines.push(line.clone());
         }
+        let rest_join = body_lines
+            .get(full_body_rows)
+            .map_or(*first_tail_join, |(_, join)| *join);
         let rest = if body_lines.len() > full_body_rows {
             join_lines_text(&body_lines[full_body_rows..])
         } else {
@@ -785,7 +823,7 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
             shared.push(Segment::new(" ", style::muted()));
         }
         shared.extend(first_tail.iter().cloned());
-        out_lines.push(coalesce_segments(shared));
+        out_lines.push((coalesce_segments(shared), rest_join));
         out_lines.extend(tail_rest.iter().cloned());
     } else {
         // `first_tail` 几乎占满整行：后缀独占底部行，上方剩余槽位给截断正文。
@@ -796,9 +834,10 @@ fn wrap_summary(prefix: Segment, body: &str, tail: Vec<Segment>, width: u16) -> 
                 out_lines.push(line.clone());
             }
             if full_body_rows < body_lines.len() {
+                let rest_join = body_lines[full_body_rows].1;
                 let rest = join_lines_text(&body_lines[full_body_rows..]);
                 let truncated = truncate_text_with_ellipsis(&rest, body_width);
-                out_lines.push(vec![Segment::new(truncated, style::muted())]);
+                out_lines.push((vec![Segment::new(truncated, style::muted())], rest_join));
             }
         }
         out_lines.extend(tail_lines);
@@ -883,12 +922,7 @@ pub(crate) fn draw_header(
                 } else {
                     x
                 };
-                let soft_wrap = if idx == 0 {
-                    crate::ui::markdown_render::SoftWrapJoin::None
-                } else {
-                    crate::ui::markdown_render::SoftWrapJoin::Space
-                };
-                grid.set_row_content_min(y, min_x, soft_wrap);
+                grid.set_row_content_min(y, min_x, line.soft_wrap);
             }
         }
         *row_index += 1;
