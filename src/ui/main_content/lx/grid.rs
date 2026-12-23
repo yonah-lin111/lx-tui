@@ -82,7 +82,6 @@ pub(crate) struct Grid {
     area: Rect,
     cells: Vec<Glyph>,
     table_rows: Vec<Option<GridTableRow>>,
-    code_rows: Vec<Option<GridCodeRow>>,
     row_meta: Vec<GridRowMeta>,
     link_rows: Vec<Vec<GridLinkSpan>>,
 }
@@ -93,7 +92,6 @@ impl Grid {
             area,
             cells: vec![Glyph::blank(); usize::from(area.width) * usize::from(area.height)],
             table_rows: vec![None; usize::from(area.height)],
-            code_rows: vec![None; usize::from(area.height)],
             row_meta: vec![GridRowMeta::default(); usize::from(area.height)],
             link_rows: vec![Vec::new(); usize::from(area.height)],
         }
@@ -125,7 +123,7 @@ impl Grid {
             .and_then(Option::as_ref)
     }
 
-    /// 登记第 `y` 行的代码块装饰元数据（并同步写入 `row_meta`）。
+    /// 登记第 `y` 行的代码块装饰元数据（写入 `row_meta`）。
     pub(super) fn set_code_row(&mut self, y: u16, row: GridCodeRow) {
         if y < self.area.y {
             return;
@@ -133,7 +131,6 @@ impl Grid {
         let dy = y - self.area.y;
         if dy < self.area.height {
             let idx = usize::from(dy);
-            self.code_rows[idx] = Some(row);
             self.row_meta[idx] = match row {
                 GridCodeRow::Chrome => GridRowMeta {
                     selectable: false,
@@ -184,11 +181,6 @@ impl Grid {
             .get(usize::from(dy))
             .copied()
             .unwrap_or_default()
-    }
-
-    /// 读取相对行 `dy`（`0..area.height`）的代码块行元数据。
-    pub(super) fn code_row_at(&self, dy: u16) -> Option<GridCodeRow> {
-        self.code_rows.get(usize::from(dy)).copied().flatten()
     }
 
     /// 登记第 `y` 行屏幕列 `[x, x + cols)` 的超链接热区（自动裁剪到 `area` 范围内）。

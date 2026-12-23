@@ -385,15 +385,14 @@ pub fn on_compact_reverted(
         }
         if let Some(other_target) = state.pane_mut_anywhere(other)
             && other_target.lx.chat.session_id.as_deref() == Some(session_id)
+            && other_target.lx.rewind.selected.is_some()
         {
-            if other_target.lx.rewind.selected.is_some() {
-                other_target.lx.rewind.clear();
-                if matches!(
-                    other_target.lx.slash,
-                    Some(crate::app::state::SlashPanel::Rewind(_))
-                ) {
-                    other_target.lx.slash = None;
-                }
+            other_target.lx.rewind.clear();
+            if matches!(
+                other_target.lx.slash,
+                Some(crate::app::state::SlashPanel::Rewind(_))
+            ) {
+                other_target.lx.slash = None;
             }
         }
     }

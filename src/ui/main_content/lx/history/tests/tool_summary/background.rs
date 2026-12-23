@@ -615,9 +615,16 @@ fn selection_copy_text_unchanged_inside_expanded_summary_bg() {
     let tinted = summary_bg_color();
     assert_eq!(buf[(geom.rect.x, geom.rect.y + 1)].bg, tinted);
     assert!(
-        buf[(geom.rect.x, geom.rect.y + 1)]
+        !buf[(geom.rect.x, geom.rect.y + 1)]
             .modifier
-            .contains(Modifier::REVERSED)
+            .contains(Modifier::REVERSED),
+        "左侧 2 列步骤标记槽不得被选区反显"
+    );
+    assert!(
+        buf[(geom.rect.x + 2, geom.rect.y + 1)]
+            .modifier
+            .contains(Modifier::REVERSED),
+        "正文列在展开灰底上仍正常反显"
     );
     assert!(
         !buf[(geom.rect.right(), geom.rect.y + 1)]
