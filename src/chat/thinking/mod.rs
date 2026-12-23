@@ -118,14 +118,47 @@ impl TagSplitter {
                 }
                 if self.inline_code_ticks == 0 {
                     if self.at_line_start && self.leading_spaces <= 3 && run_len >= 3 {
-                        for _ in 0..run_len {
-                            current.push(ch);
+                        if ch == '`' {
+                            // CommonMark §4.5：反引号围栏的 info string 不能包含反引号；
+                            // 行首 ```foo``` 是 3 反引号行内代码而非围栏代码块。
+                            let mut k = index + run_len;
+                            let mut info_has_backtick = false;
+                            let mut saw_newline = false;
+                            while k < chars.len() {
+                                if chars[k] == '\n' {
+                                    saw_newline = true;
+                                    break;
+                                }
+                                if chars[k] == '`' {
+                                    info_has_backtick = true;
+                                    break;
+                                }
+                                k += 1;
+                            }
+                            if !info_has_backtick && !saw_newline {
+                                self.pending = chars[index..].iter().collect();
+                                break;
+                            }
+                            if !info_has_backtick {
+                                for _ in 0..run_len {
+                                    current.push(ch);
+                                }
+                                self.fenced_code = Some((ch, run_len));
+                                self.at_line_start = false;
+                                self.consecutive_newlines = 0;
+                                index += run_len;
+                                continue;
+                            }
+                        } else {
+                            for _ in 0..run_len {
+                                current.push(ch);
+                            }
+                            self.fenced_code = Some((ch, run_len));
+                            self.at_line_start = false;
+                            self.consecutive_newlines = 0;
+                            index += run_len;
+                            continue;
                         }
-                        self.fenced_code = Some((ch, run_len));
-                        self.at_line_start = false;
-                        self.consecutive_newlines = 0;
-                        index += run_len;
-                        continue;
                     }
                     if ch == '`' {
                         for _ in 0..run_len {

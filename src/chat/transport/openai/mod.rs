@@ -373,7 +373,7 @@ impl StreamDecoder for Decoder {
                         .and_then(Value::as_str)
                         .filter(|text| !text.is_empty())
                     {
-                        if !self.saw_structured_reasoning {
+                        if !self.saw_structured_reasoning && !self.splitter.is_in_reasoning() {
                             out.extend(segments_to_deltas(self.splitter.finish()));
                             self.saw_structured_reasoning = true;
                         }
@@ -386,13 +386,17 @@ impl StreamDecoder for Decoder {
                     && let Some(details) = delta.get("reasoning_details").and_then(Value::as_array)
                 {
                     for item in details {
-                        if let Some(text) = item
+                        let text = item
                             .get("text")
-                            .or_else(|| item.get("summary"))
                             .and_then(Value::as_str)
                             .filter(|text| !text.is_empty())
-                        {
-                            if !self.saw_structured_reasoning {
+                            .or_else(|| {
+                                item.get("summary")
+                                    .and_then(Value::as_str)
+                                    .filter(|text| !text.is_empty())
+                            });
+                        if let Some(text) = text {
+                            if !self.saw_structured_reasoning && !self.splitter.is_in_reasoning() {
                                 out.extend(segments_to_deltas(self.splitter.finish()));
                                 self.saw_structured_reasoning = true;
                             }

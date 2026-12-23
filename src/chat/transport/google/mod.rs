@@ -58,7 +58,7 @@ pub(crate) fn encode_google_signature(signature: &str) -> Option<String> {
     encode_google_signature_value(signature).map(|value| value.to_string())
 }
 
-/// 从 `provider_metadata_json` 提取 `google.thoughtSignature`；非法 JSON 或其他供应商元数据返回 `None`。
+/// 从 `provider_metadata_json` 提取 `google.thoughtSignature`；非法 JSON、空白串或其他供应商元数据返回 `None`。
 pub(crate) fn extract_google_signature(metadata_json: Option<&str>) -> Option<String> {
     let raw = metadata_json?;
     let value: Value = serde_json::from_str(raw).ok()?;
@@ -66,12 +66,15 @@ pub(crate) fn extract_google_signature(metadata_json: Option<&str>) -> Option<St
         .get("google")
         .and_then(|google| google.get("thoughtSignature"))
         .and_then(Value::as_str)
+        .map(str::trim)
         .filter(|sig| !sig.is_empty())
         .map(ToOwned::to_owned)
 }
 
-/// 按 `max_tokens / 2` 限幅思考预算（对齐 opencode-v2 `shared.ts:196-197`）。
-/// `budget <= 0`（关闭或动态 `-1`）或未设置 `max_tokens` 时原样透传。
+/// 按 `max_tokens / 2` 限幅思考预算（对齐 opencode-v2 `shared.ts:196-197` 并增加小窗口上界保护）。
+/// - `budget <= 0`（关闭或动态 `-1`）或未设置 `max_tokens` 时原样透传；
+/// - `max_tokens <= MIN_THINKING_BUDGET` 时返回 `0`（无法同时满足最小思考预算与留出可见输出预算）；
+/// - 其余情况夹在 `[MIN_THINKING_BUDGET, max_tokens - 1]` 且绝不反超请求 `budget`。
 pub(crate) fn fit_thinking_budget(budget: i64, max_tokens: Option<u64>) -> i64 {
     if budget <= 0 {
         return budget;
@@ -79,11 +82,15 @@ pub(crate) fn fit_thinking_budget(budget: i64, max_tokens: Option<u64>) -> i64 {
     let Some(max_tokens) = max_tokens else {
         return budget;
     };
+    if max_tokens <= MIN_THINKING_BUDGET as u64 {
+        return 0;
+    }
     let half = (max_tokens / 2) as i64;
+    let upper = (max_tokens - 1) as i64;
     if budget <= half {
         budget
     } else {
-        half.max(MIN_THINKING_BUDGET)
+        half.max(MIN_THINKING_BUDGET).min(upper).min(budget)
     }
 }
 
@@ -219,8 +226,13 @@ fn contents_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
                 text,
                 provider_metadata_json,
             } => {
+                let sig = extract_google_signature(provider_metadata_json.as_deref());
+                // 无 Google 签名的空块或携带其他供应商元数据的思考块不发给 Gemini。
+                if sig.is_none() && (text.is_empty() || provider_metadata_json.is_some()) {
+                    continue;
+                }
                 let mut part = json!({"text": text, "thought": true});
-                if let Some(sig) = extract_google_signature(provider_metadata_json.as_deref()) {
+                if let Some(sig) = sig {
                     part["thoughtSignature"] = json!(sig);
                 }
                 push_parts(&mut contents, "model", part);
