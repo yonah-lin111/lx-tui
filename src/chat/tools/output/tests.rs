@@ -26,6 +26,7 @@ fn read_text_states_range_and_next_offset() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let text = format_for_model(&result);
     assert!(text.contains("lines 1-2 of 9 total lines"), "text: {text}");
@@ -52,6 +53,7 @@ fn read_text_distinguishes_empty_file_and_directory() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     assert!(format_for_model(&empty).contains("empty file"));
 
@@ -70,6 +72,7 @@ fn read_text_distinguishes_empty_file_and_directory() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let text = format_for_model(&dir);
     assert!(text.contains("Listed 1 entries"));
@@ -94,6 +97,7 @@ fn read_file_paged_reports_remaining_lines_and_offset() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let text = format_for_model(&result);
     assert!(
@@ -122,6 +126,7 @@ fn read_file_line_clamp_reports_unrecoverable_tail() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let text = format_for_model(&result);
     assert!(
@@ -153,6 +158,7 @@ fn read_file_reports_paging_and_clamp_together() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let text = format_for_model(&result);
     assert!(
@@ -183,6 +189,7 @@ fn read_directory_paged_reports_remaining_entries() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let text = format_for_model(&result);
     assert!(
@@ -210,6 +217,7 @@ fn read_directory_collection_cap_reports_incomplete_listing() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let text = format_for_model(&result);
     assert!(
@@ -237,6 +245,7 @@ fn read_directory_reports_paging_and_collection_cap_together() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let text = format_for_model(&result);
     assert!(
@@ -267,6 +276,7 @@ fn read_json_carries_truncation_flags() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let value: serde_json::Value =
         serde_json::from_str(&to_result_json(&file).expect("json")).expect("parse");
@@ -289,6 +299,7 @@ fn read_json_carries_truncation_flags() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let value: serde_json::Value =
         serde_json::from_str(&to_result_json(&directory).expect("json")).expect("parse");
@@ -498,6 +509,7 @@ fn result_json_covers_every_variant() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let value: serde_json::Value =
         serde_json::from_str(&to_result_json(&read).expect("json")).expect("parse");
@@ -700,6 +712,7 @@ fn oversized_read_json_preserves_truncation_flags() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let json = to_result_json(&result).expect("json");
     assert!(json.len() <= super::MAX_TOOL_RESULT_BYTES);
@@ -810,6 +823,7 @@ fn to_result_json_round_trips_into_summary() {
                 image: None,
                 offset_past_eof: None,
                 large_file_slice: false,
+                skill: None,
             },
         },
         RoundTripCase {
@@ -830,6 +844,7 @@ fn to_result_json_round_trips_into_summary() {
                 image: None,
                 offset_past_eof: None,
                 large_file_slice: false,
+                skill: None,
             },
         },
         RoundTripCase {
@@ -850,6 +865,7 @@ fn to_result_json_round_trips_into_summary() {
                 image: None,
                 offset_past_eof: None,
                 large_file_slice: false,
+                skill: None,
             },
         },
         RoundTripCase {
@@ -870,6 +886,7 @@ fn to_result_json_round_trips_into_summary() {
                 image: None,
                 offset_past_eof: None,
                 large_file_slice: false,
+                skill: None,
             },
         },
         RoundTripCase {
@@ -1555,5 +1572,68 @@ fn subagent_wait_formats_early_fail_and_timeout_action_hints() {
     assert!(
         timeout_text.contains("Wait timed out with 1 target(s) still running"),
         "{timeout_text}"
+    );
+}
+
+/// `read` 命中已注册 Skill 时仅在 `result_json` 中写入可选 `skill` 字段，普通文件零变化，且 `format_for_model` 完全不变。
+#[test]
+fn read_skill_meta_only_serializes_when_present_and_preserves_model_text() {
+    let base = ToolExecutionResult::Read {
+        path: PathBuf::from("/users/test/.lx-t-dev/skills/.system/lx-grill/SKILL.md"),
+        kind: ReadKind::File,
+        content: "1: ---\n2: name: lx-grill\n3: ---\n4: body\n".into(),
+        start_line: 1,
+        end_line: 4,
+        next_offset: None,
+        truncated: false,
+        line_truncated: false,
+        entries_truncated: false,
+        total_lines: 4,
+        version: Some("v1".into()),
+        image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
+        skill: None,
+    };
+    let with_skill = ToolExecutionResult::Read {
+        path: PathBuf::from("/users/test/.lx-t-dev/skills/.system/lx-grill/SKILL.md"),
+        kind: ReadKind::File,
+        content: "1: ---\n2: name: lx-grill\n3: ---\n4: body\n".into(),
+        start_line: 1,
+        end_line: 4,
+        next_offset: None,
+        truncated: false,
+        line_truncated: false,
+        entries_truncated: false,
+        total_lines: 4,
+        version: Some("v1".into()),
+        image: None,
+        offset_past_eof: None,
+        large_file_slice: false,
+        skill: Some(crate::skills::SkillReadMeta {
+            name: "lx-grill".into(),
+            description: "Interview the user".into(),
+            scope: "user".into(),
+            source: "system".into(),
+        }),
+    };
+
+    assert_eq!(format_for_model(&base), format_for_model(&with_skill));
+
+    let base_json: serde_json::Value =
+        serde_json::from_str(&to_result_json(&base).expect("base json")).expect("parse base");
+    assert!(base_json.get("skill").is_none());
+
+    let skill_json: serde_json::Value =
+        serde_json::from_str(&to_result_json(&with_skill).expect("skill json"))
+            .expect("parse skill");
+    assert_eq!(
+        skill_json["skill"],
+        serde_json::json!({
+            "name": "lx-grill",
+            "description": "Interview the user",
+            "scope": "user",
+            "source": "system",
+        })
     );
 }

@@ -813,27 +813,37 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             version,
             offset_past_eof,
             large_file_slice,
-        } => json!({
-            "tool": "read",
-            "path": path.display().to_string(),
-            "kind": match kind {
-                ReadKind::File => "file",
-                ReadKind::Directory => "directory",
-                ReadKind::Image => "image",
-            },
-            "content": content,
-            "start_line": start_line,
-            "end_line": end_line,
-            "next_offset": next_offset,
-            "truncated": truncated,
-            "line_truncated": line_truncated,
-            "entries_truncated": entries_truncated,
-            "total_lines": total_lines,
-            "file_version": version,
-            "image": image,
-            "offset_past_eof": offset_past_eof,
-            "large_file_slice": large_file_slice,
-        }),
+            skill,
+        } => {
+            let mut object = json!({
+                "tool": "read",
+                "path": path.display().to_string(),
+                "kind": match kind {
+                    ReadKind::File => "file",
+                    ReadKind::Directory => "directory",
+                    ReadKind::Image => "image",
+                },
+                "content": content,
+                "start_line": start_line,
+                "end_line": end_line,
+                "next_offset": next_offset,
+                "truncated": truncated,
+                "line_truncated": line_truncated,
+                "entries_truncated": entries_truncated,
+                "total_lines": total_lines,
+                "file_version": version,
+                "image": image,
+                "offset_past_eof": offset_past_eof,
+                "large_file_slice": large_file_slice,
+            });
+            if let Some(meta) = skill
+                && let Some(map) = object.as_object_mut()
+                && let Ok(skill_value) = serde_json::to_value(meta)
+            {
+                map.insert("skill".into(), skill_value);
+            }
+            object
+        }
         ToolExecutionResult::Search {
             matches,
             truncated,

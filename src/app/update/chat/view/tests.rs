@@ -354,6 +354,7 @@ fn file_read_result(
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     }
 }
 
@@ -374,6 +375,7 @@ fn directory_read_result(path: &str, entries: usize) -> crate::chat::tools::Tool
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     }
 }
 

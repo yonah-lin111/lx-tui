@@ -300,6 +300,7 @@ fn result_json_is_normalized_and_flags_truncation() {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     };
     let json = to_result_json(&result).expect("json");
     assert!(

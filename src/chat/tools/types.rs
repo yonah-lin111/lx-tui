@@ -350,6 +350,8 @@ pub enum ToolExecutionResult {
         offset_past_eof: Option<usize>,
         /// 是否走超 16 MiB 大文件流式切片读取（不扫描全文件行数，无 `file_version`）。
         large_file_slice: bool,
+        /// 命中已注册 `SKILL.md` 时附带的轻量元数据（不改变模型输出文本，仅用于 UI 卡片与历史回放）。
+        skill: Option<crate::skills::SkillReadMeta>,
     },
     /// 搜索成功。
     Search {

@@ -48,6 +48,7 @@ pub(super) fn read_result() -> ToolExecutionResult {
         image: None,
         offset_past_eof: None,
         large_file_slice: false,
+        skill: None,
     }
 }
 
