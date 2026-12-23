@@ -895,7 +895,8 @@ fn file_diff_signature_tracks_display_width() {
     );
 }
 
-/// 思考块流式生成期间：正文与时间戳变化不进指纹，展开也只画单行头部。
+/// 思考块流式生成期间：折叠态（默认）正文与时间戳不进指纹（0 重建）；
+/// 点击展开后实时增量流式渲染并原地复用稳定前缀槽位，完成后保持展开。
 #[test]
 fn streaming_thinking_deltas_do_not_rebuild() {
     let mut lx = lx_with(vec![message(
@@ -908,6 +909,7 @@ fn streaming_thinking_deltas_do_not_rebuild() {
     let streaming = cache.snapshot(40, &lx);
     assert_eq!(cache.builds(), 1);
 
+    // 1. 默认折叠态：高频 delta 与 ended_at_ms 不触发快照重建。
     for tick in 0..100i64 {
         let AssistantStepView::Part { part, .. } = &mut lx.chat.messages[0].steps[0] else {
             panic!("首个步骤应是思考块");
@@ -917,37 +919,44 @@ fn streaming_thinking_deltas_do_not_rebuild() {
         part.ended_at_ms = Some(tick);
         let _ = cache.snapshot(40, &lx);
     }
-    assert_eq!(cache.builds(), 1, "思考流式期间不得重建快照");
+    assert_eq!(cache.builds(), 1, "折叠态思考流式期间不得重建快照");
 
-    // 展开只改一次指纹：流式期间仍然不渲染正文。
+    // 2. 流式期间点击展开：立即显示当前已生成的思考正文。
     lx.chat.toggle_reasoning(0, 0);
     let expanded = cache.snapshot(40, &lx);
     assert_eq!(cache.builds(), 2, "展开状态变化重建一次");
-    assert_eq!(
-        expanded.total_rows, streaming.total_rows,
-        "流式展开只显示单行 Thinking 头部"
+    assert!(
+        expanded.total_rows > streaming.total_rows,
+        "流式展开应立即显示思考正文"
     );
-    for tick in 100..200i64 {
+
+    // 3. 展开态继续流式追加（含换行固化稳定前缀）：行数增长且只占 1 个块槽位。
+    for tick in 100..110i64 {
         let AssistantStepView::Part { part, .. } = &mut lx.chat.messages[0].steps[0] else {
             panic!("首个步骤应是思考块");
         };
-        part.content.push_str("思考");
+        part.content.push_str("\n新增推理一行");
         part.ended_at_ms = Some(tick);
         let _ = cache.snapshot(40, &lx);
     }
-    assert_eq!(cache.builds(), 2, "展开后继续流式仍不得重建");
+    let after_stream = cache.snapshot(40, &lx);
+    assert!(
+        after_stream.total_rows > expanded.total_rows,
+        "展开态继续流式应实时增长行数"
+    );
+    assert_eq!(cache.block_count(), 1, "同一思考块流式增量只能占 1 个槽位");
 
-    // 思考完成：展开态一次性渲染全文。
+    // 4. 思考完成：头部切为 Thought · duration，保持展开态且正文行数不变。
     let AssistantStepView::Part { part, .. } = &mut lx.chat.messages[0].steps[0] else {
         panic!("首个步骤应是思考块");
     };
     part.completed_at_ms = Some(200);
     let done = cache.snapshot(40, &lx);
-    assert_eq!(cache.builds(), 3, "完成后重建一次");
-    assert!(
-        done.total_rows > expanded.total_rows,
-        "完成后展开态显示思考正文"
+    assert_eq!(
+        done.total_rows, after_stream.total_rows,
+        "完成后保持展开态，正文行数稳定"
     );
+    assert!(lx.chat.reasoning_expanded(0, 0));
 }
 
 /// 流式正文：同一 `(message, step, width)` 只占一个块槽位，不堆历史残影。

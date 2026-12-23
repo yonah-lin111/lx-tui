@@ -528,8 +528,8 @@ impl super::Builder<'_> {
                 .push((message_index, step_index, (block_start, 1)));
             let mut cols = Vec::with_capacity(block.rows);
             cols.push(paint::thinking_header_cols(part, streaming, self.width));
-            if let BlockPaint::Thinking { body } = block.paint.as_ref() {
-                cols.extend(paint::thinking_body_cols(body, self.width));
+            if let BlockPaint::Thinking { prefix, tail, .. } = block.paint.as_ref() {
+                cols.extend(paint::thinking_body_cols(prefix, tail, self.width));
             }
             self.snapshot.cards.push(CardRegion {
                 kind: CardKind::Thinking {

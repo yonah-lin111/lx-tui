@@ -336,15 +336,14 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
     hash.finish()
 }
 
-/// 思考块正文是否应当排版并展示（对齐 Claude Code：流式生成期间恒不流式渲染
-/// 思考正文，待该思考块完成后若处于展开态再一次性静态渲染）。
+/// 思考块正文是否应当排版并展示：只要处于展开态（无论流式生成中还是已完成）均展示，
+/// 流式期间走增量 Markdown 前缀缓存；折叠态（默认）不排版、不哈希正文字节。
 pub(crate) fn reasoning_body_visible(
     source: HistorySource<'_>,
     message_index: usize,
     step_index: usize,
 ) -> bool {
     source.chat.reasoning_expanded(message_index, step_index)
-        && !source.chat.reasoning_streaming(message_index, step_index)
 }
 
 /// 本地命令卡片：正文与折叠状态影响行数。
@@ -406,7 +405,7 @@ fn step_signature(
                     hash.write_u8(1);
                     let streaming = source.chat.reasoning_streaming(message_index, step_index);
                     let expanded = source.chat.reasoning_expanded(message_index, step_index);
-                    let body_visible = expanded && !streaming;
+                    let body_visible = expanded;
                     hash.write_u8(u8::from(streaming));
                     hash.write_u8(u8::from(expanded));
                     hash.write_u8(u8::from(body_visible));
@@ -418,7 +417,7 @@ fn step_signature(
                         hash.write_i64(part.completed_at_ms.unwrap_or(-1));
                     }
                     if body_visible {
-                        // 只有「已完成且展开」才把正文字节纳入指纹，触发一次性排版。
+                        // 仅展开态（含流式展开）才把正文字节纳入指纹，折叠态保持零重建开销。
                         hash.write_usize(part.content.len());
                         hash.write_edges(&part.content);
                     }

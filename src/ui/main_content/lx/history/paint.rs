@@ -323,8 +323,12 @@ pub(crate) enum BlockPaint {
         prefix_bytes: usize,
         tail: Vec<MdLine>,
     },
-    /// thinking：头部之外只有正文行（折叠时为空；头部文案在绘制时算）。
-    Thinking { body: Vec<MdLine> },
+    /// thinking：头部之外为增量 Markdown 正文（折叠时为空；头部文案在绘制时算）。
+    Thinking {
+        prefix: Arc<Vec<MdLine>>,
+        prefix_bytes: usize,
+        tail: Vec<MdLine>,
+    },
     /// 完全静态的单色行块（统计行）。
     Static { lines: Vec<String>, style: Style },
     /// 系统事件卡片（compact / 模型切换 / rewind / recap）：标题与树体已排版，
@@ -349,7 +353,7 @@ impl BlockPaint {
                 ..
             } => text_lines.len() + (fold_hint.is_some() as usize) + ref_lines.len(),
             Self::Markdown { prefix, tail, .. } => prefix.len() + tail.len(),
-            Self::Thinking { body } => 1 + body.len(),
+            Self::Thinking { prefix, tail, .. } => 1 + prefix.len() + tail.len(),
             Self::Static { lines, .. } => lines.len(),
             Self::SystemEvent { card } => card.rows(),
             Self::RefLines { ref_lines } => ref_lines.len(),
@@ -386,8 +390,10 @@ impl BlockPaint {
             Self::Static { lines, .. } => lines.iter().map(|line| line.len() + 24).sum::<usize>(),
             Self::Markdown {
                 prefix_bytes, tail, ..
+            }
+            | Self::Thinking {
+                prefix_bytes, tail, ..
             } => prefix_bytes.saturating_add(md_bytes(tail)),
-            Self::Thinking { body } => md_bytes(body),
             // 系统事件卡片的正文已排版进 `SystemCard`，按行数记近似值。
             Self::SystemEvent { card } => card.rows() * 64,
             Self::RefLines { ref_lines } => ref_lines
@@ -453,7 +459,7 @@ impl BlockPaint {
                 tail,
                 muted_body,
             ),
-            Self::Thinking { body } => draw_thinking(
+            Self::Thinking { prefix, tail, .. } => draw_thinking(
                 grid,
                 rect,
                 history,
@@ -461,7 +467,8 @@ impl BlockPaint {
                 scroll,
                 start,
                 viewport_end,
-                body,
+                prefix,
+                tail,
             ),
             Self::Static { lines, style } => {
                 for (offset, line) in lines.iter().enumerate().skip(scroll.saturating_sub(start)) {
@@ -546,10 +553,16 @@ pub(crate) fn thinking_header_cols(
 }
 
 /// 展开的思考正文逐行文字列区间（相对内容区左缘）。
-pub(crate) fn thinking_body_cols(body: &[MdLine], width: u16) -> Vec<Option<(u16, u16)>> {
+pub(crate) fn thinking_body_cols(
+    prefix: &[MdLine],
+    tail: &[MdLine],
+    width: u16,
+) -> Vec<Option<(u16, u16)>> {
     let base = super::thinking_body_indent(width);
     let tree = super::thinking_tree(width);
-    body.iter()
+    prefix
+        .iter()
+        .chain(tail.iter())
         .enumerate()
         .map(|(index, line)| {
             let (start, end) = super::text_cols::md_line_cols(line)?;

@@ -598,6 +598,35 @@ impl PaneCache {
         paint
     }
 
+    /// 思考块展开态的增量 Markdown 绘制数据：同一槽位原地覆写，流式只重排尾部。
+    pub(crate) fn thinking_block(
+        &mut self,
+        key: BlockKey,
+        content: &str,
+        width: u16,
+    ) -> Arc<BlockPaint> {
+        let slot = key.slot();
+        if let Some(entry) = self.blocks.get(&slot)
+            && entry.sig == key.sig
+        {
+            return Arc::clone(&entry.paint);
+        }
+        // 旧绘制数据持有前缀 `Arc`：必须先释放，`Arc::make_mut` 才能原地追加。
+        if let Some(previous) = self.blocks.remove(&slot) {
+            self.bytes = self.bytes.saturating_sub(previous.bytes);
+        }
+        let state = self.md_streams.entry(slot).or_default();
+        let (prefix, prefix_bytes, tail) = state.update_thinking(content, width);
+        let paint = Arc::new(BlockPaint::Thinking {
+            prefix,
+            prefix_bytes,
+            tail,
+        });
+        let bytes = paint.bytes();
+        self.insert_block(key, Arc::clone(&paint), bytes);
+        paint
+    }
+
     /// 推进本窗格帧号（测试用：模拟事件循环的 `begin_frame`）。
     #[cfg(test)]
     pub(crate) fn advance_frame(&mut self) {

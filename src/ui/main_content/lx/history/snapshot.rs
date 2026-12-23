@@ -837,6 +837,23 @@ impl Builder<'_> {
                     source: block_source,
                 }
             }
+            // 展开态思考块（含流式生成中）同样走增量 Markdown 前缀复用，折叠态保持零排版。
+            AssistantStepView::Part { part, .. }
+                if !is_user
+                    && part.kind == crate::chat::events::PartKind::Reasoning
+                    && super::cache::reasoning_body_visible(history, message_index, step_index) =>
+            {
+                let body_width = width.saturating_sub(super::thinking_body_indent(width));
+                let paint = self.cache.thinking_block(key, &part.content, body_width);
+                let rows = paint.rows();
+                SnapBlock {
+                    start: 0,
+                    rows,
+                    paint,
+                    key,
+                    source: block_source,
+                }
+            }
             _ => self.block(key, block_source, 0, || match step {
                 AssistantStepView::Part { part, .. } => match part.kind {
                     crate::chat::events::PartKind::Text if is_user => {
@@ -913,18 +930,9 @@ impl Builder<'_> {
                         ),
                     },
                     crate::chat::events::PartKind::Reasoning => BlockPaint::Thinking {
-                        body: if super::cache::reasoning_body_visible(
-                            history,
-                            message_index,
-                            step_index,
-                        ) {
-                            markdown_render::render_wrapped_spaced(
-                                &part.content,
-                                width.saturating_sub(super::thinking_body_indent(width)),
-                            )
-                        } else {
-                            Vec::new()
-                        },
+                        prefix: std::sync::Arc::new(Vec::new()),
+                        prefix_bytes: 0,
+                        tail: Vec::new(),
                     },
                 },
                 AssistantStepView::Tool { call, .. } => {
