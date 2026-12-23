@@ -1,6 +1,6 @@
 # Todo 单 Prompt 绑定与 lx 用户消息高亮 技术设计文档
 
-> **状态**：已实现，并按 `review.md` 完成 P1/P2/P3 修复（待用户交互确认）
+> **状态**：已实现、按 `review.md` 完成 P1/P2/P3 修复，并合并到 `dev`（merge commit `690627d6`）；合并后定向测试通过，待用户 `cargo run` 交互确认
 > **归属目录**：`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/`
 > **关联文档**：`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/task.md`、`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/review.md`
 > **依据／分析来源**：`src/db/prompt_todo.rs`、`src/app/update/prompt/todo_bind.rs`、`src/app/state/todo/prompt_binding.rs`、`src/ui/main_content/lx/history/{rows,paint,snapshot,sticky}.rs`、`src/ui/right_panel/prompt/mod.rs`、`src/ui/markdown.rs`；已完成 7 项 grill 确认（G1–G7）

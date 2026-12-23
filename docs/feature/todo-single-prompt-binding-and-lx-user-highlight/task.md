@@ -1,6 +1,6 @@
 # Todo 单 Prompt 绑定与 lx 用户消息高亮 任务清单
 
-> **状态**：已实现，并完成 `review.md` 的 P1/P2/P3 修复（待用户交互确认）
+> **状态**：已实现、完成 `review.md` 的 P1/P2/P3 修复，并合并到 `dev`（merge commit `690627d6`）；合并后定向测试通过，待用户 `cargo run` 交互确认
 > **归属目录**：`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/`
 > **关联文档**：`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/design.md`、`docs/feature/todo-single-prompt-binding-and-lx-user-highlight/review.md`
 > **项目规范**：`docs/standards/code-writing-standards.md`（测试放同层 `tests.rs` / `tests/`、生产代码禁止 `unwrap()`/`expect()`）、`docs/standards/tui-design-requirements.md`（语义样式取自 `ui/style.rs`、两套 Markdown 色板隔离）、`docs/standards/lx-message-block-display.md`
@@ -210,6 +210,11 @@
 - P2-8 design 记录 Temp 抢占降级边界。
 - P3-1 抽取共用绑定行查询；去除 `DeleteWorkspaceHistory` 重复收敛。
 - P3-2 `unbind_todo_prompt` 复用 `clear_prompt_bindings_for_targets`；补充 Effect 注释。
+
+### T6.3 合并与清理
+- 合并 `todo-single-prompt-binding-and-lx-user-highlight` 到主工作区 `dev`（merge commit `690627d6`，无冲突）。
+- 删除 worktree 目录、分支及隔离开发库 `~/.lx-t-dev/db/worktrees/todo-single-prompt-binding-and-lx-user-highlight-693aae0d/`。
+- 合并后定向测试通过：`prompt_todo`、`app::state::todo::prompt_binding`、`app::update::prompt::todo_bind`、`app::update::todo::tests`、`ui::main_content::lx::history::tests::{user_highlight,sticky}`。
 
 ---
 

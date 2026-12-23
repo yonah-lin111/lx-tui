@@ -2,7 +2,7 @@
 
 > **审查范围**：`git diff dev..HEAD`（Todo 单绑定 reducer/内存/DB/Service + lx 用户消息/sticky 高亮 + 文档与测试）
 > **审查方式**：3 个只读 explore 并行审查（reducer/内存层、DB/Service 层、lx 高亮层），逐条对照 `design.md` / `task.md` 与实际代码核验
-> **状态**：P1 全部修复，P2/P3 按项修复（见各条状态）
+> **状态**：P1 全部修复，P2/P3 按项修复（见各条状态）；已合并到 `dev`（merge commit `690627d6`）
 
 ---
 
