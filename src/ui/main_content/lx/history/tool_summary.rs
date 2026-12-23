@@ -92,6 +92,7 @@ pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SummaryStats {
     thought_done: usize,
+    skill_done: usize,
     read_done: usize,
     search_done: usize,
     web_search_done: usize,
@@ -165,36 +166,52 @@ fn collect_stats(
                     ToolStatus::Cancelled => stats.cancelled += 1,
                     _ => {}
                 }
+                let is_skill = matches!(
+                    call.detail.as_deref(),
+                    Some(crate::app::state::ToolDetailView::Skill(_))
+                );
                 if active {
                     stats.any_running = true;
                     if stats.first_busy.is_none() {
-                        let busy = match call.name.as_str() {
-                            "read" => ("read", None),
-                            "search" | "glob" => ("search", None),
-                            "web_search" => ("web_search", None),
-                            "exec_command" | "write_stdin" | "inspect_command" => ("command", None),
-                            "curr_time" => ("curr_time", None),
-                            name if crate::mcp::is_mcp_or_resource_tool(name) => {
-                                ("mcp", Some(mcp_server_name(call)))
+                        let busy = if is_skill {
+                            ("skill", None)
+                        } else {
+                            match call.name.as_str() {
+                                "read" => ("read", None),
+                                "search" | "glob" => ("search", None),
+                                "web_search" => ("web_search", None),
+                                "exec_command" | "write_stdin" | "inspect_command" => {
+                                    ("command", None)
+                                }
+                                "curr_time" => ("curr_time", None),
+                                name if crate::mcp::is_mcp_or_resource_tool(name) => {
+                                    ("mcp", Some(mcp_server_name(call)))
+                                }
+                                _ => ("tool", Some(single_line(&call.name, TEXT_SAMPLE_CHARS))),
                             }
-                            _ => ("tool", Some(single_line(&call.name, TEXT_SAMPLE_CHARS))),
                         };
                         stats.first_busy = Some(busy);
                     }
                     continue;
                 }
-                match call.name.as_str() {
-                    "read" => stats.read_done += 1,
-                    "search" | "glob" => stats.search_done += 1,
-                    "web_search" => stats.web_search_done += 1,
-                    "exec_command" | "write_stdin" | "inspect_command" => stats.command_done += 1,
-                    "curr_time" => stats.curr_time_done += 1,
-                    name if crate::mcp::is_mcp_or_resource_tool(name) => {
-                        push_named_count(&mut stats.mcp_servers, mcp_server_name(call));
-                    }
-                    _ => {
-                        let name = single_line(&call.name, TEXT_SAMPLE_CHARS);
-                        push_named_count(&mut stats.other_tools, name);
+                if is_skill {
+                    stats.skill_done += 1;
+                } else {
+                    match call.name.as_str() {
+                        "read" => stats.read_done += 1,
+                        "search" | "glob" => stats.search_done += 1,
+                        "web_search" => stats.web_search_done += 1,
+                        "exec_command" | "write_stdin" | "inspect_command" => {
+                            stats.command_done += 1
+                        }
+                        "curr_time" => stats.curr_time_done += 1,
+                        name if crate::mcp::is_mcp_or_resource_tool(name) => {
+                            push_named_count(&mut stats.mcp_servers, mcp_server_name(call));
+                        }
+                        _ => {
+                            let name = single_line(&call.name, TEXT_SAMPLE_CHARS);
+                            push_named_count(&mut stats.other_tools, name);
+                        }
                     }
                 }
             }
@@ -276,6 +293,9 @@ fn compose_summary_body(stats: &SummaryStats) -> Option<String> {
     let mut clauses = Vec::new();
     if stats.thought_done > 0 {
         clauses.push(text::agent::summary_thought_count_label(stats.thought_done));
+    }
+    if stats.skill_done > 0 {
+        clauses.push(text::agent::summary_skill_count_label(stats.skill_done));
     }
     if stats.read_done > 0 {
         clauses.push(text::agent::summary_read_count_label(stats.read_done));

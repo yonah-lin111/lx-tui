@@ -221,3 +221,128 @@ fn narrow_cjk_and_long_path_rows_match_drawn_rows_exactly() {
         }
     }
 }
+
+#[test]
+fn skill_group_key_isolates_from_normal_read_and_renders_independent_nested_expansion() {
+    use crate::ui::main_content::lx::history::tool::group::{
+        GroupMode, display_verb, group_header, group_key, is_groupable,
+    };
+
+    let view1 = sample_view();
+    let mut view2 = sample_view();
+    view2.name = "codebase-memory".into();
+    view2.source = "lx".into();
+    view2.scope = "user".into();
+    view2.read_lines = Some(63);
+    view2.total_lines = Some(63);
+
+    let call1 = skill_call(ToolStatus::Completed, view1.clone(), None);
+    let mut call2 = skill_call(ToolStatus::Completed, view2.clone(), None);
+    call2.call_id = "call_skill_2".into();
+    let normal_read = ToolCallView {
+        call_id: "call_read_1".into(),
+        name: "read".into(),
+        position: 2,
+        arguments_json: r#"{"path":"src/main.rs"}"#.into(),
+        status: ToolStatus::Completed,
+        summary: None,
+        error: None,
+        result_json: None,
+        detail: None,
+        model_output: None,
+    };
+
+    assert!(is_groupable(&call1));
+    assert_eq!(group_key(&call1), "skill");
+    assert_eq!(group_key(&call2), "skill");
+    assert_eq!(group_key(&normal_read), "read");
+    assert_ne!(group_key(&call1), group_key(&normal_read));
+    assert_eq!(display_verb(&call1), "Skill");
+
+    let header_segs = group_header(&[&call1, &call2], 2, GroupMode::List, 80, 0, false);
+    let header_text: String = header_segs.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(header_text, "■ Skill · 2 calls");
+
+    // 合并组内展开第 1 个 Skill，第 2 个保持折叠：第 1 个嵌套二级子树，第 2 个保持单行。
+    let rows1_expanded = super::layout_with_group(
+        &call1,
+        &view1,
+        80,
+        Folds {
+            body: true,
+            output: false,
+        },
+        true,
+        false,
+    )
+    .layout
+    .rows;
+    let rows2_collapsed = super::layout_with_group(
+        &call2,
+        &view2,
+        80,
+        Folds {
+            body: false,
+            output: false,
+        },
+        true,
+        true,
+    )
+    .layout
+    .rows;
+    assert!(rows1_expanded.len() > 2);
+    assert_eq!(rows2_collapsed.len(), 1);
+}
+
+#[test]
+fn skill_tool_signature_changes_on_settlement() {
+    use crate::app::state::{AssistantStepView, ChatMessageView, LxChat, LxCompact};
+    use crate::ui::main_content::lx::history::HistorySource;
+    use crate::ui::main_content::lx::history::cache::list_signature_source;
+
+    let mut running_view = sample_view();
+    running_view.read_lines = None;
+    running_view.total_lines = None;
+    running_view.preview_lines.clear();
+    let running_step = AssistantStepView::Tool {
+        position: 0,
+        call: skill_call(ToolStatus::Running, running_view, None),
+    };
+    let settled_step = AssistantStepView::Tool {
+        position: 0,
+        call: skill_call(ToolStatus::Completed, sample_view(), None),
+    };
+
+    let make_chat = |step: AssistantStepView| {
+        let mut chat = LxChat::new();
+        chat.messages = vec![ChatMessageView {
+            sequence: 0,
+            id: "m1".into(),
+            role: "assistant".into(),
+            status: "complete".into(),
+            turn_index: 0,
+            kind: "chat".into(),
+            shell: None,
+            steps: vec![step],
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        }];
+        chat
+    };
+
+    let compact = LxCompact::default();
+    let chat_running = make_chat(running_step);
+    let chat_settled = make_chat(settled_step);
+    let sig_running = list_signature_source(HistorySource::from_chat(&chat_running, &compact), 80);
+    let sig_settled = list_signature_source(HistorySource::from_chat(&chat_settled, &compact), 80);
+    assert_ne!(sig_running, sig_settled);
+}

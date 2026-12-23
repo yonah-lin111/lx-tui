@@ -21,11 +21,15 @@ pub(crate) enum GroupMode {
 
 /// MCP 合并键：所有相邻 MCP 调用（含 resources 桥接工具）归同一个 `MCP` 组。
 const MCP_GROUP_KEY: &str = "mcp";
+/// 已注册 Skill 合并键：相邻 Skill 加载归同一个 `Skill` 组，不与普通 `read` 混淆。
+const SKILL_GROUP_KEY: &str = "skill";
 
-/// 分组键：MCP 统一按 `mcp`；普通工具按精确工具名；`write_stdin` 再按显示动词区分。
+/// 分组键：MCP 统一按 `mcp`；已注册 Skill 按 `skill`；普通工具按精确工具名；`write_stdin` 再按显示动词区分。
 pub(crate) fn group_key(call: &ToolCallView) -> String {
     if crate::mcp::is_mcp_or_resource_tool(&call.name) {
         MCP_GROUP_KEY.to_string()
+    } else if matches!(call.detail.as_deref(), Some(ToolDetailView::Skill(_))) {
+        SKILL_GROUP_KEY.to_string()
     } else if call.name == "write_stdin" {
         format!("write_stdin:{}", display_verb(call))
     } else if call.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
@@ -98,15 +102,14 @@ pub(crate) fn display_verb(call: &ToolCallView) -> String {
         Some(ToolDetailView::Hybrid(_)) => super::hybrid::verb_for_call(call).to_string(),
         Some(ToolDetailView::External(_)) => text::VERB_EXTERNAL_TOOL.to_string(),
         Some(ToolDetailView::Mcp(_)) => text::agent::VERB_MCP.to_string(),
+        Some(ToolDetailView::Skill(_)) => text::agent::VERB_SKILL.to_string(),
         Some(ToolDetailView::WebSearch(_)) => text::agent::VERB_TOOL_WEB_SEARCH.to_string(),
         Some(ToolDetailView::Cwd(_)) => text::agent::VERB_CHANGE_DIR.to_string(),
         Some(ToolDetailView::WorkMode(_)) => super::work_mode::verb_for(call).to_string(),
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
             super::file_diff::verb_of(call).to_string()
         }
-        Some(ToolDetailView::File(_)) | Some(ToolDetailView::Skill(_)) | None => {
-            super::verb_label(call)
-        }
+        Some(ToolDetailView::File(_)) | None => super::verb_label(call),
     }
 }
 
@@ -375,6 +378,20 @@ pub(crate) fn draw_body_animated(
                 last,
             );
         }
+        Some(ToolDetailView::Skill(view)) => {
+            super::skill::draw_body(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                view,
+                loading_frame,
+                folds,
+                animating,
+                last,
+            );
+        }
         Some(ToolDetailView::WebSearch(view)) => {
             super::web_search::draw_body(
                 grid,
@@ -432,7 +449,7 @@ pub(crate) fn draw_body_animated(
         None if super::work_mode::is_work_mode_tool_name(&call.name) => {
             super::work_mode::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
-        Some(ToolDetailView::File(_)) | Some(ToolDetailView::Skill(_)) | None => {
+        Some(ToolDetailView::File(_)) | None => {
             super::file_summary::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
     }
