@@ -85,6 +85,73 @@ fn is_absorbable_inline_hook(message: &ChatMessageView, step: &AssistantStepView
     )
 }
 
+/// 判定单步是否属于可被 `ToolSummary` 吸收的“短过程独白”（U2 智能分层）。
+///
+/// 仅在同时满足以下条件时返回 `true`（保守宁漏勿误，避免吞掉关键发现）：
+/// 1. 为非空助手 `PartKind::Text`（空白文本走 `is_invisible_text_step` 透传）；
+/// 2. 非当前正在流式输出的末尾步骤；
+/// 3. 非空行数 <= 2 且字符数 <= 220；
+/// 4. 不含结构化 Markdown（标题、列表、代码块、表格、引用块、流程图干线）。
+pub(crate) fn is_absorbable_commentary_step(message: &ChatMessageView, step_index: usize) -> bool {
+    if message.role == "user" {
+        return false;
+    }
+    if message.status == "streaming" && step_index + 1 == message.steps.len() {
+        return false;
+    }
+    let Some(AssistantStepView::Part { part, .. }) = message.steps.get(step_index) else {
+        return false;
+    };
+    if part.kind != PartKind::Text {
+        return false;
+    }
+    is_short_plain_commentary(&part.content)
+}
+
+fn is_short_plain_commentary(content: &str) -> bool {
+    let trimmed = content.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 220 {
+        return false;
+    }
+    if trimmed.contains("```") || trimmed.contains("|---") || trimmed.contains("| ---") {
+        return false;
+    }
+    let mut non_empty_lines = 0usize;
+    for line in trimmed.lines() {
+        let s = line.trim_start();
+        if s.is_empty() {
+            continue;
+        }
+        non_empty_lines += 1;
+        if non_empty_lines > 2 {
+            return false;
+        }
+        if s.starts_with('#')
+            || s.starts_with("- ")
+            || s.starts_with("* ")
+            || s.starts_with("+ ")
+            || s.starts_with("> ")
+            || s.starts_with('│')
+            || s.starts_with("├─")
+            || s.starts_with("└─")
+            || s.starts_with('▼')
+            || starts_with_ordered_list_marker(s)
+        {
+            return false;
+        }
+    }
+    non_empty_lines > 0
+}
+
+fn starts_with_ordered_list_marker(s: &str) -> bool {
+    let digits = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    digits > 0
+        && s.as_bytes().get(digits) == Some(&b'.')
+        && s.as_bytes()
+            .get(digits + 1)
+            .is_some_and(|b| *b == b' ' || *b == b'\t')
+}
+
 impl LxChat {
     fn is_summary_collapsible_tool(&self, message: &ChatMessageView, call: &ToolCallView) -> bool {
         is_summary_collapsible_tool_name(&call.name)
@@ -145,7 +212,8 @@ impl LxChat {
             step if matches!(
                 step,
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning
-            ) || is_absorbable_inline_hook(message, step) =>
+            ) || is_absorbable_inline_hook(message, step)
+                || is_absorbable_commentary_step(message, start) =>
             {
                 let mut probe = start;
                 while let Some(step) = steps.get(probe) {
@@ -156,7 +224,8 @@ impl LxChat {
                             probe += 1;
                         }
                         step if is_absorbable_inline_hook(message, step)
-                            || is_bridge_step(message, step) =>
+                            || is_bridge_step(message, step)
+                            || is_absorbable_commentary_step(message, probe) =>
                         {
                             probe += 1;
                         }
@@ -192,12 +261,16 @@ impl LxChat {
 
         let mut last_absorbed_end = first_tool_index + 1;
         let mut cursor = last_absorbed_end;
+        // 挂起中的短独白只有后续再命中可折叠工具时才并入组内，确保最后一个可折叠工具之后
+        // 的简短正文（例如 1 行最终回答或 ask/edit 前过渡说明）绝不被误吞。
+        let mut has_pending_commentary = false;
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
                     if self.is_summary_collapsible_tool(message, call) =>
                 {
                     last_absorbed_end = cursor + 1;
+                    has_pending_commentary = false;
                     cursor += 1;
                 }
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
@@ -205,12 +278,21 @@ impl LxChat {
                         break;
                     }
                     // 一旦进入大折叠，后续未手动展开的思考（流式中或已完成）立即纳入组尾，
-                    // 避免先在折叠行下方跳出再被下一工具吸回导致滚动条抖动。
-                    last_absorbed_end = cursor + 1;
+                    // 避免先在折叠行下方跳出再被下一工具吸回导致滚动条抖动；
+                    // 若前面有尚未提交的短独白，则等待后续可折叠工具一并提交。
+                    if !has_pending_commentary {
+                        last_absorbed_end = cursor + 1;
+                    }
                     cursor += 1;
                 }
                 _ if is_absorbable_inline_hook(message, step) => {
-                    last_absorbed_end = cursor + 1;
+                    if !has_pending_commentary {
+                        last_absorbed_end = cursor + 1;
+                    }
+                    cursor += 1;
+                }
+                _ if is_absorbable_commentary_step(message, cursor) => {
+                    has_pending_commentary = true;
                     cursor += 1;
                 }
                 _ if is_bridge_step(message, step) => {
@@ -254,13 +336,16 @@ impl LxChat {
         let mut start = anchor_step;
         let mut probe = anchor_step;
         while probe > 0 {
-            let prev = &steps[probe - 1];
+            let prev_idx = probe - 1;
+            let prev = &steps[prev_idx];
             match prev {
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
                     probe -= 1;
                     start = probe;
                 }
-                step if is_absorbable_inline_hook(message, step) => {
+                step if is_absorbable_inline_hook(message, step)
+                    || is_absorbable_commentary_step(message, prev_idx) =>
+                {
                     probe -= 1;
                     start = probe;
                 }
@@ -272,20 +357,30 @@ impl LxChat {
         }
         let mut last_absorbed_end = anchor_step + 1;
         let mut cursor = last_absorbed_end;
+        let mut has_pending_commentary = false;
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
                     if self.is_summary_collapsible_tool(message, call) =>
                 {
                     last_absorbed_end = cursor + 1;
+                    has_pending_commentary = false;
                     cursor += 1;
                 }
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
-                    last_absorbed_end = cursor + 1;
+                    if !has_pending_commentary {
+                        last_absorbed_end = cursor + 1;
+                    }
                     cursor += 1;
                 }
                 _ if is_absorbable_inline_hook(message, step) => {
-                    last_absorbed_end = cursor + 1;
+                    if !has_pending_commentary {
+                        last_absorbed_end = cursor + 1;
+                    }
+                    cursor += 1;
+                }
+                _ if is_absorbable_commentary_step(message, cursor) => {
+                    has_pending_commentary = true;
                     cursor += 1;
                 }
                 _ if is_bridge_step(message, step) => {
