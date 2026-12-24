@@ -1,6 +1,6 @@
 # `lx` Agent Token 利用率优化、上下文三层治理、MCP 延迟加载与 `auto-cd` 位置冲突修复设计文档
 
-> 状态：**待审核确认（设计阶段，未开始编码）**
+> 状态：**已在 worktree 完成实现与验证（待用户确认是否合并至 `dev`）**
 > 关联任务清单：[task.md](task.md)
 > 目标目录：`docs/feature/lx-agent-token-efficiency-and-autocd-fix/`
 > 取证基线：当前 `dev` 分支源码（`codegraph` + `codebase-memory-mcp` + 3 路 `explore` 并行核验）+ `~/.lx-t-dev/db/lx.db` + `~/.lx-t-dev/logs/lx-tui.log.2026-12-23/24` + 2026 主流 Agent 联网调研
