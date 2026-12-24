@@ -716,7 +716,11 @@ fn build_review_panel_splits_short_header_meta_and_context_lines_and_intercepts_
     );
     assert_eq!(
         draft_panel.options[2].kind,
-        BuildReviewOptionKind::SendAsPlanFeedback
+        BuildReviewOptionKind::AskFollowUpInPlan
+    );
+    assert_eq!(
+        draft_panel.options[3].kind,
+        BuildReviewOptionKind::RevisePlanDocs
     );
 
     // 按 Esc：仅关闭面板，保留草稿，且绝不隐式切到 Build！
@@ -726,19 +730,19 @@ fn build_review_panel_splits_short_header_meta_and_context_lines_and_intercepts_
     assert_eq!(lx.input, "执行", "Esc 关闭 BuildReview 不得清空草稿");
     assert_eq!(lx.work_mode, WorkMode::Plan, "Esc 绝不能隐式切换到 Build");
 
-    // 再次发送拦截后选择第 3 项（Send as plan feedback）：发射带 feedback 的 RequestChanges。
+    // 再次发送拦截后选择第 4 项（Revise plan docs）：发射 RevisePlanDocs 并保留绑定文档。
     assert!(crate::app::update::try_send(&mut state, pane));
     if let Some(SlashPanel::BuildReview(p)) = state
         .pane_mut_anywhere(pane)
         .and_then(|t| t.lx.slash.as_mut())
     {
-        p.window.active = 2;
+        p.window.active = 3;
     }
     assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
     assert!(state.effects.iter().any(|e| matches!(
         e,
         Effect::ResolveBuildReview {
-            decision: BuildReviewDecision::RequestChanges { feedback },
+            decision: BuildReviewDecision::RevisePlanDocs { feedback },
             ..
         } if feedback == "执行"
     )));
@@ -832,4 +836,122 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
         "压缩在途不得重复发射 CompactAndBuild"
     );
     assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_some());
+}
+
+#[test]
+fn build_review_supports_multi_round_follow_up_and_revise_plan_docs() {
+    let mut state = ready_state("work-mode-multi-round");
+    let pane = focus_pane(&state);
+    let req = BuildReviewRequest {
+        request_id: "rev-multi-1".into(),
+        session_id: "sess-multi-1".into(),
+        epoch: 1,
+        title: "Multi-round plan".into(),
+        body: ReviewBody::Proposal {
+            text: "Implement multi-round follow-up".into(),
+        },
+        content_version: "ver1234567890".into(),
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.work_mode = WorkMode::Plan;
+        target.lx.work_mode_epoch = 1;
+        target.lx.plan_bound_docs = vec!["docs/feature/demo/design.md".into()];
+        target.lx.chat.session_id = Some("sess-multi-1".into());
+        target.lx.clear_for_command();
+    }
+
+    // 第 1 轮（无草稿）：选 AskFollowUpInPlan -> 保留提案并记住追问意图。
+    crate::app::update::chat::work_mode::open_build_review_panel(&mut state, pane, req.clone());
+    if let Some(SlashPanel::BuildReview(p)) = state
+        .pane_mut_anywhere(pane)
+        .and_then(|t| t.lx.slash.as_mut())
+    {
+        let idx = p
+            .options
+            .iter()
+            .position(|o| o.kind == BuildReviewOptionKind::AskFollowUpInPlan)
+            .expect("AskFollowUpInPlan option");
+        p.window.active = idx;
+    }
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.pending_build_review.is_some(), "无草稿追问不得清空待审提案");
+        assert_eq!(
+            lx.plan_review_draft_intent,
+            Some(crate::app::state::lx::work_mode::PlanReviewDraftIntent::AskFollowUp)
+        );
+    }
+
+    // 输入追问草稿并回车：拦截后自动高亮 AskFollowUpInPlan。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("为什么这里不用 trait？");
+    assert!(crate::app::update::try_send(&mut state, pane));
+    {
+        let Some(SlashPanel::BuildReview(p)) =
+            state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
+        else {
+            panic!("应弹出带草稿的 BuildReview 面板");
+        };
+        assert_eq!(
+            p.options[p.window.active].kind,
+            BuildReviewOptionKind::AskFollowUpInPlan,
+            "带追问意图再次弹出面板应默认高亮 AskFollowUpInPlan"
+        );
+    }
+
+    // 确认追问：发射 AskFollowUp，保留 pending_build_review 与 plan_bound_docs，并置位 reopen_build_review_after_turn。
+    state.effects.clear();
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ResolveBuildReview {
+            decision: BuildReviewDecision::AskFollowUp { question },
+            ..
+        } if question == "为什么这里不用 trait？"
+    )));
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.pending_build_review.is_some(), "追问必须保留 pending_build_review");
+        assert!(!lx.plan_bound_docs.is_empty(), "追问必须保留 plan_bound_docs");
+        assert!(lx.reopen_build_review_after_turn, "追问完成后应自动重弹审批面板");
+    }
+
+    // 模拟本轮追问流式结束：Build Approval 面板自动重弹，支持继续第 2 轮选择！
+    let key = crate::app::state::RequestKey {
+        pane,
+        session: "sess-multi-1".into(),
+        generation: state.pane_anywhere(pane).expect("pane").lx.chat.generation_counter,
+    };
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.request =
+        crate::app::state::RequestState::Streaming {
+            key: key.clone(),
+            assistant_id: "asst-follow-up-1".into(),
+        };
+    assert!(crate::app::update::chat::on_stream_finished(
+        &mut state,
+        &key,
+        &crate::chat::StopReason::Complete,
+        crate::db::chat::Usage::default(),
+        crate::db::chat::Usage::default(),
+        crate::chat::agent_loop::TurnThroughput::default(),
+    ));
+    assert!(
+        matches!(
+            state.pane_anywhere(pane).expect("pane").lx.slash.as_ref(),
+            Some(SlashPanel::BuildReview(_))
+        ),
+        "追问轮正常完成后应自动重新打开 Build Approval 面板"
+    );
+    assert!(
+        !state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .reopen_build_review_after_turn
+    );
 }

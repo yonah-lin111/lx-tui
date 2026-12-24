@@ -179,6 +179,7 @@ pub use session::{
 pub(crate) use slash::finish_model_selection;
 use slash::unknown_slash_command;
 pub use review::{apply_review_panel_enter, open_review_panel, try_submit_review_command};
+pub use work_mode::send_lx_bypass_build_review;
 pub use slash::{
     accept_slash_command, apply_models_changed, apply_slash_command, apply_slash_enter,
     open_history, open_model_picker, persist_default_model, remember_model_used,
@@ -1022,6 +1023,22 @@ pub fn on_stream_finished_with_interrupt_reason(
         });
     if usage_updated {
         refresh_lx_status(state, key.pane);
+    }
+    if matches!(reason, StopReason::Complete) {
+        let reopen_req = state.pane_mut_anywhere(key.pane).and_then(|t| {
+            if t.lx.reopen_build_review_after_turn
+                && t.lx.work_mode == crate::chat::work_mode::WorkMode::Plan
+            {
+                t.lx.reopen_build_review_after_turn = false;
+                t.lx.pending_build_review.clone()
+            } else {
+                t.lx.reopen_build_review_after_turn = false;
+                None
+            }
+        });
+        if let Some(req) = reopen_req {
+            work_mode::open_build_review_panel(state, key.pane, req);
+        }
     }
     true
 }

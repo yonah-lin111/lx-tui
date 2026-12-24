@@ -14,6 +14,10 @@ pub const LX_WORK_MODE_COMPACT_APPROVED_BUILD: &str =
     "Compacted & approved — switched to Build mode";
 pub const LX_WORK_MODE_COMPACT_FAILED_STAY_PLAN: &str = "Compaction failed — staying in Plan mode";
 pub const LX_WORK_MODE_REVIEW_REJECTED: &str = "Staying in Plan mode — describe requested changes";
+pub const LX_WORK_MODE_FOLLOW_UP_PROMPT: &str =
+    "Staying in Plan mode — type your follow-up question";
+pub const LX_WORK_MODE_REVISE_DOCS_PROMPT: &str =
+    "Staying in Plan mode — describe changes to the plan docs";
 pub const LX_WORK_MODE_REVIEW_STALE: &str =
     "Build review is stale or documents changed; please request review again";
 pub const LX_WORK_MODE_REVIEW_ALREADY_CONSUMED: &str = "Build approval already applied";
@@ -45,6 +49,18 @@ pub const LX_BUILD_REVIEW_COMPACT_DESC: &str =
     "Summarize plan conversation, then implement the reviewed plan";
 pub const LX_BUILD_REVIEW_COMPACT_WITH_MSG_DESC: &str =
     "Summarize plan conversation, then implement with your message";
+pub const LX_BUILD_REVIEW_ASK_FOLLOW_UP: &str = "Ask follow-up in plan";
+pub const LX_BUILD_REVIEW_ASK_FOLLOW_UP_DESC: &str =
+    "Keep pending plan and ask a follow-up question";
+pub const LX_BUILD_REVIEW_ASK_FOLLOW_UP_WITH_MSG: &str = "Ask follow-up with message";
+pub const LX_BUILD_REVIEW_ASK_FOLLOW_UP_WITH_MSG_DESC: &str =
+    "Send as a Plan Q&A turn and re-open approval afterward";
+pub const LX_BUILD_REVIEW_REVISE_DOCS: &str = "Revise plan docs";
+pub const LX_BUILD_REVIEW_REVISE_DOCS_DESC: &str =
+    "Stay in Plan mode to update bound .md plan documents";
+pub const LX_BUILD_REVIEW_REVISE_DOCS_WITH_MSG: &str = "Revise plan docs with message";
+pub const LX_BUILD_REVIEW_REVISE_DOCS_WITH_MSG_DESC: &str =
+    "Keep Plan mode, update bound .md docs, and re-submit approval";
 pub const LX_BUILD_REVIEW_CHANGES: &str = "Request changes";
 pub const LX_BUILD_REVIEW_CHANGES_DESC: &str = "Stay in Plan mode and provide revision feedback";
 pub const LX_BUILD_REVIEW_SEND_FEEDBACK: &str = "Send as plan feedback";

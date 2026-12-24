@@ -96,6 +96,35 @@ pub(super) fn resolve_build_review(
         return false;
     };
     match decision {
+        BuildReviewDecision::AskFollowUp { question } => {
+            // 不调用 reject_build_review：保留当前待审提案与绑定文档，仅在 Plan 模式下发出只读追问轮次；
+            // 本轮回答结束后 `on_stream_finished` 会依据 `reopen_build_review_after_turn` 自动重弹审批面板。
+            let follow_up_prompt = format!(
+                "<plan_follow_up>\nThe user is asking a follow-up question while reviewing your submitted plan in Plan mode. Answer clearly without modifying source code. Keep the existing plan documents intact unless the user explicitly asks to revise them.\n</plan_follow_up>\n\n{question}"
+            );
+            if let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.reopen_build_review_after_turn = true;
+                t.lx.replace_input(&follow_up_prompt);
+            }
+            crate::app::update::send_lx_bypass_build_review(state, pane);
+            true
+        }
+        BuildReviewDecision::RevisePlanDocs { feedback } => {
+            if let Err(error) = db.reject_build_review(&session_id, &request_id, epoch) {
+                tracing::warn!(%error, "reject_build_review failed before plan doc revision");
+            }
+            // 保留 plan_bound_docs，引导模型更新绑定 .md 文档后再次调用 request_build 形成多轮修订闭环。
+            let revision_prompt = format!(
+                "<plan_revision>\nThe user requested revisions to the plan documents in Plan mode. Update the bound .md plan documents accordingly (do NOT modify source code) and call `request_build` again once updated.\n</plan_revision>\n\n{feedback}"
+            );
+            if let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.pending_build_review = None;
+                t.lx.reopen_build_review_after_turn = false;
+                t.lx.replace_input(&revision_prompt);
+            }
+            crate::app::update::try_send(state, pane);
+            true
+        }
         BuildReviewDecision::RequestChanges { feedback } => {
             match db.reject_build_review(session_id, request_id, epoch) {
                 Ok(true) => {

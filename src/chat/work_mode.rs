@@ -212,6 +212,10 @@ pub enum BuildReviewDecision {
     CompactAndBuild,
     /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切入 Build 并携带冻结草稿发起实施轮。
     CompactAndBuildWithMessage { message: String },
+    /// 留在 Plan 模式继续追问（保留当前待审提案与绑定文档，回复结束后自动重弹审批面板，支持多次选择）。
+    AskFollowUp { question: String },
+    /// 留在 Plan 模式修订绑定 `.md` 文档（作废旧版本、保留绑定文档，模型修订后再次调用 `request_build`）。
+    RevisePlanDocs { feedback: String },
     /// 留在 Plan 模式并提交修订反馈。
     RequestChanges { feedback: String },
     /// 留在 Plan 模式（仅关闭审批面板）。
