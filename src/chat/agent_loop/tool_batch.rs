@@ -282,8 +282,16 @@ pub(super) async fn commit_result_with_notes<H: AgentHost>(
         images.clear();
         content.push_str("\n[image omitted: this model does not support image input]");
     }
+    // 第 1 层治理：超过 20 KiB 的非豁免工具输出落盘至会话输出目录，模型仅接收头尾预览与路径。
+    let spilled = crate::chat::tools::spill::spill_if_oversized(
+        &ticket.session_id,
+        &call.call_id,
+        &call.name,
+        &content,
+    );
+    let effective = spilled.as_deref().unwrap_or(&content);
     // 同轮采样与后续历史回放共用同一份已截断的模型文本（DB 存 `model_output`）。
-    let model_output = crate::chat::context::truncate_result_for_replay(&content);
+    let model_output = crate::chat::context::truncate_result_for_replay(effective);
     // 结果必须先落库再进入上下文；落库失败即停止本轮，**不重试写入**。
     host.finish_tool(
         ticket,

@@ -36,6 +36,7 @@ mod read_version;
 mod sandbox_gate;
 mod schema;
 mod search;
+pub mod spill;
 mod subagent;
 mod text;
 mod types;
