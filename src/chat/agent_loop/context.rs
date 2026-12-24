@@ -226,7 +226,8 @@ impl ModelContext {
             }
             crate::chat::events::RequestPurpose::Btw
             | crate::chat::events::RequestPurpose::CompactSummary
-            | crate::chat::events::RequestPurpose::Report => false,
+            | crate::chat::events::RequestPurpose::Report
+            | crate::chat::events::RequestPurpose::SubagentFinalSummary => false,
         }
     }
 
@@ -298,9 +299,18 @@ impl ModelContext {
             items,
             model: self.request.model.clone(),
             variant_params: self.request.variant_params.clone(),
-            // 用途随轮次冻结：子 agent 的请求必须保持 `Subagent(role)`，
-            // 否则第二次采样会重新声明主工具面（模型就能越权 spawn）。
-            purpose: self.request.purpose,
+            // 用途随轮次冻结：子 agent 的请求必须保持 `Subagent(role)`；
+            // 若显式禁用全部工具（如 Explorer 步数触顶后的总结步），切换为 `SubagentFinalSummary`
+            // 防止 `ChatRequest::declared_tools()` 在 `tools.is_empty()` 时回退重新发送工具 schema。
+            purpose: if self.tools_explicitly_disabled
+                && matches!(
+                    self.request.purpose,
+                    crate::chat::events::RequestPurpose::Subagent(_)
+                ) {
+                crate::chat::events::RequestPurpose::SubagentFinalSummary
+            } else {
+                self.request.purpose
+            },
             // 系统提示在 turn 创建时冻结；每次采样原样复用，不因压缩改写。
             system_prompt: self.request.system_prompt.clone(),
             // 工具快照随轮次冻结：同一 turn 的后续采样不会看到新启动的 MCP 工具。
@@ -314,6 +324,7 @@ impl ModelContext {
         matches!(
             self.request.purpose,
             crate::chat::events::RequestPurpose::Subagent(_)
+                | crate::chat::events::RequestPurpose::SubagentFinalSummary
                 | crate::chat::events::RequestPurpose::Btw
         )
     }

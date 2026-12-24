@@ -339,6 +339,7 @@ impl ExecSubagentPool {
                 cache_policy.force_openai_cache_key,
             )
             .with_context_limit(child_model.context_limit)
+            .with_output_reserve(child_model.output_limit)
             .with_subagent_depth(depth, max_depth)
             .with_token_budget(max_tokens);
         if role == crate::chat::agent::AgentRole::Explorer {

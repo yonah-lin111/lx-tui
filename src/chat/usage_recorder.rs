@@ -95,7 +95,12 @@ pub fn resolve_purpose(log: &StreamLog, request: &ChatRequest) -> UsagePurpose {
         )
     {
         UsagePurpose::Compaction
-    } else if log.kind == "subagent" || matches!(request.purpose, RequestPurpose::Subagent(_)) {
+    } else if log.kind == "subagent"
+        || matches!(
+            request.purpose,
+            RequestPurpose::Subagent(_) | RequestPurpose::SubagentFinalSummary
+        )
+    {
         UsagePurpose::Subagent
     } else {
         UsagePurpose::Chat

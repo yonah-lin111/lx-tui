@@ -249,6 +249,8 @@ pub enum RequestPurpose {
     Report,
     /// 子 agent 轮次：工具面由角色决定（explorer 只读）。
     Subagent(crate::chat::agent::AgentRole),
+    /// 子 agent 步数触顶后的无工具最终总结轮：不声明任何工具，但记账仍归属 Subagent。
+    SubagentFinalSummary,
     /// CLI exec 无头对话轮次（16 工具，不含交互式 ask）。
     ExecTurn,
     /// 旁路问答：只读检索工具；不产生子任务、不写文件、不改主会话。
@@ -264,7 +266,7 @@ impl RequestPurpose {
             Self::Subagent(role) => Some(crate::chat::agent::ToolSurface::from_role(role)),
             Self::ExecTurn => Some(crate::chat::agent::ToolSurface::ExecMain),
             Self::Btw => Some(crate::chat::agent::ToolSurface::Btw),
-            Self::CompactSummary | Self::Report => None,
+            Self::CompactSummary | Self::Report | Self::SubagentFinalSummary => None,
         }
     }
 
@@ -347,7 +349,9 @@ impl ChatRequest {
             RequestPurpose::ExecTurn => Some(crate::chat::agent::ToolSurface::ExecMain),
             RequestPurpose::Subagent(role) => Some(role.tool_surface_at_depth(depth, max_depth)),
             RequestPurpose::Btw => Some(crate::chat::agent::ToolSurface::Btw),
-            RequestPurpose::CompactSummary | RequestPurpose::Report => None,
+            RequestPurpose::CompactSummary
+            | RequestPurpose::Report
+            | RequestPurpose::SubagentFinalSummary => None,
         }
     }
 

@@ -22,9 +22,10 @@ use super::{
 const IN_TURN_RETAIN_TAIL_ITEMS: usize = 4;
 
 impl ModelContext {
-    /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token）。
+    /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token，含工具 schema）。
     pub(crate) fn estimated_tokens(&self) -> u64 {
         let mut chars = self.request.resolve_system_prompt().chars().count();
+        chars = chars.saturating_add(estimate_tools_chars(&self.request.declared_tools()));
         if let Some(summary) = &self.compact_summary {
             chars = chars.saturating_add(compact_summary_prompt(summary).chars().count());
         }
@@ -488,4 +489,17 @@ fn handle_compact_failure(
         );
     }
     Ok(())
+}
+
+/// 估算已声明工具列表的序列化字符数（用于无实测锚点时的上下文占用回退估算）。
+pub(crate) fn estimate_tools_chars(tools: &[crate::chat::tools::ToolDecl]) -> usize {
+    tools
+        .iter()
+        .map(|tool| {
+            let params_len = serde_json::to_string(&tool.parameters)
+                .map(|s| s.len())
+                .unwrap_or(0);
+            tool.name.len() + tool.description.len() + params_len + 32
+        })
+        .sum()
 }

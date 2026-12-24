@@ -334,3 +334,52 @@ fn replace_mcp_snapshot_does_not_duplicate_ready_server_tools() {
     assert!(prompt.contains("### codebase_memory"));
     assert!(prompt.contains("cbm guidance"));
 }
+
+/// Explorer 步数触顶调用 `disable_all_tools()` 后，`next_request().declared_tools()` 必须为空，
+/// 不得因 `tools.is_empty()` 回退重新序列化角色默认工具，且记账用途仍归属 Subagent。
+#[test]
+fn disable_all_tools_prevents_wire_fallback_for_subagent() {
+    let mut ctx = context_helper();
+    ctx.request.purpose =
+        crate::chat::events::RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer);
+    ctx.request.tools = std::sync::Arc::new(crate::chat::tools::builtin_tools(
+        crate::chat::agent::ToolSurface::Explorer,
+    ));
+    assert!(!ctx.next_request().declared_tools().is_empty());
+
+    ctx.disable_all_tools();
+    let req = ctx.next_request();
+    assert_eq!(
+        req.purpose,
+        crate::chat::events::RequestPurpose::SubagentFinalSummary
+    );
+    assert!(req.declared_tools().is_empty());
+    assert!(!req.includes_tools());
+    assert_eq!(
+        crate::chat::usage_recorder::resolve_purpose(
+            &crate::chat::client::StreamLog::default(),
+            &req
+        ),
+        crate::db::usage::UsagePurpose::Subagent
+    );
+}
+
+/// 无实测锚点时，`estimated_tokens()` 必须把冻结工具 schema 的体积计入估算。
+#[test]
+fn estimated_tokens_includes_tool_schemas() {
+    let mut ctx_no_tools = context_helper();
+    ctx_no_tools.request.purpose = crate::chat::events::RequestPurpose::CompactSummary;
+    ctx_no_tools.request.system_prompt = Some("sys".into());
+    let base = ctx_no_tools.estimated_tokens();
+
+    let mut ctx_with_tools = context_helper();
+    ctx_with_tools.request.system_prompt = Some("sys".into());
+    ctx_with_tools.request.tools = std::sync::Arc::new(crate::chat::tools::builtin_tools(
+        crate::chat::agent::ToolSurface::Main,
+    ));
+    let with_tools = ctx_with_tools.estimated_tokens();
+    assert!(
+        with_tools > base + 500,
+        "tool schemas must noticeably increase estimated_tokens: base={base}, with_tools={with_tools}"
+    );
+}
