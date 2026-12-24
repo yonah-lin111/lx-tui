@@ -33,10 +33,10 @@
 
 | # | 决策域 | 已确认方案与不变量 |
 | --- | --- | --- |
-| D1 | Skill 卡片形态 | **方案 B（标准两行工具树身份卡）**：标题行 `■ Skill`（运行中 `□ Skill` 暖橙呼吸，完成 `■ Skill` 玉绿，遵循 `STEP_MARK_*` 硬规则），折叠态单行节点 `  └─ <name> (<source> · <lines>)`；不新增独立工具名，不改变模型侧 `read` 工具 schema 与 `format_for_model` 输出。 |
+| D1 | Skill 卡片形态 | **方案 B 精简版（固定两行只读工具树身份卡）**：标题行 `■ Skill`（运行中 `□ Skill` 暖橙呼吸，完成 `■ Skill` 玉绿，遵循 `STEP_MARK_*` 硬规则），树体固定单行节点 `  └─ <name> · <source>`（如 `  └─ lx-guide · system`）；不新增独立工具名，不改变模型侧 `read` 工具 schema 与 `format_for_model` 输出。 |
 | D2 | Skill 识别范围与持久化 | **仅匹配已注册 `SKILL.md` + `result_json` 落库轻量元数据 + 旧历史注册表回退**：与 Codex / Claude Code / OpenCode 一致，仅 `SKILL.md` 入口转 `■ Skill`，目录内附属文件（`scripts/`、`references/` 等）维持普通 `■ Read`。路径匹配采用 `canonicalize` + 原始路径双匹配（规避 Codex #34054 symlink 失配）。结算时写入可选 `skill` 字段到 `result_json`（零 DB schema 变更）；加载旧历史无该字段时按内存 `cached_entries()` 回退匹配；**渲染层严格零文件 IO**。 |
 | D3 | Skill 合并与大折叠 | **相邻可合并 + 纳入 `ToolSummary` 单独计数**：`group_key == "skill"`（不混入普通 `"read"` 组），连续加载多个已注册 skill 合并为 `■ Skill · N calls`；纳入 `ToolSummary` 大折叠并独立计数为 `1 skill` / `N skills`（如 `» 1 skill, 2 reads`），运行中无落定项时显示 `Loading skill…`。 |
-| D4 | Skill 展开态内容 | **点击独立展开（同 `■ MCP`）**：点击卡片切换 `folds.body`，展开后以标准 5 列树（组内 8 列二级子树）依次呈现：`├─` 名称与元信息、`├─` `description`（若有）、`├─` 路径与行范围（相对/缩短路径 + `:start-end`）、`└─` `SKILL.md` 压暗 Markdown 正文预览（`muted_markdown_lines`，`DETAIL_MAX_ROWS = 24` 上限 + `… N more lines`）。 |
+| D4 | Skill 展开态内容 | **不展开（按用户二次确认精简）**：固定只显示两行，不登记点击展开区域、不缓存或渲染 `SKILL.md` 展开正文预览。 |
 | D5 | 小宽度布局样式 | **样式 2（单列增强版）**：保留 `width <= config.narrow_width (160)` 单列全屏布局，不新增中宽双栏或底部 Dock 栏，顶栏保持固定 1 行不压缩主区纵向高度。 |
 | D6 | 紧凑顶栏构成与窄宽退化 | 布局为 `[ws]`（有运行中/阻塞 Agent 时为 `[ws*]`）`│` 中间工作区 Tab 条 + `[+]` `│` 动态右栏页名按钮（`[Prompt]`/`[Docs]`/`[Todo]`/`[Web]`/`[Files]`）`[EXIT]`。宽度分级退化：`width >= 54` 显示 `[EXIT]`；`28 <= width < 54` 退化为 `[x]`；`width < 28` 隐藏退出按钮，优先保 `[ws]` 与右栏按钮永不重叠。 |
 | D7 | 右栏 5-Tab 窄宽水平滚动 | 当右栏顶边框不足以放下全部 5 个 Tab 时，启用 `[<]` / `[>]` 水平滚动窗口（`AppState.right_tab_scroll: usize`），切 Tab 或缩放时自动 `reveal` 激活 Tab 保证可见；宽屏窄右栏与紧凑全屏右栏共用同一几何与命中逻辑。 |

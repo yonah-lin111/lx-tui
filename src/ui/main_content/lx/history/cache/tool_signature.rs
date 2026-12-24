@@ -348,16 +348,9 @@ pub(super) fn tool_signature(
         Some(ToolDetailView::Skill(view)) => {
             hash.write_u8(14);
             hash.write_str(&view.name);
-            hash.write_str(&view.description);
             hash.write_str(&view.scope);
             hash.write_str(&view.source);
             hash.write_str(&view.path);
-            hash.write_str(view.range.as_deref().unwrap_or(""));
-            hash.write_usize(view.read_lines.unwrap_or(usize::MAX));
-            hash.write_usize(view.total_lines.unwrap_or(usize::MAX));
-            hash.write_u8(u8::from(view.truncated));
-            hash_lines(hash, &view.preview_lines);
-            hash.write_usize(view.preview_more);
         }
     }
 }

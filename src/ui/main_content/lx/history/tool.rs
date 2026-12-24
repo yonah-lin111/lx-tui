@@ -1011,25 +1011,7 @@ pub(super) fn card_regions_with_group(
                 clickable: true,
             }]
         }
-        Some(crate::app::state::ToolDetailView::Skill(view)) => {
-            if !has_expandable_content_with_group(call, width, in_group) {
-                return Vec::new();
-            }
-            let cols = card_text_cols(
-                skill::header_cols(call, width),
-                skill::body_cols(call, view, width, folds.body, in_group, last),
-                step_rows,
-            );
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
-                    offset: 0,
-                    rows: step_rows,
-                },
-                cols,
-                clickable: true,
-            }]
-        }
+        Some(crate::app::state::ToolDetailView::Skill(_)) => Vec::new(),
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();

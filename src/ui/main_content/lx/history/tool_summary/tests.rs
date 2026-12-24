@@ -1418,16 +1418,9 @@ fn skill_reads_count_separately_from_normal_reads_and_show_loading_skill() {
                 detail: Some(Box::new(ToolDetailView::Skill(
                     crate::app::state::SkillDetailView {
                         name: name.into(),
-                        description: String::new(),
                         scope: "user".into(),
                         source: "system".into(),
                         path: format!("/skills/{name}/SKILL.md"),
-                        range: None,
-                        read_lines: (status == ToolStatus::Completed).then_some(31),
-                        total_lines: (status == ToolStatus::Completed).then_some(31),
-                        truncated: false,
-                        preview_lines: Vec::new(),
-                        preview_more: 0,
                     },
                 ))),
                 model_output: None,
