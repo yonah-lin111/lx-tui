@@ -889,25 +889,34 @@ fn build_todo_chooser_items_for_tab(
             None => Vec::new(),
         },
     };
-    let mut items = Vec::new();
-    for candidate in &candidates {
-        if !candidate.matches_query(query) {
+    let has_query = !query.trim().is_empty();
+    let mut scored = Vec::new();
+    for (index, candidate) in candidates.iter().enumerate() {
+        let Some(score) = candidate.fuzzy_score(query) else {
             continue;
-        }
+        };
         let target_binding = candidate.binding();
         let bind_state = todo_candidate_bind_state(state, candidate, bound.as_ref());
-        items.push(SlashItem::todo_entry(TodoChooserEntry {
-            binding: target_binding,
-            status: candidate.status(),
-            priority: candidate.priority(),
-            members: candidate
-                .member_entries()
-                .into_iter()
-                .map(|(priority, text)| TodoChooserMember { priority, text })
-                .collect(),
-            bind_state,
-        }));
+        scored.push((
+            score,
+            index,
+            SlashItem::todo_entry(TodoChooserEntry {
+                binding: target_binding,
+                status: candidate.status(),
+                priority: candidate.priority(),
+                members: candidate
+                    .member_entries()
+                    .into_iter()
+                    .map(|(priority, text)| TodoChooserMember { priority, text })
+                    .collect(),
+                bind_state,
+            }),
+        ));
     }
+    if has_query {
+        scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    }
+    let mut items: Vec<SlashItem> = scored.into_iter().map(|(_, _, item)| item).collect();
     if items.is_empty() {
         let placeholder = if candidates.is_empty() {
             text::SLASH_TODO_EMPTY

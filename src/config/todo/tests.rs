@@ -263,6 +263,37 @@ fn filter_types_ranks_prefix_matches_before_substrings() {
 }
 
 #[test]
+fn filter_types_supports_fuzzy_subsequence_and_layered_ranking() {
+    let config = sample(&[
+        ("analyze", TodoTypeColor::Blue),
+        ("any", TodoTypeColor::Lime),
+        ("anything", TodoTypeColor::Teal),
+        ("company", TodoTypeColor::Pink),
+    ]);
+    let names = config
+        .filter_types("any")
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["any", "anything", "company", "analyze"]);
+
+    let only_analyze = sample(&[("analyze", TodoTypeColor::Blue)]);
+    let names = only_analyze
+        .filter_types("ANY")
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["analyze"]);
+
+    let names = only_analyze
+        .filter_types("rfc")
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["refactor"]);
+}
+
+#[test]
 fn all_types_orders_builtins_before_custom() {
     let config = sample(&[
         ("perf", TodoTypeColor::Yellow),

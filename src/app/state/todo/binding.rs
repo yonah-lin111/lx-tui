@@ -129,22 +129,54 @@ impl TodoBindCandidate {
         }
     }
 
-    /// 是否命中关键词（大小写不敏感子串；聚合组任一成员或汇总命中即算）。
-    pub fn matches_query(&self, query: &str) -> bool {
-        let needle = query.trim().to_ascii_lowercase();
+    /// 关键词模糊打分（精确 > 前缀 > 连续子串 > `fuzzy_score` 子序列）；空查询返回 `Some(100)`。
+    pub fn fuzzy_score(&self, query: &str) -> Option<u32> {
+        let needle = query.trim().to_lowercase();
         if needle.is_empty() {
-            return true;
+            return Some(100);
         }
         match self {
-            Self::Item { record, .. } => record.text.to_ascii_lowercase().contains(&needle),
+            Self::Item { record, .. } => todo_text_fuzzy_score(&record.text, &needle),
             Self::Group { records, .. } => {
-                records
-                    .iter()
-                    .any(|r| r.text.to_ascii_lowercase().contains(&needle))
-                    || self.summary_text().to_ascii_lowercase().contains(&needle)
+                let mut best = todo_text_fuzzy_score(&self.summary_text(), &needle);
+                for record in records {
+                    if let Some(score) = todo_text_fuzzy_score(&record.text, &needle) {
+                        best = Some(best.map_or(score, |cur| cur.max(score)));
+                    }
+                }
+                best
             }
         }
     }
+
+    /// 是否命中关键词（大小写不敏感模糊匹配；聚合组任一成员或汇总命中即算）。
+    pub fn matches_query(&self, query: &str) -> bool {
+        self.fuzzy_score(query).is_some()
+    }
+}
+
+/// Todo 条目文本分层模糊打分：精确 > 前缀 > 连续子串 > `fuzzy_score` 词边界回溯最优子序列。
+fn todo_text_fuzzy_score(target: &str, query_lower: &str) -> Option<u32> {
+    if query_lower.is_empty() {
+        return Some(100);
+    }
+    let lower = target.to_lowercase();
+    if lower == query_lower {
+        return Some(5_000);
+    }
+    if lower.starts_with(query_lower) {
+        let tail_penalty = u32::try_from(lower.len().saturating_sub(query_lower.len()))
+            .unwrap_or(u32::MAX)
+            .min(500);
+        return Some(4_000 - tail_penalty);
+    }
+    if let Some(pos) = lower.find(query_lower) {
+        let pos_penalty = u32::try_from(pos).unwrap_or(u32::MAX).min(500);
+        return Some(3_000 - pos_penalty);
+    }
+    let score = crate::app::markdown::fuzzy::fuzzy_score(query_lower, &lower)?;
+    let scaled = 100 + (score.clamp(0.0, 1.0) * 2_390.0).round() as u32;
+    Some(scaled.clamp(100, 2_490))
 }
 
 fn single_line(raw: &str) -> String {

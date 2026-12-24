@@ -2,7 +2,7 @@
 // 状态管理、筛选器、API 拉取、8 张汇总卡、3 个数据表格与分页控制。
 
 const usageState = {
-  rangePreset: '7d',
+  rangePreset: 'today',
   customStart: '',
   customEnd: '',
   provider: '',
@@ -763,7 +763,7 @@ function syncUsageRangeControls() {
   if (startInput && usageState.customStart) { startInput.value = usageState.customStart; }
   if (endInput && usageState.customEnd) { endInput.value = usageState.customEnd; }
   for (const btn of document.querySelectorAll('#view-usage .range-btn')) {
-    const isCurrent = (btn.dataset.range || '7d') === usageState.rangePreset;
+    const isCurrent = (btn.dataset.range || 'today') === usageState.rangePreset;
     btn.classList.toggle('active', isCurrent);
     btn.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
   }
@@ -837,7 +837,7 @@ function initUsageDashboard() {
 
   for (const btn of document.querySelectorAll('#view-usage .range-btn')) {
     btn.addEventListener('click', () => {
-      const preset = btn.dataset.range || '7d';
+      const preset = btn.dataset.range || 'today';
       usageState.rangePreset = preset;
       usageState.page = 1;
       syncUsageRangeControls();

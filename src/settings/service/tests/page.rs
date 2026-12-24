@@ -901,6 +901,23 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         todo_js_body.contains("/api/todo/overview") && todo_js_body.contains("/api/todo/items"),
         "todo controller targets its own APIs"
     );
+    assert!(
+        usage_js_body.contains("rangePreset: 'today'")
+            && todo_js_body.contains("rangePreset: '7d'"),
+        "usage defaults to today while todo defaults to 7d"
+    );
+    assert_eq!(
+        html.matches(r#"class="range-btn active" data-range="today" aria-pressed="true""#)
+            .count(),
+        1,
+        "usage HTML range control marks today active by default"
+    );
+    assert_eq!(
+        html.matches(r#"class="range-btn active" data-range="7d" aria-pressed="true""#)
+            .count(),
+        1,
+        "todo HTML range control marks 7d active by default"
+    );
 
     // 全部资源均无外部引用。
     for (name, text) in [

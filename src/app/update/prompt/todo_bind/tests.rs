@@ -919,5 +919,52 @@ fn chooser_enter_on_placeholder_consumes_newline_without_editing_prompt() {
     assert_eq!(wt_state.prompt.cursor(), before_cursor);
     assert!(wt_state.prompt.worktree_chooser_open());
 }
+
+#[test]
+fn add_todo_chooser_fuzzy_matches_subsequence_and_ranks_hits() {
+    let mut state = seed_state_with_todos();
+    state.workspaces[0].cwd = Some(PathBuf::from("/ws-a"));
+    state.todo.replace(vec![
+        seeded_scoped_record(
+            "ws-1",
+            "/ws-a",
+            "2026-11-18",
+            "analyze performance",
+            TodoStatus::Todo,
+            0,
+        ),
+        seeded_scoped_record(
+            "ws-2",
+            "/ws-a",
+            "2026-11-18",
+            "check company metrics",
+            TodoStatus::Todo,
+            1,
+        ),
+        seeded_scoped_record(
+            "ws-3",
+            "/ws-a",
+            "2026-11-18",
+            "anything urgent",
+            TodoStatus::Todo,
+            2,
+        ),
+    ]);
+
+    type_str(&mut state, "/addTodo");
+    apply_editor(&mut state, EditorCommand::Newline);
+    type_str(&mut state, "any");
+
+    let filtered = state.prompt.slash_panel().expect("TodoChooser open");
+    let names: Vec<&str> = filtered.items().iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "anything urgent",
+            "check company metrics",
+            "analyze performance"
+        ]
+    );
+}
 mod bound_marker;
 mod single_binding;
