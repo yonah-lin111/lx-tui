@@ -1008,10 +1008,12 @@ fn launch_review_subagent(
     let existing_session = state
         .pane_anywhere(pane)
         .and_then(|target| target.lx.chat.session_id.clone());
-    let entry_mode = state.pane_anywhere(pane).map_or("native", |target| match target.lx.entry {
-        crate::app::state::LxEntry::Hybrid => "hybrid",
-        _ => "native",
-    });
+    let entry_mode = state
+        .pane_anywhere(pane)
+        .map_or("native", |target| match target.lx.entry {
+            crate::app::state::LxEntry::Hybrid => "hybrid",
+            _ => "native",
+        });
     let frozen_preview = model_resolve::resolve_frozen_for_pane(state, pane);
     let session_id = match existing_session {
         Some(id) => id,
@@ -1029,11 +1031,13 @@ fn launch_review_subagent(
                 );
                 return true;
             };
-            let model_snap = frozen_preview.as_ref().map(|f| crate::db::chat::ModelSnapshot {
-                provider: f.provider.clone(),
-                model: f.model.clone(),
-                variant: f.variant.clone(),
-            });
+            let model_snap = frozen_preview
+                .as_ref()
+                .map(|f| crate::db::chat::ModelSnapshot {
+                    provider: f.provider.clone(),
+                    model: f.model.clone(),
+                    variant: f.variant.clone(),
+                });
             match database.create_empty_chat_session(
                 &workspace,
                 entry_mode,

@@ -759,9 +759,9 @@ fn view<'a>(
                 crate::app::state::lx::slash_review::ReviewPanelStage::Presets => {
                     text::chat::LX_REVIEW_PANEL_TITLE
                 }
-                crate::app::state::lx::slash_review::ReviewPanelStage::PickBaseBranch { .. } => {
-                    text::chat::LX_REVIEW_BRANCH_PANEL_TITLE
-                }
+                crate::app::state::lx::slash_review::ReviewPanelStage::PickBaseBranch {
+                    ..
+                } => text::chat::LX_REVIEW_BRANCH_PANEL_TITLE,
                 crate::app::state::lx::slash_review::ReviewPanelStage::PickCommit { .. } => {
                     text::chat::LX_REVIEW_COMMIT_PANEL_TITLE
                 }
@@ -1093,12 +1093,13 @@ pub(crate) fn model_hit_at(
     let SlashPanel::Model(picker) = panel else {
         return None;
     };
-    let show_favorite_slot = matches!(
-        lx.entry,
-        crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
-    ) && matches!(picker.stage, crate::app::state::ModelPickerStage::Models)
-        && picker.stage_len() > 0
-        && !picker.is_filter_empty();
+    let show_favorite_slot =
+        matches!(
+            lx.entry,
+            crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+        ) && matches!(picker.stage, crate::app::state::ModelPickerStage::Models)
+            && picker.stage_len() > 0
+            && !picker.is_filter_empty();
     let input = super::input_rect(area, lx)?;
     let time_labels = history_time_labels(panel);
     let (extra_labels, extra_previews, extra_tags, grouped_model) =
@@ -1133,11 +1134,8 @@ pub(crate) fn model_hit_at(
         None => vis_hit,
     };
     if show_favorite_slot
-        && let Some((star_start, star_end)) = command_panel::model_row_star_hit_range(
-            layout.content.x,
-            layout.content.width,
-            true,
-        )
+        && let Some((star_start, star_end)) =
+            command_panel::model_row_star_hit_range(layout.content.x, layout.content.width, true)
         && column >= star_start
         && column < star_end
     {

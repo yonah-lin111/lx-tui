@@ -402,13 +402,14 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     }
                     // `/review` 面板 Esc：二级分支/提交选择退回一级预设，一级预设关闭面板。
                     super::super::state::SlashPanel::Review(_) => {
-                        let went_back = if let Some(super::super::state::SlashPanel::Review(panel)) =
-                            lx.slash.as_mut()
-                        {
-                            panel.back_to_presets()
-                        } else {
-                            false
-                        };
+                        let went_back =
+                            if let Some(super::super::state::SlashPanel::Review(panel)) =
+                                lx.slash.as_mut()
+                            {
+                                panel.back_to_presets()
+                            } else {
+                                false
+                            };
                         if !went_back {
                             lx.slash = None;
                         }

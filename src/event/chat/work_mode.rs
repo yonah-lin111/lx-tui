@@ -110,7 +110,7 @@ pub(super) fn resolve_build_review(
             true
         }
         BuildReviewDecision::RevisePlanDocs { feedback } => {
-            if let Err(error) = db.reject_build_review(&session_id, &request_id, epoch) {
+            if let Err(error) = db.reject_build_review(session_id, request_id, epoch) {
                 tracing::warn!(%error, "reject_build_review failed before plan doc revision");
             }
             // 保留 plan_bound_docs，引导模型更新绑定 .md 文档后再次调用 request_build 形成多轮修订闭环。

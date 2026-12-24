@@ -877,7 +877,10 @@ fn build_review_supports_multi_round_follow_up_and_revise_plan_docs() {
     assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
     {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert!(lx.pending_build_review.is_some(), "无草稿追问不得清空待审提案");
+        assert!(
+            lx.pending_build_review.is_some(),
+            "无草稿追问不得清空待审提案"
+        );
         assert_eq!(
             lx.plan_review_draft_intent,
             Some(crate::app::state::lx::work_mode::PlanReviewDraftIntent::AskFollowUp)
@@ -916,16 +919,30 @@ fn build_review_supports_multi_round_follow_up_and_revise_plan_docs() {
     )));
     {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert!(lx.pending_build_review.is_some(), "追问必须保留 pending_build_review");
-        assert!(!lx.plan_bound_docs.is_empty(), "追问必须保留 plan_bound_docs");
-        assert!(lx.reopen_build_review_after_turn, "追问完成后应自动重弹审批面板");
+        assert!(
+            lx.pending_build_review.is_some(),
+            "追问必须保留 pending_build_review"
+        );
+        assert!(
+            !lx.plan_bound_docs.is_empty(),
+            "追问必须保留 plan_bound_docs"
+        );
+        assert!(
+            lx.reopen_build_review_after_turn,
+            "追问完成后应自动重弹审批面板"
+        );
     }
 
     // 模拟本轮追问流式结束：Build Approval 面板自动重弹，支持继续第 2 轮选择！
     let key = crate::app::state::RequestKey {
         pane,
         session: "sess-multi-1".into(),
-        generation: state.pane_anywhere(pane).expect("pane").lx.chat.generation_counter,
+        generation: state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .generation_counter,
     };
     state.pane_mut_anywhere(pane).expect("pane").lx.chat.request =
         crate::app::state::RequestState::Streaming {

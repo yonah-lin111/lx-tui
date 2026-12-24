@@ -162,6 +162,7 @@ pub use recap::{
 pub use report_fill::{
     GeneratedReportReady, fill_main_input, format_report_body, on_generated_report_ready,
 };
+pub use review::{apply_review_panel_enter, open_review_panel, try_submit_review_command};
 pub use rewind::{
     apply_enter as apply_rewind_enter, apply_input as apply_rewind_input,
     cancel_on_scroll as cancel_rewind_on_scroll, clear_expired_arms,
@@ -178,8 +179,6 @@ pub use session::{
 #[cfg(test)]
 pub(crate) use slash::finish_model_selection;
 use slash::unknown_slash_command;
-pub use review::{apply_review_panel_enter, open_review_panel, try_submit_review_command};
-pub use work_mode::send_lx_bypass_build_review;
 pub use slash::{
     accept_slash_command, apply_models_changed, apply_slash_command, apply_slash_enter,
     open_history, open_model_picker, persist_default_model, remember_model_used,
@@ -204,9 +203,8 @@ pub use subagent::{
 };
 pub use task_page::{
     close_task_page, on_process_listed, on_process_listed_for, on_task_output, on_task_output_for,
-    open_task_page, open_task_page_at, open_task_page_on_tab, scroll_task_list,
-    scroll_task_output, select_task_tab,
-    set_task_list_scroll, set_task_output_scroll, stop_selected_process,
+    open_task_page, open_task_page_at, open_task_page_on_tab, scroll_task_list, scroll_task_output,
+    select_task_tab, set_task_list_scroll, set_task_output_scroll, stop_selected_process,
 };
 pub use thinking::cycle_thinking_variant;
 pub use title::{
@@ -242,6 +240,7 @@ pub use web::{
     toggle_ai_web_prompt_injection, trigger_ai_web_original_image_download, try_send_ai_web,
 };
 pub use web_report::on_web_report_finished;
+pub use work_mode::send_lx_bypass_build_review;
 
 /// 尝试发送：校验 Native 入口、非空草稿、请求空闲与有效模型后冻结快照并入队效应。
 ///

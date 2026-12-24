@@ -27,9 +27,9 @@ mod slash_hooks;
 mod slash_model;
 mod slash_move;
 
+pub(crate) use slash::model_hit_at;
 pub(crate) use slash_history::{HistoryHit, history_hit_at};
 pub(crate) use slash_model::ModelHit;
-pub(crate) use slash::model_hit_at;
 pub(crate) use slash_move::tab_at as slash_tab_at;
 
 pub(crate) use approval::{

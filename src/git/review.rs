@@ -7,8 +7,10 @@ use std::process::Command;
 
 /// 探测仓库默认基线分支（优先 `origin/HEAD`，其次本地 `main` / `master`）。
 pub(crate) fn detect_default_base_branch(cwd: &Path) -> Option<String> {
-    if let Some(raw) = run_git_readonly(cwd, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-    {
+    if let Some(raw) = run_git_readonly(
+        cwd,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    ) {
         let stripped = raw.trim().strip_prefix("origin/").unwrap_or(raw.trim());
         if !stripped.is_empty() {
             return Some(stripped.to_string());
@@ -81,7 +83,11 @@ pub(crate) fn parse_commit_lines(raw: &str, limit: usize) -> Vec<(String, String
 }
 
 fn run_git_readonly(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git").args(args).current_dir(cwd).output().ok()?;
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }

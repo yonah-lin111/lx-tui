@@ -534,7 +534,7 @@ fn render_item(
         } => {
             let available = usize::from(inner.width);
             let show_star = *show_favorite_slot
-                && available >= lead + marker + INLINE_MIN_LABEL_WIDTH + COLUMN_GAP + 1;
+                && available > lead + marker + INLINE_MIN_LABEL_WIDTH + COLUMN_GAP;
             let star_reserved = if show_star { COLUMN_GAP + 1 } else { 0 };
             let max_label_width = available.saturating_sub(lead + marker + star_reserved);
             let effective_label_width = label_width.min(max_label_width);
@@ -571,7 +571,7 @@ fn render_item(
             }
             if show_star {
                 let used: usize = spans.iter().map(|span| span.content.width()).sum();
-                if used + 1 <= available {
+                if used < available {
                     let pad = available - used - 1;
                     if pad > 0 {
                         spans.push(Span::raw(" ".repeat(pad)));

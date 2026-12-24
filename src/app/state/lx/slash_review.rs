@@ -65,6 +65,10 @@ impl ReviewPanel {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn active_preset(&self) -> Option<ReviewPreset> {
         match &self.stage {
             ReviewPanelStage::Presets => ReviewPreset::ALL.get(self.window.active).copied(),

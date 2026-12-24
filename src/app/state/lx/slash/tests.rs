@@ -1060,7 +1060,10 @@ fn review_slash_command_parsing_panel_transitions_and_prompt_contract() {
         parse_review_command("/review focus on security in src/auth"),
         Some("focus on security in src/auth")
     );
-    assert_eq!(parse_review_command("/code-review HEAD~2..HEAD"), Some("HEAD~2..HEAD"));
+    assert_eq!(
+        parse_review_command("/code-review HEAD~2..HEAD"),
+        Some("HEAD~2..HEAD")
+    );
     assert_eq!(parse_review_command("/reviewer"), None);
     assert!(SlashCommand::ALL.contains(&SlashCommand::Review));
 
@@ -1074,7 +1077,10 @@ fn review_slash_command_parsing_panel_transitions_and_prompt_contract() {
     assert_eq!(panel.active_preset(), Some(ReviewPreset::Uncommitted));
     assert!(panel.enter_base_branch_picker());
     assert_eq!(panel.window.active, 1, "默认基线分支 main 应被高亮");
-    assert!(matches!(panel.stage, ReviewPanelStage::PickBaseBranch { .. }));
+    assert!(matches!(
+        panel.stage,
+        ReviewPanelStage::PickBaseBranch { .. }
+    ));
     assert!(panel.back_to_presets());
     assert!(matches!(panel.stage, ReviewPanelStage::Presets));
     assert!(panel.enter_commit_picker());
