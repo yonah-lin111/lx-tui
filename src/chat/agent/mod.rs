@@ -20,6 +20,7 @@ mod path;
 mod permission_switch;
 mod prompts;
 mod report;
+pub mod review_prompt;
 mod role;
 mod status;
 
@@ -46,6 +47,7 @@ pub use report::{
     reports_from_json, reports_to_json, sanitize_report_text, subagent_report_header,
     synthesize_partial_report_body, truncate_report_body, web_report_header,
 };
+pub use review_prompt::{ReviewTarget, build_review_prompt, review_title};
 pub use role::{AgentRole, BaseRole, MAX_ROLE_NAME_LEN, is_valid_role_name};
 pub use status::*;
 

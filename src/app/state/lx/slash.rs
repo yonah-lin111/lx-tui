@@ -24,7 +24,7 @@ pub use move_ws::{
 pub use openclaw::{AUTOMATION_COMMANDS, openclaw_command_entries};
 pub use parse::{
     active_argument_hint, active_argument_hint_for, parse_btw_command, parse_cd_command,
-    parse_rename_command, parse_report_command, slash_trigger,
+    parse_rename_command, parse_report_command, parse_review_command, slash_trigger,
 };
 pub(crate) use parse::{alias_prefix_score, command_score};
 pub use permission::{PermissionPicker, permission_candidates};
@@ -136,6 +136,8 @@ pub enum SlashCommand {
     Plan,
     /// `/build`：打开独立实施审批入口以切换回 Build 模式。
     Build,
+    /// `/review [instructions]`（别名 `/code-review`）：后台独立只读代码评审。
+    Review,
     /// `/cd [path]`（别名 `/dir`、`/cwd`）：切换当前会话工作目录。
     Cd,
     /// `/move`（别名 `/mv`）：将当前会话迁移到另一工作区。
@@ -156,7 +158,7 @@ pub enum SlashCommand {
 
 impl SlashCommand {
     /// 全部命令（固定顺序）。
-    pub const ALL: [SlashCommand; 20] = [
+    pub const ALL: [SlashCommand; 21] = [
         SlashCommand::Model,
         SlashCommand::Resume,
         SlashCommand::Fork,
@@ -174,6 +176,7 @@ impl SlashCommand {
         SlashCommand::Permission,
         SlashCommand::Plan,
         SlashCommand::Build,
+        SlashCommand::Review,
         SlashCommand::Cd,
         SlashCommand::Move,
         SlashCommand::Exit,
@@ -220,6 +223,7 @@ impl SlashCommand {
             Self::Permission => "permission",
             Self::Plan => "plan",
             Self::Build => "build",
+            Self::Review => "review",
             Self::Cd => "cd",
             Self::Move => "move",
             Self::Agent => "agent",
@@ -251,6 +255,7 @@ impl SlashCommand {
             Self::Permission => &["permissions", "sandbox"],
             Self::Plan => &[],
             Self::Build => &[],
+            Self::Review => &["code-review"],
             Self::Cd => &["dir", "cwd"],
             Self::Move => &["mv"],
             Self::Agent => &["agents"],
@@ -282,6 +287,7 @@ impl SlashCommand {
             Self::Permission => "/permission",
             Self::Plan => "/plan",
             Self::Build => "/build",
+            Self::Review => "/review",
             Self::Cd => "/cd",
             Self::Move => "/move",
             Self::Agent => "/agent",
@@ -313,6 +319,7 @@ impl SlashCommand {
             Self::Permission => crate::ui::text::LX_PERMISSION_COMMAND_DESC,
             Self::Plan => crate::ui::text::work_mode::LX_PLAN_COMMAND_DESC,
             Self::Build => crate::ui::text::work_mode::LX_BUILD_COMMAND_DESC,
+            Self::Review => crate::ui::text::chat::LX_REVIEW_COMMAND_DESC,
             Self::Cd => crate::ui::text::LX_CD_COMMAND_DESC,
             Self::Move => crate::ui::text::move_ws::LX_MOVE_COMMAND_DESC,
             Self::Agent => crate::ui::text::LX_AGENT_COMMAND_DESC,
@@ -336,6 +343,7 @@ impl SlashCommand {
             Self::Btw => Some("/btw "),
             Self::Plan => Some("/plan "),
             Self::Build => Some("/build "),
+            Self::Review => Some("/review "),
             Self::Cd => Some("/cd "),
             Self::Report => Some("/report "),
             _ => None,
@@ -349,6 +357,7 @@ impl SlashCommand {
             Self::Btw => Some(crate::ui::text::LX_BTW_ARG_HINT),
             Self::Plan => Some(crate::ui::text::work_mode::LX_PLAN_ARG_HINT),
             Self::Build => Some(crate::ui::text::work_mode::LX_BUILD_ARG_HINT),
+            Self::Review => Some(crate::ui::text::chat::LX_REVIEW_ARG_HINT),
             Self::Cd => Some(crate::ui::text::LX_CD_ARG_HINT),
             Self::Report => Some(crate::ui::text::detail::LX_REPORT_ARG_HINT),
             _ => None,
@@ -757,6 +766,8 @@ pub enum SlashPanel {
     Permission(Box<PermissionPicker>),
     /// `/build` 与 `request_build` 共享的独立实施审批面板。
     BuildReview(Box<super::work_mode::BuildReviewPanel>),
+    /// `/review` 交互目标选择面板（4 项预设 + 基线分支/提交二级选择）。
+    Review(Box<super::slash_review::ReviewPanel>),
     /// `/cd` 二级目录选择面板（原项目置顶 + 会话历史切换倒序）。
     Cd(Box<CdPanel>),
     /// `/move` 双 Tab 会话工作区迁移面板。
@@ -866,6 +877,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.item_count(),
             Self::Permission(picker) => picker.candidate_count(),
             Self::BuildReview(panel) => panel.options.len(),
+            Self::Review(panel) => panel.len(),
             Self::Cd(panel) => panel.filtered.len(),
             Self::Move(panel) => panel.active_filtered().len(),
             Self::OpenClawAgent(panel) => panel.filtered.len(),
@@ -889,6 +901,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.window,
             Self::Permission(picker) => picker.window,
             Self::BuildReview(panel) => panel.window,
+            Self::Review(panel) => panel.window,
             Self::Cd(panel) => panel.window,
             Self::Move(panel) => panel.window,
             Self::OpenClawAgent(panel) => panel.window,
@@ -924,6 +937,7 @@ impl SlashPanel {
             Self::Hooks(_) => None,
             Self::Permission(picker) => picker.current_index(),
             Self::BuildReview(_) => None,
+            Self::Review(_) => None,
             Self::Cd(panel) => panel.current_index(),
             Self::Move(panel) => panel.current_index(),
             Self::OpenClawAgent(panel) => panel.current_filtered_index(),
@@ -949,6 +963,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.window = window,
             Self::Permission(picker) => picker.window = window,
             Self::BuildReview(panel) => panel.window = window,
+            Self::Review(panel) => panel.window = window,
             Self::Cd(panel) => panel.window = window,
             Self::Move(panel) => panel.window = window,
             Self::OpenClawAgent(panel) => panel.sync_window(window),

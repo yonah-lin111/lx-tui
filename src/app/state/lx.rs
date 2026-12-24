@@ -37,6 +37,7 @@ pub mod rewind;
 mod selection;
 pub mod shell;
 pub mod slash;
+pub mod slash_review;
 mod status;
 pub mod stop;
 pub mod task;

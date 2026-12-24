@@ -42,6 +42,7 @@ pub mod permission_switch;
 mod process;
 pub mod recap;
 pub mod report_fill;
+pub mod review;
 pub mod rewind;
 mod rewind_system;
 mod session;
@@ -177,6 +178,7 @@ pub use session::{
 #[cfg(test)]
 pub(crate) use slash::finish_model_selection;
 use slash::unknown_slash_command;
+pub use review::{apply_review_panel_enter, open_review_panel, try_submit_review_command};
 pub use slash::{
     accept_slash_command, apply_models_changed, apply_slash_command, apply_slash_enter,
     open_history, open_model_picker, persist_default_model, remember_model_used,
@@ -305,6 +307,10 @@ fn try_send_internal(
     }
     // `/plan [task]` 与 `/build` 在排队/steer 之前拦截：忙时拒绝并保留草稿。
     if work_mode::try_submit_work_mode_command(state, pane) {
+        return true;
+    }
+    // `/review [instructions]`：无参打开交互目标面板，带参直接启动后台只读评审子代理。
+    if review::try_submit_review_command(state, pane) {
         return true;
     }
     let has_non_empty_lx_draft = state

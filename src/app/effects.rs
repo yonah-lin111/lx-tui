@@ -536,6 +536,11 @@ pub enum Effect {
     CancelPresetOAuth { attempt_id: String },
     /// 手动提交 OAuth 授权码（仅授权码模式）。
     SubmitPresetOAuthCode { attempt_id: String, code: String },
+    /// 启动独立的后台只读代码评审子代理（`/review`）。
+    LaunchReview {
+        pane: crate::tiling::PaneId,
+        target: crate::chat::agent::ReviewTarget,
+    },
     /// 刷新云端模型目录与已连接供应商的实时模型列表。
     ///
     /// `pane` 为 None 时是启动静默同步（不弹 Toast）；指定供应商时只刷新该供应商。

@@ -137,6 +137,67 @@ fn items_with_extra<'a>(
                 tag: "",
             })
             .collect(),
+        SlashPanel::Review(panel) => match &panel.stage {
+            crate::app::state::lx::slash_review::ReviewPanelStage::Presets => {
+                crate::app::state::lx::slash_review::ReviewPreset::ALL
+                    .iter()
+                    .map(|preset| match preset {
+                        crate::app::state::lx::slash_review::ReviewPreset::Uncommitted => {
+                            CommandItem::Inline {
+                                label: text::chat::LX_REVIEW_PRESET_UNCOMMITTED,
+                                preview: text::chat::LX_REVIEW_PRESET_UNCOMMITTED_DESC,
+                                tag: "",
+                            }
+                        }
+                        crate::app::state::lx::slash_review::ReviewPreset::BaseBranch => {
+                            CommandItem::Inline {
+                                label: text::chat::LX_REVIEW_PRESET_BASE_BRANCH,
+                                preview: text::chat::LX_REVIEW_PRESET_BASE_BRANCH_DESC,
+                                tag: panel.default_base_branch.as_deref().unwrap_or(""),
+                            }
+                        }
+                        crate::app::state::lx::slash_review::ReviewPreset::Commit => {
+                            CommandItem::Inline {
+                                label: text::chat::LX_REVIEW_PRESET_COMMIT,
+                                preview: text::chat::LX_REVIEW_PRESET_COMMIT_DESC,
+                                tag: "",
+                            }
+                        }
+                        crate::app::state::lx::slash_review::ReviewPreset::Custom => {
+                            CommandItem::Inline {
+                                label: text::chat::LX_REVIEW_PRESET_CUSTOM,
+                                preview: text::chat::LX_REVIEW_PRESET_CUSTOM_DESC,
+                                tag: "",
+                            }
+                        }
+                    })
+                    .collect()
+            }
+            crate::app::state::lx::slash_review::ReviewPanelStage::PickBaseBranch { branches } => {
+                branches
+                    .iter()
+                    .map(|branch| CommandItem::Inline {
+                        label: branch.as_str(),
+                        preview: "",
+                        tag: if panel.default_base_branch.as_deref() == Some(branch.as_str()) {
+                            "default"
+                        } else {
+                            ""
+                        },
+                    })
+                    .collect()
+            }
+            crate::app::state::lx::slash_review::ReviewPanelStage::PickCommit { commits } => {
+                commits
+                    .iter()
+                    .map(|(sha, subject)| CommandItem::Inline {
+                        label: sha.as_str(),
+                        preview: subject.as_str(),
+                        tag: "",
+                    })
+                    .collect()
+            }
+        },
         SlashPanel::History(history) => {
             if history.loading {
                 return vec![CommandItem::Inline {
@@ -581,7 +642,8 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
         crate::app::state::SlashPanel::Hooks(p) => p.item_count() == 0,
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
-        crate::app::state::SlashPanel::BuildReview(_) => false,
+        crate::app::state::SlashPanel::BuildReview(_)
+        | crate::app::state::SlashPanel::Review(_) => false,
         crate::app::state::SlashPanel::Cd(p) => super::slash_cd::is_placeholder(p),
         crate::app::state::SlashPanel::Move(p) => {
             p.loading || p.active_candidates().is_empty() || !p.has_matches()
@@ -688,6 +750,21 @@ fn view<'a>(
                 text::work_mode::LX_BUILD_REVIEW_HEADER
             } else {
                 text::work_mode::LX_BUILD_REVIEW_EMPTY_HEADER
+            },
+            panel.window,
+            text::LX_SLASH_PANEL_FOOTER,
+        ),
+        SlashPanel::Review(panel) => (
+            match &panel.stage {
+                crate::app::state::lx::slash_review::ReviewPanelStage::Presets => {
+                    text::chat::LX_REVIEW_PANEL_TITLE
+                }
+                crate::app::state::lx::slash_review::ReviewPanelStage::PickBaseBranch { .. } => {
+                    text::chat::LX_REVIEW_BRANCH_PANEL_TITLE
+                }
+                crate::app::state::lx::slash_review::ReviewPanelStage::PickCommit { .. } => {
+                    text::chat::LX_REVIEW_COMMIT_PANEL_TITLE
+                }
             },
             panel.window,
             text::LX_SLASH_PANEL_FOOTER,

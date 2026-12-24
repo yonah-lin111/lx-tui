@@ -773,6 +773,7 @@ pub fn apply_subagent_effects(
                     | Effect::DrainSubagentReports { .. }
                     | Effect::SendSubagentUserInput { .. }
                     | Effect::SteerSubagent { .. }
+                    | Effect::LaunchReview { .. }
             )
         })
         .cloned()
@@ -972,10 +973,153 @@ pub fn apply_subagent_effects(
                     notify_parent,
                 );
             }
+            Effect::LaunchReview { pane, target } => {
+                changed |= launch_review_subagent(state, streams, persistence, pane, &target);
+            }
             _ => {}
         }
     }
     changed
+}
+
+/// 响应 `/review`：启动独立只读 `Explorer` 后台子代理执行代码评审，完成后通过现有子代理回传管线展示报告。
+fn launch_review_subagent(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    review_target: &crate::chat::agent::ReviewTarget,
+) -> bool {
+    let title = crate::chat::agent::review_title(review_target);
+    let task = crate::chat::agent::build_review_prompt(review_target);
+    let Some(workspace) = workspace_for_pane(state, pane) else {
+        crate::app::update::show_lx_toast(
+            state,
+            pane,
+            crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Danger,
+                "Workspace unavailable for code review",
+                Some(pane),
+                std::time::Instant::now(),
+            ),
+        );
+        return true;
+    };
+    let existing_session = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.chat.session_id.clone());
+    let entry_mode = state.pane_anywhere(pane).map_or("native", |target| match target.lx.entry {
+        crate::app::state::LxEntry::Hybrid => "hybrid",
+        _ => "native",
+    });
+    let frozen_preview = model_resolve::resolve_frozen_for_pane(state, pane);
+    let session_id = match existing_session {
+        Some(id) => id,
+        None => {
+            let Some(database) = persistence.database() else {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    crate::app::toast::Toast::new(
+                        crate::app::toast::ToastKind::Danger,
+                        "Database unavailable for code review",
+                        Some(pane),
+                        std::time::Instant::now(),
+                    ),
+                );
+                return true;
+            };
+            let model_snap = frozen_preview.as_ref().map(|f| crate::db::chat::ModelSnapshot {
+                provider: f.provider.clone(),
+                model: f.model.clone(),
+                variant: f.variant.clone(),
+            });
+            match database.create_empty_chat_session(
+                &workspace,
+                entry_mode,
+                &title,
+                model_snap.as_ref(),
+            ) {
+                Ok(id) => {
+                    if let Some(target) = state.pane_mut_anywhere(pane) {
+                        target.lx.chat.session_id = Some(id.clone());
+                    }
+                    id
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "failed to create session for /review");
+                    crate::app::update::show_lx_toast(
+                        state,
+                        pane,
+                        crate::app::toast::Toast::new(
+                            crate::app::toast::ToastKind::Danger,
+                            "Failed to create session for code review",
+                            Some(pane),
+                            std::time::Instant::now(),
+                        ),
+                    );
+                    return true;
+                }
+            }
+        }
+    };
+    let generation = state
+        .pane_anywhere(pane)
+        .map_or(0, |target| target.lx.chat.generation_counter);
+    let key = RequestKey {
+        pane,
+        session: session_id.clone(),
+        generation,
+    };
+    streams.db_workspaces.insert(key.clone(), workspace);
+    if let Some(frozen) = frozen_preview {
+        streams.frozen.entry(session_id).or_insert(frozen);
+    }
+    let items = vec![SubagentInputItem::Text { text: task.clone() }];
+    match runner::spawn(
+        state,
+        streams,
+        persistence,
+        &key,
+        None,
+        crate::chat::agent::AgentRole::Explorer,
+        &title,
+        Some("reviewer"),
+        &task,
+        &items,
+        false,
+        None,
+        None,
+        None,
+        None,
+        Some(crate::chat::agent::ExplorerThoroughness::VeryThorough),
+    ) {
+        Ok(_) => {
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                crate::app::toast::Toast::new(
+                    crate::app::toast::ToastKind::Default,
+                    crate::ui::text::chat::LX_REVIEW_STARTED_TOAST,
+                    Some(pane),
+                    std::time::Instant::now(),
+                ),
+            );
+        }
+        Err(code) => {
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                crate::app::toast::Toast::new(
+                    crate::app::toast::ToastKind::Danger,
+                    format!("Code review failed to start: {code}"),
+                    Some(pane),
+                    std::time::Instant::now(),
+                ),
+            );
+        }
+    }
+    true
 }
 
 /// 窗格的会话 DB 工作区键（面板打开时没有在途轮次，不能读 `db_workspaces`）。

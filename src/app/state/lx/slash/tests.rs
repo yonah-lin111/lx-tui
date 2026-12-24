@@ -1046,3 +1046,83 @@ fn model_picker_sync_models_preserves_active_identity_across_recent_and_provider
         "已存在的合法视口起点应保留"
     );
 }
+
+#[test]
+fn review_slash_command_parsing_panel_transitions_and_prompt_contract() {
+    use crate::app::state::lx::slash::parse_review_command;
+    use crate::app::state::lx::slash_review::{
+        ReviewPanel, ReviewPanelStage, ReviewPreset, ReviewTarget,
+    };
+
+    assert_eq!(parse_review_command("/review"), Some(""));
+    assert_eq!(parse_review_command("/review   "), Some(""));
+    assert_eq!(
+        parse_review_command("/review focus on security in src/auth"),
+        Some("focus on security in src/auth")
+    );
+    assert_eq!(parse_review_command("/code-review HEAD~2..HEAD"), Some("HEAD~2..HEAD"));
+    assert_eq!(parse_review_command("/reviewer"), None);
+    assert!(SlashCommand::ALL.contains(&SlashCommand::Review));
+
+    // ReviewPanel 阶段流转：Presets -> PickBaseBranch -> back_to_presets -> PickCommit。
+    let mut panel = ReviewPanel::new(
+        Some("main".into()),
+        vec!["dev".into(), "main".into()],
+        vec![("abc1234".into(), "feat: add review".into())],
+    );
+    assert_eq!(panel.len(), ReviewPreset::ALL.len());
+    assert_eq!(panel.active_preset(), Some(ReviewPreset::Uncommitted));
+    assert!(panel.enter_base_branch_picker());
+    assert_eq!(panel.window.active, 1, "默认基线分支 main 应被高亮");
+    assert!(matches!(panel.stage, ReviewPanelStage::PickBaseBranch { .. }));
+    assert!(panel.back_to_presets());
+    assert!(matches!(panel.stage, ReviewPanelStage::Presets));
+    assert!(panel.enter_commit_picker());
+    assert!(matches!(panel.stage, ReviewPanelStage::PickCommit { .. }));
+
+    // Git 只读解析辅助。
+    assert_eq!(
+        crate::git::review::parse_branch_lines("main\n  dev \n\nfeature/x\n", 2),
+        vec!["main", "dev"]
+    );
+    assert_eq!(
+        crate::git::review::parse_commit_lines("a1b2c3d\tfix: race\n\ne4f5g6h\tfeat: ui\n", 5),
+        vec![
+            ("a1b2c3d".to_string(), "fix: race".to_string()),
+            ("e4f5g6h".to_string(), "feat: ui".to_string()),
+        ]
+    );
+
+    // 英文 REVIEW_PROMPT 契约与标题校验。
+    for target in [
+        ReviewTarget::Uncommitted,
+        ReviewTarget::BaseBranch("main".into()),
+        ReviewTarget::Commit("abc1234".into()),
+        ReviewTarget::Custom("check error handling".into()),
+    ] {
+        let title = crate::chat::agent::review_title(&target);
+        let prompt = crate::chat::agent::build_review_prompt(&target);
+        assert!(title.starts_with("Review:"));
+        assert!(prompt.contains("[P0]"));
+        assert!(prompt.contains("## Verdict"));
+        assert!(prompt.contains("## Findings"));
+        assert!(prompt.contains("inspect_command"));
+    }
+
+    // 内联 `/review <args>` 提交应拦截并入队 `Effect::LaunchReview`。
+    let mut state = crate::app::state::AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.replace_input("/review check auth edge cases");
+    }
+    assert!(crate::app::update::try_submit_review_command(
+        &mut state, pane
+    ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::LaunchReview {
+            target: ReviewTarget::Custom(msg),
+            ..
+        } if msg == "check auth edge cases"
+    )));
+}

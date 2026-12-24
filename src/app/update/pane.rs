@@ -400,6 +400,19 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     | super::super::state::SlashPanel::OpenClawQueue(_) => {
                         lx.slash = None;
                     }
+                    // `/review` 面板 Esc：二级分支/提交选择退回一级预设，一级预设关闭面板。
+                    super::super::state::SlashPanel::Review(_) => {
+                        let went_back = if let Some(super::super::state::SlashPanel::Review(panel)) =
+                            lx.slash.as_mut()
+                        {
+                            panel.back_to_presets()
+                        } else {
+                            false
+                        };
+                        if !went_back {
+                            lx.slash = None;
+                        }
+                    }
                     // Build 审批面板 Esc：关闭面板、保留输入框草稿并记住已关闭的提案 ID（防 SSE 重连重弹）。
                     super::super::state::SlashPanel::BuildReview(panel) => {
                         if let Some(req) = panel.request.as_ref() {

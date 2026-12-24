@@ -89,6 +89,7 @@ pub fn active_argument_hint_for(input: &str, allow_report: bool) -> Option<&'sta
         SlashCommand::Btw,
         SlashCommand::Plan,
         SlashCommand::Build,
+        SlashCommand::Review,
         SlashCommand::Cd,
     ] {
         let matched = std::iter::once(command.name())
@@ -152,6 +153,24 @@ pub fn parse_cd_command(input: &str) -> Option<&str> {
     let line = trimmed.strip_prefix('/')?;
     for keyword in
         std::iter::once(SlashCommand::Cd.name()).chain(SlashCommand::Cd.aliases().iter().copied())
+    {
+        if let Some(rest) = line.strip_prefix(keyword)
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            return Some(rest.trim());
+        }
+    }
+    None
+}
+
+/// 解析 `/review [instructions]`（或别名 `/code-review`）；支持多行自定义评审指令。
+///
+/// 返回 `Some("")` 表示裸 `/review`（应打开交互目标选择面板），`Some(args)` 表示直接按自定义指令启动。
+pub fn parse_review_command(input: &str) -> Option<&str> {
+    let trimmed = input.trim_start_matches([' ', '\t']);
+    let line = trimmed.strip_prefix('/')?;
+    for keyword in std::iter::once(SlashCommand::Review.name())
+        .chain(SlashCommand::Review.aliases().iter().copied())
     {
         if let Some(rest) = line.strip_prefix(keyword)
             && (rest.is_empty() || rest.starts_with(char::is_whitespace))
