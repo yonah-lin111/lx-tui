@@ -17,9 +17,9 @@ pub fn todo_status_active() -> Style {
     accent()
 }
 
-/// 已完成行：muted + 删除线。
+/// 已完成行：压暗（不显示删除线）。
 pub fn todo_status_done() -> Style {
-    muted().add_modifier(Modifier::CROSSED_OUT)
+    muted()
 }
 
 /// 已绑定 Prompt 页的 Todo 状态框方括号（Amber：一眼识别跨工作区绑定）。
@@ -95,14 +95,14 @@ pub fn todo_rollover_button() -> Style {
     accent()
 }
 
-/// 行首 `<type>:` 前缀：按类型色着色；拖拽源压暗；已完成项压暗并加删除线。
+/// 行首 `<type>:` 前缀：按类型色着色；拖拽源压暗；已完成项压暗（不显示删除线）。
 pub fn todo_type_prefix(color: TodoTypeColor, status: TodoStatus, dimmed: bool) -> Style {
     if dimmed {
         return muted();
     }
     let base = Style::default().fg(Color::Indexed(color.ansi_256()));
     if status == TodoStatus::Done {
-        return base.add_modifier(Modifier::DIM | Modifier::CROSSED_OUT);
+        return base.add_modifier(Modifier::DIM);
     }
     base
 }

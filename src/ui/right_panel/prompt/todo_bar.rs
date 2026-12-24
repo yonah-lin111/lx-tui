@@ -601,12 +601,9 @@ fn status_style(status: TodoStatus) -> Style {
     }
 }
 
-fn text_style(status: TodoStatus) -> Style {
-    match status {
-        TodoStatus::Todo => style::text(),
-        TodoStatus::InProgress => style::todo_status_active(),
-        TodoStatus::Done => style::todo_status_done(),
-    }
+fn text_style(_status: TodoStatus) -> Style {
+    // Prompt 中的 todo item 正文颜色恒定不变，仅顶部 `[ ]` 状态标记随状态变色。
+    style::text()
 }
 
 #[cfg(test)]

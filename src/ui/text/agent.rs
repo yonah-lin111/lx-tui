@@ -582,12 +582,12 @@ pub fn plan_progress(completed: usize, total: usize) -> String {
     format!("{completed}/{total} {PLAN_COMPLETED_SUFFIX}")
 }
 
-/// 计划步骤标记。
+/// 计划步骤标记（与 Todo 条目三态标记 `[ ]` / `[~]` / `[x]` 统一）。
 pub fn plan_marker(status: crate::app::state::PlanStepView) -> &'static str {
     match status {
-        crate::app::state::PlanStepView::Pending => PLAN_PENDING,
-        crate::app::state::PlanStepView::InProgress => PLAN_IN_PROGRESS,
-        crate::app::state::PlanStepView::Completed => PLAN_COMPLETED,
+        crate::app::state::PlanStepView::Pending => super::todo::TODO_STATUS_TODO,
+        crate::app::state::PlanStepView::InProgress => super::todo::TODO_STATUS_IN_PROGRESS,
+        crate::app::state::PlanStepView::Completed => super::todo::TODO_STATUS_DONE,
     }
 }
 
