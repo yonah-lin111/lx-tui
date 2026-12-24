@@ -93,6 +93,17 @@ pub(crate) use history_hit::{
 };
 pub(crate) use slash::{item_at as slash_item_at, layout as slash_layout};
 
+/// 底部状态栏运行指标（`process / subagent / external / blocked`）点击命中检测。
+pub(crate) fn status_activity_hit(
+    area: Rect,
+    lx: &Lx,
+    column: u16,
+    row: u16,
+) -> Option<crate::app::state::TaskTab> {
+    let lay = layout(area, lx);
+    status::status_activity_hit(lay.bottom_bar?, lx, column, row)
+}
+
 use grid::{CONTINUATION, Grid};
 
 #[cfg(test)]

@@ -201,7 +201,8 @@ pub use subagent::{
 };
 pub use task_page::{
     close_task_page, on_process_listed, on_process_listed_for, on_task_output, on_task_output_for,
-    open_task_page, open_task_page_at, scroll_task_list, scroll_task_output, select_task_tab,
+    open_task_page, open_task_page_at, open_task_page_on_tab, scroll_task_list,
+    scroll_task_output, select_task_tab,
     set_task_list_scroll, set_task_output_scroll, stop_selected_process,
 };
 pub use thinking::cycle_thinking_variant;

@@ -92,6 +92,25 @@ pub fn close_task_page(state: &mut AppState, pane: PaneId) -> bool {
     closed
 }
 
+/// 打开后台任务页并直接切到指定 `TaskTab`（供底部状态栏点击 `process / subagent / external / blocked` 使用）。
+pub fn open_task_page_on_tab(
+    state: &mut AppState,
+    pane: PaneId,
+    tab: crate::app::state::TaskTab,
+) -> bool {
+    let opened = open_task_page(state, pane);
+    let pos = state.pane_anywhere(pane).and_then(|target| {
+        crate::app::state::TaskTab::tabs_for(target.lx.entry)
+            .iter()
+            .position(|candidate| *candidate == tab)
+    });
+    if let Some(pos) = pos {
+        select_task_tab(state, pane, pos) || opened
+    } else {
+        opened
+    }
+}
+
 /// 鼠标点击面板 tab：直接切到该 tab（`position` 为当前入口 `TaskTab::tabs_for` 的索引）。
 pub fn select_task_tab(state: &mut AppState, pane: PaneId, position: usize) -> bool {
     let Some(tab) = state.pane_anywhere(pane).and_then(|target| {

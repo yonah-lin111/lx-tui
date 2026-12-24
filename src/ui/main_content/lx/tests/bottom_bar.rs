@@ -563,3 +563,71 @@ fn multi_async_ask_panel_shows_counter_and_switches_freely() {
     let top_line = row_string(&buf, inner, ask_rect.y);
     assert!(top_line.contains("‹ 1/2 ›"), "{top_line:?}");
 }
+
+#[test]
+fn status_activity_hit_maps_each_indicator_segment_to_its_task_tab() {
+    use crate::app::state::TaskTab;
+
+    let pane_rect = Rect::new(0, 0, 120, 24);
+    let mut lx = Lx::new();
+    lx.background_tasks = 1;
+    for idx in 0..2 {
+        lx.agents
+            .runs
+            .push(crate::app::state::SubagentRun::from_record(
+                &crate::db::chat::SubagentRecord {
+                    agent_id: format!("sub-{idx}"),
+                    nickname: None,
+                    agent_path: format!("/root/agent-{idx}"),
+                    child_session_id: format!("sess-{idx}"),
+                    parent_session_id: "parent".into(),
+                    spawn_message_id: None,
+                    role: crate::chat::agent::AgentRole::Explorer,
+                    model_provider: String::new(),
+                    model_id: String::new(),
+                    model_variant: None,
+                    status: "running".into(),
+                    title: "investigate".into(),
+                    created_at_ms: 0,
+                    completed_at_ms: None,
+                    report_json: None,
+                    report_delivered: false,
+                },
+            ));
+    }
+    lx.chat.status.blocked_subagents = 1;
+    lx.chat.status.model_name = Some("GPT-5".into());
+
+    let (buf, inner, _) = render_bordered_pane(pane_rect, &lx);
+    let bar = layout(inner, &lx).bottom_bar.expect("bottom bar");
+    let line = row_string(&buf, inner, bar.y);
+
+    let find_x = |needle: &str| -> u16 {
+        let byte_idx = line.find(needle).expect("segment rendered in status bar");
+        let col_offset = unicode_width::UnicodeWidthStr::width(&line[..byte_idx]);
+        inner.x + u16::try_from(col_offset).unwrap_or(0)
+    };
+
+    let proc_x = find_x("1 process");
+    let sub_x = find_x("2 subagents");
+    let blk_x = find_x("1 blocked");
+
+    assert_eq!(
+        status_activity_hit(inner, &lx, proc_x, bar.y),
+        Some(TaskTab::Processes)
+    );
+    assert_eq!(
+        status_activity_hit(inner, &lx, sub_x, bar.y),
+        Some(TaskTab::Agents)
+    );
+    assert_eq!(
+        status_activity_hit(inner, &lx, blk_x, bar.y),
+        Some(TaskTab::Agents)
+    );
+    // 分隔符 ` · ` 不应误触。
+    let sep_x = proc_x + u16::try_from("1 process".len()).unwrap_or(0);
+    assert_eq!(status_activity_hit(inner, &lx, sep_x, bar.y), None);
+    // 任务页已打开时不命中底部运行指标。
+    lx.task = Some(crate::app::state::TaskPage::default());
+    assert_eq!(status_activity_hit(inner, &lx, proc_x, bar.y), None);
+}

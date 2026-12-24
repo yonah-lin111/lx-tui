@@ -349,6 +349,13 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         notice_count: state.openclaw_notices.len(),
         notice_has_failure: state.openclaw_notices.iter().any(|n| n.kind.is_failure()),
     };
+    if let Some(tab) = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::status_activity_hit(inner, &target.lx, mouse.column, mouse.row)
+    }) {
+        update::open_task_page_on_tab(state, pane, tab);
+        *dirty = true;
+        return;
+    }
     let site = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::ai_web_site_hit(inner, &target.lx, mouse.column, mouse.row)
     });
