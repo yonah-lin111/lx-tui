@@ -386,6 +386,7 @@ impl AgentTools {
         name: &str,
         arguments_json: &str,
         call_id: &str,
+        session_id: Option<&str>,
         sandbox: &crate::chat::sandbox::SandboxOverride,
     ) -> ToolExecutionResult {
         if name == "exec_command" {
@@ -439,6 +440,22 @@ impl AgentTools {
                     if !approved && let Some(retry) = sandbox.approval_summary(&prepared.original) {
                         result.sandbox_retry = Some(retry);
                     }
+                    // 在 `rtk` 过滤与 `enforce_output_bounds` 截断覆写 `result.output` 之前，
+                    // 先把 >20 KiB 原始完整输出落盘，确保被截断的中间日志可由 `read`/`search` 回查。
+                    let raw_output_len = result.output.len();
+                    let spilled_raw_path = if raw_output_len
+                        > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
+                    {
+                        session_id.and_then(|sid| {
+                            crate::chat::tools::spill::spill_raw_output(
+                                sid,
+                                call_id,
+                                &result.output,
+                            )
+                        })
+                    } else {
+                        None
+                    };
                     // 只有真实终态才过滤：等待窗口到期仍 Running 时返回的是半截输出，
                     // 不能把“还在编译”压缩成“ok”；后续 write_stdin 继续读原始增量。
                     if result.state.is_terminal() && self.rtk.should_filter_builtin(&prepared) {
@@ -449,6 +466,14 @@ impl AgentTools {
                         result.truncated |= omitted;
                     }
                     result.enforce_output_bounds();
+                    if let Some(path) = spilled_raw_path
+                        && result.truncated
+                    {
+                        result.output.push_str(&format!(
+                            "\n[Full untruncated command output ({raw_output_len} bytes) saved to: {} — use `read` with offset/limit or `search` on that file to inspect omitted lines.]",
+                            path.display()
+                        ));
+                    }
                     ToolExecutionResult::Process(Box::new(result))
                 }
                 Err(error) => process_failure(error),
@@ -580,6 +605,7 @@ impl AgentTools {
                     &call.name,
                     &call.arguments_json,
                     &call.call_id,
+                    ticket.map(|t| t.session_id.as_str()),
                     &sandbox,
                 )
                 .await
