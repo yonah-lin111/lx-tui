@@ -85,6 +85,7 @@ fn header_cols_of(call: &ToolCallView, width: u16) -> Option<(u16, u16)> {
         Some(ToolDetailView::External(view)) => super::external::header_cols(call, view, width),
         Some(ToolDetailView::Search(view)) => super::search::header_cols(call, view, width),
         Some(ToolDetailView::Mcp(_)) => super::mcp::header_cols(call, width),
+        Some(ToolDetailView::Skill(_)) => super::skill::header_cols(call, width),
         Some(ToolDetailView::WebSearch(view)) => super::web_search::header_cols(call, view, width),
         Some(ToolDetailView::Cwd(_)) => super::cwd::header_cols(call, width),
         Some(ToolDetailView::WorkMode(_)) => super::work_mode::header_cols(call, width),

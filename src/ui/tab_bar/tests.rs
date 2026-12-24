@@ -113,7 +113,7 @@ fn overflow_shows_scroll_buttons_and_clips_add_before_exit() {
 }
 
 #[test]
-fn compact_tab_bar_uses_header_strip_without_exit() {
+fn compact_tab_bar_uses_header_strip_separate_from_exit_slot() {
     let state = state_with_tabs(20);
     let view = crate::ui::layout::compute_with_panel(
         Rect::new(0, 0, 120, 24),
@@ -127,7 +127,9 @@ fn compact_tab_bar_uses_header_strip_without_exit() {
         None,
     );
     assert!(view.compact);
-    assert_eq!(crate::ui::exit_button(&view), None);
+    let exit = crate::ui::exit_button(&view).expect("compact exit slot");
+    assert_eq!(exit, view.compact_exit_button);
+    assert!(view.tab_bar.right() < exit.x);
     let bar = layout(&view, state.active_workspace(), 0);
     assert!(bar.overflow);
     let left = bar.scroll_left.expect("left button");

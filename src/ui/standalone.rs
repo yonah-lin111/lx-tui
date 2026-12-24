@@ -25,6 +25,7 @@ pub(crate) fn view(area: Rect) -> ViewLayout {
         compact_header: Rect::ZERO,
         compact_left_button: Rect::ZERO,
         compact_right_button: Rect::ZERO,
+        compact_exit_button: Rect::ZERO,
         compact: false,
     }
 }

@@ -198,6 +198,10 @@ impl ToolCallView {
                 super::tool_view::McpDetailView::from_arguments(&self.name, &self.arguments_json)
                     .map(super::tool_view::ToolDetailView::Mcp)
                     .map(Box::new);
+        } else if self.name == "read" {
+            self.detail = super::tool_view::SkillDetailView::from_arguments(&self.arguments_json)
+                .map(super::tool_view::ToolDetailView::Skill)
+                .map(Box::new);
         }
         self.status = ToolStatus::Pending;
         true
@@ -227,6 +231,7 @@ impl ToolCallView {
             | super::tool_view::ToolDetailView::External(_)
             | super::tool_view::ToolDetailView::Search(_)
             | super::tool_view::ToolDetailView::Mcp(_)
+            | super::tool_view::ToolDetailView::Skill(_)
             | super::tool_view::ToolDetailView::WebSearch(_)
             | super::tool_view::ToolDetailView::Cwd(_)
             | super::tool_view::ToolDetailView::WorkMode(_) => None,

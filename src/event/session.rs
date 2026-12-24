@@ -62,17 +62,7 @@ pub(crate) fn current_geometry(
     let size = tui.terminal().size()?;
     update::sync_compact_layout(state, size.width, config);
     let screen = Rect::new(0, 0, size.width, size.height);
-    let view = ui::layout::compute_with_panel(
-        screen,
-        config,
-        state.sidebar_collapsed,
-        state.sidebar_width,
-        state.prompt_collapsed,
-        state.prompt_width,
-        state.prompt_left,
-        state.panes_collapsed,
-        state.compact_panel(),
-    );
+    let view = ui::layout::compute_for_state(screen, config, state);
     // 折叠的右列面板不参与命中与尺寸同步：主区折叠时窗格 PTY 保持原尺寸。
     // 紧凑全屏面板下主区宽度为 0，同样不重排窗格。
     let mut rects = if view.main_content.width == 0
@@ -118,7 +108,9 @@ pub(crate) fn sync_layout_geometry(
     }
     let view_changed = geometry.screen != *last_screen || mode_changed;
     let rects_changed = geometry.rects != *last_rects || state.prompt_resize_pending;
-    if !rects_changed && !view_changed {
+    let right_tab_needs_reveal =
+        state.right_tab != state.right_tab_revealed && geometry.view.right_panel.width > 0;
+    if !rects_changed && !view_changed && !right_tab_needs_reveal {
         return;
     }
     if rects_changed {
@@ -139,12 +131,36 @@ pub(crate) fn sync_layout_geometry(
     if view_changed {
         reveal_active_tab(state, &geometry.view);
         *last_screen = geometry.screen;
-    } else {
+    } else if rects_changed {
         let tab_bar =
             ui::tab_bar::layout(&geometry.view, state.active_workspace(), state.tab_scroll);
         update::set_tab_scroll(state, state.tab_scroll, tab_bar.max_scroll);
     }
-    *dirty = true;
+    if geometry.view.right_panel.width > 0 {
+        if view_changed || right_tab_needs_reveal {
+            let revealed = ui::right_panel::reveal_scroll_for(
+                geometry.view.right_panel,
+                state.right_tab,
+                state.right_tab_scroll,
+            );
+            if update::set_right_tab_scroll(state, revealed) {
+                *dirty = true;
+            }
+            state.right_tab_revealed = state.right_tab;
+        } else if rects_changed {
+            let layout = ui::right_panel::tab_bar_layout(
+                geometry.view.right_panel,
+                state.right_tab,
+                state.right_tab_scroll,
+            );
+            if update::set_right_tab_scroll(state, layout.effective_scroll) {
+                *dirty = true;
+            }
+        }
+    }
+    if rects_changed || view_changed {
+        *dirty = true;
+    }
 }
 
 /// 轮询窗格进程的 cwd：优先取当前前台 Agent 进程 cwd，回退 shell PID；更新各窗格的 cwd 与标题标签。

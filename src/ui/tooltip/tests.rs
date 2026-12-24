@@ -626,26 +626,76 @@ fn prompt_bound_todo_body_has_no_tooltip_while_jump_and_collapse_do() {
 }
 
 #[test]
-fn target_at_returns_none_in_compact_mode() {
+fn target_at_works_in_compact_mode_for_visible_controls_and_excludes_swap() {
     let mut state = AppState::demo();
     state.settings_available = true;
     state.set_focus(crate::app::state::FocusedContainer::Sidebar);
     let config = crate::config::Config::default();
-    let view = crate::ui::layout::compute_with_panel(
-        Rect::new(0, 0, 100, 24),
-        &config,
-        false,
-        24,
-        false,
-        30,
-        false,
-        false,
-        state.compact_panel(),
+    let screen = Rect::new(0, 0, 100, 24);
+    let view = crate::ui::layout::compute_for_state(screen, &config, &state);
+    assert!(view.compact);
+    assert_eq!(
+        target_at(
+            &view,
+            &state,
+            screen,
+            view.compact_left_button.x,
+            view.compact_left_button.y
+        ),
+        Some(TooltipTarget::CompactLeft)
+    );
+    assert_eq!(
+        target_at(
+            &view,
+            &state,
+            screen,
+            view.compact_right_button.x,
+            view.compact_right_button.y
+        ),
+        Some(TooltipTarget::CompactRight)
+    );
+    assert_eq!(
+        target_at(
+            &view,
+            &state,
+            screen,
+            view.compact_exit_button.x,
+            view.compact_exit_button.y
+        ),
+        Some(TooltipTarget::Exit)
     );
     let web = ui::web_button(&view, &state).expect("web button visible");
     assert_eq!(
-        target_at(&view, &state, Rect::new(0, 0, 100, 24), web.x, web.y),
-        None
+        target_at(&view, &state, screen, web.x, web.y),
+        Some(TooltipTarget::SidebarWeb)
+    );
+    assert!(
+        !targets(&view, &state, screen)
+            .iter()
+            .any(|(t, _)| *t == TooltipTarget::SwapPromptSide)
+    );
+
+    // 切到全屏右栏且窄宽（34 列）：支持 [pin] 与右栏 Tab 滚动按钮 [<] / [>]。
+    state.right_tab = RightTab::Prompt;
+    state.set_focus(crate::app::state::FocusedContainer::Prompt);
+    let narrow = Rect::new(0, 0, 34, 24);
+    let narrow_view = crate::ui::layout::compute_for_state(narrow, &config, &state);
+    let pin = ui::controls::prompt_pin_button_in(narrow_view.right_panel, false, true)
+        .expect("compact pin visible");
+    assert_eq!(
+        target_at(&narrow_view, &state, narrow, pin.x, pin.y),
+        Some(TooltipTarget::PromptPin)
+    );
+    let tabs = ui::right_panel::tab_bar_layout(narrow_view.right_panel, state.right_tab, 0);
+    let left_scroll = tabs.scroll_left.expect("scroll left");
+    let right_scroll = tabs.scroll_right.expect("scroll right");
+    assert_eq!(
+        target_at(&narrow_view, &state, narrow, left_scroll.x, left_scroll.y),
+        Some(TooltipTarget::RightTabScrollLeft)
+    );
+    assert_eq!(
+        target_at(&narrow_view, &state, narrow, right_scroll.x, right_scroll.y),
+        Some(TooltipTarget::RightTabScrollRight)
     );
 }
 

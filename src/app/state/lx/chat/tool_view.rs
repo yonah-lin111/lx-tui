@@ -355,8 +355,10 @@ impl AskDetailView {
 }
 
 mod mcp;
+mod skill;
 mod web_search;
 pub use mcp::{McpDetailView, McpImageView};
+pub use skill::SkillDetailView;
 pub use web_search::{MAX_RESULT_LINE_CHARS, WebSearchDetailView};
 
 /// `change_directory` 工具的展示视图（实时结算与历史重载共用同一解码口径）。
@@ -486,6 +488,7 @@ pub enum ToolDetailView {
     External(ExternalToolDetailView),
     Search(SearchDetailView),
     Mcp(McpDetailView),
+    Skill(SkillDetailView),
     WebSearch(WebSearchDetailView),
     Cwd(CwdToolDetailView),
     WorkMode(WorkModeToolDetailView),
@@ -566,12 +569,16 @@ pub struct ExternalToolDetailView {
 pub use super::subagent_view::SubagentDetailView;
 
 impl ToolDetailView {
-    /// 参数阶段即生成的卡片详情（MCP / 子 agent / Hybrid / 联网搜索）：
+    /// 参数阶段即生成的卡片详情（MCP / Skill / 子 agent / Hybrid / 联网搜索）：
     /// 当工具因失败或取消而未产出结算详情（`detail == None`）时，保留已有视图以继续展示入参。
     pub const fn preserves_on_empty_settle(&self) -> bool {
         matches!(
             self,
-            Self::Mcp(_) | Self::Subagent(_) | Self::Hybrid(_) | Self::WebSearch(_)
+            Self::Mcp(_)
+                | Self::Skill(_)
+                | Self::Subagent(_)
+                | Self::Hybrid(_)
+                | Self::WebSearch(_)
         )
     }
 
@@ -617,10 +624,15 @@ impl ToolDetailView {
         }
     }
 
-    /// 工具结果 + 调用参数（MCP、Hybrid 与联网搜索卡片需要两者；其余工具只看结果体）。
+    /// 工具结果 + 调用参数（MCP、Skill、Hybrid 与联网搜索卡片需要两者；其余工具只看结果体）。
     pub fn from_tool(result_json: Option<&str>, arguments_json: &str) -> Option<Self> {
         McpDetailView::from_parts(result_json, arguments_json)
             .map(Self::Mcp)
+            .or_else(|| {
+                result_json
+                    .and_then(|json| SkillDetailView::from_result_json(json, arguments_json))
+                    .map(Self::Skill)
+            })
             .or_else(|| {
                 WebSearchDetailView::from_parts(result_json, arguments_json).map(Self::WebSearch)
             })
@@ -757,6 +769,7 @@ impl ToolDetailView {
                         .unwrap_or(0),
                 }))
             }
+            "read" => SkillDetailView::from_result_json(result_json?, "{}").map(Self::Skill),
             "web_search" => Some(Self::WebSearch(WebSearchDetailView::from_parts(
                 Some(result_json?),
                 "{}",

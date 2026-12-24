@@ -12,17 +12,7 @@ use crate::event::session::Geometry;
 fn compact_geometry(state: &mut AppState, config: &Config, width: u16, height: u16) -> Geometry {
     let screen = Rect::new(0, 0, width, height);
     update::sync_compact_layout(state, width, config);
-    let view = ui::layout::compute_with_panel(
-        screen,
-        config,
-        state.sidebar_collapsed,
-        state.sidebar_width,
-        state.prompt_collapsed,
-        state.prompt_width,
-        state.prompt_left,
-        state.panes_collapsed,
-        state.compact_panel(),
-    );
+    let view = ui::layout::compute_for_state(screen, config, state);
     let mut rects = if view.main_content.width == 0
         || view.main_content.height == 0
         || (!view.compact && state.prompt_left && state.panes_collapsed)
@@ -281,7 +271,8 @@ fn hidden_controls_have_no_hit_area() {
     let mut state = demo_terminal();
     let geo = compact_geometry(&mut state, &config, 100, 24);
     assert!(ui::collapse_buttons(&geo.view, false).is_empty());
-    assert!(ui::exit_button(&geo.view).is_none());
+    // 样式 2 紧凑顶栏恢复渐进退出按钮，但未切入右栏时仍无 [pin]，且桌面 swap 按钮恒隐藏。
+    assert!(ui::exit_button(&geo.view).is_some());
     assert!(!ui::prompt_pin_at(&geo.view, &state, 96, 20));
     assert!(!ui::swap_button_at(&geo.view, 50, 0));
 }
@@ -401,7 +392,132 @@ fn hidden_chat_selection_does_not_swallow_escape_in_fullscreen_left_panel() {
 }
 
 #[test]
-fn compact_hover_never_arms_tooltip_or_divider_hover() {
+fn compact_exit_button_clicks_request_and_confirm_quit() {
+    let config = Config::default();
+    // 1. 常规紧凑宽度（width >= 54）显示 [EXIT]，首次点击弹确认，二次点击退出。
+    let mut state = demo_terminal();
+    let geo = compact_geometry(&mut state, &config, 80, 24);
+    let exit = ui::exit_button(&geo.view).expect("compact [EXIT]");
+    assert!(click(&mut state, &config, &geo, exit.x, exit.y));
+    assert!(
+        state.quit_requested_at.is_some(),
+        "first click on compact [EXIT] must arm quit confirmation"
+    );
+    assert!(!state.should_quit);
+    state.quit_requested_at = Some(
+        std::time::Instant::now()
+            - crate::app::state::QUIT_CONFIRM_REPEAT_GUARD
+            - std::time::Duration::from_millis(5),
+    );
+    assert!(click(&mut state, &config, &geo, exit.x, exit.y));
+    assert!(
+        state.should_quit,
+        "second click on compact [EXIT] must confirm quit"
+    );
+
+    // 2. 窄宽（28 <= width < 54）退化为 [x]，同样可点击触发退出确认。
+    let mut narrow_state = demo_terminal();
+    let narrow_geo = compact_geometry(&mut narrow_state, &config, 40, 24);
+    let short_exit = ui::exit_button(&narrow_geo.view).expect("compact [x]");
+    assert!(click(
+        &mut narrow_state,
+        &config,
+        &narrow_geo,
+        short_exit.x,
+        short_exit.y
+    ));
+    assert!(narrow_state.quit_requested_at.is_some());
+}
+
+#[test]
+fn compact_right_tab_scroll_clamps_and_reveals_programmatic_tab_switch() {
+    let config = Config::default();
+    let mut state = demo_terminal();
+    let geo = compact_geometry(&mut state, &config, 34, 24);
+    // 切入全屏右栏，先手动滚动到末尾，再模拟程序化切回 Prompt。
+    click(
+        &mut state,
+        &config,
+        &geo,
+        geo.view.compact_right_button.x,
+        geo.view.compact_right_button.y,
+    );
+    update::select_right_tab(&mut state, RightTab::Files);
+    state.right_tab_scroll = 99;
+
+    let mut sessions = HashMap::new();
+    let mut ui_cache = ui::RenderCache::default();
+    let mut last_rects = Vec::new();
+    let mut last_screen = Rect::ZERO;
+    let mut last_compact = false;
+    let mut dirty = false;
+
+    let geo_narrow = compact_geometry(&mut state, &config, 34, 24);
+    session::sync_layout_geometry(
+        &mut state,
+        &mut sessions,
+        &mut ui_cache,
+        &geo_narrow,
+        &mut last_rects,
+        &mut last_screen,
+        &mut last_compact,
+        &mut dirty,
+    );
+    let layout = ui::right_panel::tab_bar_layout(
+        geo_narrow.view.right_panel,
+        state.right_tab,
+        state.right_tab_scroll,
+    );
+    assert!(
+        state.right_tab_scroll <= layout.max_scroll,
+        "sync_layout_geometry must clamp out-of-range right_tab_scroll"
+    );
+    assert!(
+        layout.tabs.iter().any(|(tab, _)| *tab == RightTab::Files),
+        "Files tab must be visible after reveal"
+    );
+
+    // 点击 [<] 应立即可见左移一步，而不是消耗过期溢出值。
+    let left_btn = layout.scroll_left.expect("scroll left");
+    let before = state.right_tab_scroll;
+    assert!(click(
+        &mut state,
+        &config,
+        &geo_narrow,
+        left_btn.x,
+        left_btn.y
+    ));
+    assert_eq!(state.right_tab_scroll, before.saturating_sub(1));
+
+    // 程序化切换回 Prompt（无窗口尺寸变化）时，sync_layout_geometry 仍应自动揭示 Prompt。
+    update::select_right_tab(&mut state, RightTab::Prompt);
+    dirty = false;
+    session::sync_layout_geometry(
+        &mut state,
+        &mut sessions,
+        &mut ui_cache,
+        &geo_narrow,
+        &mut last_rects,
+        &mut last_screen,
+        &mut last_compact,
+        &mut dirty,
+    );
+    let revealed_layout = ui::right_panel::tab_bar_layout(
+        geo_narrow.view.right_panel,
+        state.right_tab,
+        state.right_tab_scroll,
+    );
+    assert!(
+        revealed_layout
+            .tabs
+            .iter()
+            .any(|(tab, _)| *tab == RightTab::Prompt),
+        "programmatic switch to Prompt must reveal Prompt in narrow right tab bar"
+    );
+}
+
+#[test]
+fn compact_hover_arms_tooltip_without_divider_hover() {
     let config = Config::default();
     let mut state = demo_terminal();
     state.settings_available = true;
@@ -420,7 +536,10 @@ fn compact_hover_never_arms_tooltip_or_divider_hover() {
         &mut ui::RenderCache::default(),
         &mut dirty,
     );
-    assert!(state.tooltip.is_none());
+    assert_eq!(
+        state.tooltip.as_ref().map(|t| t.target),
+        Some(crate::app::tooltip::TooltipTarget::AddTab)
+    );
     assert!(!state.sidebar_hover);
     assert!(!state.prompt_hover);
 }
@@ -632,4 +751,47 @@ fn compact_hidden_panel_ignores_drag_autoscroll_and_transition_clears_plans() {
     update::sync_compact_layout(&mut state, 161, &config);
     assert!(state.drag_autoscroll.is_none());
     assert!(state.lx_selection_autoscroll.is_none());
+}
+
+#[test]
+fn compact_files_tab_receives_wheel_scroll_fallback() {
+    use crate::app::files::{FileEntry, FileEntryKind, FilesPath, FilesScope, FolderStage};
+
+    let config = Config::default();
+    let mut state = demo_terminal();
+    state.right_tab = RightTab::Files;
+    state.set_focus(FocusedContainer::Files);
+    state.files_panel.scope = FilesScope::Local;
+    state.files_panel.current_dir = Some(FilesPath::Posix("/tmp".into()));
+    state.files_panel.stage = FolderStage::Loaded { truncated: false };
+    state.files_panel.entries = (0..40)
+        .map(|i| FileEntry {
+            name: format!("file_{i:02}.rs"),
+            kind: FileEntryKind::File,
+            size: Some(128),
+            modified_secs: None,
+            is_hidden: false,
+            is_dummy: false,
+        })
+        .collect();
+    state.files_panel.recompute_filter();
+
+    let geo = compact_geometry(&mut state, &config, 100, 16);
+    assert!(geo.view.compact);
+    assert_eq!(state.files_panel.scroll, 0);
+
+    let inner = crate::tiling::pane_inner_rect(geo.view.right_panel);
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::ScrollDown, inner.x + 2, inner.y + 4),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert!(dirty);
+    assert!(state.files_panel.scroll > 0);
 }

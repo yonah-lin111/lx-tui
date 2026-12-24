@@ -216,3 +216,62 @@ fn compact_fullscreen_left_panel_keeps_agents_toggle_and_web_button() {
         .collect();
     assert_eq!(agents_row, text::AGENTS_COLLAPSE_LABEL);
 }
+
+#[test]
+fn compact_exit_button_returns_header_slot_and_renders_full_or_short_label() {
+    let state = AppState::demo();
+    let config = crate::config::Config::default();
+
+    let view_full = layout::compute_for_state(Rect::new(0, 0, 80, 24), &config, &state);
+    let full_rect = exit_button(&view_full).expect("compact exit at width 80");
+    assert_eq!(full_rect.width, 6);
+    assert!(exit_button_at(&view_full, full_rect.x, full_rect.y));
+
+    let view_short = layout::compute_for_state(Rect::new(0, 0, 40, 24), &config, &state);
+    let short_rect = exit_button(&view_short).expect("compact short exit at width 40");
+    assert_eq!(short_rect.width, 3);
+    assert!(exit_button_at(&view_short, short_rect.x, short_rect.y));
+
+    let view_tiny = layout::compute_for_state(Rect::new(0, 0, 24, 24), &config, &state);
+    assert!(exit_button(&view_tiny).is_none());
+}
+
+#[test]
+fn compact_prompt_and_todo_show_pin_button_at_bottom_right_edge() {
+    let mut state = AppState::demo();
+    let config = crate::config::Config::default();
+    state.right_tab = crate::app::state::RightTab::Prompt;
+    state.set_focus(crate::app::state::FocusedContainer::Prompt);
+    let view = layout::compute_for_state(Rect::new(0, 0, 60, 20), &config, &state);
+    let pin = prompt_pin_button_in(view.right_panel, false, true).expect("compact pin");
+    assert_eq!(pin.right(), view.right_panel.right() - PANEL_BUTTON_MARGIN);
+    assert!(prompt_pin_at(&view, &state, pin.x, pin.y));
+
+    let mut terminal =
+        RatatuiTerminal::new(TestBackend::new(60, 20)).expect("test backend is infallible");
+    terminal
+        .draw(|frame| render(frame, &state, &config))
+        .expect("draw compact prompt");
+    let buffer = terminal.backend().buffer();
+    let rendered: String = (pin.x..pin.right())
+        .map(|x| buffer[(x, pin.y)].symbol())
+        .collect();
+    assert_eq!(rendered, text::PROMPT_UNPINNED_LABEL);
+
+    // Todo 面板与已钉住 [unpin] 状态同样在紧凑底边右端可见且可命中。
+    state.right_tab = crate::app::state::RightTab::Todo;
+    state.set_focus(crate::app::state::FocusedContainer::Todo);
+    state.prompt_pinned = Some(0);
+    let view_todo = layout::compute_for_state(Rect::new(0, 0, 60, 20), &config, &state);
+    let unpin = prompt_pin_button_in(view_todo.right_panel, true, true).expect("compact unpin");
+    assert_eq!(
+        unpin.right(),
+        view_todo.right_panel.right() - PANEL_BUTTON_MARGIN
+    );
+    assert!(prompt_pin_at(&view_todo, &state, unpin.x, unpin.y));
+
+    // 切到 Files Tab 时隐藏 [pin]。
+    state.right_tab = crate::app::state::RightTab::Files;
+    state.set_focus(crate::app::state::FocusedContainer::Files);
+    assert!(!prompt_pin_at(&view, &state, pin.x, pin.y));
+}

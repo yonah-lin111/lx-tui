@@ -447,6 +447,7 @@ impl ToolExecutor for ImageExecutor {
             }),
             offset_past_eof: None,
             large_file_slice: false,
+            skill: None,
         }
     }
 

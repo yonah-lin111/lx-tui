@@ -3,7 +3,7 @@
 use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::state::CompactPanel;
+use crate::app::state::{AppState, CompactPanel};
 use crate::config::Config;
 use crate::tiling::COLLAPSED_STRIP;
 use crate::ui::text;
@@ -27,8 +27,71 @@ pub struct ViewLayout {
     pub compact_left_button: Rect,
     /// 紧凑模式右栏入口按钮；桌面布局为 0。
     pub compact_right_button: Rect,
+    /// 紧凑模式退出按钮（`[EXIT]` 或 `[x]`，极窄时宽度为 0）；桌面布局为 0。
+    pub compact_exit_button: Rect,
     /// 当前是否为紧凑单列布局。
     pub compact: bool,
+}
+
+/// 紧凑顶栏动态尺寸规格（由 `&AppState` 纯推导，供紧凑布局计算精确不重叠矩形）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompactHeaderSpec {
+    pub panel: Option<CompactPanel>,
+    pub left_width: u16,
+    pub right_width: u16,
+    pub exit_width: u16,
+}
+
+impl CompactHeaderSpec {
+    /// 由当前状态推导动态顶栏按钮宽度（`[ws]`/`[ws*]`、当前右栏页名、渐进 `[EXIT]`/`[x]`）。
+    pub fn from_state(state: &AppState, area_width: u16) -> Self {
+        let left_label = if state.has_active_workspace_agent() {
+            text::COMPACT_LEFT_ACTIVE_LABEL
+        } else {
+            text::COMPACT_LEFT_LABEL
+        };
+        let right_label = text::compact_right_label(state.right_tab);
+        let exit_width = text::compact_exit_label(area_width)
+            .map(|s| u16::try_from(s.width()).unwrap_or(u16::MAX))
+            .unwrap_or(0);
+        Self {
+            panel: state.compact_panel(),
+            left_width: u16::try_from(left_label.width()).unwrap_or(u16::MAX),
+            right_width: u16::try_from(right_label.width()).unwrap_or(u16::MAX),
+            exit_width,
+        }
+    }
+
+    /// 无状态默认规格（兼容 `compute` / `compute_with_panel` 纯布局调用方）。
+    pub fn default_for(panel: Option<CompactPanel>, area_width: u16) -> Self {
+        let exit_width = text::compact_exit_label(area_width)
+            .map(|s| u16::try_from(s.width()).unwrap_or(u16::MAX))
+            .unwrap_or(0);
+        Self {
+            panel,
+            left_width: u16::try_from(text::COMPACT_LEFT_LABEL.width()).unwrap_or(u16::MAX),
+            right_width: u16::try_from(text::COMPACT_RIGHT_LABEL.width()).unwrap_or(u16::MAX),
+            exit_width,
+        }
+    }
+}
+
+/// 按当前完整 [`AppState`] 划分主界面（渲染与鼠标命中统一入口）。
+pub fn compute_for_state(area: Rect, config: &Config, state: &AppState) -> ViewLayout {
+    if area.width > 0 && area.width <= config.narrow_width {
+        return compact_layout(area, CompactHeaderSpec::from_state(state, area.width));
+    }
+    compute_with_panel(
+        area,
+        config,
+        state.sidebar_collapsed,
+        state.sidebar_width,
+        state.prompt_collapsed,
+        state.prompt_width,
+        state.prompt_left,
+        state.panes_collapsed,
+        state.compact_panel(),
+    )
 }
 
 /// 划分主界面；标签栏横跨主区与 prompt 栏，prompt 与窗格同顶同底；
@@ -73,7 +136,10 @@ pub fn compute_with_panel(
     compact_panel: Option<CompactPanel>,
 ) -> ViewLayout {
     if area.width > 0 && area.width <= config.narrow_width {
-        return compact_layout(area, compact_panel);
+        return compact_layout(
+            area,
+            CompactHeaderSpec::default_for(compact_panel, area.width),
+        );
     }
     let sidebar_width = resolved_sidebar_width(area, config, sidebar_collapsed, sidebar_width);
     let left_panel = Rect {
@@ -132,14 +198,15 @@ pub fn compute_with_panel(
         compact_header: zero,
         compact_left_button: zero,
         compact_right_button: zero,
+        compact_exit_button: zero,
         compact: false,
     }
 }
 
 /// 紧凑单列布局：单行顶部导航栏 + Chat 或全屏侧栏。
 ///
-/// 顶部行固定为 `[ws] + tabs + [panel]`，不渲染第二行状态摘要。
-fn compact_layout(area: Rect, panel: Option<CompactPanel>) -> ViewLayout {
+/// 顶部行按 `[ws*] │ tabs │ [RightTab] │ [EXIT]/[x]` 排布，极端窄宽优先保 `[ws]` 与右栏按钮零重叠。
+fn compact_layout(area: Rect, spec: CompactHeaderSpec) -> ViewLayout {
     let header_height = 1.min(area.height);
     let header = Rect::new(area.x, area.y, area.width, header_height);
     let body = Rect::new(
@@ -149,20 +216,40 @@ fn compact_layout(area: Rect, panel: Option<CompactPanel>) -> ViewLayout {
         area.height.saturating_sub(header_height),
     );
 
-    let left_width = u16::try_from(text::COMPACT_LEFT_LABEL.width())
-        .unwrap_or(u16::MAX)
-        .min(area.width);
-    let right_width = u16::try_from(text::COMPACT_RIGHT_LABEL.width())
-        .unwrap_or(u16::MAX)
-        .min(area.width.saturating_sub(left_width));
     let nav_height = header_height;
+    let left_width = spec.left_width.min(area.width);
     let left_button = Rect::new(area.x, area.y, left_width, nav_height);
+
+    let remaining_after_left = area.width.saturating_sub(left_width);
+    let exit_needed = spec
+        .right_width
+        .saturating_add(spec.exit_width)
+        .saturating_add(COMPACT_HEADER_GAP);
+    let exit_button = if spec.exit_width > 0 && remaining_after_left >= exit_needed {
+        Rect::new(
+            area.right().saturating_sub(spec.exit_width),
+            area.y,
+            spec.exit_width,
+            nav_height,
+        )
+    } else {
+        Rect::new(area.right(), area.y, 0, nav_height)
+    };
+
+    let right_end = if exit_button.width > 0 {
+        exit_button.x.saturating_sub(COMPACT_HEADER_GAP)
+    } else {
+        area.right()
+    };
+    let right_avail = right_end.saturating_sub(left_button.right());
+    let right_width = spec.right_width.min(right_avail);
     let right_button = Rect::new(
-        area.right().saturating_sub(right_width),
+        right_end.saturating_sub(right_width),
         area.y,
         right_width,
         nav_height,
     );
+
     let tab_x = left_button
         .right()
         .saturating_add(COMPACT_HEADER_GAP)
@@ -171,7 +258,7 @@ fn compact_layout(area: Rect, panel: Option<CompactPanel>) -> ViewLayout {
     let tab_bar = Rect::new(tab_x, area.y, tab_right.saturating_sub(tab_x), nav_height);
 
     let zero = Rect::new(body.x, body.y, 0, body.height);
-    let (left_panel, main_content, right_panel) = match panel {
+    let (left_panel, main_content, right_panel) = match spec.panel {
         Some(CompactPanel::Left) => (body, zero, zero),
         Some(CompactPanel::Right) => (zero, zero, body),
         None => (zero, body, zero),
@@ -185,6 +272,7 @@ fn compact_layout(area: Rect, panel: Option<CompactPanel>) -> ViewLayout {
         compact_header: header,
         compact_left_button: left_button,
         compact_right_button: right_button,
+        compact_exit_button: exit_button,
         compact: true,
     }
 }

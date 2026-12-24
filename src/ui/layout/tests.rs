@@ -227,10 +227,28 @@ fn compact_nav_row_places_buttons_at_both_edges() {
         None,
     );
     assert_eq!(view.compact_left_button.x, 0);
-    assert_eq!(view.compact_right_button.right(), 120);
+    assert_eq!(view.compact_exit_button.right(), 120);
+    assert_eq!(view.compact_exit_button.width, 6);
     assert!(view.compact_left_button.right() < view.tab_bar.x);
     assert!(view.tab_bar.right() < view.compact_right_button.x);
+    assert!(view.compact_right_button.right() < view.compact_exit_button.x);
     assert_eq!(view.compact_header, Rect::new(0, 0, 120, 1));
+}
+
+#[test]
+fn compact_exit_button_degrades_progressively_with_width() {
+    let config = Config::default();
+    let state = crate::app::state::AppState::demo();
+    let wide_compact = compute_for_state(Rect::new(0, 0, 54, 24), &config, &state);
+    assert_eq!(wide_compact.compact_exit_button.width, 6);
+
+    let medium_compact = compute_for_state(Rect::new(0, 0, 40, 24), &config, &state);
+    assert_eq!(medium_compact.compact_exit_button.width, 3);
+    assert!(medium_compact.compact_right_button.right() < medium_compact.compact_exit_button.x);
+
+    let tiny_compact = compute_for_state(Rect::new(0, 0, 24, 24), &config, &state);
+    assert_eq!(tiny_compact.compact_exit_button.width, 0);
+    assert_eq!(tiny_compact.compact_right_button.right(), 24);
 }
 
 #[test]

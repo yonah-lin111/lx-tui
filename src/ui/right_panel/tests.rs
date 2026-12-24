@@ -178,6 +178,7 @@ fn tabs_stay_on_border_and_follow_active_tab_on_todo() {
 fn hovered_inactive_tab_uses_hover_style() {
     // 悬停是第三档样式：既不等于激活块，也不等于 muted。
     let mut state = AppState::demo();
+    state.prompt_width = 44;
     state.right_tab_hover = Some(RightTab::Todo);
     let view = view_for(&state);
     let buffer = render_buffer(&state);
@@ -727,22 +728,22 @@ fn tabs_drop_web_before_todo_and_web_bottom_hides_pin_with_active_workspace_iden
     state.prompt_pinned = Some(0);
     state.active_workspace = 1;
 
-    // 中等窄宽度：26 列放下 Prompt + Docs + Todo（丢 Web），20 列放下 Prompt + Docs（丢 Todo）。
-    state.prompt_width = 26;
+    // 中等窄宽度：32 列在 [<]/[>] 滚动窗口内放下 Prompt + Docs + Todo，24 列放下 Prompt + Docs。
+    state.prompt_width = 32;
     let view = view_for(&state);
     let rects = tab_rects(view.right_panel);
     assert_eq!(
         rects.iter().map(|(tab, _)| *tab).collect::<Vec<_>>(),
         vec![RightTab::Prompt, RightTab::Docs, RightTab::Todo],
-        "窄宽度应先丢弃尾部的 Web: {rects:?}"
+        "窄宽度首页窗口应先放 Prompt + Docs + Todo: {rects:?}"
     );
-    state.prompt_width = 20;
+    state.prompt_width = 24;
     let view = view_for(&state);
     let rects = tab_rects(view.right_panel);
     assert_eq!(
         rects.iter().map(|(tab, _)| *tab).collect::<Vec<_>>(),
         vec![RightTab::Prompt, RightTab::Docs],
-        "更窄宽度再丢弃 Todo，保留 Prompt 与 Docs: {rects:?}"
+        "更窄宽度首页窗口保留 Prompt 与 Docs: {rects:?}"
     );
 
     // 切到 Web Tab：底边框隐藏 [pin] 并展示当前激活工作区身份（忽略 prompt_pinned）。
@@ -817,4 +818,56 @@ fn remote_workspace_prompt_renders_remote_identity_and_hides_ref_dir_button() {
     // Remote 触发 @ 不应发起本地磁盘扫描。
     state.prompt.insert_str("@");
     assert!(state.prompt.take_mention_scan_request().is_none());
+}
+
+#[test]
+fn right_tab_bar_scrolls_and_reveals_files_on_narrow_width_and_degrades_safely_when_tiny() {
+    // 1. 宽右栏（>=39 列）：无滚动按钮，5 Tab 全显。
+    let wide = Rect::new(0, 0, 44, 12);
+    let wide_layout = tab_bar_layout(wide, RightTab::Prompt, 0);
+    assert!(wide_layout.scroll_left.is_none());
+    assert!(wide_layout.scroll_right.is_none());
+    assert_eq!(wide_layout.tabs.len(), 5);
+    assert_eq!(wide_layout.max_scroll, 0);
+
+    // 2. 窄右栏（34 列）：显示 [<]/[>]，向右滚动可命中 Files，激活 Files 自动揭示。
+    let narrow = Rect::new(0, 0, 34, 12);
+    let layout0 = tab_bar_layout(narrow, RightTab::Prompt, 0);
+    let left_btn = layout0.scroll_left.expect("scroll left");
+    let right_btn = layout0.scroll_right.expect("scroll right");
+    assert_eq!(
+        tab_hit(narrow, RightTab::Prompt, 0, left_btn.x, left_btn.y),
+        Some(RightTabHit::ScrollLeft)
+    );
+    assert_eq!(
+        tab_hit(narrow, RightTab::Prompt, 0, right_btn.x, right_btn.y),
+        Some(RightTabHit::ScrollRight)
+    );
+    let revealed = reveal_scroll_for(narrow, RightTab::Files, 0);
+    assert!(revealed > 0);
+    let layout_files = tab_bar_layout(narrow, RightTab::Files, revealed);
+    let files_rect = layout_files
+        .tabs
+        .iter()
+        .find_map(|(tab, rect)| (*tab == RightTab::Files).then_some(*rect))
+        .expect("Files must be visible after reveal");
+    assert_eq!(
+        tab_hit(
+            narrow,
+            RightTab::Files,
+            revealed,
+            files_rect.x,
+            files_rect.y
+        ),
+        Some(RightTabHit::Tab(RightTab::Files))
+    );
+
+    // 3. 极窄（14 列）：降级仅显当前激活 Tab，不 panic、不越界。
+    let tiny = Rect::new(0, 0, 14, 12);
+    let tiny_layout = tab_bar_layout(tiny, RightTab::Files, 0);
+    assert!(tiny_layout.scroll_left.is_none());
+    assert!(tiny_layout.scroll_right.is_none());
+    assert_eq!(tiny_layout.tabs.len(), 1);
+    assert_eq!(tiny_layout.tabs[0].0, RightTab::Files);
+    assert!(tiny_layout.tabs[0].1.right() <= tiny.right());
 }

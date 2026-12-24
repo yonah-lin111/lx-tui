@@ -46,6 +46,7 @@ mod mcp;
 mod plan;
 mod preview;
 mod search;
+mod skill;
 mod subagent;
 pub(crate) mod tree;
 mod web_search;
@@ -154,6 +155,9 @@ pub(super) fn rows_with_group(
         }
         Some(crate::app::state::ToolDetailView::Mcp(view)) => {
             mcp::rows_with_group(call, view, width, folds, in_group)
+        }
+        Some(crate::app::state::ToolDetailView::Skill(view)) => {
+            skill::rows_with_group(call, view, width, folds, in_group)
         }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             web_search::rows_with_group(call, view, width, folds, in_group)
@@ -463,6 +467,20 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        Some(crate::app::state::ToolDetailView::Skill(view)) => {
+            skill::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                view,
+                loading_frame,
+                folds,
+                animating,
+            );
+            return;
+        }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             web_search::draw(
                 grid,
@@ -686,7 +704,8 @@ pub(super) fn has_expandable_content_with_group(
                 || command::output_expandable_with_group(call, width, in_group)
         }
         Some(crate::app::state::ToolDetailView::Plan(_))
-        | Some(crate::app::state::ToolDetailView::Ask(_)) => false,
+        | Some(crate::app::state::ToolDetailView::Ask(_))
+        | Some(crate::app::state::ToolDetailView::Skill(_)) => false,
         None if call.name == "update_plan"
             || call.name == crate::chat::tools::ask::ASK_TOOL
             || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL
@@ -990,6 +1009,7 @@ pub(super) fn card_regions_with_group(
                 clickable: true,
             }]
         }
+        Some(crate::app::state::ToolDetailView::Skill(_)) => Vec::new(),
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();

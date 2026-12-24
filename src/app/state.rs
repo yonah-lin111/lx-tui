@@ -66,14 +66,15 @@ pub use lx::{
     ProcessInteractionView, ProcessListSource, ProcessStateView, QueuedOpenClawMessage,
     QueuedSubmission, ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus,
     RewindAction, RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget,
-    RewindTargetKind, SHELL_SLOT, SearchDetailView, SearchMatchView, SlashCommand, SlashEntry,
-    SlashPanel, SnapshotState, StartupCount, StartupCounts, StickyTargetSurface, StopAction,
-    StopAvailability, StopPanel, SubagentDetailView, SubagentMentionItem, SubagentReportView,
-    SubagentRun, SubagentRunMentionEntry, TaskPage, TaskTab, ToolCallView, ToolDetailView,
-    ToolStatus, ToolSummary, UserShellView, WebReportPanel, WebReportRunning, WebReportTarget,
-    WebSearchDetailView, WorkModeToolDetailView, ai_web_remote_session, external_chat,
-    format_openclaw_session_id, is_ai_web_session, is_openclaw_session, is_protected_main_session,
-    openclaw_session_key, permission_candidates, resolve_ai_web_prompt_indicator,
+    RewindTargetKind, SHELL_SLOT, SearchDetailView, SearchMatchView, SkillDetailView, SlashCommand,
+    SlashEntry, SlashPanel, SnapshotState, StartupCount, StartupCounts, StickyTargetSurface,
+    StopAction, StopAvailability, StopPanel, SubagentDetailView, SubagentMentionItem,
+    SubagentReportView, SubagentRun, SubagentRunMentionEntry, TaskPage, TaskTab, ToolCallView,
+    ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebReportPanel, WebReportRunning,
+    WebReportTarget, WebSearchDetailView, WorkModeToolDetailView, ai_web_remote_session,
+    external_chat, format_openclaw_session_id, is_ai_web_session, is_openclaw_session,
+    is_protected_main_session, openclaw_session_key, permission_candidates,
+    resolve_ai_web_prompt_indicator,
 };
 pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};
@@ -218,6 +219,10 @@ pub struct AppState {
     pub right_tab: RightTab,
     /// 鼠标悬停的 tab（仅未激活那个会显示悬停反馈）。
     pub right_tab_hover: Option<RightTab>,
+    /// 右侧容器顶边框 Tab 水平滚动起始下标（窄宽放不下全部 5 个 Tab 时生效）。
+    pub right_tab_scroll: usize,
+    /// 最近一次已完成顶边框滚动揭示的右栏 Tab（用于捕获程序化切换与缩放后的自动揭示）。
+    pub right_tab_revealed: RightTab,
     /// 右侧容器全局 `Web` 面板的稳定标识（不加入工作区布局树，不启动 PTY）。
     pub right_web_id: PaneId,
     /// 右侧容器全局 `Web` 面板载荷（纯 Web 模式 `Lx` 对话，跨工作区与 Tab 保活）。
@@ -549,6 +554,8 @@ impl AppState {
             prompt_left: false,
             right_tab: RightTab::Prompt,
             right_tab_hover: None,
+            right_tab_scroll: 0,
+            right_tab_revealed: RightTab::Prompt,
             right_web_id: PaneId::alloc(),
             right_web: Pane::right_web(),
             docs: Prompt::new_docs(PaneId::alloc()),

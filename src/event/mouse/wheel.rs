@@ -619,6 +619,12 @@ pub(crate) fn handle_mouse_wheel(
             .contains((mouse.column, mouse.row).into())
     {
         handle_todo_wheel(mouse, state, view, dirty);
+    } else if view.compact
+        && state.right_tab == crate::app::state::RightTab::Files
+        && crate::tiling::pane_inner_rect(view.right_panel)
+            .contains((mouse.column, mouse.row).into())
+    {
+        super::files::handle_files_wheel(mouse, state, view.right_panel, dirty);
     } else if let Some(rect) = super::hit::right_web_rect(state, view)
         && view.compact
         && crate::tiling::pane_inner_rect(rect).contains((mouse.column, mouse.row).into())
@@ -663,11 +669,7 @@ pub(crate) fn handle_mouse_wheel(
         // 列表滚动后指针下的条目可能已换行：按新偏移重算悬停，并同步更新/清理 tooltip 锚点。
         let hover = ui::agent_item_index_at(view, state, mouse.column, mouse.row);
         update::set_agent_hover(state, hover);
-        let tip = if view.compact {
-            None
-        } else {
-            ui::tooltip::target_at(view, state, geometry.screen, mouse.column, mouse.row)
-        };
+        let tip = ui::tooltip::target_at(view, state, geometry.screen, mouse.column, mouse.row);
         update::set_tooltip_target(state, tip, std::time::Instant::now());
         *dirty = true;
     }

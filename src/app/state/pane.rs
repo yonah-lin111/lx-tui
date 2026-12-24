@@ -277,6 +277,10 @@ impl Tab {
         self.panes.get(&id)
     }
 
+    pub(crate) fn panes_iter(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.values()
+    }
+
     /// 按标识取窗格（可变）。
     pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
         self.panes.get_mut(&id)

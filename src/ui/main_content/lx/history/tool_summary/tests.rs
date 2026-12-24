@@ -1397,3 +1397,72 @@ fn stable_monotonic_counts_never_jitter_with_running_args_and_include_b1_tools()
         "1 command, 2 codegraph calls, 1 change_directory, 2 list_agents"
     );
 }
+
+#[test]
+fn skill_reads_count_separately_from_normal_reads_and_show_loading_skill() {
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+
+    let make_skill_step = |id: &str, name: &str, status: ToolStatus| -> AssistantStepView {
+        AssistantStepView::Tool {
+            position: 0,
+            call: ToolCallView {
+                call_id: id.into(),
+                name: "read".into(),
+                position: 0,
+                arguments_json: "{}".into(),
+                status,
+                summary: None,
+                error: None,
+                result_json: None,
+                detail: Some(Box::new(ToolDetailView::Skill(
+                    crate::app::state::SkillDetailView {
+                        name: name.into(),
+                        scope: "user".into(),
+                        source: "system".into(),
+                    },
+                ))),
+                model_output: None,
+            },
+        }
+    };
+
+    // 1. 混合 1 skill + 2 普通 reads -> "1 skill, 2 reads"
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![
+            make_skill_step("s1", "lx-grill", ToolStatus::Completed),
+            tool_step("r1", "read", ToolStatus::Completed),
+            tool_step("r2", "read", ToolStatus::Completed),
+        ],
+    )];
+    let segs = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        3,
+        false,
+        false,
+    );
+    assert_eq!(segs[0].text, "» ");
+    assert_eq!(segs[1].text, "1 skill, 2 reads");
+
+    // 2. 仅运行态 skill -> "Loading skill…"
+    chat.messages = vec![make_message(
+        "m2",
+        "assistant",
+        "streaming",
+        vec![make_skill_step("s2", "lx-grill", ToolStatus::Running)],
+    )];
+    let running_segs = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        1,
+        false,
+        false,
+    );
+    assert_eq!(running_segs[1].text, "Loading skill…");
+}

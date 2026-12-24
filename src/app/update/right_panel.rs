@@ -129,6 +129,16 @@ pub fn set_right_tab_hover(state: &mut AppState, hover: Option<RightTab>) -> boo
     true
 }
 
+/// 设置右栏顶边框 Tab 水平滚动偏移；发生变化时清空悬停并返回 true。
+pub fn set_right_tab_scroll(state: &mut AppState, scroll: usize) -> bool {
+    if state.right_tab_scroll == scroll {
+        return false;
+    }
+    state.right_tab_scroll = scroll;
+    state.right_tab_hover = None;
+    true
+}
+
 /// prompt 面板当前是否可交互（面板可见且容器停在 Prompt）。
 pub fn prompt_panel_active(state: &AppState) -> bool {
     state.right_tab == RightTab::Prompt && !state.prompt_collapsed

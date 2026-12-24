@@ -186,6 +186,14 @@ pub fn route_for_pane(
     if let Some(kind) = overlay {
         return overlay_key(key, kind).map(Routed::Overlay);
     }
+    // 非 PTY 终端焦点下支持 Alt+1 / Alt+2 快捷切换左/右栏（桌面态折叠/展开，紧凑态切全屏栏）。
+    if (focus != FocusedContainer::Panes || pane_lx) && key.modifiers == KeyModifiers::ALT {
+        match key.code {
+            KeyCode::Char('1') => return Some(Routed::Action(Action::ToggleSidebar)),
+            KeyCode::Char('2') => return Some(Routed::Action(Action::TogglePrompt)),
+            _ => {}
+        }
+    }
     if focus == FocusedContainer::Sidebar {
         // 侧栏只有鼠标交互：键盘一律吞掉，避免误写进别的容器的输入框。
         return None;

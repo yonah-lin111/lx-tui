@@ -34,11 +34,14 @@ fn tab_rects_include_files_when_wide_enough_and_drop_when_narrow() {
     );
 
     let narrow = Rect::new(0, 0, 34, 12);
-    let narrow_tabs: Vec<RightTab> = right_panel::tab_rects(narrow)
-        .into_iter()
-        .map(|(t, _)| t)
-        .collect();
-    assert!(!narrow_tabs.contains(&RightTab::Files));
+    let initial = right_panel::tab_bar_layout(narrow, RightTab::Prompt, 0);
+    assert!(initial.scroll_left.is_some());
+    assert!(initial.scroll_right.is_some());
+    assert!(initial.max_scroll > 0);
+    assert!(!initial.tabs.iter().any(|(t, _)| *t == RightTab::Files));
+
+    let scrolled = right_panel::tab_bar_layout(narrow, RightTab::Prompt, initial.max_scroll);
+    assert!(scrolled.tabs.iter().any(|(t, _)| *t == RightTab::Files));
 }
 
 #[test]

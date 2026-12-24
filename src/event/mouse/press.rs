@@ -184,7 +184,9 @@ pub(crate) fn handle_mouse_down_left(
             *dirty = true;
             return;
         }
-        if !view.tab_bar.contains((mouse.column, mouse.row).into()) {
+        if !view.tab_bar.contains((mouse.column, mouse.row).into())
+            && !ui::exit_button_at(view, mouse.column, mouse.row)
+        {
             return;
         }
     }
@@ -296,10 +298,54 @@ pub(crate) fn handle_mouse_down_left(
         update::begin_prompt_resize(state);
         *dirty = true;
     } else if (!state.prompt_collapsed || (view.compact && view.right_panel.width > 0))
-        && let Some(tab) = ui::right_panel::tab_at(view.right_panel, mouse.column, mouse.row)
+        && let Some(hit) = ui::right_panel::tab_hit(
+            view.right_panel,
+            state.right_tab,
+            state.right_tab_scroll,
+            mouse.column,
+            mouse.row,
+        )
     {
-        if update::select_right_tab(state, tab) {
-            *dirty = true;
+        match hit {
+            ui::right_panel::RightTabHit::Tab(tab) => {
+                if update::select_right_tab(state, tab) {
+                    *dirty = true;
+                }
+                let revealed = ui::right_panel::reveal_scroll_for(
+                    view.right_panel,
+                    tab,
+                    state.right_tab_scroll,
+                );
+                if update::set_right_tab_scroll(state, revealed) {
+                    *dirty = true;
+                }
+                state.right_tab_revealed = state.right_tab;
+            }
+            ui::right_panel::RightTabHit::ScrollLeft => {
+                let layout = ui::right_panel::tab_bar_layout(
+                    view.right_panel,
+                    state.right_tab,
+                    state.right_tab_scroll,
+                );
+                let next = layout.effective_scroll.saturating_sub(1);
+                if update::set_right_tab_scroll(state, next) {
+                    *dirty = true;
+                }
+            }
+            ui::right_panel::RightTabHit::ScrollRight => {
+                let layout = ui::right_panel::tab_bar_layout(
+                    view.right_panel,
+                    state.right_tab,
+                    state.right_tab_scroll,
+                );
+                let next = layout
+                    .effective_scroll
+                    .saturating_add(1)
+                    .min(layout.max_scroll);
+                if update::set_right_tab_scroll(state, next) {
+                    *dirty = true;
+                }
+            }
         }
     } else if (!state.prompt_collapsed || (view.compact && view.right_panel.width > 0))
         && ui::right_panel::tab_row_at(view.right_panel, mouse.column, mouse.row)

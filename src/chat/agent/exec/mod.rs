@@ -778,13 +778,15 @@ fn discover_workspace_skills(workspace: &Path) -> crate::skills::SkillCatalog {
     let project = cfg::project_skills_root(workspace)
         .ok()
         .map(|lx| crate::skills::ProjectSkillRoots::for_project(workspace, lx));
-    crate::skills::discover(
+    let catalog = crate::skills::discover(
         &user_root,
         &user_agents,
         project.as_ref(),
         &disabled,
         &enabled,
-    )
+    );
+    crate::skills::set_cached_entries(catalog.entries.clone());
+    catalog
 }
 
 #[cfg(test)]
