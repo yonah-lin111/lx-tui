@@ -1,7 +1,7 @@
 # `lx` Agent Token 利用率优化、上下文三层治理、MCP 延迟加载与 `auto-cd` 位置冲突修复任务清单
 
-> 状态：**Phase 1–5 已在 worktree 完成实现与校验（待用户确认合并）**
-> 关联设计文档：[design.md](design.md)
+> 状态：**Phase 1–6 已在 worktree 完成实现、3 路 Review 审查与 P0–P3 全量修复（待用户确认合并）**
+> 关联设计文档：[design.md](design.md) · 评审报告：[review.md](review.md)
 > 验证基准：每阶段完成后按影响范围运行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 与定向 `cargo test`；全量交付前运行完整 `cargo test`。
 
 ---
@@ -98,3 +98,14 @@
 - [x] 运行全量 `cargo test` 确认零回归
 - [x] 在真实开发库副本验证 v56 → v57 迁移完整性
 - [x] 更新 `docs/feature/lx-agent-token-efficiency-and-autocd-fix/` 文档状态与验证记录
+
+---
+
+## Phase 6：3 路 Review 审查与 P0–P3 全量修复（见 [review.md](review.md)）
+
+- [x] **P0-1 / P1-8 / P1-9**：修复 `exec_command` 三重落盘覆写销毁原始输出问题，补齐 `write_stdin` 截断前落盘（`ProcessManager::interact_raw`），统一 `SPILLED_OUTPUT_MARKER` 与 `spill::extract_spilled_path`，并为 `spill_raw_output` 补充 IO 失败告警日志。
+- [x] **P1-7 / P2-5**：接入 `remove_session_tool_outputs`（`delete_chat_session`）与启动异步 `cleanup_stale_tool_outputs`；为 `sanitize_path_component` 增加 FNV-1a 防碰撞后缀。
+- [x] **P1-2 / P1-3 / P2-1 / P2-2**：修复 `replace_mcp_snapshot` 在主会话 Plan 模式下误裁剪工具的问题；全链路接通 `defer_threshold`（`effective_defer_threshold` + `McpManager::set_defer_threshold`）；统一 `merge_monotonic` 与 `refresh_cached_snapshot` 排序键并修复 `always_load_servers` 替换语义；将 `always_load` 排除出 `McpManager::fingerprint` 避免热切换误重启。
+- [x] **P1-4 / P1-5 / P1-6 / P2-6 / P2-7 / P2-8 / P3-3 / P3-4**：`mcp_call` 透传目标 `mcp__*` 工具名与解包参数至 `PreToolUse` / `PostToolUse` Hook；`can_parallel_call` 复用 `is_mcp_tool_read_only` + `is_read_only_mcp_arguments`；`execute_mcp_search_for_context` 按 Explorer/BTW/Plan/Build 过滤候选集；补齐 `mcp_search` CJK 子串匹配、`resolve_mcp_call_target` 大小写不敏感回退、`exec --json`/TUI `mcp_call` 结构化身份、Plan 模式与 `request_build` 文案修正及 `admission.rs` 死分支清理。
+- [x] **P1-1 / P1-10 / P2-3 / P2-4 / P3-1 / P3-2**：补齐 `ExecSubagentHost::mark_tools_context_cleared` DB 持久化；支持跨用户轮次 Idle TTL（`previous_turn_finished_at_ms` + 真实 `transport`）；修复 `auto_compact` 260K 降级封顶、同口径防抖比较、锚点保守扣减与熔断态允许 Micro-Compact；对齐缺失图片回放占位符字节数；`cache_diag` 跳过 `SubagentFinalSummary`；`tools_explicitly_disabled` 跳过非紧急 Micro-Compact 与工具 schema 估算。
+- [x] **P3-5**：补齐上述 P0–P3 外部回归单测并同步更新 `design.md`、`task.md`、`review.md`。

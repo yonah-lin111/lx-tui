@@ -1,7 +1,7 @@
 # `lx` Agent Token 利用率优化、上下文三层治理、MCP 延迟加载与 `auto-cd` 位置冲突修复设计文档
 
-> 状态：**已在 worktree 完成实现与验证（待用户确认是否合并至 `dev`）**
-> 关联任务清单：[task.md](task.md)
+> 状态：**已在 worktree 完成实现、3 路 Review 审查与 P0–P3 全量修复（待用户确认是否合并至 `dev`）**
+> 关联任务清单：[task.md](task.md) · 评审报告：[review.md](review.md)
 > 目标目录：`docs/feature/lx-agent-token-efficiency-and-autocd-fix/`
 > 取证基线：当前 `dev` 分支源码（`codegraph` + `codebase-memory-mcp` + 3 路 `explore` 并行核验）+ `~/.lx-t-dev/db/lx.db` + `~/.lx-t-dev/logs/lx-tui.log.2026-12-23/24` + 2026 主流 Agent 联网调研
 
@@ -190,6 +190,8 @@ pub defer_threshold: Option<usize>,
 - **触发条件与豁免名单**：
   - 阈值常量：`pub const TOOL_OUTPUT_SPILL_THRESHOLD_BYTES: usize = 20 * 1024;`（20 KiB）；
   - 预览预算：`SPILL_HEAD_BYTES = 2 * 1024`，`SPILL_TAIL_BYTES = 2 * 1024`（UTF-8 字符边界安全截断，优先按换行对齐）；
+  - **进程预截断落盘（`exec_command` / `write_stdin`）**：在 `execute_process` 调用 `rtk` 过滤与 `enforce_output_bounds` 之前，若原始输出 >20 KiB 且实际发生截断，先单次落盘完整原始输出至 `<call_id>.txt` 并附带统一标记 `Full output saved to: <path>`；外层 `tool_batch.rs` 检测到已有落盘路径后严禁覆写原文件，仍 >20 KiB 时直接基于既有路径生成头尾预览；
+  - **路径安全防碰撞**：`sanitize_path_component` 在发生字符替换或超长截断时追加 8 位确定性 FNV-1a 哈希；
   - **豁免工具**（不落盘，走原有分页/结构化输出）：`read`（已有 `offset`/`limit` 分页控制）、`edit`、`write`、`apply_patch`、`update_plan`、`ask`、`ask_async`、`enter_plan`、`request_build`、`change_directory`、`mcp_search`；
   - **生效工具**：`exec_command`、`write_stdin`、`inspect_command`、`search`、`glob`、`web_search`、`mcp_call` 及所有直出 `mcp__*` 工具。
 - **预览格式（纯英文、结构稳定）**：
@@ -245,15 +247,15 @@ pub defer_threshold: Option<usize>,
 
 #### 第 3 层：Auto-Compact 触发上限与防抖（`src/chat/agent_loop/auto_compact.rs`）
 - **1M 大窗口封顶**：
-  - 新增常量：`pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 260_000;`（允许通过配置项 `autoCompactMaxTokens` 覆写）。
+  - 新增常量：`pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 260_000;`（当前以常量封顶，后续可按需接入设置页配置）。
   - 有效触发阈值改为：
     ```rust
     let pct_limit = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
-    let trigger_limit = pct_limit.min(effective_cap_tokens);
+    let trigger_limit = pct_limit.min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
     ```
-  - 触发流水线改为：**在 `maybe_auto_compact` 入口先执行 `maybe_micro_compact`；若清理后 `predicted < trigger_limit` 则直接返回 `Ok(false)`（零 LLM 摘要成本）；仅在清理后仍超限时才发起 LLM 摘要压缩**。
+  - 触发流水线改为：**在 `maybe_auto_compact` 入口（含防抖熔断态）均先执行零成本 `maybe_micro_compact`；若清理后 `predicted < trigger_limit` 则直接返回 `Ok(())`；仅在清理后仍超限时才发起 LLM 摘要压缩**；子代理降级预算裁剪同步套用同一 260K 封顶。
 - **连续压缩防抖熔断**（参考 Claude Code 3 次熔断）：
-  - 若在 3 步内连续触发 Auto-Compact 达 3 次且每次压缩后净回收 < 10%，暂停自动压缩并发出英文告警（避免无限 thrashing），仅保留硬超限兜底。
+  - 压缩前后统一以 `estimated_tokens()` 同一口径比较；若连续触发 Auto-Compact 达 3 次且每次净回收 < 10%，置位 `auto_compact_thrashing` 暂停软阈值自动摘要并发出英文告警，仅保留硬超限兜底。
 
 ---
 
