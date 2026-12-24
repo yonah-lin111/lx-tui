@@ -360,11 +360,24 @@ where
 
 /// 生成附在写工具 `model_output` 末尾的英文自动切换说明。
 pub(super) fn auto_switch_model_note(from: &Path, to: &Path, tool_name: &str) -> String {
-    format!(
+    let base = format!(
         "[Working directory automatically switched from \"{}\" to \"{}\" before {}.]",
         from.display(),
         to.display(),
         tool_name
+    );
+    if let Ok(rel) = to.strip_prefix(from)
+        && !rel.as_os_str().is_empty()
+    {
+        return format!(
+            "{base}\n[Note: subsequent relative paths resolve against \"{}\" — do not repeat the \"{}/\" prefix.]",
+            to.display(),
+            rel.display()
+        );
+    }
+    format!(
+        "{base}\n[Note: subsequent relative paths now resolve against \"{}\".]",
+        to.display()
     )
 }
 

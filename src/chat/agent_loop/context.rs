@@ -457,23 +457,69 @@ impl ModelContext {
             .collect();
         let plan_cfg = self.plan_mode_config().clone();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
-        for tool in snapshot.tools() {
-            if read_only_only {
-                let allowed = if is_main_plan {
-                    crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, &plan_cfg)
+        if snapshot.is_deferred_mode() {
+            // 若冷启动合并后跨越延迟阈值，移除此前可能直出的非 always_load MCP 工具，改走 mcp_search + mcp_call。
+            tools.retain(|decl| {
+                if !crate::mcp::is_mcp_tool(&decl.name) {
+                    return true;
+                }
+                snapshot
+                    .tool(&decl.name)
+                    .is_some_and(|entry| snapshot.is_server_always_load(&entry.server))
+            });
+            let existing_after: std::collections::HashSet<String> =
+                tools.iter().map(|decl| decl.name.clone()).collect();
+            let mut has_deferred = false;
+            for tool in snapshot.tools() {
+                if read_only_only {
+                    let allowed = if is_main_plan {
+                        crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, &plan_cfg)
+                    } else {
+                        crate::chat::tools::is_mcp_tool_read_only(tool)
+                    };
+                    if !allowed {
+                        continue;
+                    }
+                }
+                if snapshot.is_server_always_load(&tool.server) {
+                    if !existing_after.contains(&tool.qualified) {
+                        tools.push(crate::chat::tools::ToolDecl {
+                            name: tool.qualified.clone(),
+                            description: tool.description.clone(),
+                            parameters: tool.parameters.clone(),
+                        });
+                    }
                 } else {
-                    crate::chat::tools::is_mcp_tool_read_only(tool)
-                };
-                if !allowed {
-                    continue;
+                    has_deferred = true;
                 }
             }
-            if !existing.contains(&tool.qualified) {
-                tools.push(crate::chat::tools::ToolDecl {
-                    name: tool.qualified.clone(),
-                    description: tool.description.clone(),
-                    parameters: tool.parameters.clone(),
-                });
+            if has_deferred {
+                if !existing_after.contains(crate::chat::tools::MCP_SEARCH_TOOL) {
+                    tools.push(crate::chat::tools::mcp_search_decl());
+                }
+                if !existing_after.contains(crate::chat::tools::MCP_CALL_TOOL) {
+                    tools.push(crate::chat::tools::mcp_call_decl());
+                }
+            }
+        } else {
+            for tool in snapshot.tools() {
+                if read_only_only {
+                    let allowed = if is_main_plan {
+                        crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, &plan_cfg)
+                    } else {
+                        crate::chat::tools::is_mcp_tool_read_only(tool)
+                    };
+                    if !allowed {
+                        continue;
+                    }
+                }
+                if !existing.contains(&tool.qualified) {
+                    tools.push(crate::chat::tools::ToolDecl {
+                        name: tool.qualified.clone(),
+                        description: tool.description.clone(),
+                        parameters: tool.parameters.clone(),
+                    });
+                }
             }
         }
         if snapshot.has_resources() {

@@ -383,3 +383,36 @@ fn estimated_tokens_includes_tool_schemas() {
         "tool schemas must noticeably increase estimated_tokens: base={base}, with_tools={with_tools}"
     );
 }
+
+/// 冷启动 `replace_mcp_snapshot` 合并后超过延迟阈值时，必须尊重延迟模式（只保留 always_load + mcp_search + mcp_call）。
+#[test]
+fn replace_mcp_snapshot_honors_deferred_mode_on_cold_start() {
+    let mut ctx = context_helper();
+    let make = |server: &str, tool: &str| crate::mcp::McpToolEntry {
+        server: server.into(),
+        raw_name: tool.into(),
+        qualified: format!("mcp__{server}__{tool}"),
+        description: format!("{server} {tool}"),
+        parameters: serde_json::json!({"type": "object"}),
+        read_only_hint: true,
+        destructive_hint: false,
+    };
+    let mut tools = vec![make("codegraph", "codegraph_explore")];
+    for i in 0..10 {
+        tools.push(make("ssh-manager", &format!("op_{i}")));
+    }
+    let snap = crate::mcp::McpToolSnapshot::for_test(tools)
+        .with_always_load_servers(["codegraph".to_string()])
+        .with_defer_threshold(8);
+    ctx.replace_mcp_snapshot(&snap);
+
+    let req = ctx.next_request();
+    let names: Vec<&str> = req.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"mcp__codegraph__codegraph_explore"));
+    assert!(names.contains(&"mcp_search"));
+    assert!(names.contains(&"mcp_call"));
+    assert!(
+        !names.contains(&"mcp__ssh-manager__op_0"),
+        "cold-start replace_mcp_snapshot must not dump deferred tools into request.tools"
+    );
+}

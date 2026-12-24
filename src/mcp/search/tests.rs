@@ -77,3 +77,38 @@ fn resolve_mcp_call_target_accepts_qualified_and_colon_syntax() {
     );
     assert!(resolve_mcp_call_target(&snap, "missing:tool").is_none());
 }
+
+#[test]
+fn exact_tool_name_short_circuits_without_padding_fuzzy_hits() {
+    let snap = McpToolSnapshot::for_test(vec![
+        entry(
+            "ssh-manager",
+            "ssh_connect",
+            "Connect to SSH",
+            false,
+            serde_json::json!({"type":"object"}),
+        ),
+        entry(
+            "ssh-manager",
+            "ssh_execute",
+            "Execute over SSH",
+            false,
+            serde_json::json!({"type":"object"}),
+        ),
+        entry(
+            "ssh-manager",
+            "ssh_list_connections",
+            "List active SSH connections",
+            true,
+            serde_json::json!({"type":"object"}),
+        ),
+    ]);
+
+    let res = search_mcp_tools(&snap, "ssh_list_connections", None, false, 8);
+    assert_eq!(
+        res.hits.len(),
+        1,
+        "exact tool name query must short-circuit instead of padding fuzzy ssh_* hits"
+    );
+    assert_eq!(res.hits[0].tool, "mcp__ssh-manager__ssh_list_connections");
+}

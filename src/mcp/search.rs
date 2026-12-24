@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::mcp::{McpToolEntry, McpToolSnapshot};
 
 /// 默认单次返回上限。
-pub const DEFAULT_SEARCH_LIMIT: usize = 8;
+pub const DEFAULT_SEARCH_LIMIT: usize = 5;
 /// 单次返回硬上限。
 pub const MAX_SEARCH_LIMIT: usize = 20;
 
@@ -76,6 +76,37 @@ pub fn search_mcp_tools(
         };
     }
 
+    let query_lower = query.trim().to_ascii_lowercase();
+    // 精确工具名短路：当查询精确命中单个/少数工具的 `qualified`、`raw_name` 或 `server:raw_name` 时，
+    // 直接返回精确命中项，不再用模糊匹配凑满 `limit` 浪费上下文。
+    let mut exact_matches: Vec<&McpToolEntry> = candidates
+        .iter()
+        .copied()
+        .filter(|entry| {
+            let qualified_lower = entry.qualified.to_ascii_lowercase();
+            let raw_lower = entry.raw_name.to_ascii_lowercase();
+            let colon_lower = format!(
+                "{}:{}",
+                entry.server.to_ascii_lowercase(),
+                entry.raw_name.to_ascii_lowercase()
+            );
+            qualified_lower == query_lower || raw_lower == query_lower || colon_lower == query_lower
+        })
+        .collect();
+    if !exact_matches.is_empty() {
+        exact_matches.sort_by(|a, b| a.qualified.cmp(&b.qualified));
+        let hits = exact_matches
+            .into_iter()
+            .take(cap)
+            .map(entry_to_hit)
+            .collect();
+        return McpSearchResult {
+            query: query.to_string(),
+            total_available,
+            hits,
+        };
+    }
+
     // 计算文档频率（IDF 权重：稀有词得分更高）。
     let doc_count = candidates.len().max(1) as f64;
     let mut doc_freq: HashMap<String, usize> = HashMap::new();
@@ -90,7 +121,6 @@ pub fn search_mcp_tools(
         })
         .collect();
 
-    let query_lower = query.trim().to_ascii_lowercase();
     let mut scored: Vec<(f64, &McpToolEntry)> = candidates
         .iter()
         .zip(doc_fields.iter())

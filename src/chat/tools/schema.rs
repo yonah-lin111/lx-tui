@@ -464,7 +464,7 @@ pub fn mcp_search_decl() -> super::types::ToolDecl {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 20,
-                    "description": "Maximum number of matching tools to return (default 8)."
+                    "description": "Maximum number of matching tools to return (default 5)."
                 }
             },
             "required": ["query"],
