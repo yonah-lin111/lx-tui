@@ -560,6 +560,7 @@ fn ai_settings(
             variant: variant.map(str::to_string),
         }),
         recent_models: Vec::new(),
+        favorite_models: Vec::new(),
         title_summary: None,
         recap_enabled: true,
         recap_summary: None,

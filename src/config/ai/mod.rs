@@ -350,6 +350,13 @@ pub struct AiSettings {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub recent_models: Vec<ModelSelection>,
+    /// 用户在 `/model` 中收藏的模型（按收藏顺序存储，最近收藏在前）。
+    #[serde(
+        default,
+        rename = "favoriteModels",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub favorite_models: Vec<ModelSelection>,
     /// 标题生成模型选择（兼容 lx-agent 的 camelCase `titleSummary`）。
     #[serde(
         default,
@@ -422,6 +429,7 @@ impl AiSettings {
             providers: BTreeMap::new(),
             default_model: None,
             recent_models: Vec::new(),
+            favorite_models: Vec::new(),
             title_summary: None,
             recap_enabled: true,
             recap_summary: None,

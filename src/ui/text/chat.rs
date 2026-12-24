@@ -330,9 +330,12 @@ pub const LX_USAGE_STATUS_FAILED: &str = "failed";
 pub const LX_USAGE_STATUS_INTERRUPTED: &str = "interrupted";
 pub const LX_USAGE_STATUS_CANCELLED: &str = "cancelled";
 
-/// `/model` 面板分组标题：最近使用与全部模型。
+/// `/model` 面板分组标题：收藏、最近使用与全部模型。
+pub const LX_MODEL_SECTION_FAVORITES: &str = "Favorites";
 pub const LX_MODEL_SECTION_RECENT: &str = "Recent";
 pub const LX_MODEL_SECTION_ALL: &str = "All models";
+/// `/model` 本地第一级底部快捷键提示（含 `^f` 收藏）。
+pub const LX_MODEL_PANEL_FOOTER: &str = "↑↓ select · ↵ apply · ^f favorite · esc close";
 
 /// 流式期间 `steer_strip` 独立待生效队列的行首标签（与 `Steering` 分开排队）。
 pub const LX_PENDING_MODEL_LABEL: &str = "Model";

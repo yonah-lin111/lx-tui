@@ -459,12 +459,19 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             // 命令候选面板：编辑键放行（继续输入过滤 / 删除 `/` 关闭）；二级面板同样放行，
             // 但过滤词改为输入框全文（见下方 `refresh_slash_filter`）。
             _ if editable => {}
-            // `/resume` 历史面板专属快捷键（`⇧↵` 编辑、`^C` 复制 id），排在编辑键放行之前。
+            // `/resume` 历史面板专属快捷键（`⇧↵` 编辑、`^C` 复制 id、`^F` 切换收藏），排在编辑键放行之前。
             command
                 if matches!(slash, super::super::state::SlashPanel::History(_))
                     && super::resume_edit::is_history_panel_shortcut(command) =>
             {
                 super::resume_edit::handle_history_panel_shortcut(state, pane_id, command);
+                return;
+            }
+            // `/model` 面板：`^F` 原地切换当前高亮模型收藏状态（保持面板打开）。
+            LxInput::ToggleFavorite
+                if matches!(slash, super::super::state::SlashPanel::Model(_)) =>
+            {
+                super::chat::toggle_model_picker_favorite(state, pane_id);
                 return;
             }
             // `/mcp` 面板：`Space` 原地切换当前高亮 MCP 启用/禁用（保持面板打开，不写入输入框）。

@@ -180,6 +180,7 @@ use slash::unknown_slash_command;
 pub use slash::{
     accept_slash_command, apply_models_changed, apply_slash_command, apply_slash_enter,
     open_history, open_model_picker, persist_default_model, remember_model_used,
+    toggle_model_picker_favorite, toggle_model_picker_favorite_at,
 };
 pub(crate) use slash::{apply_slash_tab, refresh_slash_panel};
 pub use slash_move::{

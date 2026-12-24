@@ -8,7 +8,10 @@ use crate::ui::text;
 use super::session::{new_session, rename_session, resume_session, show_lx_hint};
 
 pub(super) use super::slash_model::variant_keys_for_pane;
-pub use super::slash_model::{apply_models_changed, persist_default_model, remember_model_used};
+pub use super::slash_model::{
+    apply_models_changed, persist_default_model, remember_model_used, toggle_model_picker_favorite,
+    toggle_model_picker_favorite_at,
+};
 use super::slash_model::{current_variant_index_for_pane, default_variant_index_for_pane};
 pub(crate) use super::slash_model::{finish_model_selection, next_pane_sequence};
 

@@ -526,6 +526,70 @@ fn render_item(
                 .style(row_style)
                 .render(Rect { height: 1, ..inner }, buf);
         }
+        CommandItem::ModelRow {
+            label,
+            preview,
+            show_favorite_slot,
+            is_favorite,
+        } => {
+            let available = usize::from(inner.width);
+            let show_star = *show_favorite_slot
+                && available >= lead + marker + INLINE_MIN_LABEL_WIDTH + COLUMN_GAP + 1;
+            let star_reserved = if show_star { COLUMN_GAP + 1 } else { 0 };
+            let max_label_width = available.saturating_sub(lead + marker + star_reserved);
+            let effective_label_width = label_width.min(max_label_width);
+            let truncated_label = text::truncate_to_width(label, effective_label_width);
+            let padding = effective_label_width.saturating_sub(truncated_label.width());
+            let padded_label = format!("{truncated_label}{}", " ".repeat(padding));
+            let reserved = lead + marker + padded_label.width() + COLUMN_GAP + star_reserved;
+            let preview_width = available.saturating_sub(reserved);
+            let preview_text = if preview_width == 0 {
+                String::new()
+            } else {
+                text::truncate_to_width(preview, preview_width)
+            };
+            let mut spans = Vec::new();
+            if lead > 0 {
+                spans.push(Span::raw(" ".repeat(lead)));
+            }
+            if marker > 0 {
+                spans.push(Span::styled(marker_span.to_string(), marker_style));
+            }
+            let item_label_style = if current {
+                style::accent()
+            } else if let Some(custom) = disabled_style {
+                custom
+            } else if placeholder {
+                style::muted()
+            } else {
+                style::text()
+            };
+            spans.push(Span::styled(padded_label, item_label_style));
+            if !preview_text.is_empty() {
+                spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+                spans.push(Span::styled(preview_text, style::muted()));
+            }
+            if show_star {
+                let used: usize = spans.iter().map(|span| span.content.width()).sum();
+                if used + 1 <= available {
+                    let pad = available - used - 1;
+                    if pad > 0 {
+                        spans.push(Span::raw(" ".repeat(pad)));
+                    }
+                    if *is_favorite {
+                        spans.push(Span::styled(
+                            text::chat::SESSION_FAVORITE_STAR.to_string(),
+                            style::session_favorite(),
+                        ));
+                    } else {
+                        spans.push(Span::raw(" "));
+                    }
+                }
+            }
+            Paragraph::new(Line::from(spans))
+                .style(row_style)
+                .render(Rect { height: 1, ..inner }, buf);
+        }
     }
 }
 
@@ -687,6 +751,27 @@ pub(crate) fn session_row_star_hit_range(
     let end = start
         .saturating_add(2)
         .min(content_x.saturating_add(content_width));
+    Some((start, end))
+}
+
+/// 计算无边框 `ModelRow` 右侧星标列的可点击 `[start_x, end_x)` 范围（与渲染 100% 同源）。
+///
+/// 星标绘制在最右列 `content_x + content_width - 1`，为便于点击把其左侧 1 格一并纳入（共 2 格宽）。
+pub(crate) fn model_row_star_hit_range(
+    content_x: u16,
+    content_width: u16,
+    show_favorite_slot: bool,
+) -> Option<(u16, u16)> {
+    if !show_favorite_slot {
+        return None;
+    }
+    let available = usize::from(content_width);
+    // 无边框行左侧固定：焦点列(2)。
+    if available < 2 + INLINE_MIN_LABEL_WIDTH + COLUMN_GAP + 1 {
+        return None;
+    }
+    let end = content_x.saturating_add(content_width);
+    let start = end.saturating_sub(2).max(content_x);
     Some((start, end))
 }
 

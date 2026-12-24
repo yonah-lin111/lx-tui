@@ -665,6 +665,7 @@ impl Persistence {
             Effect::SaveModelChoice {
                 default_model,
                 recent,
+                favorites,
             } => {
                 let path = match crate::config::ai::ai_config_path() {
                     Ok(path) => path,
@@ -684,6 +685,10 @@ impl Persistence {
                         }
                         if let Some(recent) = recent {
                             settings.recent_models = recent;
+                            changed = true;
+                        }
+                        if let Some(favorites) = favorites {
+                            settings.favorite_models = favorites;
                             changed = true;
                         }
                         if changed && let Err(error) = crate::config::ai::save_ai(&path, &settings)

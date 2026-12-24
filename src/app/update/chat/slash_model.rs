@@ -1,6 +1,6 @@
 //! `/model` 变体解析、模型切换提交与偏好持久化（从 `slash.rs` 拆分）。
 
-use crate::app::state::lx::slash::SlashPanel;
+use crate::app::state::lx::slash::{ModelPicker, ModelPickerStage, SlashPanel};
 use crate::app::state::{AppState, LxEntry, ModelsSnapshot, PendingModelSwitch, PendingTurnAction};
 use crate::config::ai::ModelSelection;
 use crate::db::chat::ModelSnapshot;
@@ -428,6 +428,7 @@ pub fn persist_default_model(state: &mut AppState, selection: &ModelSelection) -
         .push(crate::app::effects::Effect::SaveModelChoice {
             default_model: Some(selection),
             recent: Some(state.models.settings.recent_models.clone()),
+            favorites: None,
         });
     super::refresh_fallback_lx_status(state);
     true
@@ -446,6 +447,79 @@ pub fn remember_model_used(state: &mut AppState, selection: &ModelSelection) {
         .push(crate::app::effects::Effect::SaveModelChoice {
             default_model: None,
             recent: Some(state.models.settings.recent_models.clone()),
+            favorites: None,
         });
     super::refresh_fallback_lx_status(state);
+}
+
+/// 原地切换 `/model` 面板当前高亮模型的收藏状态（仅本地会话第一级，不关闭面板）。
+pub fn toggle_model_picker_favorite(state: &mut AppState, pane: PaneId) -> bool {
+    let active_idx = match state.pane_anywhere(pane).and_then(|t| t.lx.slash.as_ref()) {
+        Some(SlashPanel::Model(picker)) => picker.window.active,
+        _ => return false,
+    };
+    toggle_model_picker_favorite_at(state, pane, active_idx)
+}
+
+/// 按过滤视图下标原地切换 `/model` 候选的收藏状态（供 `^F` 与点击星标列共用）。
+pub fn toggle_model_picker_favorite_at(
+    state: &mut AppState,
+    pane: PaneId,
+    filtered_index: usize,
+) -> bool {
+    let selection = {
+        let Some(target) = state.pane_anywhere(pane) else {
+            return false;
+        };
+        if !matches!(
+            target.lx.entry,
+            crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+        ) {
+            return false;
+        }
+        let Some(SlashPanel::Model(picker)) = target.lx.slash.as_ref() else {
+            return false;
+        };
+        if !matches!(picker.stage, ModelPickerStage::Models) {
+            return false;
+        }
+        let Some(&cand_idx) = picker.filtered.get(filtered_index) else {
+            return false;
+        };
+        let Some(candidate) = picker.candidates.get(cand_idx) else {
+            return false;
+        };
+        candidate.selection.clone()
+    };
+
+    state.models.toggle_favorite(&selection);
+    let favorites_snapshot = state.models.settings.favorite_models.clone();
+    state
+        .effects
+        .push(crate::app::effects::Effect::SaveModelChoice {
+            default_model: None,
+            recent: None,
+            favorites: Some(favorites_snapshot),
+        });
+
+    let settings = state.models.settings.clone();
+    if let Some(target) = state.pane_mut_anywhere(pane)
+        && let Some(SlashPanel::Model(picker)) = target.lx.slash.as_mut()
+    {
+        let had_viewport = picker.window.viewport;
+        picker.favorites = ModelPicker::resolve_favorite_indices(&picker.candidates, &settings);
+        picker.recent = ModelPicker::resolve_recent_indices(&picker.candidates, &settings);
+        let query = picker.filter.clone();
+        picker.refilter(&query);
+        if let Some(new_active) = picker.filtered.iter().position(|&cand_idx| {
+            picker.candidates.get(cand_idx).is_some_and(|c| {
+                c.selection.provider == selection.provider && c.selection.model == selection.model
+            })
+        }) {
+            picker.window.active = new_active;
+            picker.window.anchor = new_active;
+            picker.window.viewport = had_viewport;
+        }
+    }
+    true
 }

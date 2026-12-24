@@ -389,7 +389,10 @@ pub struct ModelPicker {
     pub stage: ModelPickerStage,
     /// 第一级候选：启用的 provider × 其模型（含展示名）。
     pub candidates: Vec<ModelCandidate>,
-    /// 最近使用且仍存在于 `candidates` 中的索引（按最近使用倒序去重，最多 `MODEL_PICKER_RECENT_LIMIT` 条）。
+    /// 用户收藏且仍存在于 `candidates` 中的索引（按收藏顺序去重）。
+    /// 非本地面板（`AiWeb` / `OpenClaw` / `for_provider`）保持为空，不渲染 `Favorites` 分组。
+    pub favorites: Vec<usize>,
+    /// 最近使用且仍存在于 `candidates` 中的索引（按最近使用倒序去重，且剔除已在 `favorites` 中的项，最多 `MODEL_PICKER_RECENT_LIMIT` 条）。
     /// 非本地面板（`AiWeb` / `OpenClaw` / `for_provider`）保持为空，不渲染 `Recent` 分组。
     pub recent: Vec<usize>,
     /// 当前生效的模型在 `candidates` 中的索引（行首 `❯` 与底色标记）；
@@ -412,16 +415,13 @@ pub struct ModelPicker {
 }
 
 impl ModelPicker {
-    /// 从 `settings.recent_models` 解析当前可用且去重的最近模型索引（最多 5 条）。
-    pub fn resolve_recent_indices(
+    /// 从 `settings.favorite_models` 解析当前可用且去重的收藏模型索引。
+    pub fn resolve_favorite_indices(
         candidates: &[ModelCandidate],
         settings: &AiSettings,
     ) -> Vec<usize> {
-        let mut out = Vec::with_capacity(MODEL_PICKER_RECENT_LIMIT);
-        for item in &settings.recent_models {
-            if out.len() >= MODEL_PICKER_RECENT_LIMIT {
-                break;
-            }
+        let mut out = Vec::new();
+        for item in &settings.favorite_models {
             if let Some(idx) = candidates.iter().position(|candidate| {
                 candidate.selection.provider == item.provider
                     && candidate.selection.model == item.model
@@ -433,13 +433,37 @@ impl ModelPicker {
         out
     }
 
-    /// 构造本地全量 `/model` 面板：含 `Recent` 分组与去重后的 `All models` 顺序，
+    /// 从 `settings.recent_models` 解析当前可用且去重的最近模型索引（排除已收藏项，最多 5 条）。
+    pub fn resolve_recent_indices(
+        candidates: &[ModelCandidate],
+        settings: &AiSettings,
+    ) -> Vec<usize> {
+        let favorites = Self::resolve_favorite_indices(candidates, settings);
+        let mut out = Vec::with_capacity(MODEL_PICKER_RECENT_LIMIT);
+        for item in &settings.recent_models {
+            if out.len() >= MODEL_PICKER_RECENT_LIMIT {
+                break;
+            }
+            if let Some(idx) = candidates.iter().position(|candidate| {
+                candidate.selection.provider == item.provider
+                    && candidate.selection.model == item.model
+            }) && !favorites.contains(&idx)
+                && !out.contains(&idx)
+            {
+                out.push(idx);
+            }
+        }
+        out
+    }
+
+    /// 构造本地全量 `/model` 面板：含 `Favorites` / `Recent` 分组与去重后的 `All models` 顺序，
     /// 并把高亮初始定位到当前生效模型在 `filtered` 中的位置。
     pub fn for_local(settings: &AiSettings, current: Option<&ModelSelection>) -> Option<Self> {
         let candidates = Self::candidates(settings);
         if candidates.is_empty() {
             return None;
         }
+        let favorites = Self::resolve_favorite_indices(&candidates, settings);
         let recent = Self::resolve_recent_indices(&candidates, settings);
         let current_index = current.and_then(|selection| {
             candidates.iter().position(|candidate| {
@@ -450,6 +474,7 @@ impl ModelPicker {
         let mut picker = Self {
             stage: ModelPickerStage::Models,
             candidates,
+            favorites,
             recent,
             current: current_index,
             current_variant: None,
@@ -491,6 +516,7 @@ impl ModelPicker {
         ModelPicker {
             stage: ModelPickerStage::Models,
             candidates,
+            favorites: Vec::new(),
             recent: Vec::new(),
             current: current_index,
             current_variant: None,
@@ -532,25 +558,35 @@ impl ModelPicker {
 }
 
 impl ModelPicker {
-    /// 当前是否处于「展示 `Recent` 分组头」的无过滤态。
+    /// 当前候选索引是否已收藏。
+    pub fn is_favorite(&self, candidate_index: usize) -> bool {
+        self.favorites.contains(&candidate_index)
+    }
+
+    /// 当前是否处于「展示分组头（`Favorites` / `Recent` / `All models`）」的无过滤态。
     pub fn has_recent_sections(&self) -> bool {
         matches!(self.stage, ModelPickerStage::Models)
             && self.filter.trim().is_empty()
-            && !self.recent.is_empty()
+            && (!self.favorites.is_empty() || !self.recent.is_empty())
     }
 
-    /// 无过滤词时的完整候选视图顺序：`Recent` 置顶，下方 `All models` 自动剔除 `Recent` 项。
+    /// 无过滤词时的完整候选视图顺序：`Favorites` -> `Recent` -> `All models`（严格去重）。
     pub fn unfiltered_order(&self) -> Vec<usize> {
         match &self.stage {
             ModelPickerStage::Variants { variants, .. } => (0..variants.len()).collect(),
             ModelPickerStage::Models => {
-                if self.recent.is_empty() {
+                if self.favorites.is_empty() && self.recent.is_empty() {
                     return (0..self.candidates.len()).collect();
                 }
                 let mut out = Vec::with_capacity(self.candidates.len());
-                out.extend(self.recent.iter().copied());
+                out.extend(self.favorites.iter().copied());
+                for &idx in &self.recent {
+                    if !self.favorites.contains(&idx) {
+                        out.push(idx);
+                    }
+                }
                 for idx in 0..self.candidates.len() {
-                    if !self.recent.contains(&idx) {
+                    if !self.favorites.contains(&idx) && !self.recent.contains(&idx) {
                         out.push(idx);
                     }
                 }
@@ -628,6 +664,7 @@ impl ModelPicker {
             return false;
         }
         let next_candidates = Self::candidates(settings);
+        let next_favorites = Self::resolve_favorite_indices(&next_candidates, settings);
         let next_recent = Self::resolve_recent_indices(&next_candidates, settings);
         let next_current = current_selection.and_then(|selection| {
             next_candidates.iter().position(|candidate| {
@@ -636,6 +673,7 @@ impl ModelPicker {
             })
         });
         if self.candidates == next_candidates
+            && self.favorites == next_favorites
             && self.recent == next_recent
             && self.current == next_current
         {
@@ -646,6 +684,7 @@ impl ModelPicker {
             .map(|c| (c.selection.provider.clone(), c.selection.model.clone()));
         let had_viewport = self.window.viewport;
         self.candidates = next_candidates;
+        self.favorites = next_favorites;
         self.recent = next_recent;
         self.current = next_current;
         let query = self.filter.clone();
