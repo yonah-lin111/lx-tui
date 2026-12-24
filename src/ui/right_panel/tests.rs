@@ -822,7 +822,7 @@ fn remote_workspace_prompt_renders_remote_identity_and_hides_ref_dir_button() {
 
 #[test]
 fn right_tab_bar_scrolls_and_reveals_files_on_narrow_width_and_degrades_safely_when_tiny() {
-    // 1. 宽右栏（>=42 列）：无滚动按钮，5 Tab 全显。
+    // 1. 宽右栏（>=39 列）：无滚动按钮，5 Tab 全显。
     let wide = Rect::new(0, 0, 44, 12);
     let wide_layout = tab_bar_layout(wide, RightTab::Prompt, 0);
     assert!(wide_layout.scroll_left.is_none());

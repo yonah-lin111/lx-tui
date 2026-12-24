@@ -20,11 +20,6 @@ use super::{
     Folds, Segment, TEXT_SAMPLE_CHARS, header_with_verb, put_segments, segments_cols, single_line,
 };
 
-/// Skill 卡片的排版结果。
-pub(super) struct SkillLayout {
-    layout: tree::Layout,
-}
-
 fn source_tag(view: &SkillDetailView) -> &str {
     match view.source.as_str() {
         "system" => "system",
@@ -53,14 +48,12 @@ fn identity_node(call: &ToolCallView, view: &SkillDetailView, width: u16) -> Nod
         if let Some(err) = error {
             let body_width = tree::content_width(width);
             let id_cols = segments_cols(&spans);
-            let err_text = if body_width > id_cols.saturating_add(4) {
-                super::super::truncate_with_ellipsis(
-                    &err,
-                    body_width.saturating_sub(id_cols.saturating_add(3)),
-                )
+            let err_budget = if body_width > id_cols.saturating_add(4) {
+                body_width.saturating_sub(id_cols.saturating_add(3))
             } else {
-                err
+                body_width.saturating_sub(3).max(1)
             };
+            let err_text = super::super::truncate_with_ellipsis(&err, err_budget);
             spans.push(Segment::new(" — ", style::agent_step_detail()));
             spans.push(Segment::new(err_text, style::md_read_body()));
         }
@@ -89,14 +82,12 @@ pub(super) fn layout_with_group(
     _folds: Folds,
     in_group: bool,
     last: bool,
-) -> SkillLayout {
+) -> tree::Layout {
     let sections = [Section::fixed(vec![identity_node(call, view, width)])];
-    SkillLayout {
-        layout: if in_group {
-            tree::layout_in_group_final(&sections, width, 1, last)
-        } else {
-            tree::layout(&sections, width)
-        },
+    if in_group {
+        tree::layout_in_group_final(&sections, width, 1, last)
+    } else {
+        tree::layout(&sections, width)
     }
 }
 
@@ -117,19 +108,8 @@ pub(super) fn rows_with_group(
         return 0;
     }
     1 + layout_with_group(call, view, width, folds, in_group, false)
-        .layout
         .rows
         .len()
-}
-
-/// Skill 卡片固定两行，不提供展开内容。
-pub(super) fn has_more_with_group(
-    _call: &ToolCallView,
-    _view: &SkillDetailView,
-    _width: u16,
-    _in_group: bool,
-) -> bool {
-    false
 }
 
 /// 标题行的文字列区间（与 [`draw`] 同文案）。
@@ -167,7 +147,7 @@ pub(super) fn draw(
     }
     *row_index += 1;
     let built = layout_with_group(call, view, rect.width, folds, false, false);
-    tree::draw(grid, rect, scroll, row_index, &built.layout.rows);
+    tree::draw(grid, rect, scroll, row_index, &built.rows);
 }
 
 /// 合并组内调用体：跳过标题，固定单行 `<name> · <source>`。
@@ -188,8 +168,8 @@ pub(super) fn draw_body(
         return;
     }
     let mut built = layout_with_group(call, view, rect.width, folds, true, last);
-    tree::decorate_group_call(&mut built.layout.rows, call, None, rect.width);
-    tree::draw(grid, rect, scroll, row_index, &built.layout.rows);
+    tree::decorate_group_call(&mut built.rows, call, None, rect.width);
+    tree::draw(grid, rect, scroll, row_index, &built.rows);
 }
 
 #[cfg(test)]

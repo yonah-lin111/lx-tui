@@ -230,6 +230,14 @@ fn toggle_sidebar_and_prompt_switch_compact_panels_without_mutating_desktop_snap
     assert!(state.sidebar_collapsed);
     assert!(!state.prompt_collapsed);
     assert!(!state.panes_collapsed);
+
+    // 桌面交换布局（prompt_left == true）下，TogglePrompt 必须忽略，避免写入无效折叠态。
+    state.prompt_left = true;
+    crate::app::update::apply(crate::app::actions::Action::TogglePrompt, &mut state);
+    assert!(
+        !state.prompt_collapsed,
+        "TogglePrompt must be ignored when prompt_left is active in desktop mode"
+    );
 }
 
 #[test]

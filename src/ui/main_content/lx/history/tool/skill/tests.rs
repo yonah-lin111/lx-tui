@@ -5,14 +5,13 @@ use crate::ui::main_content::lx::grid::Grid;
 use crate::ui::main_content::lx::history::tool::Folds;
 use crate::ui::style;
 
-use super::{draw, has_more_with_group, rows, rows_with_group};
+use super::{draw, rows, rows_with_group};
 
 fn sample_view() -> SkillDetailView {
     SkillDetailView {
         name: "lx-guide".into(),
         scope: "user".into(),
         source: "system".into(),
-        path: "/tmp/skills/.system/lx-guide/SKILL.md".into(),
     }
 }
 
@@ -82,7 +81,11 @@ fn render(
 fn skill_card_is_always_two_lines_and_not_expandable() {
     let view = sample_view();
     let call = skill_call(ToolStatus::Completed, view.clone(), None);
-    assert!(!has_more_with_group(&call, &view, 80, false));
+    assert!(
+        !crate::ui::main_content::lx::history::tool::has_expandable_content_with_group(
+            &call, 80, false
+        )
+    );
 
     let (lines, grid, drawn) = render(&call, &view, 80, false);
     assert_eq!(drawn, 2);
@@ -150,6 +153,24 @@ fn narrow_widths_keep_rows_equal_to_drawn_rows() {
         let (_, _, drawn) = render(&call, &view, width, false);
         assert_eq!(drawn, expected, "row count mismatch at width={width}");
     }
+
+    // CJK 名称与超长错误在极窄宽度下仍保持行高一致，且错误被截断不会膨胀成数十行。
+    let mut cjk_view = sample_view();
+    cjk_view.name = "中文技能名称".into();
+    let long_err = "permission denied while opening skill file ".repeat(10);
+    let failed_call = skill_call(ToolStatus::Failed, cjk_view.clone(), Some(&long_err));
+    for width in [12u16, 16, 20, 32] {
+        let expected = rows_with_group(&failed_call, &cjk_view, width, Folds::default(), false);
+        let (_, _, drawn) = render(&failed_call, &cjk_view, width, false);
+        assert_eq!(
+            drawn, expected,
+            "failed cjk row count mismatch at width={width}"
+        );
+        assert!(
+            expected <= 4,
+            "narrow failed skill card should stay bounded, got {expected} rows at width={width}"
+        );
+    }
 }
 
 #[test]
@@ -202,11 +223,8 @@ fn skill_group_key_isolates_from_normal_read_and_stays_single_row_per_item() {
         true,
         false,
     )
-    .layout
     .rows;
-    let rows2 = super::layout_with_group(&call2, &view2, 80, Folds::default(), true, true)
-        .layout
-        .rows;
+    let rows2 = super::layout_with_group(&call2, &view2, 80, Folds::default(), true, true).rows;
     assert_eq!(rows1.len(), 1);
     assert_eq!(rows2.len(), 1);
 }

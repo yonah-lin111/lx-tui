@@ -221,6 +221,8 @@ pub struct AppState {
     pub right_tab_hover: Option<RightTab>,
     /// 右侧容器顶边框 Tab 水平滚动起始下标（窄宽放不下全部 5 个 Tab 时生效）。
     pub right_tab_scroll: usize,
+    /// 最近一次已完成顶边框滚动揭示的右栏 Tab（用于捕获程序化切换与缩放后的自动揭示）。
+    pub right_tab_revealed: RightTab,
     /// 右侧容器全局 `Web` 面板的稳定标识（不加入工作区布局树，不启动 PTY）。
     pub right_web_id: PaneId,
     /// 右侧容器全局 `Web` 面板载荷（纯 Web 模式 `Lx` 对话，跨工作区与 Tab 保活）。
@@ -553,6 +555,7 @@ impl AppState {
             right_tab: RightTab::Prompt,
             right_tab_hover: None,
             right_tab_scroll: 0,
+            right_tab_revealed: RightTab::Prompt,
             right_web_id: PaneId::alloc(),
             right_web: Pane::right_web(),
             docs: Prompt::new_docs(PaneId::alloc()),

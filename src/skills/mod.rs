@@ -142,8 +142,6 @@ pub fn set_cached_entries(entries: Vec<SkillEntry>) {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SkillReadMeta {
     pub name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub description: String,
     /// `"project"` | `"user"`
     pub scope: String,
     /// `"lx"` | `"agents"` | `"system"`
@@ -155,7 +153,6 @@ impl SkillReadMeta {
     pub fn from_entry(entry: &SkillEntry) -> Self {
         Self {
             name: entry.name.clone(),
-            description: entry.description.clone(),
             scope: entry.scope.as_str().to_string(),
             source: entry.source.as_str().to_string(),
         }
@@ -257,10 +254,29 @@ fn expand_tilde_memory(raw: &str) -> PathBuf {
 
 fn is_under_known_skill_root(path: &Path) -> bool {
     path.ancestors().skip(1).any(|ancestor| {
+        let Some(name) = ancestor.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        if name.eq_ignore_ascii_case(".system") {
+            return ancestor
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|parent| parent.to_str())
+                .is_some_and(|parent| parent.eq_ignore_ascii_case("skills"));
+        }
+        if !name.eq_ignore_ascii_case("skills") {
+            return false;
+        }
         ancestor
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("skills"))
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|parent| parent.to_str())
+            .is_some_and(|parent| {
+                parent.eq_ignore_ascii_case(".lx")
+                    || parent.eq_ignore_ascii_case(".lx-t")
+                    || parent.eq_ignore_ascii_case(".lx-t-dev")
+                    || parent.eq_ignore_ascii_case(".agents")
+            })
     })
 }
 

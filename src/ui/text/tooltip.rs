@@ -36,10 +36,10 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
         TooltipTarget::AddTab => "new tab",
         TooltipTarget::TabScrollLeft => "scroll tabs left",
         TooltipTarget::TabScrollRight => "scroll tabs right",
-        TooltipTarget::CompactLeft => "Toggle workspaces panel (Alt+1)",
-        TooltipTarget::CompactRight => "Toggle right panel (Alt+2)",
-        TooltipTarget::RightTabScrollLeft => "Scroll right tabs left",
-        TooltipTarget::RightTabScrollRight => "Scroll right tabs right",
+        TooltipTarget::CompactLeft => "toggle workspaces panel",
+        TooltipTarget::CompactRight => "toggle right panel",
+        TooltipTarget::RightTabScrollLeft => "scroll right tabs left",
+        TooltipTarget::RightTabScrollRight => "scroll right tabs right",
         TooltipTarget::Exit => "quit lx-tui",
         TooltipTarget::PromptMode => {
             if state.prompt_owner().prompt_panel.mode == crate::app::prompt::PromptMode::Editor {

@@ -1420,7 +1420,6 @@ fn skill_reads_count_separately_from_normal_reads_and_show_loading_skill() {
                         name: name.into(),
                         scope: "user".into(),
                         source: "system".into(),
-                        path: format!("/skills/{name}/SKILL.md"),
                     },
                 ))),
                 model_output: None,

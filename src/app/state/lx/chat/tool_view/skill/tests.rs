@@ -24,10 +24,6 @@ fn from_arguments_matches_registered_skill_only() {
     assert_eq!(view.name, "lx-guide");
     assert_eq!(view.scope, "user");
     assert_eq!(view.source, "system");
-    assert_eq!(
-        view.path,
-        "/Users/test/.lx-t-dev/skills/.system/lx-guide/SKILL.md"
-    );
 
     let normal_args = r#"{"path":"/Users/test/repo/src/main.rs"}"#;
     assert!(SkillDetailView::from_arguments_with_entries(normal_args, &entries).is_none());
@@ -99,7 +95,6 @@ fn preserves_on_empty_settle_keeps_skill_detail() {
         name: "lx-guide".into(),
         scope: "user".into(),
         source: "system".into(),
-        path: "/tmp/SKILL.md".into(),
     });
     assert!(detail.preserves_on_empty_settle());
 }

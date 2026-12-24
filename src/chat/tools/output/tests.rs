@@ -1612,7 +1612,6 @@ fn read_skill_meta_only_serializes_when_present_and_preserves_model_text() {
         large_file_slice: false,
         skill: Some(Box::new(crate::skills::SkillReadMeta {
             name: "lx-grill".into(),
-            description: "Interview the user".into(),
             scope: "user".into(),
             source: "system".into(),
         })),
@@ -1631,7 +1630,6 @@ fn read_skill_meta_only_serializes_when_present_and_preserves_model_text() {
         skill_json["skill"],
         serde_json::json!({
             "name": "lx-grill",
-            "description": "Interview the user",
             "scope": "user",
             "source": "system",
         })

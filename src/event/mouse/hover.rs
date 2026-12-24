@@ -193,13 +193,12 @@ pub(crate) fn handle_mouse_moved(
         if update::set_workspace_history_hover(state, None) {
             *dirty = true;
         }
-        // 引用文件夹内容弹窗的边框按钮可提示；其余浮层与紧凑模式一律抑制 tooltip。
-        let tooltip_target =
-            if !view.compact && matches!(state.overlay, Some(Overlay::ReferencedFolderSearch(_))) {
-                ui::tooltip::target_at(view, state, *screen, mouse.column, mouse.row)
-            } else {
-                None
-            };
+        // 引用文件夹内容弹窗的边框按钮可提示；其余浮层一律抑制 tooltip。
+        let tooltip_target = if matches!(state.overlay, Some(Overlay::ReferencedFolderSearch(_))) {
+            ui::tooltip::target_at(view, state, *screen, mouse.column, mouse.row)
+        } else {
+            None
+        };
         if update::set_tooltip_target(state, tooltip_target, Instant::now()) {
             *dirty = true;
         }

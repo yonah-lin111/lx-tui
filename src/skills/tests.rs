@@ -60,7 +60,6 @@ fn matches_exact_case_variant_and_rejects_auxiliary_or_unregistered_files() {
 
     let expected = SkillReadMeta {
         name: "lx-grill".into(),
-        description: "lx-grill desc".into(),
         scope: "user".into(),
         source: "system".into(),
     };
@@ -122,7 +121,6 @@ fn matches_symlinked_skill_directory_and_disabled_entry() {
         matched,
         Some(SkillReadMeta {
             name: "codebase-memory".into(),
-            description: "codebase-memory desc".into(),
             scope: "user".into(),
             source: "lx".into(),
         })
@@ -174,7 +172,15 @@ fn cached_memory_matcher_handles_exact_alias_and_ambiguity() {
     );
     // 重名父目录存在歧义时不猜。
     assert_eq!(
-        match_registered_skill_path_cached_in_entries("/alias/skills/dup/SKILL.md", &entries),
+        match_registered_skill_path_cached_in_entries("/alias/.lx/skills/dup/SKILL.md", &entries),
+        None
+    );
+    // 非已知 skill 根下的普通 skills/ 目录不误匹配。
+    assert_eq!(
+        match_registered_skill_path_cached_in_entries(
+            "/work/docs/skills/lx-grill/SKILL.md",
+            &entries
+        ),
         None
     );
     // 非 skills 根下的未注册目录不误匹配。

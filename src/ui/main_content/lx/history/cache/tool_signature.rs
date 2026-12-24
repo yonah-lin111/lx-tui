@@ -346,11 +346,10 @@ pub(super) fn tool_signature(
             }
         }
         Some(ToolDetailView::Skill(view)) => {
-            hash.write_u8(14);
+            hash.write_u8(15);
             hash.write_str(&view.name);
             hash.write_str(&view.scope);
             hash.write_str(&view.source);
-            hash.write_str(&view.path);
         }
     }
 }

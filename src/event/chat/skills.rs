@@ -219,9 +219,11 @@ fn spawn_refresh(job: ScanJob) {
     };
     handle.spawn_blocking(move || {
         let cached = scan(&job);
+        let entries = cached.entries.clone();
         if let Ok(mut cache) = cache().lock() {
             cache.insert(key, cached);
         }
+        crate::skills::set_cached_entries(entries);
     });
 }
 

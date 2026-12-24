@@ -91,6 +91,9 @@ pub fn apply(action: Action, state: &mut AppState) {
                 compact_layout::toggle_compact_right(state);
                 return;
             }
+            if state.prompt_left {
+                return;
+            }
             state.prompt_collapsed = !state.prompt_collapsed;
             if state.prompt_collapsed {
                 commit_todo_edit(state);

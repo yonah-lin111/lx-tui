@@ -704,7 +704,8 @@ pub(super) fn has_expandable_content_with_group(
                 || command::output_expandable_with_group(call, width, in_group)
         }
         Some(crate::app::state::ToolDetailView::Plan(_))
-        | Some(crate::app::state::ToolDetailView::Ask(_)) => false,
+        | Some(crate::app::state::ToolDetailView::Ask(_))
+        | Some(crate::app::state::ToolDetailView::Skill(_)) => false,
         None if call.name == "update_plan"
             || call.name == crate::chat::tools::ask::ASK_TOOL
             || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL
@@ -726,9 +727,6 @@ pub(super) fn has_expandable_content_with_group(
         }
         Some(crate::app::state::ToolDetailView::Mcp(view)) => {
             mcp::has_more_with_group(call, view, width, in_group)
-        }
-        Some(crate::app::state::ToolDetailView::Skill(view)) => {
-            skill::has_more_with_group(call, view, width, in_group)
         }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             let layout =

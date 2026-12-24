@@ -1,6 +1,6 @@
 # `lx` 已注册 Skill 工具卡片（方案 B）与小宽度单列增强布局（样式 2）：详细设计文档
 
-> 状态：**已实施完成（分支 `feat/lx-skill-card-and-compact-layout-parity`）**
+> 状态：**已合并至 `dev`（原分支 `feat/lx-skill-card-and-compact-layout-parity`，已完成 P0–P3 审查与修复）**
 > 日期：2026-12-23
 > 目标模块：`src/skills/`、`src/chat/tools/`、`src/app/state/`、`src/app/update/`、`src/event/`、`src/input/`、`src/ui/`
 > 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`
@@ -15,7 +15,7 @@
 
 1. **模块一：`src/ui/main_content/lx/` 已注册 Skill 加载卡片重构（方案 B：标准两行工具树身份卡）**
    - **现状痛点**：当前模型通过普通 `read` 工具读取已注册 `SKILL.md`（见 `src/skills/render.rs:12-28`），消息列表中直接渲染为普通 `■ Read` 卡片或混入 `■ Read · N calls` 组，暴露冗长绝对路径（如 `/Users/.../.lx-t-dev/skills/.system/lx-grill/SKILL.md:1-31 (31 lines)`），大折叠 `ToolSummary` 中也混计为 `N reads`，用户难以直观感知 Agent 加载了哪个 Skill。
-   - **目标方案**：保持 `read` 工具执行与模型输出协议不变，对命中已注册 `SKILL.md` 的读取调用识别并派生为独立 `ToolDetailView::Skill(SkillDetailView)`，以 lx 原生标准两行工具树身份卡（`■ Skill` + `└─ <name> (<source> · N lines)`）渲染，支持同组连续合并（`■ Skill · N calls`）、独立计入大折叠（`» 1 skill, 2 reads`）与点击展开查看简介、完整路径及压暗 Markdown 正文预览。
+   - **目标方案**：保持 `read` 工具执行与模型输出协议不变，对命中已注册 `SKILL.md` 的读取调用识别并派生为独立 `ToolDetailView::Skill(SkillDetailView)`，以 lx 原生标准固定两行不可展开工具树身份卡（`■ Skill` + `  └─ <name> · <source>`）渲染，支持同组连续合并（`■ Skill · N calls`）并独立计入大折叠（`» 1 skill, 2 reads`）。
 
 2. **模块二：小宽度应用布局同步宽布局近期演进（样式 2：单列增强版，`width <= 160`）**
    - **现状痛点**：`compact-layout` 最初仅按 `Prompt`/`Todo` 两页设计，而近期宽布局陆续合入了 `Docs`、`Web`、`Files` 等 5 Tab 右栏体系与多项交互增强，导致小宽度模式出现多处明显脱节与 Bug：
@@ -49,7 +49,7 @@
 
 | 维度 | OpenAI Codex CLI | Anthropic Claude Code | OpenCode | 本次 `lx-tui` 采纳设计 |
 | --- | --- | --- | --- | --- |
-| 消息列表展示 | `codex-rs/tui/src/exec_cell/render.rs` + PR #16813：归在 `• Explored -> └ Read SKILL.md (<name> skill)`，不单独展开正文 | `src/tools/SkillTool/UI.tsx`：独立 `Skill(<name>)` + `⎿ Successfully loaded skill`，带元信息 | `packages/tui/src/routes/session/index.tsx` (v2.5.1)：专有 `Skill "{name}"` 行内分支 | 结合 lx 既有 `■ MCP` 身份卡规范，采用方案 B 两行工具树 `■ Skill` + `└─ <name> (<source> · N lines)`，支持展开看压暗正文 |
+| 消息列表展示 | `codex-rs/tui/src/exec_cell/render.rs` + PR #16813：归在 `• Explored -> └ Read SKILL.md (<name> skill)`，不单独展开正文 | `src/tools/SkillTool/UI.tsx`：独立 `Skill(<name>)` + `⎿ Successfully loaded skill`，带元信息 | `packages/tui/src/routes/session/index.tsx` (v2.5.1)：专有 `Skill "{name}"` 行内分支 | 结合 lx 既有 `■ MCP` 身份卡规范，采用精简版固定两行不可展开工具树 `■ Skill` + `  └─ <name> · <source>` |
 | 识别范围 | 仅精确匹配 `SKILL.md`，目录内附属脚本/文档走普通 `Read` | `Skill` 工具只加载 `SKILL.md`，附属文件由模型另行 `Read`/`Bash` | `skill` 工具只加载 `SKILL.md` 并采样返回子文件路径，附属文件另行 `read` | 与三家一致：**仅匹配已注册 `SKILL.md`**，附属文件维持普通 `■ Read` |
 | 路径匹配与历史持久化 | `skills.rs` 仅渲染期对 `skills_all` 做字符串全等匹配，已暴露 symlink/加载时序失配 bug（Issue #34054） | 工具调用记录持久化 `input.skill` 与 `commandName`（Issue #94564） | `packages/opencode/src/tool/skill.ts` 在结果 `metadata` 持久化 `name`/`dir` | `read` 结算时用 `canonicalize` + 原始路径匹配并写入 `result_json.skill` 持久化；旧记录加载时回退查 `cached_entries()`，渲染期零 IO |
 
@@ -62,51 +62,32 @@
 所有文案严格使用英文，字形仅从 `ui::text::agent::STEP_MARK_*` 获取，颜色严格复用 H1-Soft 语义 token（`src/ui/style/lx.rs`）：
 
 ```text
-1. 折叠态（默认，完成态，2 行）：
+1. 默认完成态（固定 2 行，不可展开）：
 ■ Skill
-  └─ lx-grill (system · 31 lines)
+  └─ lx-guide · system
 
 2. 运行态 / 参数流式态（呼吸空心/实心 □/■，暖橙色 #de8f54）：
 □ Skill
-  └─ lx-grill (loading…)
+  └─ lx-guide · system
 
-3. 切片续读态（带 offset/limit，显示行范围与截断提示）：
+3. 项目级 / 用户级来源标签：
 ■ Skill
-  └─ codebase-memory (user · 1-63, 63 lines)
+  └─ codebase-memory · project
 
-4. 失败 / 中断态（红/橙状态词由 header_with_verb 自动附带）：
+4. 失败 / 中断态（红/橙状态词由 header_with_verb 自动附带，单行省略截断）：
 ■ Skill · failed
-  └─ lx-grill — permission denied
+  └─ lx-guide — permission denied
 
 5. 取消态：
 ■ Skill · cancelled
-  └─ lx-grill (cancelled)
+  └─ lx-guide · cancelled
 
-6. 展开态（点击卡片切换 folds.body，正文区灰底 #303030，树连接符不铺底色）：
-■ Skill
-  ├─ lx-grill (system · 31 lines)
-  ├─ Interview the user relentlessly about a plan, architecture, or feature design...
-  ├─ ~/.lx-t-dev/skills/.system/lx-grill/SKILL.md:1-31
-  └─ # lx Grill
-     Act as a rigorous, constructive technical design interviewer...
-     … 24 more lines
-
-7. 同工具合并组（相邻 >=2 次已注册 Skill 读取，组头 ■ Skill · 2 calls）：
+6. 同工具合并组（相邻 >=2 次已注册 Skill 读取，组头 ■ Skill · 2 calls，每项固定 1 行）：
 ■ Skill · 2 calls
-  ├─ lx-grill (system · 31 lines)
-  └─ codebase-memory (user · 63 lines)
+  ├─ lx-guide · system
+  └─ codebase-memory · user
 
-   展开其中第 1 项（独立切换，不展开第 2 项，组内用 8 列二级子树）：
-■ Skill · 2 calls
-  ├─ lx-grill (system · 31 lines)
-  │  ├─ Interview the user relentlessly about a plan...
-  │  ├─ ~/.lx-t-dev/skills/.system/lx-grill/SKILL.md:1-31
-  │  └─ # lx Grill
-  │     Act as a rigorous, constructive technical design...
-  │
-  └─ codebase-memory (user · 63 lines)
-
-8. 大折叠 ToolSummary（折叠/展开前缀 » / «）：
+7. 大折叠 ToolSummary（折叠/展开前缀 » / «）：
 » 1 skill, 2 reads
 » 2 skills, 3 reads, 1 search
 运行态尚无落定项：» Loading skill…
@@ -114,10 +95,9 @@
 
 样式 token 映射：
 - 标题动词 `Skill`：完成 `style::chat_tool_verb()`（`#56b88e`），运行 `style::chat_tool_verb_running()`（`#de8f54` + BOLD），失败/中断/取消沿用 `header_with_verb`；
-- Skill 名称 `<name>`：`style::chat_tool_param()`（柔沙金 `#dfc17a`，折叠/展开/hover 恒不变色）；
-- 元信息 `(<source> · <lines>)`：`style::agent_step_detail()`（dim）；
-- 展开后 `description` 与路径行：`style::muted()`；
-- 展开后 `SKILL.md` 正文：`muted_markdown_lines`（`markdown_render::render_wrapped_literal_rules` + `.patch(style::muted())`）并铺展开态灰底 `style::chat_expanded_bg()`（Indexed 236），上限 `DETAIL_MAX_ROWS = 24` 行。
+- Skill 名称 `<name>`：`style::chat_tool_param()`（柔沙金 `#dfc17a`）；
+- 来源 / 取消后缀 ` · <source>` / ` · cancelled`：`style::agent_step_detail()`（dim）；
+- 失败错误原因：` — ` 用 `style::agent_step_detail()`，错误正文用 `style::md_read_body()` 并按单行预算截断（含极窄宽度防膨胀）。
 
 ### 4.2 数据流与三路派生总览
 
@@ -125,30 +105,31 @@
 read 工具执行（src/chat/tools/read.rs）
   │
   ├─> path::resolve -> target: PathBuf
-  ├─> skills::match_registered_skill(&target)  [canonicalize + 原始路径比对 cached_entries()]
-  │     ├─> [命中已注册 SKILL.md] 组装 SkillReadMeta { name, description, scope, source }
+  ├─> skills::match_registered_skill_path(&target)  [canonicalize + 原始路径比对 cached_entries()]
+  │     ├─> [命中已注册 SKILL.md] 组装 SkillReadMeta { name, scope, source }
   │     └─> [未命中 / 非 SKILL.md / 目录 / 图片] None
   │
   ▼
-ToolExecutionResult::Read { ..., skill: Option<SkillReadMeta> }
+ToolExecutionResult::Read { ..., skill: Option<Box<SkillReadMeta>> }
   │
   ├─> format_for_model(...)  [完全不变，不污染模型上下文]
-  └─> to_result_json(...)    [可选写入 "skill": { "name", "description", "scope", "source" }]
+  └─> to_result_json(...)    [可选写入 "skill": { "name", "scope", "source" }]
   │
   ▼
 ToolDetailView::Skill(SkillDetailView) 派生（三路统一入口）
   ├─> 路径 A（流式早期）：ToolCallView::accept_arguments -> SkillDetailView::from_arguments(args)
   │     └─> 仅查内存 cached_entries()（纯内存路径归一化，零磁盘 IO）
-  ├─> 路径 B（实时结算）：event/chat/tool_calls.rs::detail_of -> ToolDetailView::from_tool
+  ├─> 路径 B（实时结算）：event/chat/tool_calls.rs::detail_of -> ToolDetailView::from_tool / SkillDetailView::from_meta
+  │     └─> 非 Skill 的已落定 `read`（如目录/图片）在 `settle_tool_detail` 中显式清除试探挂载的 Skill
   └─> 路径 C（DB 重载 & Daemon 投影）：update/chat/view.rs & daemon/projection.rs -> derive_tool_detail
-        └─> 优先读 result_json["skill"]；旧库缺失时按 path 回退查 cached_entries()
+        └─> 有正常 `result_json` 时仅走 `from_result_json`（优先读 `result_json["skill"]`，旧库回退查 `cached_entries()`）；仅无结果或错误结果时回退 `from_arguments`
   │
   ▼
 渲染与缓存（src/ui/main_content/lx/history/，严格只读零 IO）
   ├─> tool/group.rs: group_key -> "skill"，display_verb -> "Skill"
   ├─> tool_summary.rs: SummaryStats.skill_done -> "1 skill" / "N skills"
-  ├─> tool/skill.rs: rows_with_group / draw / draw_body / card_regions / has_expandable
-  └─> cache/tool_signature.rs: ToolDetailView::Skill 完整哈希
+  ├─> tool/skill.rs: layout_with_group / rows_with_group / header_cols / draw / draw_body（不可展开）
+  └─> cache/tool_signature.rs: ToolDetailView::Skill 独立 tag 15 哈希（name/scope/source）
 ```
 
 ### 4.3 关键数据结构与核心代码设计
@@ -162,8 +143,6 @@ ToolDetailView::Skill(SkillDetailView) 派生（三路统一入口）
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SkillReadMeta {
     pub name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub description: String,
     /// "project" | "user"
     pub scope: String,
     /// "lx" | "agents" | "system"
@@ -174,16 +153,8 @@ impl SkillReadMeta {
     pub fn from_entry(entry: &SkillEntry) -> Self {
         Self {
             name: entry.name.clone(),
-            description: entry.description.clone(),
-            scope: match entry.scope {
-                SkillScope::Project => "project".to_string(),
-                SkillScope::User => "user".to_string(),
-            },
-            source: match entry.source {
-                SkillSource::Lx => "lx".to_string(),
-                SkillSource::Agents => "agents".to_string(),
-                SkillSource::System => "system".to_string(),
-            },
+            scope: entry.scope.as_str().to_string(),
+            source: entry.source.as_str().to_string(),
         }
     }
 }
@@ -242,108 +213,78 @@ pub fn match_registered_skill_path_cached(raw_path: &str) -> Option<SkillReadMet
 - `cached_entries()` 若在 App 冷启动尚未发起过对话时为空，在 `src/chat/tools/read.rs` 结算路径或 `catalog_prompt` 已填充缓存；对冷启动立即打开历史会话的场景，需在历史加载前确保 `skills::ensure_cache_warmed`（或复用现有 `catalog` 初始化）——若缓存尚未预热，`result_json.skill` 对新记录仍 100% 生效，旧记录也在首次打开工作区刷新 skill 索引后命中。
 - **不把任意仓库里碰巧叫 `SKILL.md` 的未注册文件当 Skill**：`match_registered_skill_path` 严格查 `cached_entries()`，未注册的普通 `SKILL.md` 仍渲染为普通 `■ Read`。
 
-#### 4.3.2 `read` 工具结算写入可选 `skill` 元数据（`src/chat/tools/read.rs` & `output.rs`）
+#### 4.3.2 `read` 工具结算写入可选 `skill` 元数据（`src/chat/tools/types.rs`、`read.rs` & `output.rs`）
 
-1. `src/chat/tools/mod.rs`（`ToolExecutionResult::Read` 变体）新增字段：
+1. `src/chat/tools/types.rs`（`ToolExecutionResult::Read` 变体）新增字段：
    ```rust
    /// 命中已注册 `SKILL.md` 时附带的轻量元数据（不改变模型输出文本，仅用于 UI 卡片与历史回放）。
-   skill: Option<crate::skills::SkillReadMeta>,
+   skill: Option<Box<crate::skills::SkillReadMeta>>,
    ```
 2. `src/chat/tools/read.rs`（`read_file`）：
-   - 仅 `kind == ReadKind::File` 时调用 `crate::skills::match_registered_skill_path(target)`（目录列表与图片恒为 `None`）；
+   - 仅 `kind == ReadKind::File` 时调用 `crate::skills::match_registered_skill_path(target).map(Box::new)`（目录列表与图片恒为 `None`）；
    - `offset_past_eof` 切片同样可携带 `skill`，保持同文件一致性。
-3. `src/chat/tools/output.rs`（`to_result_json`, L801-836）：
+3. `src/chat/tools/output.rs`（`to_result_json`）：
    - 在 `serde_json::json!({...})` 中仅当 `skill.is_some()` 时写入 `"skill": skill`（普通文件 `read` 的 `result_json` 字节级零变化！）；
    - `format_for_model` **零改动**，确保模型看到的 `read` 工具输出完全不变。
 
 #### 4.3.3 `SkillDetailView` 与 `ToolDetailView::Skill`（`src/app/state/lx/chat/tool_view/skill.rs`）
 
-结构完全对齐 `McpDetailView`（`src/app/state/lx/chat/tool_view/mcp.rs`）：
+精简后只保留两行身份展示所需字段：
 
 ```rust
 // src/app/state/lx/chat/tool_view/skill.rs
-/// 已注册 Skill 加载卡片的类型化展示数据（由 `read` 工具读取已注册 `SKILL.md` 派生）。
+/// 已注册 Skill 加载卡片的类型化展示数据（固定两行只读展示，不展开正文）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillDetailView {
     /// Skill 注册名（优先 frontmatter `name`）。
     pub name: String,
-    /// 一行简介（来自 frontmatter `description`，可为空）。
-    pub description: String,
     /// 作用域：`project` / `user`。
     pub scope: String,
     /// 来源：`lx` / `agents` / `system`。
     pub source: String,
-    /// 展示路径（原始或经 project_root / home 缩短后的路径）。
-    pub path: String,
-    /// 读取行范围（完整读取且从第 1 行起时可为 None 或 `1-N`）。
-    pub range: Option<String>,
-    /// 本次读取行数（结算后有值）。
-    pub read_lines: Option<usize>,
-    /// 文件总行数（结算后有值）。
-    pub total_lines: Option<usize>,
-    /// 是否发生截断（需续读）。
-    pub truncated: bool,
-    /// 剥离 YAML frontmatter 后的正文预览行（上限保留前 64 行供渲染层按 24 行截断，避免内存膨胀）。
-    pub preview_lines: Vec<String>,
-    /// 超出 `preview_lines` 保留上限的剩余行数。
-    pub preview_more: usize,
 }
 ```
 
 **关键派生方法**：
+- `SkillDetailView::from_meta(meta: SkillReadMeta) -> Self`：由已匹配的 `SkillReadMeta` 直接构造；
 - `SkillDetailView::from_arguments(arguments_json: &str) -> Option<Self>`：
-  - 解析 `arguments_json` 的 `path`、`offset`、`limit`；
+  - 解析 `arguments_json` 的 `path`；
   - 调 `crate::skills::match_registered_skill_path_cached(&path)`；
-  - 命中即构造初始 `SkillDetailView`（`read_lines: None`，`preview_lines: Vec::new()`），让**流式执行期间**立即显示 `□ Skill` + `└─ lx-grill (loading…)`，避免先闪现 `□ Read` 再跳变！
+  - 命中即构造初始 `SkillDetailView`，让**流式执行期间**立即显示 `□ Skill` + `  └─ lx-guide · system`，避免先闪现 `□ Read` 再跳变；
 - `SkillDetailView::from_result_json(result_json: &str, arguments_json: &str) -> Option<Self>`：
   - 解析 `result_json`，校验 `tool == "read"` 且 `kind == "file"`；
-  - 优先反序列化 `result_json["skill"]` 为 `SkillReadMeta`；
-  - 若旧历史没有 `skill` 字段，则取 `result_json["path"]`（或回退 `arguments_json["path"]`）调用 `match_registered_skill_path_cached`；
-  - 从 `content` 剥离 YAML frontmatter（若首行为 `---` 且后续存在闭合 `---`）并去掉 `read` 的 `{line}: ` 行号前缀，按行切片保留最多 `PREVIEW_LINE_CAP = 64` 行，统计 `preview_more`。
-- `ToolDetailView::preserves_on_empty_settle(&self)`（`src/app/state/lx/chat/tool_view.rs:571`）：
-  - 纳入 `ToolDetailView::Skill(_)`！这样若读取已注册 `SKILL.md` 时发生 `Failed` / `Interrupted` / `Cancelled`（`result_json` 为空），已由 `from_arguments` 派生的 `SkillDetailView` 得以保留，卡片优雅渲染为 `■ Skill · failed` + `└─ lx-grill — <error>`，不会退回裸 `■ Read`。
+  - 优先反序列化 `result_json["skill"]` 为 `SkillReadMeta`（忽略旧库可能存在的额外字段）；
+  - 若旧历史没有 `skill` 字段，则取 `result_json["path"]`（或回退 `arguments_json["path"]`）调用 `match_registered_skill_path_cached`。
+- `ToolDetailView::preserves_on_empty_settle(&self)`（`src/app/state/lx/chat/tool_view.rs:574`）：
+  - 纳入 `ToolDetailView::Skill(_)`；在 `settle_tool_detail` 中，仅当 `call.status != ToolStatus::Completed`（失败/中断/取消）时保留，已成功落定的非 Skill `read`（如目录/图片）显式清除流式期试探挂载的 `Skill`。
 
 **三路接线点（确保实时、DB 重载、Daemon 同步 100% 一致）**：
-1. `src/app/state/lx/chat/steps.rs:170`（`ToolCallView::accept_arguments`）：当 `self.name == "read"` 时尝试 `SkillDetailView::from_arguments(&self.arguments_json)`，命中则置 `self.detail = Some(Box::new(ToolDetailView::Skill(view)))`；
-2. `src/event/chat/tool_calls.rs:410`（`detail_of`）：`ToolExecutionResult::Read { skill: Some(_), .. }` 分支走 `ToolDetailView::from_tool(result_json, arguments_json)` 构造 `ToolDetailView::Skill`；
-3. `src/app/state/lx/chat/tool_view.rs:621`（`from_tool` / `from_result_json`）：当 `tool == "read"` 时**优先**尝试 `SkillDetailView::from_result_json`，未命中再走既有 `file_detail` / `None`；同时覆盖 `src/app/update/chat/view.rs:162`（DB 重载）与 `src/app/update/chat/daemon/projection.rs:398`（Daemon 投影）。
+1. `src/app/state/lx/chat/steps.rs:201`（`ToolCallView::accept_arguments`）：当 `self.name == "read"` 时尝试 `SkillDetailView::from_arguments(&self.arguments_json)`，命中则置 `self.detail = Some(Box::new(ToolDetailView::Skill(view)))`；
+2. `src/event/chat/tool_calls.rs:472`（`detail_of`）：`ToolExecutionResult::Read { skill: Some(meta), .. }` 分支走 `ToolDetailView::from_tool(...)`，若 `result_json` 为 `None` 则回退 `SkillDetailView::from_meta(meta.as_ref().clone())`；
+3. `src/app/state/lx/chat/tool_view.rs:628`（`from_tool`）与 `src/app/update/chat/view.rs:195`（`derive_tool_detail`）：DB 重载与 Daemon 投影对 `name == "read"` 在有正常 `result_json` 时仅走 `SkillDetailView::from_result_json`，仅无结果或错误结果时回退 `from_arguments`。
 
 #### 4.3.4 渲染、合并组、大折叠与缓存指纹
 
 1. **`src/ui/text/agent.rs`**：
    - 新增 `pub const VERB_SKILL: &str = "Skill";`
-   - 新增 `pub const SUMMARY_SKILL_SINGULAR: &str = "skill";`、`pub const SUMMARY_SKILL_PLURAL: &str = "skills";`、`pub const SUMMARY_LOADING_SKILL: &str = "Loading skill…";`
-2. **`src/ui/main_content/lx/history/tool/skill.rs`**（镜像 `mcp.rs` 结构）：
+   - 新增 `pub const SUMMARY_SKILL_SINGULAR: &str = "skill";`、`pub const SUMMARY_SKILL_PLURAL: &str = "skills";`、`pub const SUMMARY_LOADING_SKILL: &str = "Loading skill";`（省略号由 `tool_summary` 统一拼接）。
+2. **`src/ui/main_content/lx/history/tool/skill.rs`**：
    - `identity_node(call, view, width) -> Node`：
-     - 正常完成：`<name>`（`chat_tool_param()`）+ ` (<source_tag> · <lines_part>)`（`agent_step_detail()`），其中：
-       - `source_tag`：优先 `view.source`（`system` / `agents` / `lx`；当 `source == "lx"` 且 `scope == "project"` 显示 `project`，`scope == "user"` 显示 `user`，更符合用户心智）；
-       - `lines_part`：完整读显示 `31 lines`（单行 `1 line`），切片续读显示 `1-63, 63 lines`，截断追加 `, truncated`；
-     - 运行中 / 流式：`<name>` + ` (loading…)`；
-     - 失败 / 中断：`<name>` + ` — <single-line error>`；
-     - 取消：`<name>` + ` (cancelled)`。
-   - `expanded_child_sections(view, width, in_group) -> Vec<Section>`：
-     - Section 1（若 `!view.description.is_empty()`）：单行折叠裁剪或自动换行 `description`（`style::muted()`）；
-     - Section 2：缩短路径（home 替 `~`）+ 可选 `:range`（`style::muted()`）；
-     - Section 3（若 `!view.preview_lines.is_empty()`）：`muted_markdown_lines(&raw, body_width)` 构成 `Node::block(lines)` + `.with_omitted(view.preview_more)`，绘制时仅内容列铺 `style::chat_expanded_bg()`，树连接符列不铺底色；严格遵守 `DETAIL_MAX_ROWS = 24`。
-   - `rows_with_group`、`draw`、`draw_body`、`body_rows`、`card_regions_with_group`、`has_expandable`：
-     - 严格保证 `rows_with_group == draw` 推进物理行数完全相等；
-     - 折叠态与展开态的点击命中区精确覆盖文本列（沿用 `CardCols::Text` 约定，行尾空白不误触）。
+     - 正常/运行：`<name>`（`chat_tool_param()`）+ ` · <source_tag>`（`agent_step_detail()`），其中 `source == "lx"` 按 `scope` 映射为 `project`/`user`，`system`/`agents` 原样显示；
+     - 失败/中断：`<name>` + ` — <single-line error>`（按可用宽度单行省略截断，极窄宽度同样受限不膨胀）；
+     - 取消：`<name>` + ` · cancelled`。
+   - 导出 `layout_with_group`、`rows_with_group`、`header_cols`、`draw`、`draw_body`；固定两行不可展开（`tool.rs` 中 `has_more_content_with_group` 直接返回 `false`，不登记点击展开区）。
 3. **`src/ui/main_content/lx/history/tool/group.rs`**：
    - 新增 `const SKILL_GROUP_KEY: &str = "skill";`
-   - `group_key(call)`：若 `matches!(call.detail.as_deref(), Some(ToolDetailView::Skill(_)))` 返回 `SKILL_GROUP_KEY.to_string()`；
-   - `display_verb(call)`：`Some(ToolDetailView::Skill(_)) => text::agent::VERB_SKILL.to_string()`；
-   - `is_groupable(call)`：返回 `true`（允许相邻多次 Skill 读取合并为 `■ Skill · N calls`，且因 `group_key` 为 `"skill"` 绝不混入 `"read"` 组）；
-   - `body_rows` / `draw_body_animated` / `body_card_regions` 补充 `ToolDetailView::Skill(view)` 分支。
+   - `group_key` 返回 `"skill"`（与普通 `"read"` 隔离），`display_verb` 返回 `VERB_SKILL`，`draw_body_animated` 接入 `ToolDetailView::Skill(view)`。
 4. **`src/ui/main_content/lx/history/tool.rs`**：
-   - `rows_with_group`、`draw_animated`、`has_expandable_content_with_group`、`card_regions_with_group` 全部补齐 `Some(ToolDetailView::Skill(view))` 分支。
+   - `rows_with_group`、`draw_animated`、`has_more_content_with_group`、`header_cols` 全部补齐 `Some(ToolDetailView::Skill(_))` 分支。
 5. **`src/ui/main_content/lx/history/tool_summary.rs`**：
    - `SummaryStats` 新增 `skill_done: usize`；
-   - `collect_stats` 中若 `matches!(call.detail.as_deref(), Some(ToolDetailView::Skill(_)))`：
-     - 运行中设 `first_busy = Some(("skill", None))`（文案 `Loading skill…`）；
-     - 已落定累加 `stats.skill_done += 1`（**不再计入 `read_done`**）；
+   - `collect_stats` 对 `ToolDetailView::Skill(_)` 累加 `skill_done`（不再计入 `read_done`），运行中设 `first_busy = Some(("skill", None))`；
    - `compose_summary_body` 在 `read_done` 之前输出 `1 skill` / `N skills`（如 `» 1 skill, 2 reads`）。
 6. **`src/ui/main_content/lx/history/cache/tool_signature.rs`**：
-   - 为 `ToolDetailView::Skill(view)` 分配独立 tag（如 `14u8`），将 `name`、`description`、`scope`、`source`、`path`、`range`、`read_lines`、`total_lines`、`truncated`、`preview_lines`、`preview_more` 全部写入 hasher，防止展开/结算后命中陈旧快照缓存。
+   - 为 `ToolDetailView::Skill(view)` 分配独立 tag `15u8`（避开 `WorkMode` 的 `14u8`），哈希 `name`、`scope`、`source`。
 
 ---
 
@@ -483,15 +424,17 @@ impl CompactHeaderSpec {
 
 #### 5.3.1 状态字段（`src/app/state.rs`）
 
-在 `AppState`（紧邻 `right_tab`、`right_tab_hover`，L218-220）新增纯视图状态（不落库、默认 `0`）：
+在 `AppState`（紧邻 `right_tab`、`right_tab_hover`）新增纯视图状态（不落库、默认 `0` / `RightTab::Prompt`）：
 ```rust
 /// 右侧容器顶边框 Tab 水平滚动起始下标（窄宽放不下全部 5 个 Tab 时生效）。
 pub right_tab_scroll: usize,
+/// 最近一次已完成顶边框滚动揭示的右栏 Tab（用于捕获程序化切换与缩放后的自动揭示）。
+pub right_tab_revealed: RightTab,
 ```
 新增纯更新函数（`src/app/update/right_panel.rs`）：
-- `scroll_right_tabs_left(state)`：`state.right_tab_scroll = state.right_tab_scroll.saturating_sub(1);`
-- `scroll_right_tabs_right(state, panel_width)`：递增至最大可滚偏移；
-- `reveal_active_right_tab(state, panel_rect)`：当激活 `state.right_tab` 落在当前可见窗口之外时，自动调整 `right_tab_scroll` 使激活 Tab 处于窗口内（在 `select_right_tab` 与主循环 resize/sync 时触发）。
+- `set_right_tab_scroll(state, scroll)`：更新 `right_tab_scroll` 并在变更时清空 `right_tab_hover`；
+- 滚动步进由 `press.rs` 基于 `tab_bar_layout(...).effective_scroll` 与 `max_scroll` 计算并写回；
+- `src/event/session.rs::sync_layout_geometry` 在 `view_changed` / `state.right_tab != state.right_tab_revealed` 时自动调用 `ui::right_panel::reveal_scroll_for` 揭示激活 Tab，在 `rects_changed` 时按 `effective_scroll` 钳制。
 
 #### 5.3.2 布局计算与渲染（`src/ui/right_panel/mod.rs`）
 
@@ -522,9 +465,8 @@ pub struct RightTabBarLayout {
 3. 计算全部 5 个 Tab 的总宽 `total_width = sum(tab_width) + 4`（4 条 `│` 分隔）；
 4. **分支 A（不溢出：`total_width <= inner_budget`）**：按原逻辑完整排列 5 个 Tab，`scroll_left = None`，`scroll_right = None`，`effective_scroll = 0`，`max_scroll = 0`（对宽屏大右栏 100% 行为零变化！）；
 5. **分支 B（溢出：`total_width > inner_budget`）**：
-   - 左右各预留 3 列滚动按钮（`[<]` 贴 `row.x + 1`，`[>]` 贴 `row.right() - 4`，按钮与 Tab 区间各留 1 列空白/边框间隙）；若极窄连按钮 + 1 个 Tab 都放不下，则优先降级仅保留当前 `active` Tab 不溢出；
-   - 计算窗口内可容纳的连续切片 `ALL_RIGHT_TABS[start..end]`：
-     - 先将 `start` 夹在合法范围内，并保证当 `active` 不在 `[start..end)` 时若由渲染兜底优先包含 `active` 或由 `reveal_active_right_tab` 同步；
+   - 左右各预留 3 列滚动按钮（`[<]` 贴 `row.x + 1`，`[>]` 贴 `row.right() - 5`，右端保留 1 列 `─` + `┐`）；若极窄连按钮 + 1 个 Tab 都放不下，则优先降级仅保留当前 `active` Tab 不溢出；
+   - 计算窗口内可容纳的连续切片 `ALL_RIGHT_TABS[start..end]`，`start = scroll.min(max_scroll)`，激活页可见性由 `reveal_scroll_for` 在点击、程序化切 Tab 与缩放时同步保证；
      - `scroll_left = Some(left_rect)`（`start == 0` 时绘制为 `style::muted()` 不可点态，点击仍被顶边框吞掉）；
      - `scroll_right = Some(right_rect)`（`end >= ALL_RIGHT_TABS.len()` 时绘制为 `style::muted()`）；
 6. 保留兼容包装函数 `tab_rects_for(panel, active, scroll)` / `tab_hit(panel, active, scroll, col, row) -> Option<RightTabHit>`（枚举 `Tab(RightTab) | ScrollLeft | ScrollRight`），同步更新 `src/event/mouse/press.rs:298-318` 与 `src/event/mouse/hover.rs:396-403`。
@@ -534,10 +476,10 @@ pub struct RightTabBarLayout {
 | # | 修复项 | 精确代码位置 | 修改设计 |
 | --- | --- | --- | --- |
 | P1 | `Files` 顶栏高亮 Bug | `src/ui/widgets/compact_header.rs:35-38` | `let right_active = state.compact_panel() == Some(CompactPanel::Right);` |
-| P2 | `Files` 滚轮兜底遗漏 | `src/event/mouse/wheel.rs:610-635` | `else if view.compact` 补齐 `RightTab::Files => files::scroll_panel(state, view.right_panel, ...)`（与 L507-510 主路径调用同一滚动辅助函数） |
-| P3 | 恢复底边 `[pin]`/`[unpin]` | `src/ui/controls/panels.rs:112-142, 177-196`、`src/ui/right_panel/mod.rs:186-214` | 新增 `prompt_pin_button_in(panel: Rect, pinned: bool, compact: bool)`：桌面态贴折叠钮左侧（`collapse_x - width - 1`），紧凑态无折叠钮直接贴底边右端（`panel.right() - PANEL_BUTTON_MARGIN - width`）；移除 `prompt_pin_at` 与 `render_panel_buttons` 中对 `[pin]` 的 `!view.compact` 拦截；`right_panel::render_bottom` 在紧凑态且 `Prompt | Todo` 时同步为 `[pin]` 预留右侧宽度，避免工作区作用域文案与 `[pin]` 重叠 |
-| P4 | 恢复悬停 Tooltip | `src/ui/mod.rs:137-144`、`src/ui/tooltip.rs:27,43,100,148`、`src/event/mouse/hover.rs:501`、`src/app/tooltip.rs` | 移除紧凑态总开关拦截；`targets()` 中仅在 `!view.compact` 时注册 `swap_button`；`prompt_pin_button_in(..., view.compact)` 与 `right_panel::tab_bar_layout` 同步接入；新增 4 个 `TooltipTarget` 变体（`CompactLeft` / `CompactRight` / `RightTabScrollLeft` / `RightTabScrollRight`），全英文简短提示文案放 `src/ui/text.rs` |
-| P5 | 复用 `ToggleSidebar` / `TogglePrompt` 切左右栏 + 键位 | `src/app/update.rs:82-113`、`src/input/mod.rs:172-193` | `update::apply` 中当 `state.compact_restore.is_some()` 时：`Action::ToggleSidebar` 调 `compact_layout::toggle_compact_left(state)`、`Action::TogglePrompt` 调 `compact_layout::toggle_compact_right(state)`（绝不修改 `sidebar_collapsed` / `prompt_collapsed` 快照）；`input::route_for_pane` 在 `overlay.is_none() && (focus != FocusedContainer::Panes || pane_lx)` 条件下将 `Alt+1` 映射 `Action::ToggleSidebar`、`Alt+2` 映射 `Action::TogglePrompt`（绝不吞掉原 PTY 终端的键序列，也不与 CSI `Alt+[`、编辑词移动 `Alt+B/F/D` 或 `Alt+↑` 冲突） |
+| P2 | `Files` 滚轮兜底遗漏 | `src/event/mouse/wheel.rs:622-627` | `else if view.compact` 补齐 `RightTab::Files => super::files::handle_files_wheel(...)`（与主路径调用同一滚动辅助函数） |
+| P3 | 恢复底边 `[pin]`/`[unpin]` | `src/ui/controls/panels.rs`、`src/ui/right_panel/mod.rs` | 新增 `prompt_pin_button_in(panel: Rect, pinned: bool, compact: bool)`：桌面态贴折叠钮左侧，紧凑态无折叠钮直接贴底边右端；移除 `prompt_pin_at` 与 `render_panel_buttons` 中对 `[pin]` 的 `!view.compact` 拦截；`right_panel::render_bottom` 在紧凑态且 `Prompt | Todo` 时同步为 `[pin]` 预留右侧宽度 |
+| P4 | 恢复悬停 Tooltip | `src/ui/mod.rs`、`src/ui/tooltip.rs`、`src/event/mouse/hover.rs`、`src/event/mouse/wheel.rs`、`src/app/tooltip.rs`、`src/ui/text/tooltip.rs` | 移除紧凑态全部总开关及残留拦截；`targets()` 中仅在 `!view.compact` 时注册 `swap_button`；`prompt_pin_button_in(..., view.compact)` 与 `right_panel::tab_bar_layout` 同步接入；新增 4 个 `TooltipTarget` 变体（`CompactLeft` / `CompactRight` / `RightTabScrollLeft` / `RightTabScrollRight`），小写英文简短文案放 `src/ui/text/tooltip.rs` |
+| P5 | 复用 `ToggleSidebar` / `TogglePrompt` 切左右栏 + 键位 | `src/app/update.rs:82-117`、`src/input/mod.rs:189-196` | `update::apply` 中当 `state.compact_restore.is_some()` 时：`Action::ToggleSidebar` 调 `compact_layout::toggle_compact_left(state)`、`Action::TogglePrompt` 调 `compact_layout::toggle_compact_right(state)`（不改 `sidebar_collapsed`/`prompt_collapsed`）；桌面态 `prompt_left == true` 时忽略 `Action::TogglePrompt`；`input::route_for_pane` 在 `overlay.is_none() && (focus != FocusedContainer::Panes || pane_lx)` 条件下将 `Alt+1` 映射 `Action::ToggleSidebar`、`Alt+2` 映射 `Action::TogglePrompt`（绝不吞掉原 PTY 终端的键序列） |
 
 ---
 
@@ -546,7 +488,7 @@ pub struct RightTabBarLayout {
 1. **纯层边界**：
    - `src/app/` 仅操作状态，不引入 `ui/`，不做磁盘 IO（`SkillDetailView::from_arguments` / 回退查询仅读 `skills::cached_entries()` 内存快照）；
    - `src/ui/` 严格只读 `&AppState`，不改状态、不做 IO；
-   - 所有新增用户可见英文文案与字形常量统一收口在 `src/ui/text/agent.rs`、`src/ui/text/compact.rs`、`src/ui/text.rs`。
+   - 所有新增用户可见英文文案与字形常量统一收口在 `src/ui/text/agent.rs`、`src/ui/text/compact.rs`、`src/ui/text/tooltip.rs`。
 2. **禁止 `unwrap()`/`expect()`**：生产路径全部使用 `Option`/`Result` 与饱和算术（`saturating_add`/`saturating_sub`）。
 3. **测试文件组织**：全部新增单元测试写入外部 `tests.rs` 或 `tests/<topic>.rs`，禁止在实现文件内联 `#[test]`。
 4. **既有单测对齐清单**（因行为有意升级而必须同步更新断言）：
@@ -582,5 +524,5 @@ pub struct RightTabBarLayout {
    - `cargo fmt --check`
    - `cargo clippy --all-targets -- -D warnings`
 4. **交互外观手工确认项（由用户 `cargo run` 实测）**：
-   - 在 `lx` 中触发模型读取已注册 skill（如 `lx-grill`）与普通文件，确认 `■ Skill` 折叠/展开、相邻合并、`» N skill(s)` 大折叠与历史重载后展示一致；
+   - 在 `lx` 中触发模型读取已注册 skill（如 `lx-guide` / `lx-grill`）与普通文件，确认 `■ Skill` 固定两行身份卡（`  └─ <name> · <source>`，不可展开）、相邻合并、`» N skill(s)` 大折叠与历史重载后展示一致；
    - 将终端窗口缩窄至 `<= 160`、`~52`、`~40` 列，实测 `[ws*]`、动态 `[Files]` 高亮、`[EXIT]`/`[x]`、5-Tab `[<]`/`[>]` 滚动、`Files` 滚轮、`[pin]`、悬停 Tooltip 与 `Alt+1`/`Alt+2` 切换。

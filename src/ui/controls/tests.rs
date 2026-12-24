@@ -258,6 +258,18 @@ fn compact_prompt_and_todo_show_pin_button_at_bottom_right_edge() {
         .collect();
     assert_eq!(rendered, text::PROMPT_UNPINNED_LABEL);
 
+    // Todo 面板与已钉住 [unpin] 状态同样在紧凑底边右端可见且可命中。
+    state.right_tab = crate::app::state::RightTab::Todo;
+    state.set_focus(crate::app::state::FocusedContainer::Todo);
+    state.prompt_pinned = Some(0);
+    let view_todo = layout::compute_for_state(Rect::new(0, 0, 60, 20), &config, &state);
+    let unpin = prompt_pin_button_in(view_todo.right_panel, true, true).expect("compact unpin");
+    assert_eq!(
+        unpin.right(),
+        view_todo.right_panel.right() - PANEL_BUTTON_MARGIN
+    );
+    assert!(prompt_pin_at(&view_todo, &state, unpin.x, unpin.y));
+
     // 切到 Files Tab 时隐藏 [pin]。
     state.right_tab = crate::app::state::RightTab::Files;
     state.set_focus(crate::app::state::FocusedContainer::Files);

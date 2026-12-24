@@ -54,7 +54,12 @@ pub fn settle_tool_detail(
             && call
                 .detail
                 .as_deref()
-                .is_some_and(crate::app::state::ToolDetailView::preserves_on_empty_settle)
+                .is_some_and(|existing| match existing {
+                    crate::app::state::ToolDetailView::Skill(_) => {
+                        call.status != crate::app::state::ToolStatus::Completed
+                    }
+                    other => other.preserves_on_empty_settle(),
+                })
         {
             return false;
         }

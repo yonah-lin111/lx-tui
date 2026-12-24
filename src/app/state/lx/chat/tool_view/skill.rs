@@ -16,17 +16,24 @@ pub struct SkillDetailView {
     pub scope: String,
     /// 来源：`"lx"` / `"agents"` / `"system"`。
     pub source: String,
-    /// 原始路径。
-    pub path: String,
 }
 
 impl SkillDetailView {
+    /// 从已匹配的轻量元数据直接构造展示视图。
+    pub fn from_meta(meta: SkillReadMeta) -> Self {
+        Self {
+            name: meta.name,
+            scope: meta.scope,
+            source: meta.source,
+        }
+    }
+
     /// 流式参数早期派生（纯内存零 IO）：参数到达 `path` 且命中已注册 `SKILL.md` 时立即构造。
     pub fn from_arguments(arguments_json: &str) -> Option<Self> {
         let value: Value = serde_json::from_str(arguments_json).ok()?;
         let path = value.get("path").and_then(Value::as_str)?.trim();
         let meta = match_registered_skill_path_cached(path)?;
-        Some(Self::from_meta(meta, path))
+        Some(Self::from_meta(meta))
     }
 
     /// 测试辅助：使用显式注册表切片做纯内存参数派生，避免并行单测竞争全局缓存。
@@ -38,7 +45,7 @@ impl SkillDetailView {
         let value: Value = serde_json::from_str(arguments_json).ok()?;
         let path = value.get("path").and_then(Value::as_str)?.trim();
         let meta = match_registered_skill_path_cached_in_entries(path, entries)?;
-        Some(Self::from_meta(meta, path))
+        Some(Self::from_meta(meta))
     }
 
     /// 结算 / 历史重载统一派生：优先读取 `result_json["skill"]`，旧历史缺失时回退查内存注册表。
@@ -68,41 +75,36 @@ impl SkillDetailView {
         if value.get("kind").and_then(Value::as_str) != Some("file") {
             return None;
         }
-        let arg_path = serde_json::from_str::<Value>(arguments_json)
-            .ok()
-            .and_then(|v| {
-                v.get("path")
-                    .and_then(Value::as_str)
-                    .map(|s| s.trim().to_string())
-            })
-            .filter(|s| !s.is_empty());
+        if let Some(meta) = value
+            .get("skill")
+            .and_then(|v| serde_json::from_value::<SkillReadMeta>(v.clone()).ok())
+        {
+            return Some(Self::from_meta(meta));
+        }
+
         let path = value
             .get("path")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
-            .or(arg_path)
-            .unwrap_or_default();
-
-        let meta = value
-            .get("skill")
-            .and_then(|v| serde_json::from_value::<SkillReadMeta>(v.clone()).ok())
-            .or_else(|| match entries {
-                Some(slice) => match_registered_skill_path_cached_in_entries(&path, slice),
-                None => match_registered_skill_path_cached(&path),
+            .or_else(|| {
+                serde_json::from_str::<Value>(arguments_json)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("path")
+                            .and_then(Value::as_str)
+                            .map(|s| s.trim().to_string())
+                    })
+                    .filter(|s| !s.is_empty())
             })?;
 
-        Some(Self::from_meta(meta, &path))
-    }
+        let meta = match entries {
+            Some(slice) => match_registered_skill_path_cached_in_entries(&path, slice),
+            None => match_registered_skill_path_cached(&path),
+        }?;
 
-    fn from_meta(meta: SkillReadMeta, path: &str) -> Self {
-        Self {
-            name: meta.name,
-            scope: meta.scope,
-            source: meta.source,
-            path: path.to_string(),
-        }
+        Some(Self::from_meta(meta))
     }
 }
 

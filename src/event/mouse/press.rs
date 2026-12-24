@@ -184,7 +184,9 @@ pub(crate) fn handle_mouse_down_left(
             *dirty = true;
             return;
         }
-        if !view.tab_bar.contains((mouse.column, mouse.row).into()) {
+        if !view.tab_bar.contains((mouse.column, mouse.row).into())
+            && !ui::exit_button_at(view, mouse.column, mouse.row)
+        {
             return;
         }
     }
@@ -317,20 +319,30 @@ pub(crate) fn handle_mouse_down_left(
                 if update::set_right_tab_scroll(state, revealed) {
                     *dirty = true;
                 }
+                state.right_tab_revealed = state.right_tab;
             }
             ui::right_panel::RightTabHit::ScrollLeft => {
-                if update::scroll_right_tabs_left(state) {
+                let layout = ui::right_panel::tab_bar_layout(
+                    view.right_panel,
+                    state.right_tab,
+                    state.right_tab_scroll,
+                );
+                let next = layout.effective_scroll.saturating_sub(1);
+                if update::set_right_tab_scroll(state, next) {
                     *dirty = true;
                 }
             }
             ui::right_panel::RightTabHit::ScrollRight => {
-                let max_scroll = ui::right_panel::tab_bar_layout(
+                let layout = ui::right_panel::tab_bar_layout(
                     view.right_panel,
                     state.right_tab,
                     state.right_tab_scroll,
-                )
-                .max_scroll;
-                if update::scroll_right_tabs_right(state, max_scroll) {
+                );
+                let next = layout
+                    .effective_scroll
+                    .saturating_add(1)
+                    .min(layout.max_scroll);
+                if update::set_right_tab_scroll(state, next) {
                     *dirty = true;
                 }
             }
