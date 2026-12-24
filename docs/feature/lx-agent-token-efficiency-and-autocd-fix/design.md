@@ -247,7 +247,7 @@ pub defer_threshold: Option<usize>,
 
 #### 第 3 层：Auto-Compact 触发上限与防抖（`src/chat/agent_loop/auto_compact.rs`）
 - **1M 大窗口封顶**：
-  - 新增常量：`pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 260_000;`（当前以常量封顶，后续可按需接入设置页配置）。
+  - 新增常量：`pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 360_000;`（对齐 Claude Code 1M 模型的 ~367K 平衡点，先让 200K 零成本 Micro-Compact 吸收大部分压力，后续可按需接入设置页配置）。
   - 有效触发阈值改为：
     ```rust
     let pct_limit = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;

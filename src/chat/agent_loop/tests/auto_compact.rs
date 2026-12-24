@@ -54,24 +54,24 @@ fn case_b_high_cache_usage_never_double_counts_cache_or_covered_assistant_items(
         }],
     );
     ctx.record_measured_step(Usage {
-        input: Some(259_900),
+        input: Some(359_900),
         output: Some(99),
-        cache_read: Some(250_000),
+        cache_read: Some(350_000),
         ..Default::default()
     });
-    // 刚记录完锚点且尚无新工具结果时，预测值精确等于实测 259,999（未达 260,000 封顶触发线）。
-    assert_eq!(ctx.predicted_next_tokens(), 259_999);
+    // 刚记录完锚点且尚无新工具结果时，预测值精确等于实测 359,999（未达 360,000 封顶触发线）。
+    assert_eq!(ctx.predicted_next_tokens(), 359_999);
     let (due_below, _, _) = ctx.auto_compact_trigger_state();
     assert!(
         !due_below,
-        "259,999/1,000,000 未达 260,000 封顶触发线不应提前触发"
+        "359,999/1,000,000 未达 360,000 封顶触发线不应提前触发"
     );
 
-    // 追加 4 字符工具结果（+1 token）-> 精确命中 260,000 封顶触发线。
+    // 追加 4 字符工具结果（+1 token）-> 精确命中 360,000 封顶触发线。
     ctx.push_tool_result("c1", "done".into(), false, Vec::new());
-    assert_eq!(ctx.predicted_next_tokens(), 260_000);
+    assert_eq!(ctx.predicted_next_tokens(), 360_000);
     let (due_exact, _, _) = ctx.auto_compact_trigger_state();
-    assert!(due_exact, "260,000/1,000,000 必须命中 260K 封顶触发线");
+    assert!(due_exact, "360,000/1,000,000 必须命中 360K 封顶触发线");
 }
 
 #[test]
@@ -360,38 +360,38 @@ async fn soft_threshold_compact_failure_backs_off_across_minor_item_growth() {
     );
 }
 
-/// 1M 大窗口模型不得拖到 900K 才压缩，必须在 `DEFAULT_AUTO_COMPACT_CAP_TOKENS`（260K）触发。
+/// 1M 大窗口模型不得拖到 900K 才压缩，必须在 `DEFAULT_AUTO_COMPACT_CAP_TOKENS`（360K）触发。
 #[test]
-fn one_million_window_caps_auto_compact_trigger_at_260k() {
+fn one_million_window_caps_auto_compact_trigger_at_360k() {
     let mut ctx = main_context(1_000_000, None);
     *ctx.items_mut() = vec![ModelItem::UserText("task".into())];
     ctx.record_measured_step(Usage {
-        input: Some(259_000),
+        input: Some(359_000),
         output: Some(500),
         ..Default::default()
     });
     assert!(
         !ctx.auto_compact_trigger_state().0,
-        "below 260K should not trigger"
+        "below 360K should not trigger"
     );
 
     ctx.record_measured_step(Usage {
-        input: Some(260_000),
+        input: Some(360_000),
         output: Some(1_000),
         ..Default::default()
     });
     assert!(
         ctx.auto_compact_trigger_state().0,
-        "at 261K on 1M window must trigger auto-compact cap"
+        "at 361K on 1M window must trigger auto-compact cap"
     );
 }
 
-/// Auto-Compact 触发前优先尝试零 LLM 成本 Micro-Compact；若清理后已回落到 260K 触发线以下，
+/// Auto-Compact 触发前优先尝试零 LLM 成本 Micro-Compact；若清理后已回落到 360K 触发线以下，
 /// 不得发起 LLM 摘要请求。
 #[tokio::test]
 async fn auto_compact_tries_micro_compact_first_and_skips_llm_when_below_threshold() {
     let mut items = vec![ModelItem::UserText("long task".into())];
-    // 20 个工具 × 60 KiB ≈ 300K tokens（超过 260K 封顶，但清掉最老 10 个后仅剩 ~150K）。
+    // 20 个工具 × 80 KiB ≈ 400K tokens（超过 360K 封顶，但清掉最老 10 个后仅剩 ~200K）。
     for i in 0..20 {
         let cid = format!("c{i}");
         items.push(ModelItem::AssistantToolCall {
@@ -402,7 +402,7 @@ async fn auto_compact_tries_micro_compact_first_and_skips_llm_when_below_thresho
         });
         items.push(ModelItem::ToolResult {
             call_id: cid,
-            content: "a".repeat(60 * 1024),
+            content: "a".repeat(80 * 1024),
             is_error: false,
             images: Vec::new(),
         });
@@ -434,7 +434,7 @@ async fn auto_compact_tries_micro_compact_first_and_skips_llm_when_below_thresho
     assert_eq!(
         *summary_calls.lock().expect("lock"),
         0,
-        "LLM summarizer must be skipped when micro-compact brings context below 260K"
+        "LLM summarizer must be skipped when micro-compact brings context below 360K"
     );
     assert!(!ctx.auto_compact_trigger_state().0);
 }

@@ -20,8 +20,9 @@ use super::{
 
 /// 单段长轮自动压缩后在内存中保留的尾部完整条数（保护最新工具结果与未完成上下文）。
 const IN_TURN_RETAIN_TAIL_ITEMS: usize = 4;
-/// 自动压缩默认封顶阈值（260K tokens）：避免 1M 大窗口拖到 900K 才压缩造成成本爆炸与上下文退化。
-pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 260_000;
+/// 自动压缩默认封顶阈值（360K tokens）：对齐 1M 模型长会话平衡点（~367K），
+/// 避免 1M 大窗口拖到 900K 才压缩，同时让 200K 零成本 Micro-Compact 先吸收大部分压力。
+pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 360_000;
 /// 连续净回收 <10% 触发防抖熔断的次数上限（参考 Claude Code 3 次防抖）。
 const MAX_CONSECUTIVE_INEFFECTIVE_COMPACTS: u8 = 3;
 
@@ -59,7 +60,7 @@ impl ModelContext {
 
     /// 计算是否达到自动压缩触发条件：返回 `(due, predicted, window)`。
     ///
-    /// 触发规则：`predicted >= min(window * 90%, 260K) || predicted + reserve >= window`。
+    /// 触发规则：`predicted >= min(window * 90%, 360K) || predicted + reserve >= window`。
     pub(crate) fn auto_compact_trigger_state(&self) -> (bool, u64, u64) {
         let window = self
             .context_limit

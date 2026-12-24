@@ -83,7 +83,7 @@
 
 ### Task 4.3：第 3 层——Auto-Compact 260K 封顶与防抖熔断
 - [x] 修改 `src/chat/agent_loop/auto_compact.rs`：
-  - 将默认自动压缩触发阈值改为 `min(window * 90%, DEFAULT_AUTO_COMPACT_CAP_TOKENS)`（`260_000`，支持配置覆写）；
+  - 将默认自动压缩触发阈值改为 `min(window * 90%, DEFAULT_AUTO_COMPACT_CAP_TOKENS)`（`360_000`，Micro-Compact 软上限仍为 `200_000`）；
   - 在发起 LLM 摘要前先尝试 `maybe_micro_compact`，若清理后已低于触发线则跳过 LLM 摘要；
   - 增加 3 次连续无效压缩防抖熔断（3 步内连续触发 3 次且净回收 < 10% 时暂停自动压缩并记录英文告警）。
 - [x] 外部单测：验证 1M 窗口在 200K 先触发 Micro-Compact、260K 封顶触发 Auto-Compact、跨轮 `assemble()` 占位符逐字节一致、3 次防抖生效。
