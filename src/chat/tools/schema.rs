@@ -444,6 +444,101 @@ pub fn turn_tools_for_subagent(
     turn_tools_for_subagent_model(surface, capabilities, mcp, subagents, None)
 }
 
+/// 延迟加载模式的 `mcp_search` 工具声明（全英文，保持缓存稳定）。
+pub fn mcp_search_decl() -> super::types::ToolDecl {
+    super::types::ToolDecl {
+        name: super::types::MCP_SEARCH_TOOL.to_string(),
+        description: "Search connected MCP servers for deferred tool definitions and parameter schemas. Call this before using `mcp_call` when you need a tool's exact name or parameters.".to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Keywords, tool name, or server name to search (empty string lists available tools)."
+                },
+                "server": {
+                    "type": "string",
+                    "description": "Optional MCP server name filter."
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20,
+                    "description": "Maximum number of matching tools to return (default 8)."
+                }
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// 延迟加载模式的 `mcp_call` 代理工具声明（全英文，保持 `tools` 数组恒定）。
+pub fn mcp_call_decl() -> super::types::ToolDecl {
+    super::types::ToolDecl {
+        name: super::types::MCP_CALL_TOOL.to_string(),
+        description: "Invoke a deferred MCP tool by its qualified name (`mcp__<server>__<tool>` or `<server>:<tool>`). Use `mcp_search` first if you need to check its parameter schema.".to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "tool": {
+                    "type": "string",
+                    "description": "Target MCP tool name (`mcp__<server>__<tool>` or `<server>:<tool>`)."
+                },
+                "arguments": {
+                    "type": "object",
+                    "description": "JSON object of arguments matching the target tool's parameter schema."
+                }
+            },
+            "required": ["tool"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// 将 MCP 工具追加到工具声明列表：未超阈值时直出；超过延迟阈值时仅直出 `always_load` server 工具并附带 `mcp_search` + `mcp_call`。
+fn append_mcp_tool_decls(
+    decls: &mut Vec<super::types::ToolDecl>,
+    mcp: &crate::mcp::McpToolSnapshot,
+    read_only_only: bool,
+) {
+    if mcp.is_deferred_mode() {
+        let mut has_deferred = false;
+        for tool in mcp.tools() {
+            if read_only_only && !super::is_mcp_tool_read_only(tool) {
+                continue;
+            }
+            if mcp.is_server_always_load(&tool.server) {
+                decls.push(super::types::ToolDecl {
+                    name: tool.qualified.clone(),
+                    description: tool.description.clone(),
+                    parameters: tool.parameters.clone(),
+                });
+            } else {
+                has_deferred = true;
+            }
+        }
+        if has_deferred {
+            decls.push(mcp_search_decl());
+            decls.push(mcp_call_decl());
+        }
+    } else {
+        decls.extend(
+            mcp.tools()
+                .iter()
+                .filter(|tool| !read_only_only || super::is_mcp_tool_read_only(tool))
+                .map(|tool| super::types::ToolDecl {
+                    name: tool.qualified.clone(),
+                    description: tool.description.clone(),
+                    parameters: tool.parameters.clone(),
+                }),
+        );
+    }
+    if mcp.has_resources() {
+        decls.extend(resource_tools());
+    }
+}
+
 /// 子 agent 轮次的完整工具声明（按模型族路由 `edit` / `apply_patch` 与 `RoleCapabilities` 裁剪）。
 pub fn turn_tools_for_subagent_model(
     surface: crate::chat::agent::ToolSurface,
@@ -458,19 +553,7 @@ pub fn turn_tools_for_subagent_model(
     }
     if capabilities.allow_mcp {
         let read_only_only = matches!(surface, crate::chat::agent::ToolSurface::Explorer);
-        decls.extend(
-            mcp.tools()
-                .iter()
-                .filter(|tool| !read_only_only || super::is_mcp_tool_read_only(tool))
-                .map(|tool| super::types::ToolDecl {
-                    name: tool.qualified.clone(),
-                    description: tool.description.clone(),
-                    parameters: tool.parameters.clone(),
-                }),
-        );
-        if mcp.has_resources() {
-            decls.extend(resource_tools());
-        }
+        append_mcp_tool_decls(&mut decls, mcp, read_only_only);
     }
     decls
 }
@@ -480,19 +563,7 @@ pub fn turn_tools_for_subagent_model(
 /// 未通过只读策略的 MCP 工具一律不声明；resources 三个工具本身只读。
 pub fn turn_tools_for_btw(mcp: &crate::mcp::McpToolSnapshot) -> Vec<super::types::ToolDecl> {
     let mut decls = builtin_tools(crate::chat::agent::ToolSurface::Btw);
-    decls.extend(
-        mcp.tools()
-            .iter()
-            .filter(|tool| super::is_mcp_tool_read_only(tool))
-            .map(|tool| super::types::ToolDecl {
-                name: tool.qualified.clone(),
-                description: tool.description.clone(),
-                parameters: tool.parameters.clone(),
-            }),
-    );
-    if mcp.has_resources() {
-        decls.extend(resource_tools());
-    }
+    append_mcp_tool_decls(&mut decls, mcp, true);
     decls
 }
 

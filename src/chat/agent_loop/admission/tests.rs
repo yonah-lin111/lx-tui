@@ -392,3 +392,67 @@ fn plan_mode_blocks_unfiltered_write_and_exec_tools() {
         "request_build must be allowed in Plan mode"
     );
 }
+
+/// 延迟加载模式：非 always_load 的 MCP 工具超过阈值时仅声明 always_load + mcp_search + mcp_call，
+/// 且 Plan 模式下 mcp_call 必须拦截非只读目标工具、放行只读目标工具。
+#[test]
+fn deferred_mcp_mode_schema_and_plan_admission() {
+    use crate::mcp::{McpToolEntry, McpToolSnapshot};
+
+    let make = |server: &str, raw: &str, ro: bool| McpToolEntry {
+        server: server.into(),
+        raw_name: raw.into(),
+        qualified: format!("mcp__{server}__{raw}"),
+        description: format!("{server} {raw}"),
+        parameters: json!({"type": "object"}),
+        read_only_hint: ro,
+        destructive_hint: !ro,
+    };
+    let mut entries = vec![make("codegraph", "codegraph_explore", true)];
+    for i in 0..9 {
+        entries.push(make("ssh-manager", &format!("op_{i}"), i == 0));
+    }
+    let snap = McpToolSnapshot::for_test(entries)
+        .with_always_load_servers(["codegraph".to_string()])
+        .with_defer_threshold(8);
+    assert!(snap.is_deferred_mode());
+
+    let decls = crate::chat::tools::turn_tools_with_subagents_for_model(
+        crate::chat::agent::ToolSurface::Main,
+        &snap,
+        None,
+        None,
+    );
+    let names: Vec<&str> = decls.iter().map(|d| d.name.as_str()).collect();
+    assert!(names.contains(&"mcp__codegraph__codegraph_explore"));
+    assert!(names.contains(&"mcp_search"));
+    assert!(names.contains(&"mcp_call"));
+    assert!(!names.contains(&"mcp__ssh-manager__op_1"));
+
+    let mut req = bare_request();
+    req.tools = Arc::new(decls);
+    let ctx =
+        ModelContext::new(req, std::env::temp_dir()).with_work_mode(WorkMode::Plan, 1, Vec::new());
+
+    // Plan 模式放行 mcp_search 与只读 mcp_call，拦截非只读 mcp_call。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call("mcp_search", json!({"query": "ssh"})),
+            Some(&snap)
+        )
+        .is_none()
+    );
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "mcp_call",
+                json!({"tool": "ssh-manager:op_1", "arguments": {}})
+            ),
+            Some(&snap)
+        )
+        .is_some(),
+        "non-read-only mcp_call must be blocked in Plan mode"
+    );
+}

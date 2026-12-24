@@ -529,6 +529,10 @@ impl ToolExecutor for AgentTools {
     ) -> Option<ToolExecutionResult> {
         let result = if crate::mcp::is_mcp_tool(&call.name) {
             self.execute_mcp(call, cancel).await
+        } else if call.name == crate::chat::tools::MCP_SEARCH_TOOL {
+            self.execute_mcp_search(call)
+        } else if call.name == crate::chat::tools::MCP_CALL_TOOL {
+            self.execute_mcp_call_proxy(call, cancel).await
         } else if matches!(
             call.name.as_str(),
             "list_resources" | "list_resource_templates" | "read_resource"
@@ -585,6 +589,11 @@ impl AgentTools {
                 let (_tx, cancel) = tokio::sync::watch::channel(false);
                 self.execute_mcp(call, cancel).await
             }
+            name if name == crate::chat::tools::MCP_SEARCH_TOOL => self.execute_mcp_search(call),
+            name if name == crate::chat::tools::MCP_CALL_TOOL => {
+                let (_tx, cancel) = tokio::sync::watch::channel(false);
+                self.execute_mcp_call_proxy(call, cancel).await
+            }
             "list_resources" | "list_resource_templates" | "read_resource" => {
                 let (_tx, cancel) = tokio::sync::watch::channel(false);
                 self.execute_mcp_resource(call, cancel).await
@@ -621,6 +630,119 @@ impl AgentTools {
             turn.observe(&call.name, &result);
         }
         result
+    }
+
+    /// 执行延迟加载模式下的本地只读 `mcp_search` 工具（不触发网络/进程 IO）。
+    fn execute_mcp_search(&self, call: &ReadyToolCall) -> ToolExecutionResult {
+        use crate::chat::tools::{McpToolResult, ToolErrorCode, ToolFailure};
+        let Some(mcp) = &self.mcp else {
+            return ToolFailure::new(
+                ToolErrorCode::McpError,
+                "no MCP servers are connected in this session",
+            )
+            .into_result(Vec::new());
+        };
+        let parsed: serde_json::Value = match serde_json::from_str(&call.arguments_json) {
+            Ok(v) => v,
+            Err(err) => {
+                return ToolFailure::new(
+                    ToolErrorCode::InvalidArguments,
+                    format!("invalid mcp_search arguments: {err}"),
+                )
+                .into_result(Vec::new());
+            }
+        };
+        let query = parsed
+            .get("query")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let server = parsed.get("server").and_then(serde_json::Value::as_str);
+        let limit = parsed
+            .get("limit")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(crate::mcp::search::DEFAULT_SEARCH_LIMIT);
+        let search_res =
+            crate::mcp::search::search_mcp_tools(&mcp.snapshot, query, server, false, limit);
+        let text = crate::mcp::search::format_search_result_for_model(&search_res);
+        ToolExecutionResult::Mcp(Box::new(McpToolResult {
+            server: "mcp".to_string(),
+            tool: crate::chat::tools::MCP_SEARCH_TOOL.to_string(),
+            text,
+            images: Vec::new(),
+            images_omitted: 0,
+            duration_ms: Some(0),
+            truncated: false,
+        }))
+    }
+
+    /// 执行延迟加载模式下的 `mcp_call` 代理工具：解析目标工具名并复用现有 `execute_mcp` 管线。
+    async fn execute_mcp_call_proxy(
+        &self,
+        call: &ReadyToolCall,
+        cancel: tokio::sync::watch::Receiver<bool>,
+    ) -> ToolExecutionResult {
+        use crate::chat::tools::{ToolErrorCode, ToolFailure};
+        let Some(mcp) = &self.mcp else {
+            return ToolFailure::new(
+                ToolErrorCode::McpError,
+                "no MCP servers are connected in this session",
+            )
+            .into_result(Vec::new());
+        };
+        let parsed: serde_json::Value = match serde_json::from_str(&call.arguments_json) {
+            Ok(v) => v,
+            Err(err) => {
+                return ToolFailure::new(
+                    ToolErrorCode::InvalidArguments,
+                    format!("invalid mcp_call arguments: {err}"),
+                )
+                .into_result(Vec::new());
+            }
+        };
+        let Some(raw_tool) = parsed
+            .get("tool")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return ToolFailure::new(
+                ToolErrorCode::InvalidArguments,
+                "mcp_call requires a non-empty string 'tool' field",
+            )
+            .into_result(Vec::new());
+        };
+        let Some(entry) = crate::mcp::search::resolve_mcp_call_target(&mcp.snapshot, raw_tool)
+        else {
+            return ToolFailure::new(
+                ToolErrorCode::UnknownTool,
+                format!(
+                    "MCP tool '{raw_tool}' not found in active snapshot; call `mcp_search` to discover valid tool names."
+                ),
+            )
+            .into_result(Vec::new());
+        };
+        let target_args = match parsed.get("arguments") {
+            None | Some(serde_json::Value::Null) => "{}".to_string(),
+            Some(obj @ serde_json::Value::Object(_)) => {
+                serde_json::to_string(obj).unwrap_or_else(|_| "{}".to_string())
+            }
+            Some(_) => {
+                return ToolFailure::new(
+                    ToolErrorCode::InvalidArguments,
+                    "mcp_call 'arguments' must be a JSON object",
+                )
+                .into_result(Vec::new());
+            }
+        };
+        let proxied = ReadyToolCall {
+            call_id: call.call_id.clone(),
+            name: entry.qualified.clone(),
+            arguments_json: target_args,
+            ordinal: call.ordinal,
+            provider_metadata_json: call.provider_metadata_json.clone(),
+        };
+        self.execute_mcp(&proxied, cancel).await
     }
 }
 

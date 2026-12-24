@@ -54,6 +54,46 @@ pub(super) fn check_tool_admission(
     let is_btw = matches!(context.request.purpose, RequestPurpose::Btw);
     let read_only_mcp_required = context.work_mode == WorkMode::Plan || is_explorer || is_btw;
 
+    if read_only_mcp_required && call.name == crate::chat::tools::MCP_CALL_TOOL {
+        let Some(snap) = live_mcp else {
+            return Some(deny(
+                "MCP tool call cannot be verified against a live read-only snapshot.",
+            ));
+        };
+        let Some(raw_target) = extract_json_field(&call.arguments_json, "tool") else {
+            return Some(deny(
+                "mcp_call requires a non-empty 'tool' name to verify read-only permissions.",
+            ));
+        };
+        let Some(entry) = crate::mcp::search::resolve_mcp_call_target(snap, &raw_target) else {
+            return Some(deny(format!(
+                "MCP tool '{}' is not present in the active MCP snapshot.",
+                raw_target
+            )));
+        };
+        let mcp_allowed = if context.work_mode == WorkMode::Plan && !is_explorer && !is_btw {
+            is_mcp_tool_allowed_in_plan(entry, context.plan_mode_config())
+        } else {
+            is_mcp_tool_read_only(entry)
+        };
+        if !mcp_allowed {
+            return Some(deny(format!(
+                "MCP tool '{}' is not permitted in read-only mode.",
+                entry.qualified
+            )));
+        }
+        let target_args_json = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+            .ok()
+            .and_then(|v| v.get("arguments").cloned())
+            .and_then(|v| serde_json::to_string(&v).ok())
+            .unwrap_or_else(|| "{}".to_string());
+        if let Err(reason) =
+            is_read_only_mcp_arguments(&entry.server, &entry.raw_name, &target_args_json)
+        {
+            return Some(deny(reason));
+        }
+    }
+
     if read_only_mcp_required && call.name.starts_with("mcp__") {
         let Some(snap) = live_mcp else {
             return Some(deny(format!(

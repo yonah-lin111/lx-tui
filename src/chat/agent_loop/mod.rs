@@ -566,6 +566,42 @@ pub trait AgentHost: Send {
 }
 
 /// 工具执行入口：生产实现走 `spawn_blocking`；测试可注入可控执行器。
+/// 判定某次工具调用是否允许进入只读并行批处理：
+/// 覆盖内置只读工具、`mcp_search`、以及具备 `read_only_hint == true` 的直出 MCP 或 `mcp_call` 目标工具。
+fn can_parallel_call(
+    step_call: &ready_calls::StepCall,
+    mcp: Option<&crate::mcp::McpToolSnapshot>,
+) -> bool {
+    if step_call.malformed_error.is_some() {
+        return false;
+    }
+    if step_call.can_parallel() || step_call.call.name == crate::chat::tools::MCP_SEARCH_TOOL {
+        return true;
+    }
+    let Some(snap) = mcp else {
+        return false;
+    };
+    if crate::mcp::is_mcp_tool(&step_call.call.name) {
+        return snap
+            .tool(&step_call.call.name)
+            .is_some_and(|entry| entry.read_only_hint);
+    }
+    if step_call.call.name == crate::chat::tools::MCP_CALL_TOOL {
+        let target = serde_json::from_str::<serde_json::Value>(&step_call.call.arguments_json)
+            .ok()
+            .and_then(|v| {
+                v.get("tool")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            });
+        if let Some(raw_target) = target {
+            return crate::mcp::search::resolve_mcp_call_target(snap, &raw_target)
+                .is_some_and(|entry| entry.read_only_hint);
+        }
+    }
+    false
+}
+
 /// 一轮的最终结局（映射到 `StopReason`：Complete / Cancelled / Failed）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnOutcome {
@@ -875,12 +911,12 @@ where
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
                 return interrupted_turn(usage, billing, throughput);
             }
-            if step_call.can_parallel() {
+            if can_parallel_call(&step_call, executor.mcp_snapshot()) {
                 let mut batch = vec![step_call.call];
                 while batch.len() < tool_batch::MAX_PARALLEL_TOOL_CALLS
                     && remaining
                         .peek()
-                        .is_some_and(ready_calls::StepCall::can_parallel)
+                        .is_some_and(|next| can_parallel_call(next, executor.mcp_snapshot()))
                 {
                     if let Some(next) = remaining.next() {
                         batch.push(next.call);

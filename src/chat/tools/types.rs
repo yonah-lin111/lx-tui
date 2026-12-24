@@ -52,6 +52,12 @@ pub fn is_parallel_safe(name: &str) -> bool {
     PARALLEL_SAFE_TOOL_NAMES.contains(&name)
 }
 
+/// 延迟加载模式下用于按需检索 MCP 工具 schema 的只读内置工具名。
+pub const MCP_SEARCH_TOOL: &str = "mcp_search";
+
+/// 延迟加载模式下用于代理调用任意 MCP 工具的内置工具名。
+pub const MCP_CALL_TOOL: &str = "mcp_call";
+
 /// 七个 subagent 控制工具（顺序即 `TOOLS` 中的顺序）。
 pub const SUBAGENT_TOOL_NAMES: [&str; 7] = [
     "spawn_agent",
