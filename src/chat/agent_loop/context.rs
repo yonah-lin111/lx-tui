@@ -61,6 +61,10 @@ pub struct ModelContext {
     pub(super) measured_anchor: Option<MeasuredContextAnchor>,
     /// 为下一请求预留的输出与包络预算（默认 0 兼容旧测试，生产入口按 `min(output_limit, 8192)` 注入）。
     pub(super) output_reserve_tokens: u64,
+    /// 连续净回收不足 10% 的自动压缩次数（满 3 次触发防抖熔断）。
+    pub(super) consecutive_ineffective_compacts: u8,
+    /// 触发防抖熔断后暂停软阈值自动压缩，仅保留硬超限兜底。
+    pub(super) auto_compact_thrashing: bool,
 }
 
 impl ModelContext {
@@ -91,6 +95,8 @@ impl ModelContext {
             tools_explicitly_disabled: false,
             measured_anchor: None,
             output_reserve_tokens: 0,
+            consecutive_ineffective_compacts: 0,
+            auto_compact_thrashing: false,
         }
     }
 

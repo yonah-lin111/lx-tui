@@ -20,6 +20,10 @@ use super::{
 
 /// 单段长轮自动压缩后在内存中保留的尾部完整条数（保护最新工具结果与未完成上下文）。
 const IN_TURN_RETAIN_TAIL_ITEMS: usize = 4;
+/// 自动压缩默认封顶阈值（260K tokens）：避免 1M 大窗口拖到 900K 才压缩造成成本爆炸与上下文退化。
+pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 260_000;
+/// 连续净回收 <10% 触发防抖熔断的次数上限（参考 Claude Code 3 次防抖）。
+const MAX_CONSECUTIVE_INEFFECTIVE_COMPACTS: u8 = 3;
 
 impl ModelContext {
     /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token，含工具 schema）。
@@ -53,13 +57,14 @@ impl ModelContext {
 
     /// 计算是否达到自动压缩触发条件：返回 `(due, predicted, window)`。
     ///
-    /// 触发规则（D7 / design §6.2）：`predicted >= window * 90 / 100 || predicted + reserve >= window`。
+    /// 触发规则：`predicted >= min(window * 90%, 260K) || predicted + reserve >= window`。
     pub(crate) fn auto_compact_trigger_state(&self) -> (bool, u64, u64) {
         let window = self
             .context_limit
             .unwrap_or(FALLBACK_CONTEXT_LIMIT_TOKENS)
             .max(1);
-        let threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+        let pct_threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+        let threshold = pct_threshold.min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
         let reserve = self.output_reserve_tokens.min(window / 2);
         let predicted = self.predicted_next_tokens();
         let due = predicted >= threshold || predicted.saturating_add(reserve) >= window;
@@ -319,6 +324,19 @@ where
     if !due {
         return Ok(());
     }
+    // 连续无效压缩防抖熔断：软阈值下暂停自动摘要，仅保留硬超限兜底。
+    if context.auto_compact_thrashing && predicted < window {
+        return Ok(());
+    }
+    // 第 2 层优先：发起 LLM 摘要前先尝试零成本 Micro-Compact；若清理后已回落到触发线以下则跳过 LLM 摘要。
+    let idle_ttl_ms = context.idle_cache_ttl_ms();
+    if super::micro_compact::maybe_micro_compact(host, context, None, idle_ttl_ms, true).await {
+        let (still_due, _, _) = context.auto_compact_trigger_state();
+        if !still_due {
+            return Ok(());
+        }
+    }
+    let (_, predicted, window) = context.auto_compact_trigger_state();
     // 软阈值压缩失败后实施实质退避：在未触达硬窗口且增量不足 5% 窗口前不原地反复请求摘要模型。
     if let Some(failed_at) = context.last_failed_compact_tokens
         && predicted < window
@@ -438,6 +456,24 @@ where
         Ok(()) => {
             let summary_chars = notice.summary.chars().count();
             context.apply_auto_compact(summary);
+            let after_tokens = context.estimated_tokens();
+            if predicted > 0 && after_tokens.saturating_mul(10) >= predicted.saturating_mul(9) {
+                context.consecutive_ineffective_compacts =
+                    context.consecutive_ineffective_compacts.saturating_add(1);
+                if context.consecutive_ineffective_compacts >= MAX_CONSECUTIVE_INEFFECTIVE_COMPACTS
+                {
+                    context.auto_compact_thrashing = true;
+                    tracing::warn!(
+                        target: "lx::agent",
+                        before = predicted,
+                        after = after_tokens,
+                        "auto-compact paused after 3 consecutive ineffective compactions"
+                    );
+                }
+            } else {
+                context.consecutive_ineffective_compacts = 0;
+                context.auto_compact_thrashing = false;
+            }
             let _ = host
                 .run_hook(crate::chat::hooks::HookDispatchRequest::PostCompact {
                     trigger: "auto".to_string(),
