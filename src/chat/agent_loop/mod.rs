@@ -44,6 +44,7 @@ mod cwd_switch;
 mod doom_loop;
 pub use cwd_switch::{ChangeDirectoryHostOutcome, ChangeDirectoryTrigger};
 mod hooks;
+pub(crate) mod micro_compact;
 mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
 use summary::{
@@ -523,6 +524,18 @@ pub trait AgentHost: Send {
         async { Ok(()) }
     }
 
+    /// Micro-Compact 非破坏性落库：先持久化清理标记再允许原地替换内存 `ToolResult`。
+    fn mark_tools_context_cleared(
+        &mut self,
+        _call_ids: &[String],
+        _cleared_at_ms: i64,
+    ) -> impl Future<Output = Result<(), HostError>> + Send
+    where
+        Self: Sized,
+    {
+        async { Ok(()) }
+    }
+
     /// 触发运行时 Hook 事件；回执丢失按无动作/放行处理。
     fn run_hook(
         &mut self,
@@ -566,6 +579,60 @@ pub trait AgentHost: Send {
 }
 
 /// 工具执行入口：生产实现走 `spawn_blocking`；测试可注入可控执行器。
+/// 判定某次工具调用是否允许进入只读并行批处理：
+/// 覆盖内置只读工具、`mcp_search`、以及具备 `read_only_hint == true` 的直出 MCP 或 `mcp_call` 目标工具。
+fn can_parallel_call(
+    step_call: &ready_calls::StepCall,
+    mcp: Option<&crate::mcp::McpToolSnapshot>,
+) -> bool {
+    if step_call.malformed_error.is_some() {
+        return false;
+    }
+    if step_call.can_parallel() || step_call.call.name == crate::chat::tools::MCP_SEARCH_TOOL {
+        return true;
+    }
+    let Some(snap) = mcp else {
+        return false;
+    };
+    if crate::mcp::is_mcp_tool(&step_call.call.name) {
+        return snap.tool(&step_call.call.name).is_some_and(|entry| {
+            crate::chat::tools::is_mcp_tool_read_only(entry)
+                && crate::chat::tools::is_read_only_mcp_arguments(
+                    &entry.server,
+                    &entry.raw_name,
+                    &step_call.call.arguments_json,
+                )
+                .is_ok()
+        });
+    }
+    if step_call.call.name == crate::chat::tools::MCP_CALL_TOOL {
+        let parsed = serde_json::from_str::<serde_json::Value>(&step_call.call.arguments_json).ok();
+        let target = parsed
+            .as_ref()
+            .and_then(|v| v.get("tool"))
+            .and_then(serde_json::Value::as_str);
+        if let Some(raw_target) = target {
+            let target_args = parsed
+                .as_ref()
+                .and_then(|v| v.get("arguments"))
+                .and_then(|v| serde_json::to_string(v).ok())
+                .unwrap_or_else(|| "{}".to_string());
+            return crate::mcp::search::resolve_mcp_call_target(snap, raw_target).is_some_and(
+                |entry| {
+                    crate::chat::tools::is_mcp_tool_read_only(entry)
+                        && crate::chat::tools::is_read_only_mcp_arguments(
+                            &entry.server,
+                            &entry.raw_name,
+                            &target_args,
+                        )
+                        .is_ok()
+                },
+            );
+        }
+    }
+    false
+}
+
 /// 一轮的最终结局（映射到 `StopReason`：Complete / Cancelled / Failed）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnOutcome {
@@ -613,6 +680,8 @@ where
     let mut doom_loop = doom_loop::DoomLoopDetector::new();
     // 同父轮内 `list_agents` 相同快照去重记忆（按查询参数与可见状态摘要隔离，不返回过期状态）。
     let mut last_list_agents: Option<(String, String)> = None;
+    // 上一次成功模型响应的时刻（用于缓存感知空闲 Micro-Compact TTL 判断）。
+    let mut last_response_at: Option<std::time::Instant> = None;
     // 不设步数/调用数上限：子 agent 靠自动压缩控制上下文，主会话靠用户停止与
     // `/compact`。这里只保留取消、协议错误与连续畸形参数熔断三类终止条件。
     loop {
@@ -630,6 +699,23 @@ where
         for text in host.runtime_state_updates().await {
             context.push_user_context(text);
         }
+        // 第 2 层治理：先尝试零 LLM 成本 Micro-Compact（缓存空闲过期或突破 200K 软红线），
+        // 再交由第 3 层 Auto-Compact 兜底；轮首若无本轮实测时刻则使用跨轮历史 assistant 时间戳。
+        let idle_elapsed_ms = match last_response_at {
+            Some(ts) => Some(u64::try_from(ts.elapsed().as_millis()).unwrap_or(u64::MAX)),
+            None => context
+                .previous_turn_finished_at_ms
+                .and_then(|prev| u64::try_from(crate::db::now_ms().saturating_sub(prev)).ok()),
+        };
+        let idle_ttl_ms = context.idle_cache_ttl_ms();
+        let _ = micro_compact::maybe_micro_compact(
+            &mut host,
+            &mut context,
+            idle_elapsed_ms,
+            idle_ttl_ms,
+            false,
+        )
+        .await;
         // 工具批次已全部结算：此时压缩不会切断 call/result 对。
         if let Err(error) = maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
         {
@@ -761,6 +847,7 @@ where
             }
             StopReason::Complete => {
                 consecutive_partial_retries = 0;
+                last_response_at = Some(std::time::Instant::now());
             }
         }
         let stop = model_stop(&outcome.deltas);
@@ -875,12 +962,12 @@ where
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
                 return interrupted_turn(usage, billing, throughput);
             }
-            if step_call.can_parallel() {
+            if can_parallel_call(&step_call, executor.mcp_snapshot()) {
                 let mut batch = vec![step_call.call];
                 while batch.len() < tool_batch::MAX_PARALLEL_TOOL_CALLS
                     && remaining
                         .peek()
-                        .is_some_and(ready_calls::StepCall::can_parallel)
+                        .is_some_and(|next| can_parallel_call(next, executor.mcp_snapshot()))
                 {
                     if let Some(next) = remaining.next() {
                         batch.push(next.call);
@@ -989,6 +1076,7 @@ where
                 context.request.purpose,
                 context.work_mode,
                 &mut call,
+                executor.mcp_snapshot(),
                 &mut step_hook_contexts,
             )
             .await
@@ -1001,6 +1089,10 @@ where
                 // Hook 改写参数后再次复核准入，绝不允许借 Hook 绕过 Plan / 只读约束。
                 pre_hook_blocked = true;
                 denied
+            } else if call.name == crate::chat::tools::MCP_SEARCH_TOOL
+                && let Some(snap) = executor.mcp_snapshot()
+            {
+                executor::execute_mcp_search_for_context(&context, snap, &call)
             } else if call.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
                 let args: serde_json::Value =
                     serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
@@ -1127,28 +1219,10 @@ where
                                 context.work_mode = snapshot.mode;
                                 context.work_mode_epoch = snapshot.epoch;
                                 context.plan_bound_docs = bound_docs.clone();
-                                let has_bound = !bound_docs.is_empty();
                                 let empty_mcp = crate::mcp::McpToolSnapshot::default();
                                 let live_mcp = executor.mcp_snapshot().unwrap_or(&empty_mcp);
-                                let mut next_tools = (*context.request.tools).clone();
-                                if has_bound {
-                                    crate::chat::tools::ensure_plan_bound_write_tools(
-                                        &mut next_tools,
-                                        Some((
-                                            context.request.model.provider.as_str(),
-                                            context.request.model.model.as_str(),
-                                        )),
-                                    );
-                                }
-                                let filtered =
-                                    crate::chat::tools::filter_tools_for_work_mode_with_config(
-                                        next_tools,
-                                        snapshot.mode,
-                                        has_bound,
-                                        live_mcp,
-                                        context.plan_mode_config(),
-                                    );
-                                context.request.tools = std::sync::Arc::new(filtered);
+                                // 保持 `context.request.tools` 不变，避免轮中切入 Plan 或绑定 `bound_docs`
+                                // 改动工具前缀导致 Prompt Cache 失效；模式与路径限制由 `admission` 硬拦截。
                                 work_mode_cancel_rest = true;
                                 let summary = if bound_docs.is_empty() {
                                     "Plan mode active (no bound documents). Write tools are disabled until you bind plan documents via enter_plan(bound_docs=[...]) or the user approves your proposal via request_build.".to_string()
@@ -1316,6 +1390,7 @@ where
                     context.request.purpose,
                     context.work_mode,
                     &call,
+                    executor.mcp_snapshot(),
                     &result,
                     &mut step_hook_contexts,
                 )

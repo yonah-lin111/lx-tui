@@ -59,6 +59,25 @@ fn run() -> (
 
     // 必须在任何 `-C/--cd` 切目录之前探测开发 worktree，确保 `lx chat -C <dir>` 仍落入当前分支隔离库。
     let db_worktree = database_worktree();
+    if matches!(
+        action,
+        CliAction::Tui | CliAction::Chat(_) | CliAction::Daemon(_)
+    ) {
+        let _ = std::thread::Builder::new()
+            .name("lx-tool-output-gc".to_string())
+            .spawn(|| {
+                let removed = lx_tui::platform::cleanup_stale_tool_outputs(
+                    lx_tui::platform::DEFAULT_TOOL_OUTPUT_RETENTION,
+                );
+                if removed > 0 {
+                    tracing::debug!(
+                        target: "lx::platform",
+                        removed,
+                        "cleaned up stale tool output directories"
+                    );
+                }
+            });
+    }
     let result = match action {
         CliAction::Tui => run_tui(config, db_worktree.as_deref()).map(|()| EXIT_OK),
         CliAction::Chat(cli) => {

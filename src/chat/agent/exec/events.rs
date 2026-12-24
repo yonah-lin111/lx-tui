@@ -196,8 +196,13 @@ pub fn item_details_for_start(call: &ReadyToolCall) -> ThreadItemDetails {
                 status: ItemStatus::InProgress,
             }
         }
-        name if crate::mcp::is_mcp_tool(name) => {
-            let (server, tool) = mcp_parts(name, None);
+        name if crate::mcp::is_mcp_tool(name) || name == crate::chat::tools::MCP_CALL_TOOL => {
+            let (server, tool) = if name == crate::chat::tools::MCP_CALL_TOOL {
+                crate::mcp::search::parse_mcp_call_target_parts(&call.arguments_json)
+                    .unwrap_or_else(|| ("mcp".to_string(), name.to_string()))
+            } else {
+                mcp_parts(name, None)
+            };
             ThreadItemDetails::McpToolCall {
                 server,
                 tool,
@@ -306,12 +311,19 @@ pub fn item_details_for_finish(call: &ReadyToolCall, outcome: &ToolOutcome) -> T
                 status,
             }
         }
-        name if crate::mcp::is_mcp_tool(name) => {
+        name if crate::mcp::is_mcp_tool(name) || name == crate::chat::tools::MCP_CALL_TOOL => {
             let details = result.and_then(|result| match result {
                 ToolExecutionResult::Mcp(details) => Some(details.as_ref()),
                 _ => None,
             });
-            let (server, tool) = mcp_parts(name, details.map(|details| details.server.as_str()));
+            let (server, tool) = if let Some(d) = details {
+                (d.server.clone(), d.tool.clone())
+            } else if name == crate::chat::tools::MCP_CALL_TOOL {
+                crate::mcp::search::parse_mcp_call_target_parts(&call.arguments_json)
+                    .unwrap_or_else(|| ("mcp".to_string(), name.to_string()))
+            } else {
+                mcp_parts(name, None)
+            };
             ThreadItemDetails::McpToolCall {
                 server,
                 tool,
@@ -397,6 +409,15 @@ pub fn format_tool_header(call: &ReadyToolCall) -> String {
         name if crate::mcp::is_mcp_tool(name) => {
             let (server, tool) = mcp_parts(name, None);
             format!("mcp {server}/{tool}")
+        }
+        name if name == crate::chat::tools::MCP_CALL_TOOL => {
+            if let Some((server, tool)) =
+                crate::mcp::search::parse_mcp_call_target_parts(&call.arguments_json)
+            {
+                format!("mcp {server}/{tool}")
+            } else {
+                name.to_string()
+            }
         }
         name => match arg_str(&arguments, "path") {
             Some(path) => format!("{name} {path}"),

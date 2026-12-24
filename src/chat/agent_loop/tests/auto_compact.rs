@@ -54,24 +54,24 @@ fn case_b_high_cache_usage_never_double_counts_cache_or_covered_assistant_items(
         }],
     );
     ctx.record_measured_step(Usage {
-        input: Some(899_900),
+        input: Some(359_900),
         output: Some(99),
-        cache_read: Some(800_000),
+        cache_read: Some(350_000),
         ..Default::default()
     });
-    // 刚记录完锚点且尚无新工具结果时，预测值精确等于实测 899,999（未达 900,000）。
-    assert_eq!(ctx.predicted_next_tokens(), 899_999);
+    // 刚记录完锚点且尚无新工具结果时，预测值精确等于实测 359,999（未达 360,000 封顶触发线）。
+    assert_eq!(ctx.predicted_next_tokens(), 359_999);
     let (due_below, _, _) = ctx.auto_compact_trigger_state();
     assert!(
         !due_below,
-        "899,999/1,000,000 且预留后 908,191 < 1,000,000 不应提前触发"
+        "359,999/1,000,000 未达 360,000 封顶触发线不应提前触发"
     );
 
-    // 追加 4 字符工具结果（+1 token）-> 精确命中 900,000 (90%) 触发线。
+    // 追加 4 字符工具结果（+1 token）-> 精确命中 360,000 封顶触发线。
     ctx.push_tool_result("c1", "done".into(), false, Vec::new());
-    assert_eq!(ctx.predicted_next_tokens(), 900_000);
+    assert_eq!(ctx.predicted_next_tokens(), 360_000);
     let (due_exact, _, _) = ctx.auto_compact_trigger_state();
-    assert!(due_exact, "900,000/1,000,000 必须命中 90% 触发线");
+    assert!(due_exact, "360,000/1,000,000 必须命中 360K 封顶触发线");
 }
 
 #[test]
@@ -357,5 +357,143 @@ async fn soft_threshold_compact_failure_backs_off_across_minor_item_growth() {
         *summary_calls.lock().expect("lock"),
         1,
         "软阈值失败后小幅增长不得每步重试摘要模型"
+    );
+}
+
+/// 1M 大窗口模型不得拖到 900K 才压缩，必须在 `DEFAULT_AUTO_COMPACT_CAP_TOKENS`（360K）触发。
+#[test]
+fn one_million_window_caps_auto_compact_trigger_at_360k() {
+    let mut ctx = main_context(1_000_000, None);
+    *ctx.items_mut() = vec![ModelItem::UserText("task".into())];
+    ctx.record_measured_step(Usage {
+        input: Some(359_000),
+        output: Some(500),
+        ..Default::default()
+    });
+    assert!(
+        !ctx.auto_compact_trigger_state().0,
+        "below 360K should not trigger"
+    );
+
+    ctx.record_measured_step(Usage {
+        input: Some(360_000),
+        output: Some(1_000),
+        ..Default::default()
+    });
+    assert!(
+        ctx.auto_compact_trigger_state().0,
+        "at 361K on 1M window must trigger auto-compact cap"
+    );
+}
+
+/// Auto-Compact 触发前优先尝试零 LLM 成本 Micro-Compact；若清理后已回落到 360K 触发线以下，
+/// 不得发起 LLM 摘要请求。
+#[tokio::test]
+async fn auto_compact_tries_micro_compact_first_and_skips_llm_when_below_threshold() {
+    let mut items = vec![ModelItem::UserText("long task".into())];
+    // 20 个工具 × 80 KiB ≈ 400K tokens（超过 360K 封顶，但清掉最老 10 个后仅剩 ~200K）。
+    for i in 0..20 {
+        let cid = format!("c{i}");
+        items.push(ModelItem::AssistantToolCall {
+            call_id: cid.clone(),
+            name: "read".into(),
+            input: serde_json::json!({"path": format!("src/f{i}.rs")}),
+            provider_metadata_json: None,
+        });
+        items.push(ModelItem::ToolResult {
+            call_id: cid,
+            content: "a".repeat(80 * 1024),
+            is_error: false,
+            images: Vec::new(),
+        });
+    }
+    let mut ctx = main_context(1_000_000, None);
+    *ctx.items_mut() = items;
+    assert!(ctx.auto_compact_trigger_state().0);
+
+    let mut host = RecordingHost::new();
+    let (_tx, cancel) = watch::channel(false);
+    let summary_calls = Arc::new(Mutex::new(0usize));
+    let calls_ref = Arc::clone(&summary_calls);
+
+    let never_called = move |_req: ChatRequest, _c: watch::Receiver<bool>| {
+        let calls_ref = Arc::clone(&calls_ref);
+        async move {
+            *calls_ref.lock().expect("lock") += 1;
+            StreamOutcome {
+                deltas: Vec::new(),
+                stop: StopReason::Complete,
+                metrics: Default::default(),
+            }
+        }
+    };
+
+    auto_compact::maybe_auto_compact(&mut ctx, &mut host, &never_called, &cancel)
+        .await
+        .expect("micro-compact absorbed pressure");
+    assert_eq!(
+        *summary_calls.lock().expect("lock"),
+        0,
+        "LLM summarizer must be skipped when micro-compact brings context below 360K"
+    );
+    assert!(!ctx.auto_compact_trigger_state().0);
+}
+
+#[tokio::test]
+async fn auto_compact_pauses_after_three_consecutive_ineffective_compactions() {
+    let mut host = RecordingHost::default();
+    let (_tx, cancel) = watch::channel(false);
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls_ref = Arc::clone(&calls);
+    // 每次返回超长摘要使压缩后估算仍 >= 压缩前的 90%（净回收 < 10%）。
+    let bloated_summary = move |_req: ChatRequest, _cancel: watch::Receiver<bool>| {
+        let calls_ref = Arc::clone(&calls_ref);
+        async move {
+            *calls_ref.lock().expect("lock") += 1;
+            StreamOutcome {
+                deltas: vec![ChatDelta::Part(PartDelta {
+                    kind: PartKind::Text,
+                    text: "bloated-summary ".repeat(260),
+                    metadata: None,
+                })],
+                stop: StopReason::Complete,
+                metrics: Default::default(),
+            }
+        }
+    };
+
+    let mut ctx = main_context(2_000, None);
+    ctx.items = vec![
+        ModelItem::UserText("x".repeat(1_200)),
+        ModelItem::AssistantText("y".repeat(1_200)),
+        ModelItem::UserText("t1".repeat(600)),
+        ModelItem::AssistantText("t2".repeat(600)),
+        ModelItem::UserText("t3".repeat(600)),
+        ModelItem::AssistantText("t4".repeat(600)),
+    ];
+    // 调整窗口使每次都在 90% 软阈值之上、硬窗口之下。
+    let initial = ctx.estimated_tokens();
+    ctx.context_limit = Some(initial.saturating_add(150));
+    for _ in 0..4 {
+        if ctx.items.len() <= 5 {
+            ctx.items.insert(0, ModelItem::UserText("p".repeat(80)));
+            ctx.items
+                .insert(1, ModelItem::AssistantText("q".repeat(80)));
+        }
+        let est = ctx.estimated_tokens();
+        // 保持 predicted 位于 [90% * window, window) 软阈值区间内。
+        ctx.context_limit = Some(est.saturating_add(20));
+        auto_compact::maybe_auto_compact(&mut ctx, &mut host, &bloated_summary, &cancel)
+            .await
+            .expect("ok");
+    }
+    assert!(
+        ctx.auto_compact_thrashing,
+        "3 consecutive ineffective compactions must trip thrashing breaker"
+    );
+    assert_eq!(
+        *calls.lock().expect("lock"),
+        3,
+        "4th call under soft threshold must be skipped after thrashing breaker trips"
     );
 }

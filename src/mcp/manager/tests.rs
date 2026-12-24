@@ -12,6 +12,8 @@ fn snapshot_prompt_lists_ready_servers_only() {
             instructions: Some("use issues".into()),
             has_resources: false,
         }],
+        always_load_servers: std::collections::BTreeSet::new(),
+        defer_threshold: None,
     };
     let prompt = snapshot.instructions_prompt().expect("prompt");
     assert!(prompt.contains("## MCP servers"));
@@ -39,6 +41,7 @@ fn empty_config_fingerprint_is_stable() {
             tool_timeout_sec: None,
             enabled_tools: None,
             disabled_tools: Vec::new(),
+            always_load: false,
         },
         shadowed_user: false,
     };
@@ -86,6 +89,7 @@ fn snapshot_without_servers_filters_tools_prompts_and_resources() {
                 has_resources: false,
             },
         ],
+        ..McpToolSnapshot::default()
     });
 
     // Empty disabled set returns the exact same Arc without cloning inner vectors.
@@ -142,6 +146,7 @@ fn merge_monotonic_preserves_existing_servers_and_rejects_cross_root_overwrite()
             make_tool("codebase-memory-mcp", "list_projects"),
             make_tool("codegraph", "codegraph_explore"),
         ],
+        ..McpToolSnapshot::default()
     });
 
     // 同根返回仅含 codegraph 的局部子集：不得抹掉已有 codebase-memory-mcp。
@@ -153,6 +158,7 @@ fn merge_monotonic_preserves_existing_servers_and_rejects_cross_root_overwrite()
             has_resources: false,
         }],
         tools: vec![make_tool("codegraph", "codegraph_explore")],
+        ..McpToolSnapshot::default()
     });
     let merged = base.merge_monotonic(&partial_same_root);
     assert!(merged.server("codebase-memory-mcp").is_some());
@@ -177,6 +183,7 @@ fn merge_monotonic_preserves_existing_servers_and_rejects_cross_root_overwrite()
             has_resources: false,
         }],
         tools: vec![make_tool("codegraph", "codegraph_explore")],
+        ..McpToolSnapshot::default()
     });
     let preserved = base.merge_monotonic(&partial_other_root);
     assert!(Arc::ptr_eq(&preserved, &base));
@@ -190,6 +197,7 @@ fn merge_monotonic_preserves_existing_servers_and_rejects_cross_root_overwrite()
             has_resources: false,
         }],
         tools: vec![make_tool("context7", "query-docs")],
+        ..McpToolSnapshot::default()
     });
     let expanded = base.merge_monotonic(&added);
     assert_eq!(expanded.servers().len(), 3);

@@ -490,3 +490,79 @@ async fn auto_switch_before_write_rewind_restores_session_cwd_and_clears_card() 
 
     processes.shutdown().await;
 }
+
+/// 回归测试（sess-18f40c5c5a543498-88）：同一模型响应内连续输出 `[write, sibling_tool]` 时，
+/// `write` 触发的 `auto-cd:<cid>` 必须避开后续工具的流式预分配 position，不得触发 `PositionConflict`。
+#[tokio::test]
+async fn auto_switch_before_write_with_sibling_tool_call_avoids_position_conflict() {
+    let fixture = Fixture::new("auto-cd-sibling");
+    let main_repo = fixture.workspace();
+    let wt_feat = main_repo.join(".worktrees/feat");
+    init_git_repo_with_worktree(main_repo, &wt_feat, "feat/auto-cd-sibling");
+
+    let (mut state, key, mut persistence, session_id) = streaming_state(&fixture);
+    let mut streams = ChatStreams::default();
+    let (processes, executor) = spawn_test_executor(
+        main_repo,
+        &session_id,
+        SandboxPlan::for_turn(&SandboxSettings::default(), main_repo),
+    );
+    let write_args = serde_json::json!({
+        "path": ".worktrees/feat/src/app.rs",
+        "content": "pub fn sibling_ok() {}\n"
+    })
+    .to_string();
+    let read_args = serde_json::json!({
+        "path": "README.md"
+    })
+    .to_string();
+    let transport = FakeTransport::new(
+        vec![
+            tool_calls(
+                &[
+                    ("call-w-wt", "write", &write_args, 0),
+                    ("call-r-sibling", "read", &read_args, 1),
+                ],
+                None,
+            ),
+            final_response("all done", None),
+        ],
+        StopReason::Complete,
+    );
+
+    let summary = run_cd_turn(
+        &mut state,
+        &key,
+        &mut persistence,
+        &mut streams,
+        main_repo,
+        executor,
+        &transport,
+        |_, _, _, _| {},
+    )
+    .await;
+    assert_eq!(
+        summary.outcome,
+        TurnOutcome::Complete,
+        "sibling tool call must not fail with PositionConflict"
+    );
+    assert!(wt_feat.join("src/app.rs").exists());
+
+    let rows = tool_rows(&fixture, &session_id);
+    assert_eq!(rows.len(), 3, "write + auto-cd + sibling read");
+    let positions: std::collections::HashSet<i64> = rows.iter().map(|r| r.position).collect();
+    assert_eq!(
+        positions.len(),
+        3,
+        "all three tool rows have distinct positions"
+    );
+    for row in &rows {
+        assert_eq!(
+            row.status, "completed",
+            "row {} should complete",
+            row.call_id
+        );
+    }
+
+    processes.shutdown().await;
+}

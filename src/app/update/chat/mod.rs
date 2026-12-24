@@ -1047,7 +1047,9 @@ pub(crate) fn request_report_drain_if_idle(state: &mut AppState, pane: PaneId) -
 }
 
 mod tool_ack;
-pub use tool_ack::{on_auto_tool_pending, on_tool_pending, on_tool_running, on_tool_settled};
+pub use tool_ack::{
+    on_auto_tool_pending, on_tool_pending, on_tool_running, on_tool_settled, sync_tool_position,
+};
 
 use loading::next_generation;
 pub use loading::{

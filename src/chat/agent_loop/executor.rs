@@ -386,6 +386,7 @@ impl AgentTools {
         name: &str,
         arguments_json: &str,
         call_id: &str,
+        session_id: Option<&str>,
         sandbox: &crate::chat::sandbox::SandboxOverride,
     ) -> ToolExecutionResult {
         if name == "exec_command" {
@@ -439,6 +440,16 @@ impl AgentTools {
                     if !approved && let Some(retry) = sandbox.approval_summary(&prepared.original) {
                         result.sandbox_retry = Some(retry);
                     }
+                    // 仅在原始输出 >20 KiB 且后续确实发生 `rtk` 过滤或边界截断时，才落盘完整原始输出
+                    //（未截断时留给 `tool_batch.rs` 统一单次落盘，避免孤儿文件与重复覆写）。
+                    let raw_snapshot = if session_id.is_some()
+                        && result.output.len()
+                            > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
+                    {
+                        Some(result.output.clone())
+                    } else {
+                        None
+                    };
                     // 只有真实终态才过滤：等待窗口到期仍 Running 时返回的是半截输出，
                     // 不能把“还在编译”压缩成“ok”；后续 write_stdin 继续读原始增量。
                     if result.state.is_terminal() && self.rtk.should_filter_builtin(&prepared) {
@@ -449,6 +460,16 @@ impl AgentTools {
                         result.truncated |= omitted;
                     }
                     result.enforce_output_bounds();
+                    if result.truncated
+                        && let Some(raw) = raw_snapshot
+                        && let Some(sid) = session_id
+                        && let Some(path) =
+                            crate::chat::tools::spill::spill_raw_output(sid, call_id, &raw)
+                    {
+                        result.output.push_str(
+                            &crate::chat::tools::spill::format_raw_spilled_note(&path, raw.len()),
+                        );
+                    }
                     ToolExecutionResult::Process(Box::new(result))
                 }
                 Err(error) => process_failure(error),
@@ -458,15 +479,37 @@ impl AgentTools {
             Ok(args) => args,
             Err(failure) => return failure.into_result(Vec::new()),
         };
-        let session_id = args.session_id;
-        let result = match self.processes.interact(args).await {
-            Ok(result) => ToolExecutionResult::Process(Box::new(result)),
-            Err(error) => process_failure(error),
-        };
+        let proc_session_id = args.session_id;
+        let result =
+            match self.processes.interact_raw(args).await {
+                Ok(mut result) => {
+                    let raw_snapshot = if session_id.is_some()
+                        && result.output.len()
+                            > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
+                    {
+                        Some(result.output.clone())
+                    } else {
+                        None
+                    };
+                    result.enforce_output_bounds();
+                    if result.truncated
+                        && let Some(raw) = raw_snapshot
+                        && let Some(sid) = session_id
+                        && let Some(path) =
+                            crate::chat::tools::spill::spill_raw_output(sid, call_id, &raw)
+                    {
+                        result.output.push_str(
+                            &crate::chat::tools::spill::format_raw_spilled_note(&path, raw.len()),
+                        );
+                    }
+                    ToolExecutionResult::Process(Box::new(result))
+                }
+                Err(error) => process_failure(error),
+            };
         // 交互失败（进程不存在/已过期）不改变本轮活动集合，但也清除指向它的活动项。
-        if result.is_failure() && self.processes.snapshot(session_id).is_none() {
+        if result.is_failure() && self.processes.snapshot(proc_session_id).is_none() {
             let mut turn = self.turn.lock().await;
-            if turn.active_interaction == Some(session_id) {
+            if turn.active_interaction == Some(proc_session_id) {
                 turn.active_interaction = None;
             }
         }
@@ -529,6 +572,10 @@ impl ToolExecutor for AgentTools {
     ) -> Option<ToolExecutionResult> {
         let result = if crate::mcp::is_mcp_tool(&call.name) {
             self.execute_mcp(call, cancel).await
+        } else if call.name == crate::chat::tools::MCP_SEARCH_TOOL {
+            self.execute_mcp_search(call)
+        } else if call.name == crate::chat::tools::MCP_CALL_TOOL {
+            self.execute_mcp_call_proxy(call, cancel).await
         } else if matches!(
             call.name.as_str(),
             "list_resources" | "list_resource_templates" | "read_resource"
@@ -576,6 +623,7 @@ impl AgentTools {
                     &call.name,
                     &call.arguments_json,
                     &call.call_id,
+                    ticket.map(|t| t.session_id.as_str()),
                     &sandbox,
                 )
                 .await
@@ -584,6 +632,11 @@ impl AgentTools {
                 // 无取消信号的测试入口：通道永不取消，由 manager 超时兜底。
                 let (_tx, cancel) = tokio::sync::watch::channel(false);
                 self.execute_mcp(call, cancel).await
+            }
+            name if name == crate::chat::tools::MCP_SEARCH_TOOL => self.execute_mcp_search(call),
+            name if name == crate::chat::tools::MCP_CALL_TOOL => {
+                let (_tx, cancel) = tokio::sync::watch::channel(false);
+                self.execute_mcp_call_proxy(call, cancel).await
             }
             "list_resources" | "list_resource_templates" | "read_resource" => {
                 let (_tx, cancel) = tokio::sync::watch::channel(false);
@@ -622,6 +675,188 @@ impl AgentTools {
         }
         result
     }
+
+    /// 执行延迟加载模式下的本地只读 `mcp_search` 工具（不触发网络/进程 IO）。
+    fn execute_mcp_search(&self, call: &ReadyToolCall) -> ToolExecutionResult {
+        use crate::chat::tools::{McpToolResult, ToolErrorCode, ToolFailure};
+        let Some(mcp) = &self.mcp else {
+            return ToolFailure::new(
+                ToolErrorCode::McpError,
+                "no MCP servers are connected in this session",
+            )
+            .into_result(Vec::new());
+        };
+        let parsed: serde_json::Value = match serde_json::from_str(&call.arguments_json) {
+            Ok(v) => v,
+            Err(err) => {
+                return ToolFailure::new(
+                    ToolErrorCode::InvalidArguments,
+                    format!("invalid mcp_search arguments: {err}"),
+                )
+                .into_result(Vec::new());
+            }
+        };
+        let query = parsed
+            .get("query")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let server = parsed.get("server").and_then(serde_json::Value::as_str);
+        let limit = parsed
+            .get("limit")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(crate::mcp::search::DEFAULT_SEARCH_LIMIT);
+        let search_res =
+            crate::mcp::search::search_mcp_tools(&mcp.snapshot, query, server, false, limit);
+        let text = crate::mcp::search::format_search_result_for_model(&search_res);
+        ToolExecutionResult::Mcp(Box::new(McpToolResult {
+            server: "mcp".to_string(),
+            tool: crate::chat::tools::MCP_SEARCH_TOOL.to_string(),
+            text,
+            images: Vec::new(),
+            images_omitted: 0,
+            duration_ms: Some(0),
+            truncated: false,
+        }))
+    }
+
+    /// 执行延迟加载模式下的 `mcp_call` 代理工具：解析目标工具名并复用现有 `execute_mcp` 管线。
+    async fn execute_mcp_call_proxy(
+        &self,
+        call: &ReadyToolCall,
+        cancel: tokio::sync::watch::Receiver<bool>,
+    ) -> ToolExecutionResult {
+        use crate::chat::tools::{ToolErrorCode, ToolFailure};
+        let Some(mcp) = &self.mcp else {
+            return ToolFailure::new(
+                ToolErrorCode::McpError,
+                "no MCP servers are connected in this session",
+            )
+            .into_result(Vec::new());
+        };
+        let parsed: serde_json::Value = match serde_json::from_str(&call.arguments_json) {
+            Ok(v) => v,
+            Err(err) => {
+                return ToolFailure::new(
+                    ToolErrorCode::InvalidArguments,
+                    format!("invalid mcp_call arguments: {err}"),
+                )
+                .into_result(Vec::new());
+            }
+        };
+        let Some(raw_tool) = parsed
+            .get("tool")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return ToolFailure::new(
+                ToolErrorCode::InvalidArguments,
+                "mcp_call requires a non-empty string 'tool' field",
+            )
+            .into_result(Vec::new());
+        };
+        let Some(entry) = crate::mcp::search::resolve_mcp_call_target(&mcp.snapshot, raw_tool)
+        else {
+            return ToolFailure::new(
+                ToolErrorCode::UnknownTool,
+                format!(
+                    "MCP tool '{raw_tool}' not found in active snapshot; call `mcp_search` to discover valid tool names."
+                ),
+            )
+            .into_result(Vec::new());
+        };
+        let target_args = match parsed.get("arguments") {
+            None | Some(serde_json::Value::Null) => "{}".to_string(),
+            Some(obj @ serde_json::Value::Object(_)) => {
+                serde_json::to_string(obj).unwrap_or_else(|_| "{}".to_string())
+            }
+            Some(_) => {
+                return ToolFailure::new(
+                    ToolErrorCode::InvalidArguments,
+                    "mcp_call 'arguments' must be a JSON object",
+                )
+                .into_result(Vec::new());
+            }
+        };
+        let proxied = ReadyToolCall {
+            call_id: call.call_id.clone(),
+            name: entry.qualified.clone(),
+            arguments_json: target_args,
+            ordinal: call.ordinal,
+            provider_metadata_json: call.provider_metadata_json.clone(),
+        };
+        self.execute_mcp(&proxied, cancel).await
+    }
+}
+
+/// 按当前会话模式与 `PlanModeConfig` 过滤执行本地只读 `mcp_search` 工具（不触发网络/进程 IO）。
+pub(super) fn execute_mcp_search_for_context(
+    context: &super::ModelContext,
+    snapshot: &crate::mcp::McpToolSnapshot,
+    call: &ReadyToolCall,
+) -> ToolExecutionResult {
+    use crate::chat::tools::{McpToolResult, ToolErrorCode, ToolFailure};
+    let parsed: serde_json::Value = match serde_json::from_str(&call.arguments_json) {
+        Ok(v) => v,
+        Err(err) => {
+            return ToolFailure::new(
+                ToolErrorCode::InvalidArguments,
+                format!("invalid mcp_search arguments: {err}"),
+            )
+            .into_result(Vec::new());
+        }
+    };
+    let query = parsed
+        .get("query")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let server = parsed.get("server").and_then(serde_json::Value::as_str);
+    let limit = parsed
+        .get("limit")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(crate::mcp::search::DEFAULT_SEARCH_LIMIT);
+
+    let is_explorer = matches!(
+        context.request.purpose,
+        crate::chat::events::RequestPurpose::Subagent(role)
+            if role.base() == crate::chat::agent::BaseRole::Explorer
+    );
+    let is_btw = matches!(
+        context.request.purpose,
+        crate::chat::events::RequestPurpose::Btw
+    );
+    let plan_cfg = context.plan_mode_config();
+    let search_res = if is_explorer || is_btw {
+        crate::mcp::search::search_mcp_tools_with_filter(
+            snapshot,
+            query,
+            server,
+            crate::chat::tools::is_mcp_tool_read_only,
+            limit,
+        )
+    } else if context.work_mode.is_plan() {
+        crate::mcp::search::search_mcp_tools_with_filter(
+            snapshot,
+            query,
+            server,
+            |entry| crate::chat::tools::is_mcp_tool_allowed_in_plan(entry, plan_cfg),
+            limit,
+        )
+    } else {
+        crate::mcp::search::search_mcp_tools(snapshot, query, server, false, limit)
+    };
+    let text = crate::mcp::search::format_search_result_for_model(&search_res);
+    ToolExecutionResult::Mcp(Box::new(McpToolResult {
+        server: "mcp".to_string(),
+        tool: crate::chat::tools::MCP_SEARCH_TOOL.to_string(),
+        text,
+        images: Vec::new(),
+        images_omitted: 0,
+        duration_ms: Some(0),
+        truncated: false,
+    }))
 }
 
 /// MCP 结果 → 执行层结果。

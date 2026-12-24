@@ -72,6 +72,12 @@ pub use clipboard_image::{
 
 mod raw_image;
 
+mod tool_output;
+pub use tool_output::{
+    DEFAULT_TOOL_OUTPUT_RETENTION, cleanup_stale_tool_outputs, remove_session_tool_outputs,
+    tool_output_file_path, tool_output_root_dir, tool_output_session_dir,
+};
+
 pub mod sandbox;
 
 pub use raw_image::{

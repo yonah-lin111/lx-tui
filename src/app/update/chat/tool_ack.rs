@@ -66,6 +66,25 @@ pub fn on_auto_tool_pending(
     changed
 }
 
+/// 同步修正内存中工具步骤的持久化 position（`preferred_position` 冲突降级顺延后调用）。
+pub fn sync_tool_position(
+    state: &mut AppState,
+    key: &RequestKey,
+    call_id: &str,
+    position: i64,
+) -> bool {
+    let Some(target) = state.pane_mut_anywhere(key.pane) else {
+        return false;
+    };
+    if !matches!(
+        &target.lx.chat.request,
+        RequestState::Streaming { key: active, .. } if active == key
+    ) {
+        return false;
+    }
+    target.lx.chat.sync_tool_position(call_id, position)
+}
+
 /// agent loop 的 BeginTool ack 第 ③ 步：`Pending -> Running`（DB running 已推进）。
 ///
 /// 只有 pending 可推进；ack 顺序保证先 pending 后 running，此处的失败只表示状态已变，

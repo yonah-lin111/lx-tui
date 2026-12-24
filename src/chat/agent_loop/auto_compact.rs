@@ -20,11 +20,19 @@ use super::{
 
 /// 单段长轮自动压缩后在内存中保留的尾部完整条数（保护最新工具结果与未完成上下文）。
 const IN_TURN_RETAIN_TAIL_ITEMS: usize = 4;
+/// 自动压缩默认封顶阈值（360K tokens）：对齐 1M 模型长会话平衡点（~367K），
+/// 避免 1M 大窗口拖到 900K 才压缩，同时让 200K 零成本 Micro-Compact 先吸收大部分压力。
+pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 360_000;
+/// 连续净回收 <10% 触发防抖熔断的次数上限（参考 Claude Code 3 次防抖）。
+const MAX_CONSECUTIVE_INEFFECTIVE_COMPACTS: u8 = 3;
 
 impl ModelContext {
-    /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token）。
+    /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token，含工具 schema）。
     pub(crate) fn estimated_tokens(&self) -> u64 {
         let mut chars = self.request.resolve_system_prompt().chars().count();
+        if !self.tools_explicitly_disabled {
+            chars = chars.saturating_add(estimate_tools_chars(&self.request.declared_tools()));
+        }
         if let Some(summary) = &self.compact_summary {
             chars = chars.saturating_add(compact_summary_prompt(summary).chars().count());
         }
@@ -52,13 +60,14 @@ impl ModelContext {
 
     /// 计算是否达到自动压缩触发条件：返回 `(due, predicted, window)`。
     ///
-    /// 触发规则（D7 / design §6.2）：`predicted >= window * 90 / 100 || predicted + reserve >= window`。
+    /// 触发规则：`predicted >= min(window * 90%, 360K) || predicted + reserve >= window`。
     pub(crate) fn auto_compact_trigger_state(&self) -> (bool, u64, u64) {
         let window = self
             .context_limit
             .unwrap_or(FALLBACK_CONTEXT_LIMIT_TOKENS)
             .max(1);
-        let threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+        let pct_threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+        let threshold = pct_threshold.min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
         let reserve = self.output_reserve_tokens.min(window / 2);
         let predicted = self.predicted_next_tokens();
         let due = predicted >= threshold || predicted.saturating_add(reserve) >= window;
@@ -314,8 +323,22 @@ where
     if context.items.len() <= 1 || !has_compactable_prefix(&context.items) {
         return Ok(());
     }
-    let (due, predicted, window) = context.auto_compact_trigger_state();
+    let (due, _, _) = context.auto_compact_trigger_state();
     if !due {
+        return Ok(());
+    }
+    // 第 2 层优先：发起 LLM 摘要前（包括防抖熔断态）均先尝试零成本 Micro-Compact；
+    // 若清理后已回落到触发线以下则直接跳过 LLM 摘要。
+    let idle_ttl_ms = context.idle_cache_ttl_ms();
+    if super::micro_compact::maybe_micro_compact(host, context, None, idle_ttl_ms, true).await {
+        let (still_due, _, _) = context.auto_compact_trigger_state();
+        if !still_due {
+            return Ok(());
+        }
+    }
+    let (_, predicted, window) = context.auto_compact_trigger_state();
+    // 连续无效压缩防抖熔断：软阈值下暂停自动摘要，仅保留硬超限兜底。
+    if context.auto_compact_thrashing && predicted < window {
         return Ok(());
     }
     // 软阈值压缩失败后实施实质退避：在未触达硬窗口且增量不足 5% 窗口前不原地反复请求摘要模型。
@@ -345,7 +368,8 @@ where
         return Ok(());
     }
 
-    let threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+    let threshold =
+        (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100).min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
     let total_chunk_items: usize = chunks.iter().map(|(_, n)| *n).sum();
     let mut rolling_summary = context.compact_summary.clone();
     for (idx, (chunk_body, chunk_items)) in chunks.iter().enumerate() {
@@ -436,7 +460,27 @@ where
     match host.notify_auto_compact(&notice).await {
         Ok(()) => {
             let summary_chars = notice.summary.chars().count();
+            // 防抖前后统一使用 `estimated_tokens()` 同一口径，避免 `measured_anchor` 与 `chars/4` 混比误判。
+            let before_est = context.estimated_tokens();
             context.apply_auto_compact(summary);
+            let after_est = context.estimated_tokens();
+            if before_est > 0 && after_est.saturating_mul(10) >= before_est.saturating_mul(9) {
+                context.consecutive_ineffective_compacts =
+                    context.consecutive_ineffective_compacts.saturating_add(1);
+                if context.consecutive_ineffective_compacts >= MAX_CONSECUTIVE_INEFFECTIVE_COMPACTS
+                {
+                    context.auto_compact_thrashing = true;
+                    tracing::warn!(
+                        target: "lx::agent",
+                        before = before_est,
+                        after = after_est,
+                        "auto-compact paused after 3 consecutive ineffective compactions"
+                    );
+                }
+            } else {
+                context.consecutive_ineffective_compacts = 0;
+                context.auto_compact_thrashing = false;
+            }
             let _ = host
                 .run_hook(crate::chat::hooks::HookDispatchRequest::PostCompact {
                     trigger: "auto".to_string(),
@@ -488,4 +532,17 @@ fn handle_compact_failure(
         );
     }
     Ok(())
+}
+
+/// 估算已声明工具列表的序列化字符数（用于无实测锚点时的上下文占用回退估算）。
+pub(crate) fn estimate_tools_chars(tools: &[crate::chat::tools::ToolDecl]) -> usize {
+    tools
+        .iter()
+        .map(|tool| {
+            let params_len = serde_json::to_string(&tool.parameters)
+                .map(|s| s.len())
+                .unwrap_or(0);
+            tool.name.len() + tool.description.len() + params_len + 32
+        })
+        .sum()
 }

@@ -531,7 +531,9 @@ fn pump(
                         .expect("lock")
                         .push(Trace::Finish(ticket.call_id.clone(), status));
                 }
-                AgentHostEvent::RunHook { .. } | AgentHostEvent::DrainAsyncHooks { .. } => {}
+                AgentHostEvent::RunHook { .. }
+                | AgentHostEvent::DrainAsyncHooks { .. }
+                | AgentHostEvent::MarkToolsContextCleared { .. } => {}
             }
             if is_finish && let Some(hook) = hooks.before_finish.as_ref() {
                 hook(fixture, key);

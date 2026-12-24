@@ -539,6 +539,39 @@ fn replay_pair(tool: &ToolCallRecord, include_metadata: bool) -> Option<(ModelIt
         }
     };
     let call_id = tool.call_id.clone();
+    // 第 2 层治理：若该旧工具调用已被 Micro-Compact 非破坏性折叠，跨轮回放必须生成与轮内内存
+    // 清理完全一致的紧凑占位符并跳过图片，以维持跨轮 Prompt Cache 前缀字节级连续。
+    if tool.context_cleared_at_ms.is_some() {
+        let truncated_orig = truncate_result_for_replay(&content);
+        let spilled_path =
+            crate::chat::agent_loop::micro_compact::extract_spilled_path(&truncated_orig);
+        let placeholder = crate::chat::agent_loop::micro_compact::format_cleared_tool_placeholder(
+            &tool.name,
+            truncated_orig.len(),
+            spilled_path,
+        );
+        return Some((
+            ModelItem::AssistantToolCall {
+                call_id: call_id.clone(),
+                name: tool.name.clone(),
+                input,
+                provider_metadata_json: if include_metadata {
+                    tool.provider_metadata_json
+                        .as_deref()
+                        .filter(|raw| !raw.is_empty())
+                        .map(ToOwned::to_owned)
+                } else {
+                    None
+                },
+            },
+            ModelItem::ToolResult {
+                call_id,
+                content: placeholder,
+                is_error,
+                images: Vec::new(),
+            },
+        ));
+    }
     let skip_images = recorded.is_some_and(|text| text.contains("[image omitted:"));
     let (images, missing) = if skip_images {
         (Vec::new(), 0)

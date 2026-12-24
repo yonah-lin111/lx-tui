@@ -459,6 +459,7 @@ fn session_loaded_merges_parts_and_tools_by_position() {
                 duration_ms: Some(10),
                 model_output: None,
                 provider_metadata_json: None,
+                context_cleared_at_ms: None,
             }],
             attachments: Vec::new(),
             turn_stats: Default::default(),

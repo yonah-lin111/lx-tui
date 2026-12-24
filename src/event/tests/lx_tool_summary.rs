@@ -373,6 +373,7 @@ fn db_tool(
         duration_ms: Some(100),
         model_output: None,
         provider_metadata_json: None,
+        context_cleared_at_ms: None,
     }
 }
 

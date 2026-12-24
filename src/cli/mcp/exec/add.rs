@@ -73,6 +73,10 @@ fn save_server(
                 .as_ref()
                 .map(|server| server.disabled_tools.clone())
                 .unwrap_or_default(),
+            always_load: existing
+                .as_ref()
+                .map(|server| server.always_load)
+                .unwrap_or(false),
         },
     );
     save_mcp(&path, &file).map_err(|error| error.to_string())?;

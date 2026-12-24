@@ -610,6 +610,28 @@ impl ChatMessageView {
         position
     }
 
+    /// 同步更新已存在工具步骤的持久化 position（冲突顺延后对齐 DB 与内存时间线）。
+    pub fn sync_tool_position(&mut self, call_id: &str, new_position: i64) -> bool {
+        let mut updated = false;
+        for step in &mut self.steps {
+            if let AssistantStepView::Tool { position, call } = step
+                && call.call_id == call_id
+            {
+                if *position == new_position && call.position == new_position {
+                    return false;
+                }
+                *position = new_position;
+                call.position = new_position;
+                updated = true;
+                break;
+            }
+        }
+        if updated {
+            self.steps.sort_by_key(AssistantStepView::position);
+        }
+        updated
+    }
+
     /// 插入或更新一条轮中上下文注入步骤（按 `position` 升序排列）。
     pub fn upsert_context_injection(&mut self, position: i64, id: String, content: String) -> bool {
         if let Some(existing) = self.steps.iter_mut().find_map(|step| match step {

@@ -39,6 +39,8 @@ pub struct ToolCallRecord {
     pub model_output: Option<String>,
     /// 供应商专属元数据（如 Gemini `{"google":{"thoughtSignature":"..."}}`）；v56 新增。
     pub provider_metadata_json: Option<String>,
+    /// Micro-Compact 非破坏性上下文清理时间戳（毫秒）；v57 新增，非 None 时跨轮回放渲染紧凑占位符。
+    pub context_cleared_at_ms: Option<i64>,
 }
 
 /// pending 落库成功后的执行票据；只有持有 ticket 才能推进该次调用。
@@ -377,7 +379,7 @@ impl Database {
         let mut statement = self.conn.prepare(
             r#"SELECT t.call_id, t.message_id, t.name, t.arguments_json, t.position, t.status,
                       t.result_json, t.error_text, t.started_at_ms, t.completed_at_ms, t.duration_ms,
-                      t.model_output, t.provider_metadata_json
+                      t.model_output, t.provider_metadata_json, t.context_cleared_at_ms
                FROM agent_tool_call t
                JOIN agent_message m ON m.external_id = t.message_id
                WHERE t.session_id = ?1
@@ -406,6 +408,46 @@ impl Database {
         }
         Ok(updated)
     }
+
+    /// Micro-Compact 非破坏性落库：将指定 `call_ids` 标记为上下文已折叠（不改写 `result_json` / `model_output`）。
+    pub fn mark_tool_calls_context_cleared(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        call_ids: &[String],
+        cleared_at_ms: i64,
+    ) -> Result<usize> {
+        if call_ids.is_empty() {
+            return Ok(0);
+        }
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let transaction = self.write_transaction()?;
+        let owned: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                params![session_id, workspace_external],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if owned.is_none() {
+            return Err(DbError::SessionMissing);
+        }
+        let mut updated = 0usize;
+        {
+            let mut stmt = transaction.prepare(
+                r#"UPDATE agent_tool_call
+                   SET context_cleared_at_ms = ?1
+                   WHERE session_id = ?2 AND call_id = ?3 AND context_cleared_at_ms IS NULL"#,
+            )?;
+            for call_id in call_ids {
+                updated += stmt.execute(params![cleared_at_ms, session_id, call_id])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(updated)
+    }
 }
 
 /// 列名顺序固定：call_id, message_id, name, arguments_json, position, status,
@@ -426,6 +468,7 @@ pub(super) fn read_tool_call_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
         duration_ms: row.get(10)?,
         model_output: row.get(11)?,
         provider_metadata_json: row.get(12)?,
+        context_cleared_at_ms: row.get(13)?,
     })
 }
 

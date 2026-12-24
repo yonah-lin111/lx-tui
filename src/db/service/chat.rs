@@ -319,6 +319,18 @@ impl Persistence {
         )
     }
 
+    /// Micro-Compact 非破坏性落库：标记指定工具调用在模型上下文中已折叠。
+    pub fn mark_tool_calls_context_cleared(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        call_ids: &[String],
+        cleared_at_ms: i64,
+    ) -> crate::db::Result<usize> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.mark_tool_calls_context_cleared(workspace, session_id, call_ids, cleared_at_ms)
+    }
+
     /// 记录一次工具调用的 pending 行（可选复用流内预分配的时间线位置）。
     #[allow(clippy::too_many_arguments)]
     pub fn begin_tool_call_at(

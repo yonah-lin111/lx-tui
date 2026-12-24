@@ -86,6 +86,7 @@ where
             purpose,
             context.work_mode,
             call,
+            executor.mcp_snapshot(),
             pending_contexts,
         )
         .await;
@@ -109,7 +110,15 @@ where
             let future: BoxFuture<'_, ToolExecutionResult> = if let Some(res) = blocked {
                 Box::pin(std::future::ready(res.clone()))
             } else if *allowed {
-                Box::pin(run_one(executor, &cwd, call, ticket, cancel.clone()))
+                if call.name == crate::chat::tools::MCP_SEARCH_TOOL
+                    && let Some(snap) = executor.mcp_snapshot()
+                {
+                    Box::pin(std::future::ready(
+                        super::executor::execute_mcp_search_for_context(context, snap, call),
+                    ))
+                } else {
+                    Box::pin(run_one(executor, &cwd, call, ticket, cancel.clone()))
+                }
             } else {
                 Box::pin(std::future::ready(disallowed_tool_result(
                     context, &call.name,
@@ -136,6 +145,7 @@ where
                 purpose,
                 context.work_mode,
                 &call,
+                executor.mcp_snapshot(),
                 &result,
                 pending_contexts,
             )
@@ -282,8 +292,32 @@ pub(super) async fn commit_result_with_notes<H: AgentHost>(
         images.clear();
         content.push_str("\n[image omitted: this model does not support image input]");
     }
+    // 第 1 层治理：超过 20 KiB 的非豁免工具输出落盘至会话输出目录，模型仅接收头尾预览与路径。
+    // 若 `execute_process` 已在 `rtk`/边界截断前落盘完整原始输出（`content` 已携带落盘路径），
+    // 严禁覆写原文件：仍超 20 KiB 时直接引用既有路径生成头尾预览即可。
+    let effective =
+        if let Some(existing_path) = crate::chat::tools::spill::extract_spilled_path(&content) {
+            if !crate::chat::tools::spill::is_spill_exempt(&call.name)
+                && content.len() > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
+            {
+                crate::chat::tools::spill::format_spilled_preview(
+                    std::path::Path::new(existing_path),
+                    &content,
+                )
+            } else {
+                content
+            }
+        } else {
+            crate::chat::tools::spill::spill_if_oversized(
+                &ticket.session_id,
+                &call.call_id,
+                &call.name,
+                &content,
+            )
+            .unwrap_or(content)
+        };
     // 同轮采样与后续历史回放共用同一份已截断的模型文本（DB 存 `model_output`）。
-    let model_output = crate::chat::context::truncate_result_for_replay(&content);
+    let model_output = crate::chat::context::truncate_result_for_replay(&effective);
     // 结果必须先落库再进入上下文；落库失败即停止本轮，**不重试写入**。
     host.finish_tool(
         ticket,

@@ -334,3 +334,113 @@ fn replace_mcp_snapshot_does_not_duplicate_ready_server_tools() {
     assert!(prompt.contains("### codebase_memory"));
     assert!(prompt.contains("cbm guidance"));
 }
+
+/// Explorer 步数触顶调用 `disable_all_tools()` 后，`next_request().declared_tools()` 必须为空，
+/// 不得因 `tools.is_empty()` 回退重新序列化角色默认工具，且记账用途仍归属 Subagent。
+#[test]
+fn disable_all_tools_prevents_wire_fallback_for_subagent() {
+    let mut ctx = context_helper();
+    ctx.request.purpose =
+        crate::chat::events::RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer);
+    ctx.request.tools = std::sync::Arc::new(crate::chat::tools::builtin_tools(
+        crate::chat::agent::ToolSurface::Explorer,
+    ));
+    assert!(!ctx.next_request().declared_tools().is_empty());
+
+    ctx.disable_all_tools();
+    let req = ctx.next_request();
+    assert_eq!(
+        req.purpose,
+        crate::chat::events::RequestPurpose::SubagentFinalSummary
+    );
+    assert!(req.declared_tools().is_empty());
+    assert!(!req.includes_tools());
+    assert_eq!(
+        crate::chat::usage_recorder::resolve_purpose(
+            &crate::chat::client::StreamLog::default(),
+            &req
+        ),
+        crate::db::usage::UsagePurpose::Subagent
+    );
+}
+
+/// 无实测锚点时，`estimated_tokens()` 必须把冻结工具 schema 的体积计入估算。
+#[test]
+fn estimated_tokens_includes_tool_schemas() {
+    let mut ctx_no_tools = context_helper();
+    ctx_no_tools.request.purpose = crate::chat::events::RequestPurpose::CompactSummary;
+    ctx_no_tools.request.system_prompt = Some("sys".into());
+    let base = ctx_no_tools.estimated_tokens();
+
+    let mut ctx_with_tools = context_helper();
+    ctx_with_tools.request.system_prompt = Some("sys".into());
+    ctx_with_tools.request.tools = std::sync::Arc::new(crate::chat::tools::builtin_tools(
+        crate::chat::agent::ToolSurface::Main,
+    ));
+    let with_tools = ctx_with_tools.estimated_tokens();
+    assert!(
+        with_tools > base + 500,
+        "tool schemas must noticeably increase estimated_tokens: base={base}, with_tools={with_tools}"
+    );
+    ctx_with_tools.disable_all_tools();
+    assert_eq!(
+        ctx_with_tools.estimated_tokens(),
+        base,
+        "disable_all_tools must exclude fallback tool schemas from estimated_tokens"
+    );
+}
+
+#[test]
+fn replace_mcp_snapshot_keeps_plan_mode_tools_constant() {
+    let mut ctx = context_helper();
+    ctx.work_mode = crate::chat::work_mode::WorkMode::Plan;
+    ctx.request.purpose = crate::chat::events::RequestPurpose::Chat;
+    let snap = crate::mcp::McpToolSnapshot::for_test(vec![crate::mcp::McpToolEntry {
+        server: "ssh".into(),
+        raw_name: "exec".into(),
+        qualified: "mcp__ssh__exec".into(),
+        description: "write tool".into(),
+        parameters: serde_json::json!({"type": "object"}),
+        read_only_hint: false,
+        destructive_hint: true,
+    }]);
+    ctx.replace_mcp_snapshot(&snap);
+    let names: Vec<&str> = ctx.request.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(
+        names.contains(&"mcp__ssh__exec"),
+        "Plan mode must keep tools array identical to Build mode for cache stability: {names:?}"
+    );
+}
+
+/// 冷启动 `replace_mcp_snapshot` 合并后超过延迟阈值时，必须尊重延迟模式（只保留 always_load + mcp_search + mcp_call）。
+#[test]
+fn replace_mcp_snapshot_honors_deferred_mode_on_cold_start() {
+    let mut ctx = context_helper();
+    let make = |server: &str, tool: &str| crate::mcp::McpToolEntry {
+        server: server.into(),
+        raw_name: tool.into(),
+        qualified: format!("mcp__{server}__{tool}"),
+        description: format!("{server} {tool}"),
+        parameters: serde_json::json!({"type": "object"}),
+        read_only_hint: true,
+        destructive_hint: false,
+    };
+    let mut tools = vec![make("codegraph", "codegraph_explore")];
+    for i in 0..10 {
+        tools.push(make("ssh-manager", &format!("op_{i}")));
+    }
+    let snap = crate::mcp::McpToolSnapshot::for_test(tools)
+        .with_always_load_servers(["codegraph".to_string()])
+        .with_defer_threshold(8);
+    ctx.replace_mcp_snapshot(&snap);
+
+    let req = ctx.next_request();
+    let names: Vec<&str> = req.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"mcp__codegraph__codegraph_explore"));
+    assert!(names.contains(&"mcp_search"));
+    assert!(names.contains(&"mcp_call"));
+    assert!(
+        !names.contains(&"mcp__ssh-manager__op_0"),
+        "cold-start replace_mcp_snapshot must not dump deferred tools into request.tools"
+    );
+}

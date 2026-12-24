@@ -54,6 +54,46 @@ pub(super) fn check_tool_admission(
     let is_btw = matches!(context.request.purpose, RequestPurpose::Btw);
     let read_only_mcp_required = context.work_mode == WorkMode::Plan || is_explorer || is_btw;
 
+    if read_only_mcp_required && call.name == crate::chat::tools::MCP_CALL_TOOL {
+        let Some(snap) = live_mcp else {
+            return Some(deny(
+                "MCP tool call cannot be verified against a live read-only snapshot.",
+            ));
+        };
+        let Some(raw_target) = extract_json_field(&call.arguments_json, "tool") else {
+            return Some(deny(
+                "mcp_call requires a non-empty 'tool' name to verify read-only permissions.",
+            ));
+        };
+        let Some(entry) = crate::mcp::search::resolve_mcp_call_target(snap, &raw_target) else {
+            return Some(deny(format!(
+                "MCP tool '{}' is not present in the active MCP snapshot.",
+                raw_target
+            )));
+        };
+        let mcp_allowed = if context.work_mode == WorkMode::Plan && !is_explorer && !is_btw {
+            is_mcp_tool_allowed_in_plan(entry, context.plan_mode_config())
+        } else {
+            is_mcp_tool_read_only(entry)
+        };
+        if !mcp_allowed {
+            return Some(deny(format!(
+                "MCP tool '{}' is not permitted in read-only mode.",
+                entry.qualified
+            )));
+        }
+        let target_args_json = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+            .ok()
+            .and_then(|v| v.get("arguments").cloned())
+            .and_then(|v| serde_json::to_string(&v).ok())
+            .unwrap_or_else(|| "{}".to_string());
+        if let Err(reason) =
+            is_read_only_mcp_arguments(&entry.server, &entry.raw_name, &target_args_json)
+        {
+            return Some(deny(reason));
+        }
+    }
+
     if read_only_mcp_required && call.name.starts_with("mcp__") {
         let Some(snap) = live_mcp else {
             return Some(deny(format!(
@@ -104,6 +144,14 @@ pub(super) fn check_tool_admission(
             "Explorer subagents are strictly read-only and cannot call '{}'.",
             call.name
         )));
+    }
+
+    if context.work_mode == WorkMode::Build
+        && call.name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+    {
+        return Some(deny(
+            "Tool 'request_build' is only available in Plan mode; call enter_plan first.",
+        ));
     }
 
     if context.work_mode == WorkMode::Plan {
@@ -190,11 +238,54 @@ fn check_plan_mode_admission(
             validate_patch_paths_for_plan(context, &patch_text)
         }
         "spawn_agent" => {
+            if !plan_cfg.is_builtin_enabled("spawn_agent") {
+                return Some(deny(
+                    "Tool 'spawn_agent' is disabled in Plan mode settings.",
+                ));
+            }
             let role = extract_spawn_role(&call.arguments_json);
             if role != Some(AgentRole::Explorer) {
                 return Some(deny(
                     "Plan mode only permits spawning read-only 'explorer' subagents.",
                 ));
+            }
+            None
+        }
+        "interrupt_agent" | "close_agent" | "list_agents" | "cancel_agent_input" => {
+            if !plan_cfg.is_builtin_enabled("spawn_agent") {
+                return Some(deny(format!(
+                    "Tool '{}' is disabled in Plan mode settings.",
+                    call.name
+                )));
+            }
+            None
+        }
+        "web_search" | "curr_time" => {
+            if !plan_cfg.is_builtin_enabled(call.name.as_str()) {
+                return Some(deny(format!(
+                    "Tool '{}' is disabled in Plan mode settings.",
+                    call.name
+                )));
+            }
+            None
+        }
+        name if name == crate::chat::tools::ASK_TOOL
+            || name == crate::chat::tools::ASK_ASYNC_TOOL =>
+        {
+            if !plan_cfg.is_builtin_enabled("ask") {
+                return Some(deny(format!(
+                    "Tool '{}' is disabled in Plan mode settings.",
+                    call.name
+                )));
+            }
+            None
+        }
+        "list_resources" | "list_resource_templates" | "read_resource" => {
+            if !plan_cfg.is_builtin_enabled("mcp_resources") {
+                return Some(deny(format!(
+                    "Tool '{}' is disabled in Plan mode settings.",
+                    call.name
+                )));
             }
             None
         }

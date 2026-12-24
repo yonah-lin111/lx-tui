@@ -116,6 +116,26 @@ pub(super) async fn post_model_request<H: AgentHost>(
         .await;
 }
 
+/// 仅用于 `mcp_call`：若能解析到快照中的目标工具，返回 `(target_qualified, unwrapped_arguments)`，
+/// 使针对 `mcp__<server>__<tool>` 的 `PreToolUse` / `PostToolUse` Hook 在延迟模式下仍正常命中。
+fn resolve_hook_target(
+    call: &ReadyToolCall,
+    mcp: Option<&crate::mcp::McpToolSnapshot>,
+) -> Option<(String, Value)> {
+    if call.name != crate::chat::tools::MCP_CALL_TOOL {
+        return None;
+    }
+    let snap = mcp?;
+    let parsed: Value = serde_json::from_str(&call.arguments_json).ok()?;
+    let raw_tool = parsed.get("tool").and_then(Value::as_str)?;
+    let entry = crate::mcp::search::resolve_mcp_call_target(snap, raw_tool)?;
+    let args = match parsed.get("arguments") {
+        None | Some(Value::Null) => Value::Object(serde_json::Map::new()),
+        Some(other) => other.clone(),
+    };
+    Some((entry.qualified.clone(), args))
+}
+
 /// 工具执行前触发 `PreToolUse` Hook。
 ///
 /// - 若被拦截：返回 `Some(ToolExecutionResult::Failed)` 供调用方直接结算，不进执行器；
@@ -126,15 +146,23 @@ pub(super) async fn run_pre_tool_use<H: AgentHost>(
     purpose: RequestPurpose,
     work_mode: WorkMode,
     call: &mut ReadyToolCall,
+    mcp: Option<&crate::mcp::McpToolSnapshot>,
     pending_contexts: &mut Vec<HookContextPayload>,
 ) -> Option<ToolExecutionResult> {
     if !hooks_enabled(purpose, work_mode) {
         return None;
     }
-    let tool_input: Value = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
+    let resolved_mcp = resolve_hook_target(call, mcp);
+    let (hook_tool_name, tool_input) = match &resolved_mcp {
+        Some((qualified, args)) => (qualified.clone(), args.clone()),
+        None => (
+            call.name.clone(),
+            serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null),
+        ),
+    };
     let resp = host
         .run_hook(HookDispatchRequest::PreToolUse {
-            tool_name: call.name.clone(),
+            tool_name: hook_tool_name,
             tool_input,
             tool_use_id: call.call_id.clone(),
         })
@@ -157,7 +185,15 @@ pub(super) async fn run_pre_tool_use<H: AgentHost>(
                     .into_result(Vec::new()),
             );
         }
-        match serde_json::to_string(&new_input) {
+        let wrapped = if let Some((qualified, _)) = resolved_mcp {
+            serde_json::json!({
+                "tool": qualified,
+                "arguments": new_input,
+            })
+        } else {
+            new_input
+        };
+        match serde_json::to_string(&wrapped) {
             Ok(encoded) => call.arguments_json = encoded,
             Err(error) => {
                 return Some(
@@ -178,19 +214,26 @@ pub(super) async fn run_post_tool_use<H: AgentHost>(
     purpose: RequestPurpose,
     work_mode: WorkMode,
     call: &ReadyToolCall,
+    mcp: Option<&crate::mcp::McpToolSnapshot>,
     result: &ToolExecutionResult,
     pending_contexts: &mut Vec<HookContextPayload>,
 ) -> (Option<String>, bool) {
     if !hooks_enabled(purpose, work_mode) || result.is_failure() {
         return (None, false);
     }
-    let tool_input: Value = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
+    let (hook_tool_name, tool_input) = match resolve_hook_target(call, mcp) {
+        Some((qualified, args)) => (qualified, args),
+        None => (
+            call.name.clone(),
+            serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null),
+        ),
+    };
     let tool_response = crate::chat::tools::to_result_json(result)
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .unwrap_or(Value::Null);
     let resp = host
         .run_hook(HookDispatchRequest::PostToolUse {
-            tool_name: call.name.clone(),
+            tool_name: hook_tool_name,
             tool_input,
             tool_response,
             tool_use_id: call.call_id.clone(),

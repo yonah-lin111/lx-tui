@@ -61,6 +61,14 @@ pub struct ModelContext {
     pub(super) measured_anchor: Option<MeasuredContextAnchor>,
     /// 为下一请求预留的输出与包络预算（默认 0 兼容旧测试，生产入口按 `min(output_limit, 8192)` 注入）。
     pub(super) output_reserve_tokens: u64,
+    /// 连续净回收不足 10% 的自动压缩次数（满 3 次触发防抖熔断）。
+    pub(super) consecutive_ineffective_compacts: u8,
+    /// 触发防抖熔断后暂停软阈值自动压缩，仅保留硬超限兜底。
+    pub(super) auto_compact_thrashing: bool,
+    /// 按真实 `TransportKind` 推导的空闲缓存 TTL 覆写（毫秒）。
+    pub(super) idle_cache_ttl_override_ms: Option<u64>,
+    /// 上一轮历史 assistant 消息完成/创建时刻（毫秒），用于跨用户轮次空闲 TTL 判断。
+    pub(super) previous_turn_finished_at_ms: Option<i64>,
 }
 
 impl ModelContext {
@@ -91,6 +99,10 @@ impl ModelContext {
             tools_explicitly_disabled: false,
             measured_anchor: None,
             output_reserve_tokens: 0,
+            consecutive_ineffective_compacts: 0,
+            auto_compact_thrashing: false,
+            idle_cache_ttl_override_ms: None,
+            previous_turn_finished_at_ms: None,
         }
     }
 
@@ -226,7 +238,8 @@ impl ModelContext {
             }
             crate::chat::events::RequestPurpose::Btw
             | crate::chat::events::RequestPurpose::CompactSummary
-            | crate::chat::events::RequestPurpose::Report => false,
+            | crate::chat::events::RequestPurpose::Report
+            | crate::chat::events::RequestPurpose::SubagentFinalSummary => false,
         }
     }
 
@@ -285,6 +298,41 @@ impl ModelContext {
         &self.items
     }
 
+    /// 可变结构化历史（供 Micro-Compact 原地替换旧工具输出）。
+    pub(crate) fn items_mut(&mut self) -> &mut Vec<ModelItem> {
+        &mut self.items
+    }
+
+    /// 注入基于 `TransportKind` 推导的空闲缓存 TTL（毫秒）。
+    pub fn with_idle_cache_ttl_ms(mut self, ttl_ms: u64) -> Self {
+        self.idle_cache_ttl_override_ms = Some(ttl_ms);
+        self
+    }
+
+    /// 注入上一轮历史 assistant 消息时间戳（毫秒），支持跨用户轮次的空闲 TTL 判断。
+    pub fn with_previous_turn_finished_at_ms(mut self, ts_ms: Option<i64>) -> Self {
+        self.previous_turn_finished_at_ms = ts_ms;
+        self
+    }
+
+    /// 在 Micro-Compact 清理旧工具输出后，从有效实测锚点中保守扣减估算回收量
+    /// （避免直接清零锚点导致高密度中文/代码场景退回 `chars/4` 过于乐观）。
+    pub(crate) fn deduct_measured_anchor_tokens(&mut self, saved_tokens: u64) {
+        if let Some(anchor) = &mut self.measured_anchor {
+            anchor.total_tokens = anchor.total_tokens.saturating_sub(saved_tokens);
+        }
+    }
+
+    /// 根据当前请求模型/传输层推导空闲缓存过期阈值（毫秒）。
+    pub(crate) fn idle_cache_ttl_ms(&self) -> u64 {
+        self.idle_cache_ttl_override_ms.unwrap_or_else(|| {
+            super::micro_compact::idle_cache_ttl_ms_for_provider(
+                &self.request.model.provider,
+                false,
+            )
+        })
+    }
+
     /// 下一次采样请求：turns/model 不变，items 为本轮累计结果。
     pub(crate) fn next_request(&self) -> ChatRequest {
         // 压缩摘要作为历史首项注入，绝不改写系统前缀：压缩前后 tools + system 保持同一段缓存。
@@ -298,9 +346,18 @@ impl ModelContext {
             items,
             model: self.request.model.clone(),
             variant_params: self.request.variant_params.clone(),
-            // 用途随轮次冻结：子 agent 的请求必须保持 `Subagent(role)`，
-            // 否则第二次采样会重新声明主工具面（模型就能越权 spawn）。
-            purpose: self.request.purpose,
+            // 用途随轮次冻结：子 agent 的请求必须保持 `Subagent(role)`；
+            // 若显式禁用全部工具（如 Explorer 步数触顶后的总结步），切换为 `SubagentFinalSummary`
+            // 防止 `ChatRequest::declared_tools()` 在 `tools.is_empty()` 时回退重新发送工具 schema。
+            purpose: if self.tools_explicitly_disabled
+                && matches!(
+                    self.request.purpose,
+                    crate::chat::events::RequestPurpose::Subagent(_)
+                ) {
+                crate::chat::events::RequestPurpose::SubagentFinalSummary
+            } else {
+                self.request.purpose
+            },
             // 系统提示在 turn 创建时冻结；每次采样原样复用，不因压缩改写。
             system_prompt: self.request.system_prompt.clone(),
             // 工具快照随轮次冻结：同一 turn 的后续采样不会看到新启动的 MCP 工具。
@@ -314,6 +371,7 @@ impl ModelContext {
         matches!(
             self.request.purpose,
             crate::chat::events::RequestPurpose::Subagent(_)
+                | crate::chat::events::RequestPurpose::SubagentFinalSummary
                 | crate::chat::events::RequestPurpose::Btw
         )
     }
@@ -414,34 +472,65 @@ impl ModelContext {
             self.request.purpose,
             crate::chat::events::RequestPurpose::Btw
         );
-        let is_main_plan =
-            self.work_mode == crate::chat::work_mode::WorkMode::Plan && !is_explorer && !is_btw;
-        let read_only_only = is_main_plan || is_btw || is_explorer;
+        // 主会话 Plan 模式保持 `tools` 数组与 Build 模式字节级恒定（由 admission 硬拦截），
+        // 仅 Explorer 与 /btw 在 schema 层面按只读过滤。
+        let read_only_only = is_btw || is_explorer;
         let existing: std::collections::HashSet<String> = self
             .request
             .tools
             .iter()
             .map(|decl| decl.name.clone())
             .collect();
-        let plan_cfg = self.plan_mode_config().clone();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
-        for tool in snapshot.tools() {
-            if read_only_only {
-                let allowed = if is_main_plan {
-                    crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, &plan_cfg)
-                } else {
-                    crate::chat::tools::is_mcp_tool_read_only(tool)
-                };
-                if !allowed {
+        if snapshot.is_deferred_mode() {
+            // 若冷启动合并后跨越延迟阈值，移除此前可能直出的非 always_load MCP 工具，改走 mcp_search + mcp_call。
+            tools.retain(|decl| {
+                if !crate::mcp::is_mcp_tool(&decl.name) {
+                    return true;
+                }
+                snapshot
+                    .tool(&decl.name)
+                    .is_some_and(|entry| snapshot.is_server_always_load(&entry.server))
+            });
+            let existing_after: std::collections::HashSet<String> =
+                tools.iter().map(|decl| decl.name.clone()).collect();
+            let mut has_deferred = false;
+            for tool in snapshot.tools() {
+                if read_only_only && !crate::chat::tools::is_mcp_tool_read_only(tool) {
                     continue;
                 }
+                if snapshot.is_server_always_load(&tool.server) {
+                    if !existing_after.contains(&tool.qualified) {
+                        tools.push(crate::chat::tools::ToolDecl {
+                            name: tool.qualified.clone(),
+                            description: tool.description.clone(),
+                            parameters: tool.parameters.clone(),
+                        });
+                    }
+                } else {
+                    has_deferred = true;
+                }
             }
-            if !existing.contains(&tool.qualified) {
-                tools.push(crate::chat::tools::ToolDecl {
-                    name: tool.qualified.clone(),
-                    description: tool.description.clone(),
-                    parameters: tool.parameters.clone(),
-                });
+            if has_deferred {
+                if !existing_after.contains(crate::chat::tools::MCP_SEARCH_TOOL) {
+                    tools.push(crate::chat::tools::mcp_search_decl());
+                }
+                if !existing_after.contains(crate::chat::tools::MCP_CALL_TOOL) {
+                    tools.push(crate::chat::tools::mcp_call_decl());
+                }
+            }
+        } else {
+            for tool in snapshot.tools() {
+                if read_only_only && !crate::chat::tools::is_mcp_tool_read_only(tool) {
+                    continue;
+                }
+                if !existing.contains(&tool.qualified) {
+                    tools.push(crate::chat::tools::ToolDecl {
+                        name: tool.qualified.clone(),
+                        description: tool.description.clone(),
+                        parameters: tool.parameters.clone(),
+                    });
+                }
             }
         }
         if snapshot.has_resources() {

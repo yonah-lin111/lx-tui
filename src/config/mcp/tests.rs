@@ -27,6 +27,7 @@ fn stdio_server() -> McpServerConfig {
         tool_timeout_sec: None,
         enabled_tools: None,
         disabled_tools: Vec::new(),
+        always_load: false,
     }
 }
 
@@ -214,12 +215,14 @@ fn effective_servers_project_overrides_user_and_respects_trust() {
                 ("github".into(), stdio_server()),
                 ("linear".into(), stdio_server()),
             ]),
+            defer_threshold: None,
         },
     };
     let project = McpConfigFile {
         project_root: Some(PathBuf::from("/repo")),
         mcp: McpSection {
             servers: BTreeMap::from([("github".into(), stdio_server())]),
+            defer_threshold: None,
         },
     };
     let merged = effective_servers(Some(&user), Some(&project), true, Some(Path::new("/repo")));
@@ -233,6 +236,36 @@ fn effective_servers_project_overrides_user_and_respects_trust() {
     let wrong_root =
         effective_servers(Some(&user), Some(&project), true, Some(Path::new("/other")));
     assert!(wrong_root.iter().all(|s| s.scope == McpScope::User));
+}
+
+#[test]
+fn effective_defer_threshold_prefers_trusted_project_over_user() {
+    let user = McpConfigFile {
+        project_root: None,
+        mcp: McpSection {
+            servers: BTreeMap::new(),
+            defer_threshold: Some(12),
+        },
+    };
+    let project = McpConfigFile {
+        project_root: Some(PathBuf::from("/repo")),
+        mcp: McpSection {
+            servers: BTreeMap::new(),
+            defer_threshold: Some(0),
+        },
+    };
+    assert_eq!(
+        effective_defer_threshold(Some(&user), Some(&project), true, Some(Path::new("/repo"))),
+        Some(0)
+    );
+    assert_eq!(
+        effective_defer_threshold(Some(&user), Some(&project), false, Some(Path::new("/repo"))),
+        Some(12)
+    );
+    assert_eq!(
+        effective_defer_threshold(Some(&user), Some(&project), true, Some(Path::new("/other"))),
+        Some(12)
+    );
 }
 
 #[test]

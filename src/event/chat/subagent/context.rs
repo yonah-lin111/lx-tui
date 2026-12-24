@@ -670,6 +670,7 @@ pub(crate) fn assemble_child_context_with_permission(
     };
     let mut ctx = ModelContext::new(request, cwd.to_path_buf())
         .with_context_limit(context_limit)
+        .with_output_reserve(output_limit)
         .with_subagent_depth(limits.depth, limits.max_depth)
         .with_token_budget(limits.max_tokens)
         .with_compact_summary(compact_summary);

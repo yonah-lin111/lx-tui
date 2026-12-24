@@ -352,7 +352,7 @@ impl Database {
         let mut tools_statement = self.conn.prepare(
             r#"SELECT call_id, message_id, name, arguments_json, position, status,
                       result_json, error_text, started_at_ms, completed_at_ms, duration_ms,
-                      model_output, provider_metadata_json
+                      model_output, provider_metadata_json, context_cleared_at_ms
                FROM agent_tool_call WHERE session_id = ?1
                ORDER BY message_id, position"#,
         )?;
@@ -724,6 +724,7 @@ impl Database {
         transaction.commit()?;
         for child in std::iter::once(session_id.to_string()).chain(descendants) {
             crate::platform::remove_session_images(&child);
+            crate::platform::remove_session_tool_outputs(&child);
         }
         Ok(())
     }

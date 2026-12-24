@@ -19,6 +19,8 @@ pub const DEFAULT_TOOL_TIMEOUT_SEC: u64 = 300;
 pub const MAX_TIMEOUT_SEC: u64 = 3_600;
 /// server 名上限：给 `mcp__<server>__<tool>` 留出 64 字符工具名空间。
 pub const MAX_SERVER_NAME_LEN: usize = 32;
+/// MCP 工具默认延迟加载阈值：非 `always_load` 工具数超过该值时切换 `mcp_search` + `mcp_call` 代理模式。
+pub const DEFAULT_MCP_DEFER_THRESHOLD: usize = 8;
 
 /// MCP 配置文件根。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -35,6 +37,9 @@ pub struct McpSection {
     /// BTreeMap：序列化键序稳定（保存后 diff 可读）。
     #[serde(default)]
     pub servers: BTreeMap<String, McpServerConfig>,
+    /// MCP 延迟加载阈值覆写（None 使用 `DEFAULT_MCP_DEFER_THRESHOLD` = 8；0 表示强制全部延迟）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_threshold: Option<usize>,
 }
 
 /// 单个 MCP server 的配置。
@@ -54,6 +59,13 @@ pub struct McpServerConfig {
     /// 在 `enabled_tools` 之后再剔除。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_tools: Vec<String>,
+    /// 为 true 时该 server 工具跳过延迟加载，始终直接展开到 `tools` 数组（适合单工具高频 server）。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub always_load: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// 传输配置；`transport` 字段决定变体。
@@ -515,6 +527,25 @@ pub fn effective_servers(
         }
     }
     merged.into_values().collect()
+}
+
+/// 合并用户级与受信任项目级配置中的 `defer_threshold`（项目级优先，均未设置时返回 `None`）。
+pub fn effective_defer_threshold(
+    user: Option<&McpConfigFile>,
+    project: Option<&McpConfigFile>,
+    project_trusted: bool,
+    project_root: Option<&Path>,
+) -> Option<usize> {
+    let project_threshold = project
+        .filter(|file| {
+            project_trusted
+                && match (&file.project_root, project_root) {
+                    (Some(recorded), Some(root)) => recorded == root,
+                    _ => false,
+                }
+        })
+        .and_then(|file| file.mcp.defer_threshold);
+    project_threshold.or_else(|| user.and_then(|file| file.mcp.defer_threshold))
 }
 
 #[cfg(test)]

@@ -126,6 +126,11 @@ pub(crate) enum ExecLoopEvent {
         notice: AutoCompactNotice,
         reply: oneshot::Sender<Result<(), HostError>>,
     },
+    MarkToolsContextCleared {
+        call_ids: Vec<String>,
+        cleared_at_ms: i64,
+        reply: oneshot::Sender<Result<(), HostError>>,
+    },
     HookStarted {
         summary: crate::chat::hooks::HookRunSummary,
     },
@@ -171,6 +176,28 @@ impl AgentHost for ExecHost {
             .sender
             .send(ExecLoopEvent::AutoCompact {
                 notice: notice.clone(),
+                reply,
+            })
+            .is_ok();
+        async move {
+            if !sent {
+                return Err(HostError::Cancelled);
+            }
+            receiver.await.unwrap_or(Err(HostError::Cancelled))
+        }
+    }
+
+    fn mark_tools_context_cleared(
+        &mut self,
+        call_ids: &[String],
+        cleared_at_ms: i64,
+    ) -> impl Future<Output = Result<(), HostError>> + Send {
+        let (reply, receiver) = oneshot::channel();
+        let sent = self
+            .sender
+            .send(ExecLoopEvent::MarkToolsContextCleared {
+                call_ids: call_ids.to_vec(),
+                cleared_at_ms,
                 reply,
             })
             .is_ok();
@@ -254,6 +281,26 @@ impl ExecRunner<'_> {
                         notice.estimated_tokens, notice.context_limit
                     ));
                 }
+                let _ = reply.send(result);
+                None
+            }
+            ExecLoopEvent::MarkToolsContextCleared {
+                call_ids,
+                cleared_at_ms,
+                reply,
+            } => {
+                let result = self
+                    .db
+                    .mark_tool_calls_context_cleared(
+                        &self.workspace,
+                        &self.session_id,
+                        &call_ids,
+                        cleared_at_ms,
+                    )
+                    .map(|_| ())
+                    .map_err(|err| HostError::Failed {
+                        code: err.code().to_string(),
+                    });
                 let _ = reply.send(result);
                 None
             }
