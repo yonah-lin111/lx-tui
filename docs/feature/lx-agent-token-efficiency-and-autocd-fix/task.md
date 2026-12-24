@@ -1,6 +1,6 @@
 # `lx` Agent Token 利用率优化、上下文三层治理、MCP 延迟加载与 `auto-cd` 位置冲突修复任务清单
 
-> 状态：**Phase 1–6 已在 worktree 完成实现、3 路 Review 审查与 P0–P3 全量修复（待用户确认合并）**
+> 状态：**Phase 1–6 全部完成并已合并至 `dev`**
 > 关联设计文档：[design.md](design.md) · 评审报告：[review.md](review.md)
 > 验证基准：每阶段完成后按影响范围运行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 与定向 `cargo test`；全量交付前运行完整 `cargo test`。
 
