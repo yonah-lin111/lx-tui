@@ -533,7 +533,7 @@ pub fn render_plan_mode_context_with_tools(
 ) -> String {
     let docs_block = if bound_docs.is_empty() {
         "Bound writable plan documents: none.\n\
-         - File write tools (`write`/`edit`/`apply_patch`) are currently hidden because no plan documents are bound.\n\
+         - File write tools (`write`/`edit`/`apply_patch`) are blocked at runtime while no plan documents are bound.\n\
          - If you need to write a plan to workspace `.md`/`.txt` file(s) (for example `docs/feature/<topic>/design.md`), call `enter_plan` with `bound_docs` alone in its own step to bind them and unlock write access to those exact files.\n\
          - If no plan file is needed, submit your complete plan directly via `request_build(title, proposal)`."
             .to_string()

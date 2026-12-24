@@ -301,8 +301,8 @@ impl ProcessManager {
             .is_some_and(|handle| handle.try_claim_report())
     }
 
-    /// 进程交互：空写只读输出；非空写 stdin；`terminate` 显式停止。
-    pub async fn interact(&self, args: StdinArgs) -> Result<ProcessResult, ProcessError> {
+    /// 进程交互（未截断版本）：供执行器在 `enforce_output_bounds` 之前落盘 >20 KiB 原始输出。
+    pub async fn interact_raw(&self, args: StdinArgs) -> Result<ProcessResult, ProcessError> {
         let Some(handle) = self.handle(args.session_id) else {
             return Err(ProcessError::new(
                 "process_not_found",
@@ -341,7 +341,6 @@ impl ProcessManager {
                 result.output_end = end;
                 result.dropped_bytes = dropped;
             }
-            result.enforce_output_bounds();
             return Ok(result);
         }
         if !args.chars.is_empty() {
@@ -368,6 +367,12 @@ impl ProcessManager {
             started,
         );
         result.wrote_input = wrote_input;
+        Ok(result)
+    }
+
+    /// 进程交互：空写只读输出；非空写 stdin；`terminate` 显式停止。
+    pub async fn interact(&self, args: StdinArgs) -> Result<ProcessResult, ProcessError> {
+        let mut result = self.interact_raw(args).await?;
         result.enforce_output_bounds();
         Ok(result)
     }

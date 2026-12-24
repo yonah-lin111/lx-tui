@@ -40,6 +40,23 @@ pub fn search_mcp_tools(
     read_only_only: bool,
     limit: usize,
 ) -> McpSearchResult {
+    search_mcp_tools_with_filter(
+        snapshot,
+        query,
+        server_filter,
+        |entry| !read_only_only || entry.read_only_hint,
+        limit,
+    )
+}
+
+/// 在快照中按 `query`、可选 `server` 与自定义候选过滤器（如 Plan 模式白名单 / 只读策略）检索 MCP 工具。
+pub fn search_mcp_tools_with_filter(
+    snapshot: &McpToolSnapshot,
+    query: &str,
+    server_filter: Option<&str>,
+    predicate: impl Fn(&McpToolEntry) -> bool,
+    limit: usize,
+) -> McpSearchResult {
     let cap = limit.clamp(1, MAX_SEARCH_LIMIT);
     let server_norm = server_filter
         .map(str::trim)
@@ -50,7 +67,7 @@ pub fn search_mcp_tools(
         .tools()
         .iter()
         .filter(|entry| {
-            if read_only_only && !entry.read_only_hint {
+            if !predicate(entry) {
                 return false;
             }
             if let Some(ref srv) = server_norm
@@ -147,9 +164,17 @@ pub fn search_mcp_tools(
                 }
                 if fields.desc_tokens.contains(q) {
                     score += 1.0 * idf;
+                } else if !q.is_ascii() && fields.desc_tokens.iter().any(|t| t.contains(q.as_str()))
+                {
+                    // 非 ASCII（如 CJK 中文词组无空格分词）允许在描述字段做确定性子串匹配。
+                    score += 0.9 * idf;
                 }
                 if fields.param_tokens.contains(q) {
                     score += 0.8 * idf;
+                } else if !q.is_ascii()
+                    && fields.param_tokens.iter().any(|t| t.contains(q.as_str()))
+                {
+                    score += 0.6 * idf;
                 }
             }
             (score > 0.0).then_some((score, *entry))
@@ -174,7 +199,8 @@ pub fn search_mcp_tools(
 
 /// 将 `mcp_call` 的 `tool` 参数解析为快照中的规范 `qualified` 名称。
 ///
-/// 支持 `mcp__<server>__<tool>` 与 `<server>:<tool>` 两种写法。
+/// 支持 `mcp__<server>__<tool>` 与 `<server>:<tool>` 两种写法；
+/// 精确匹配失败后支持无歧义的 ASCII 大小写不敏感回退（与 `mcp_search` 一致）。
 pub fn resolve_mcp_call_target<'a>(
     snapshot: &'a McpToolSnapshot,
     raw_target: &str,
@@ -189,10 +215,48 @@ pub fn resolve_mcp_call_target<'a>(
     if let Some((server, raw_name)) = trimmed.split_once(':') {
         let server = server.trim();
         let raw_name = raw_name.trim();
-        return snapshot
+        if let Some(exact) = snapshot
             .tools()
             .iter()
-            .find(|entry| entry.server == server && entry.raw_name == raw_name);
+            .find(|entry| entry.server == server && entry.raw_name == raw_name)
+        {
+            return Some(exact);
+        }
+        let mut ci = snapshot.tools().iter().filter(|entry| {
+            entry.server.eq_ignore_ascii_case(server)
+                && entry.raw_name.eq_ignore_ascii_case(raw_name)
+        });
+        let first = ci.next()?;
+        return ci.next().is_none().then_some(first);
+    }
+    let mut ci = snapshot
+        .tools()
+        .iter()
+        .filter(|entry| entry.qualified.eq_ignore_ascii_case(trimmed));
+    let first = ci.next()?;
+    ci.next().is_none().then_some(first)
+}
+
+/// 从 `mcp_call` 参数 JSON 中解析目标 `(server, tool)` 展示名（供 UI / `exec --json` 复用）。
+pub fn parse_mcp_call_target_parts(arguments_json: &str) -> Option<(String, String)> {
+    let value: serde_json::Value = serde_json::from_str(arguments_json).ok()?;
+    let raw = value
+        .get("tool")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    if let Some(rest) = raw.strip_prefix(crate::mcp::MCP_PREFIX) {
+        let (server, tool) = rest.split_once(crate::mcp::MCP_DELIMITER)?;
+        if !server.is_empty() && !tool.is_empty() {
+            return Some((server.to_string(), tool.to_string()));
+        }
+    }
+    if let Some((server, tool)) = raw.split_once(':') {
+        let server = server.trim();
+        let tool = tool.trim();
+        if !server.is_empty() && !tool.is_empty() {
+            return Some((server.to_string(), tool.to_string()));
+        }
     }
     None
 }
@@ -201,7 +265,7 @@ pub fn resolve_mcp_call_target<'a>(
 pub fn format_search_result_for_model(result: &McpSearchResult) -> String {
     if result.hits.is_empty() {
         return format!(
-            "No MCP tools matched query {:?} ({} tools available). Try broader keywords or omit the query to list available tools.",
+            "No MCP tools matched query {:?} ({} tools available). Try broader keywords or pass an empty string \"\" to list available tools.",
             result.query, result.total_available
         );
     }

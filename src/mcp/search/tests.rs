@@ -112,3 +112,42 @@ fn exact_tool_name_short_circuits_without_padding_fuzzy_hits() {
     );
     assert_eq!(res.hits[0].tool, "mcp__ssh-manager__ssh_list_connections");
 }
+
+#[test]
+fn cjk_substring_search_and_case_insensitive_target_resolution_work() {
+    let snap = McpToolSnapshot::for_test(vec![
+        entry(
+            "docs-srv",
+            "search_docs",
+            "查询代码文件与架构文档",
+            true,
+            serde_json::json!({"type":"object"}),
+        ),
+        entry(
+            "ssh-manager",
+            "ssh_execute",
+            "Execute shell command on remote host",
+            false,
+            serde_json::json!({"type":"object"}),
+        ),
+    ]);
+
+    let cjk = search_mcp_tools(&snap, "查询", None, false, 5);
+    assert_eq!(cjk.hits.len(), 1);
+    assert_eq!(cjk.hits[0].tool, "mcp__docs-srv__search_docs");
+
+    let resolved_colon = resolve_mcp_call_target(&snap, "SSH-Manager:SSH_Execute");
+    assert_eq!(
+        resolved_colon.map(|e| e.qualified.as_str()),
+        Some("mcp__ssh-manager__ssh_execute")
+    );
+    let resolved_qual = resolve_mcp_call_target(&snap, "MCP__DOCS-SRV__SEARCH_DOCS");
+    assert_eq!(
+        resolved_qual.map(|e| e.qualified.as_str()),
+        Some("mcp__docs-srv__search_docs")
+    );
+    assert_eq!(
+        parse_mcp_call_target_parts(r#"{"tool":"ssh-manager:ssh_execute","arguments":{}}"#),
+        Some(("ssh-manager".to_string(), "ssh_execute".to_string()))
+    );
+}

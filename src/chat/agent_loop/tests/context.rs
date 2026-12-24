@@ -382,6 +382,34 @@ fn estimated_tokens_includes_tool_schemas() {
         with_tools > base + 500,
         "tool schemas must noticeably increase estimated_tokens: base={base}, with_tools={with_tools}"
     );
+    ctx_with_tools.disable_all_tools();
+    assert_eq!(
+        ctx_with_tools.estimated_tokens(),
+        base,
+        "disable_all_tools must exclude fallback tool schemas from estimated_tokens"
+    );
+}
+
+#[test]
+fn replace_mcp_snapshot_keeps_plan_mode_tools_constant() {
+    let mut ctx = context_helper();
+    ctx.work_mode = crate::chat::work_mode::WorkMode::Plan;
+    ctx.request.purpose = crate::chat::events::RequestPurpose::Chat;
+    let snap = crate::mcp::McpToolSnapshot::for_test(vec![crate::mcp::McpToolEntry {
+        server: "ssh".into(),
+        raw_name: "exec".into(),
+        qualified: "mcp__ssh__exec".into(),
+        description: "write tool".into(),
+        parameters: serde_json::json!({"type": "object"}),
+        read_only_hint: false,
+        destructive_hint: true,
+    }]);
+    ctx.replace_mcp_snapshot(&snap);
+    let names: Vec<&str> = ctx.request.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(
+        names.contains(&"mcp__ssh__exec"),
+        "Plan mode must keep tools array identical to Build mode for cache stability: {names:?}"
+    );
 }
 
 /// 冷启动 `replace_mcp_snapshot` 合并后超过延迟阈值时，必须尊重延迟模式（只保留 always_load + mcp_search + mcp_call）。

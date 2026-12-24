@@ -440,19 +440,13 @@ impl AgentTools {
                     if !approved && let Some(retry) = sandbox.approval_summary(&prepared.original) {
                         result.sandbox_retry = Some(retry);
                     }
-                    // 在 `rtk` 过滤与 `enforce_output_bounds` 截断覆写 `result.output` 之前，
-                    // 先把 >20 KiB 原始完整输出落盘，确保被截断的中间日志可由 `read`/`search` 回查。
-                    let raw_output_len = result.output.len();
-                    let spilled_raw_path = if raw_output_len
-                        > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
+                    // 仅在原始输出 >20 KiB 且后续确实发生 `rtk` 过滤或边界截断时，才落盘完整原始输出
+                    //（未截断时留给 `tool_batch.rs` 统一单次落盘，避免孤儿文件与重复覆写）。
+                    let raw_snapshot = if session_id.is_some()
+                        && result.output.len()
+                            > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
                     {
-                        session_id.and_then(|sid| {
-                            crate::chat::tools::spill::spill_raw_output(
-                                sid,
-                                call_id,
-                                &result.output,
-                            )
-                        })
+                        Some(result.output.clone())
                     } else {
                         None
                     };
@@ -466,13 +460,15 @@ impl AgentTools {
                         result.truncated |= omitted;
                     }
                     result.enforce_output_bounds();
-                    if let Some(path) = spilled_raw_path
-                        && result.truncated
+                    if result.truncated
+                        && let Some(raw) = raw_snapshot
+                        && let Some(sid) = session_id
+                        && let Some(path) =
+                            crate::chat::tools::spill::spill_raw_output(sid, call_id, &raw)
                     {
-                        result.output.push_str(&format!(
-                            "\n[Full untruncated command output ({raw_output_len} bytes) saved to: {} — use `read` with offset/limit or `search` on that file to inspect omitted lines.]",
-                            path.display()
-                        ));
+                        result.output.push_str(
+                            &crate::chat::tools::spill::format_raw_spilled_note(&path, raw.len()),
+                        );
                     }
                     ToolExecutionResult::Process(Box::new(result))
                 }
@@ -483,15 +479,37 @@ impl AgentTools {
             Ok(args) => args,
             Err(failure) => return failure.into_result(Vec::new()),
         };
-        let session_id = args.session_id;
-        let result = match self.processes.interact(args).await {
-            Ok(result) => ToolExecutionResult::Process(Box::new(result)),
-            Err(error) => process_failure(error),
-        };
+        let proc_session_id = args.session_id;
+        let result =
+            match self.processes.interact_raw(args).await {
+                Ok(mut result) => {
+                    let raw_snapshot = if session_id.is_some()
+                        && result.output.len()
+                            > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
+                    {
+                        Some(result.output.clone())
+                    } else {
+                        None
+                    };
+                    result.enforce_output_bounds();
+                    if result.truncated
+                        && let Some(raw) = raw_snapshot
+                        && let Some(sid) = session_id
+                        && let Some(path) =
+                            crate::chat::tools::spill::spill_raw_output(sid, call_id, &raw)
+                    {
+                        result.output.push_str(
+                            &crate::chat::tools::spill::format_raw_spilled_note(&path, raw.len()),
+                        );
+                    }
+                    ToolExecutionResult::Process(Box::new(result))
+                }
+                Err(error) => process_failure(error),
+            };
         // 交互失败（进程不存在/已过期）不改变本轮活动集合，但也清除指向它的活动项。
-        if result.is_failure() && self.processes.snapshot(session_id).is_none() {
+        if result.is_failure() && self.processes.snapshot(proc_session_id).is_none() {
             let mut turn = self.turn.lock().await;
-            if turn.active_interaction == Some(session_id) {
+            if turn.active_interaction == Some(proc_session_id) {
                 turn.active_interaction = None;
             }
         }
@@ -770,6 +788,75 @@ impl AgentTools {
         };
         self.execute_mcp(&proxied, cancel).await
     }
+}
+
+/// 按当前会话模式与 `PlanModeConfig` 过滤执行本地只读 `mcp_search` 工具（不触发网络/进程 IO）。
+pub(super) fn execute_mcp_search_for_context(
+    context: &super::ModelContext,
+    snapshot: &crate::mcp::McpToolSnapshot,
+    call: &ReadyToolCall,
+) -> ToolExecutionResult {
+    use crate::chat::tools::{McpToolResult, ToolErrorCode, ToolFailure};
+    let parsed: serde_json::Value = match serde_json::from_str(&call.arguments_json) {
+        Ok(v) => v,
+        Err(err) => {
+            return ToolFailure::new(
+                ToolErrorCode::InvalidArguments,
+                format!("invalid mcp_search arguments: {err}"),
+            )
+            .into_result(Vec::new());
+        }
+    };
+    let query = parsed
+        .get("query")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let server = parsed.get("server").and_then(serde_json::Value::as_str);
+    let limit = parsed
+        .get("limit")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(crate::mcp::search::DEFAULT_SEARCH_LIMIT);
+
+    let is_explorer = matches!(
+        context.request.purpose,
+        crate::chat::events::RequestPurpose::Subagent(role)
+            if role.base() == crate::chat::agent::BaseRole::Explorer
+    );
+    let is_btw = matches!(
+        context.request.purpose,
+        crate::chat::events::RequestPurpose::Btw
+    );
+    let plan_cfg = context.plan_mode_config();
+    let search_res = if is_explorer || is_btw {
+        crate::mcp::search::search_mcp_tools_with_filter(
+            snapshot,
+            query,
+            server,
+            crate::chat::tools::is_mcp_tool_read_only,
+            limit,
+        )
+    } else if context.work_mode.is_plan() {
+        crate::mcp::search::search_mcp_tools_with_filter(
+            snapshot,
+            query,
+            server,
+            |entry| crate::chat::tools::is_mcp_tool_allowed_in_plan(entry, plan_cfg),
+            limit,
+        )
+    } else {
+        crate::mcp::search::search_mcp_tools(snapshot, query, server, false, limit)
+    };
+    let text = crate::mcp::search::format_search_result_for_model(&search_res);
+    ToolExecutionResult::Mcp(Box::new(McpToolResult {
+        server: "mcp".to_string(),
+        tool: crate::chat::tools::MCP_SEARCH_TOOL.to_string(),
+        text,
+        images: Vec::new(),
+        images_omitted: 0,
+        duration_ms: Some(0),
+        truncated: false,
+    }))
 }
 
 /// MCP 结果 → 执行层结果。

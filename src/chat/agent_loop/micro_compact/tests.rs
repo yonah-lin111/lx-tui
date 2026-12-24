@@ -108,3 +108,33 @@ async fn micro_compact_protects_last_10_tools_and_preserves_spilled_path() {
         panic!("expected untouched recent ToolResult");
     }
 }
+
+#[tokio::test]
+async fn micro_compact_strips_missing_image_suffix_for_replay_parity_and_skips_final_summary() {
+    let mut ctx = make_context_with_tools(15, 8 * 1024);
+    if let Some(ModelItem::ToolResult { content, .. }) = ctx.items_mut().get_mut(2) {
+        content.push_str("\n[image no longer available]");
+    }
+    let mut host = RecordingHost {
+        cleared: Vec::new(),
+    };
+    assert!(maybe_micro_compact(&mut host, &mut ctx, None, 600_000, true).await);
+    if let ModelItem::ToolResult { content, .. } = &ctx.items()[2] {
+        // 原文为 8192 字节，剔除 "\n[image no longer available]" 后应精确为 8192 bytes。
+        assert!(
+            content.contains("(8192 bytes)"),
+            "placeholder must match replay.rs byte count: {content}"
+        );
+    }
+
+    // Explorer 进入无工具总结步时，非紧急 micro-compact 必须跳过以保留待总结证据。
+    let mut final_ctx = make_context_with_tools(15, 8 * 1024);
+    final_ctx.disable_all_tools();
+    let mut host2 = RecordingHost {
+        cleared: Vec::new(),
+    };
+    assert!(
+        !maybe_micro_compact(&mut host2, &mut final_ctx, Some(900_000), 600_000, false).await,
+        "non-emergency micro-compact must be skipped when tools_explicitly_disabled"
+    );
+}

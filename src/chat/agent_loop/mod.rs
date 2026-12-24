@@ -595,21 +595,39 @@ fn can_parallel_call(
         return false;
     };
     if crate::mcp::is_mcp_tool(&step_call.call.name) {
-        return snap
-            .tool(&step_call.call.name)
-            .is_some_and(|entry| entry.read_only_hint);
+        return snap.tool(&step_call.call.name).is_some_and(|entry| {
+            crate::chat::tools::is_mcp_tool_read_only(entry)
+                && crate::chat::tools::is_read_only_mcp_arguments(
+                    &entry.server,
+                    &entry.raw_name,
+                    &step_call.call.arguments_json,
+                )
+                .is_ok()
+        });
     }
     if step_call.call.name == crate::chat::tools::MCP_CALL_TOOL {
-        let target = serde_json::from_str::<serde_json::Value>(&step_call.call.arguments_json)
-            .ok()
-            .and_then(|v| {
-                v.get("tool")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-            });
+        let parsed = serde_json::from_str::<serde_json::Value>(&step_call.call.arguments_json).ok();
+        let target = parsed
+            .as_ref()
+            .and_then(|v| v.get("tool"))
+            .and_then(serde_json::Value::as_str);
         if let Some(raw_target) = target {
-            return crate::mcp::search::resolve_mcp_call_target(snap, &raw_target)
-                .is_some_and(|entry| entry.read_only_hint);
+            let target_args = parsed
+                .as_ref()
+                .and_then(|v| v.get("arguments"))
+                .and_then(|v| serde_json::to_string(v).ok())
+                .unwrap_or_else(|| "{}".to_string());
+            return crate::mcp::search::resolve_mcp_call_target(snap, raw_target).is_some_and(
+                |entry| {
+                    crate::chat::tools::is_mcp_tool_read_only(entry)
+                        && crate::chat::tools::is_read_only_mcp_arguments(
+                            &entry.server,
+                            &entry.raw_name,
+                            &target_args,
+                        )
+                        .is_ok()
+                },
+            );
         }
     }
     false
@@ -682,9 +700,13 @@ where
             context.push_user_context(text);
         }
         // 第 2 层治理：先尝试零 LLM 成本 Micro-Compact（缓存空闲过期或突破 200K 软红线），
-        // 再交由第 3 层 Auto-Compact 兜底。
-        let idle_elapsed_ms =
-            last_response_at.map(|ts| u64::try_from(ts.elapsed().as_millis()).unwrap_or(u64::MAX));
+        // 再交由第 3 层 Auto-Compact 兜底；轮首若无本轮实测时刻则使用跨轮历史 assistant 时间戳。
+        let idle_elapsed_ms = match last_response_at {
+            Some(ts) => Some(u64::try_from(ts.elapsed().as_millis()).unwrap_or(u64::MAX)),
+            None => context
+                .previous_turn_finished_at_ms
+                .and_then(|prev| u64::try_from(crate::db::now_ms().saturating_sub(prev)).ok()),
+        };
         let idle_ttl_ms = context.idle_cache_ttl_ms();
         let _ = micro_compact::maybe_micro_compact(
             &mut host,
@@ -1054,6 +1076,7 @@ where
                 context.request.purpose,
                 context.work_mode,
                 &mut call,
+                executor.mcp_snapshot(),
                 &mut step_hook_contexts,
             )
             .await
@@ -1066,6 +1089,10 @@ where
                 // Hook 改写参数后再次复核准入，绝不允许借 Hook 绕过 Plan / 只读约束。
                 pre_hook_blocked = true;
                 denied
+            } else if call.name == crate::chat::tools::MCP_SEARCH_TOOL
+                && let Some(snap) = executor.mcp_snapshot()
+            {
+                executor::execute_mcp_search_for_context(&context, snap, &call)
             } else if call.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
                 let args: serde_json::Value =
                     serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
@@ -1363,6 +1390,7 @@ where
                     context.request.purpose,
                     context.work_mode,
                     &call,
+                    executor.mcp_snapshot(),
                     &result,
                     &mut step_hook_contexts,
                 )

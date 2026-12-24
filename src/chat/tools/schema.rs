@@ -198,9 +198,10 @@ static TOOLS: [ToolSpec; 24] = [
     ),
     ToolSpec::new(
         crate::chat::work_mode::REQUEST_BUILD_TOOL,
-        "Submit a completed plan proposal or verified bound plan documents for explicit user \
-         approval to switch from Plan mode to Build mode. End your turn immediately after calling \
-         this tool; only the user's explicit approval transitions the session to Build mode.",
+        "Only valid while in Plan mode (rejected in Build mode). Submit a completed plan proposal \
+         or verified bound plan documents for explicit user approval to switch from Plan mode to \
+         Build mode. End your turn immediately after calling this tool; only the user's explicit \
+         approval transitions the session to Build mode.",
         request_build_parameters,
     ),
 ];

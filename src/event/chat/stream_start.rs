@@ -456,11 +456,22 @@ pub(super) fn start_stream(
         return true;
     };
     let mut prepared = prepare_turn(request, cwd);
+    let idle_ttl_ms =
+        crate::chat::agent_loop::micro_compact::idle_cache_ttl_ms(&frozen.transport, false);
     prepared.context = prepared
         .context
         .with_context_limit(frozen.context_limit)
-        .with_output_reserve(frozen.output_limit);
+        .with_output_reserve(frozen.output_limit)
+        .with_idle_cache_ttl_ms(idle_ttl_ms);
     if let Some(pane) = state.pane_anywhere(key.pane) {
+        let prev_turn_ts = pane
+            .lx
+            .chat
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "assistant" && m.status != "streaming")
+            .and_then(|m| pane.lx.chat.message_time(&m.id));
         prepared.context = prepared
             .context
             .with_work_mode(
@@ -468,7 +479,8 @@ pub(super) fn start_stream(
                 pane.lx.work_mode_epoch,
                 pane.lx.plan_bound_docs.clone(),
             )
-            .with_plan_mode_config(std::sync::Arc::new(state.plan_mode_config.clone()));
+            .with_plan_mode_config(std::sync::Arc::new(state.plan_mode_config.clone()))
+            .with_previous_turn_finished_at_ms(prev_turn_ts);
     }
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。

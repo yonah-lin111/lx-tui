@@ -56,3 +56,19 @@ fn spill_raw_output_respects_20k_threshold() {
     assert!(spill_raw_output("sess-1", "call-small", "small").is_none());
     assert!(spill_raw_output("", "call-empty-sess", &"x".repeat(30 * 1024)).is_none());
 }
+
+#[test]
+fn extract_spilled_path_supports_preview_and_raw_process_note() {
+    let p = Path::new("/tmp/lx-test/call_1.txt");
+    let raw_note = format_raw_spilled_note(p, 70_000);
+    assert_eq!(
+        extract_spilled_path(&raw_note),
+        Some("/tmp/lx-test/call_1.txt")
+    );
+
+    let preview = format_spilled_preview(p, &"line\n".repeat(100));
+    assert_eq!(
+        extract_spilled_path(&preview),
+        Some("/tmp/lx-test/call_1.txt")
+    );
+}

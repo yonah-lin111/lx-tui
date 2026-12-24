@@ -51,7 +51,7 @@ impl McpToolSnapshot {
         self
     }
 
-    #[cfg(test)]
+    /// 覆盖延迟加载阈值（供生产配置透传与单测使用）。
     pub fn with_defer_threshold(mut self, threshold: usize) -> Self {
         self.defer_threshold = Some(threshold);
         self
@@ -187,9 +187,17 @@ impl McpToolSnapshot {
                 tools.push(tool.clone());
             }
         }
-        tools.sort_by(|left, right| left.qualified.cmp(&right.qualified));
+        tools.sort_by(|left, right| {
+            left.server
+                .cmp(&right.server)
+                .then(left.raw_name.cmp(&right.raw_name))
+                .then(left.qualified.cmp(&right.qualified))
+        });
 
         let mut always_load_servers = self.always_load_servers.clone();
+        for server in &incoming_servers {
+            always_load_servers.remove(*server);
+        }
         always_load_servers.extend(incoming.always_load_servers.iter().cloned());
 
         Arc::new(Self {

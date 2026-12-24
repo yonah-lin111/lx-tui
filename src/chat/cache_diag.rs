@@ -215,7 +215,9 @@ fn note_fingerprint(
 pub fn observe_request(log: &crate::chat::client::StreamLog, request: &ChatRequest) {
     if matches!(
         request.purpose,
-        RequestPurpose::CompactSummary | RequestPurpose::Report
+        RequestPurpose::CompactSummary
+            | RequestPurpose::Report
+            | RequestPurpose::SubagentFinalSummary
     ) {
         return;
     }

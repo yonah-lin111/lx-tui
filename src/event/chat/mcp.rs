@@ -25,6 +25,13 @@ pub(crate) fn effective_for_root(persistence: &Persistence, root: &Path) -> Vec<
         .ok()
         .and_then(|path| load_mcp(&path).ok().flatten());
     let trusted = persistence.is_trusted(root);
+    let threshold = crate::config::mcp::effective_defer_threshold(
+        user.as_ref(),
+        project.as_ref(),
+        trusted,
+        Some(root),
+    );
+    global_manager().set_defer_threshold(root, threshold);
     effective_servers(user.as_ref(), project.as_ref(), trusted, Some(root))
 }
 

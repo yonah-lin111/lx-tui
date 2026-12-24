@@ -438,3 +438,62 @@ async fn auto_compact_tries_micro_compact_first_and_skips_llm_when_below_thresho
     );
     assert!(!ctx.auto_compact_trigger_state().0);
 }
+
+#[tokio::test]
+async fn auto_compact_pauses_after_three_consecutive_ineffective_compactions() {
+    let mut host = RecordingHost::default();
+    let (_tx, cancel) = watch::channel(false);
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls_ref = Arc::clone(&calls);
+    // 每次返回超长摘要使压缩后估算仍 >= 压缩前的 90%（净回收 < 10%）。
+    let bloated_summary = move |_req: ChatRequest, _cancel: watch::Receiver<bool>| {
+        let calls_ref = Arc::clone(&calls_ref);
+        async move {
+            *calls_ref.lock().expect("lock") += 1;
+            StreamOutcome {
+                deltas: vec![ChatDelta::Part(PartDelta {
+                    kind: PartKind::Text,
+                    text: "bloated-summary ".repeat(260),
+                    metadata: None,
+                })],
+                stop: StopReason::Complete,
+                metrics: Default::default(),
+            }
+        }
+    };
+
+    let mut ctx = main_context(2_000, None);
+    ctx.items = vec![
+        ModelItem::UserText("x".repeat(1_200)),
+        ModelItem::AssistantText("y".repeat(1_200)),
+        ModelItem::UserText("t1".repeat(600)),
+        ModelItem::AssistantText("t2".repeat(600)),
+        ModelItem::UserText("t3".repeat(600)),
+        ModelItem::AssistantText("t4".repeat(600)),
+    ];
+    // 调整窗口使每次都在 90% 软阈值之上、硬窗口之下。
+    let initial = ctx.estimated_tokens();
+    ctx.context_limit = Some(initial.saturating_add(150));
+    for _ in 0..4 {
+        if ctx.items.len() <= 5 {
+            ctx.items.insert(0, ModelItem::UserText("p".repeat(80)));
+            ctx.items
+                .insert(1, ModelItem::AssistantText("q".repeat(80)));
+        }
+        let est = ctx.estimated_tokens();
+        // 保持 predicted 位于 [90% * window, window) 软阈值区间内。
+        ctx.context_limit = Some(est.saturating_add(20));
+        auto_compact::maybe_auto_compact(&mut ctx, &mut host, &bloated_summary, &cancel)
+            .await
+            .expect("ok");
+    }
+    assert!(
+        ctx.auto_compact_thrashing,
+        "3 consecutive ineffective compactions must trip thrashing breaker"
+    );
+    assert_eq!(
+        *calls.lock().expect("lock"),
+        3,
+        "4th call under soft threshold must be skipped after thrashing breaker trips"
+    );
+}

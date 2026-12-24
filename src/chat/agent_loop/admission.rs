@@ -251,7 +251,7 @@ fn check_plan_mode_admission(
             }
             None
         }
-        "interrupt_agent" | "close_agent" | "list_agents" | "cancel_agent_input" | "wait_agent" => {
+        "interrupt_agent" | "close_agent" | "list_agents" | "cancel_agent_input" => {
             if !plan_cfg.is_builtin_enabled("spawn_agent") {
                 return Some(deny(format!(
                     "Tool '{}' is disabled in Plan mode settings.",

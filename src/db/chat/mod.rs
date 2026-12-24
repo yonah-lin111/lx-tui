@@ -724,6 +724,7 @@ impl Database {
         transaction.commit()?;
         for child in std::iter::once(session_id.to_string()).chain(descendants) {
             crate::platform::remove_session_images(&child);
+            crate::platform::remove_session_tool_outputs(&child);
         }
         Ok(())
     }

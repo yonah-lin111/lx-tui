@@ -529,5 +529,24 @@ pub fn effective_servers(
     merged.into_values().collect()
 }
 
+/// 合并用户级与受信任项目级配置中的 `defer_threshold`（项目级优先，均未设置时返回 `None`）。
+pub fn effective_defer_threshold(
+    user: Option<&McpConfigFile>,
+    project: Option<&McpConfigFile>,
+    project_trusted: bool,
+    project_root: Option<&Path>,
+) -> Option<usize> {
+    let project_threshold = project
+        .filter(|file| {
+            project_trusted
+                && match (&file.project_root, project_root) {
+                    (Some(recorded), Some(root)) => recorded == root,
+                    _ => false,
+                }
+        })
+        .and_then(|file| file.mcp.defer_threshold);
+    project_threshold.or_else(|| user.and_then(|file| file.mcp.defer_threshold))
+}
+
 #[cfg(test)]
 mod tests;

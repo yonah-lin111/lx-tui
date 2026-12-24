@@ -65,6 +65,10 @@ pub struct ModelContext {
     pub(super) consecutive_ineffective_compacts: u8,
     /// 触发防抖熔断后暂停软阈值自动压缩，仅保留硬超限兜底。
     pub(super) auto_compact_thrashing: bool,
+    /// 按真实 `TransportKind` 推导的空闲缓存 TTL 覆写（毫秒）。
+    pub(super) idle_cache_ttl_override_ms: Option<u64>,
+    /// 上一轮历史 assistant 消息完成/创建时刻（毫秒），用于跨用户轮次空闲 TTL 判断。
+    pub(super) previous_turn_finished_at_ms: Option<i64>,
 }
 
 impl ModelContext {
@@ -97,6 +101,8 @@ impl ModelContext {
             output_reserve_tokens: 0,
             consecutive_ineffective_compacts: 0,
             auto_compact_thrashing: false,
+            idle_cache_ttl_override_ms: None,
+            previous_turn_finished_at_ms: None,
         }
     }
 
@@ -297,14 +303,34 @@ impl ModelContext {
         &mut self.items
     }
 
-    /// 重置实测锚点（Micro-Compact 精简前缀后调用，迫使下一步重新按最新条目估算）。
-    pub(crate) fn reset_measured_anchor(&mut self) {
-        self.measured_anchor = None;
+    /// 注入基于 `TransportKind` 推导的空闲缓存 TTL（毫秒）。
+    pub fn with_idle_cache_ttl_ms(mut self, ttl_ms: u64) -> Self {
+        self.idle_cache_ttl_override_ms = Some(ttl_ms);
+        self
     }
 
-    /// 根据当前请求模型/供应商推导空闲缓存过期阈值（毫秒）。
+    /// 注入上一轮历史 assistant 消息时间戳（毫秒），支持跨用户轮次的空闲 TTL 判断。
+    pub fn with_previous_turn_finished_at_ms(mut self, ts_ms: Option<i64>) -> Self {
+        self.previous_turn_finished_at_ms = ts_ms;
+        self
+    }
+
+    /// 在 Micro-Compact 清理旧工具输出后，从有效实测锚点中保守扣减估算回收量
+    /// （避免直接清零锚点导致高密度中文/代码场景退回 `chars/4` 过于乐观）。
+    pub(crate) fn deduct_measured_anchor_tokens(&mut self, saved_tokens: u64) {
+        if let Some(anchor) = &mut self.measured_anchor {
+            anchor.total_tokens = anchor.total_tokens.saturating_sub(saved_tokens);
+        }
+    }
+
+    /// 根据当前请求模型/传输层推导空闲缓存过期阈值（毫秒）。
     pub(crate) fn idle_cache_ttl_ms(&self) -> u64 {
-        super::micro_compact::idle_cache_ttl_ms_for_provider(&self.request.model.provider, false)
+        self.idle_cache_ttl_override_ms.unwrap_or_else(|| {
+            super::micro_compact::idle_cache_ttl_ms_for_provider(
+                &self.request.model.provider,
+                false,
+            )
+        })
     }
 
     /// 下一次采样请求：turns/model 不变，items 为本轮累计结果。
@@ -446,16 +472,15 @@ impl ModelContext {
             self.request.purpose,
             crate::chat::events::RequestPurpose::Btw
         );
-        let is_main_plan =
-            self.work_mode == crate::chat::work_mode::WorkMode::Plan && !is_explorer && !is_btw;
-        let read_only_only = is_main_plan || is_btw || is_explorer;
+        // 主会话 Plan 模式保持 `tools` 数组与 Build 模式字节级恒定（由 admission 硬拦截），
+        // 仅 Explorer 与 /btw 在 schema 层面按只读过滤。
+        let read_only_only = is_btw || is_explorer;
         let existing: std::collections::HashSet<String> = self
             .request
             .tools
             .iter()
             .map(|decl| decl.name.clone())
             .collect();
-        let plan_cfg = self.plan_mode_config().clone();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
         if snapshot.is_deferred_mode() {
             // 若冷启动合并后跨越延迟阈值，移除此前可能直出的非 always_load MCP 工具，改走 mcp_search + mcp_call。
@@ -471,15 +496,8 @@ impl ModelContext {
                 tools.iter().map(|decl| decl.name.clone()).collect();
             let mut has_deferred = false;
             for tool in snapshot.tools() {
-                if read_only_only {
-                    let allowed = if is_main_plan {
-                        crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, &plan_cfg)
-                    } else {
-                        crate::chat::tools::is_mcp_tool_read_only(tool)
-                    };
-                    if !allowed {
-                        continue;
-                    }
+                if read_only_only && !crate::chat::tools::is_mcp_tool_read_only(tool) {
+                    continue;
                 }
                 if snapshot.is_server_always_load(&tool.server) {
                     if !existing_after.contains(&tool.qualified) {
@@ -503,15 +521,8 @@ impl ModelContext {
             }
         } else {
             for tool in snapshot.tools() {
-                if read_only_only {
-                    let allowed = if is_main_plan {
-                        crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, &plan_cfg)
-                    } else {
-                        crate::chat::tools::is_mcp_tool_read_only(tool)
-                    };
-                    if !allowed {
-                        continue;
-                    }
+                if read_only_only && !crate::chat::tools::is_mcp_tool_read_only(tool) {
+                    continue;
                 }
                 if !existing.contains(&tool.qualified) {
                     tools.push(crate::chat::tools::ToolDecl {

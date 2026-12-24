@@ -32,7 +32,20 @@ pub const MICRO_COMPACT_MIN_ITEM_BYTES: usize = 1024;
 /// 占位符前缀（用于识别已被清理的工具结果，避免重复处理）。
 pub const CLEARED_PLACEHOLDER_PREFIX: &str = "[Old tool result cleared:";
 
-/// 按供应商/传输层返回合理的空闲缓存过期判定阈值（毫秒）。
+/// 按真实传输协议标识（如 `"anthropic"` / `"openai"` / `"responses"` / `"gemini"`）返回空闲缓存过期判定阈值（毫秒）。
+pub fn idle_cache_ttl_ms(transport: &str, prompt_cache_ttl_1h: bool) -> u64 {
+    if transport.eq_ignore_ascii_case("anthropic") {
+        if prompt_cache_ttl_1h {
+            65 * 60 * 1_000
+        } else {
+            6 * 60 * 1_000
+        }
+    } else {
+        10 * 60 * 1_000
+    }
+}
+
+/// 按供应商名称回退返回合理的空闲缓存过期判定阈值（毫秒）。
 ///
 /// - Anthropic（默认 5 分钟 ephemeral TTL）：6 分钟（360s）；若配置 1 小时 TTL 则 65 分钟（3900s）；
 /// - OpenAI / Responses / Google Gemini / DeepSeek（无写缓存溢价，隐式/内存缓存常在 5–15m 驱逐）：10 分钟（600s）。
@@ -64,16 +77,9 @@ pub fn is_micro_compact_exempt(tool_name: &str) -> bool {
     )
 }
 
-/// 从第 1 层落盘预览文本中提取完整落盘文件路径（若存在）。
+/// 从第 1 层落盘预览或进程输出尾部提示中提取完整落盘文件路径（若存在）。
 pub fn extract_spilled_path(content: &str) -> Option<&str> {
-    const MARKER: &str = "Full output saved to: ";
-    let rest = content.split_once(MARKER)?.1;
-    let end = rest
-        .find(" — ")
-        .or_else(|| rest.find('\n'))
-        .unwrap_or(rest.len());
-    let path = rest[..end].trim();
-    (!path.is_empty()).then_some(path)
+    crate::chat::tools::spill::extract_spilled_path(content)
 }
 
 /// 构造确定性英文紧凑占位符（轮内清理与跨轮 `replay.rs` 回放唯一真相源）。
@@ -144,7 +150,14 @@ fn plan_candidates(items: &[ModelItem]) -> (Vec<ClearCandidate>, u64) {
             continue;
         }
         let spilled_path = extract_spilled_path(content);
-        let placeholder = format_cleared_tool_placeholder(tool_name, content.len(), spilled_path);
+        // 与 `replay.rs` 字节级对齐：剔除历史缺失图片回放追加的后缀再计算原文字节数。
+        const MISSING_IMAGE_NOTE: &str = "\n[image no longer available]";
+        let mut base_content = content.as_str();
+        while let Some(stripped) = base_content.strip_suffix(MISSING_IMAGE_NOTE) {
+            base_content = stripped;
+        }
+        let placeholder =
+            format_cleared_tool_placeholder(tool_name, base_content.len(), spilled_path);
         let image_bytes_equiv = images.len() * 1600 * 4;
         let original_equiv = content.len().saturating_add(image_bytes_equiv);
         if original_equiv <= placeholder.len() {
@@ -184,11 +197,13 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
     force_pressure_check: bool,
 ) -> bool {
     if context.items().len() <= 1
+        || (context.tools_explicitly_disabled && !force_pressure_check)
         || matches!(
             context.request.purpose,
             crate::chat::events::RequestPurpose::CompactSummary
                 | crate::chat::events::RequestPurpose::Report
                 | crate::chat::events::RequestPurpose::Btw
+                | crate::chat::events::RequestPurpose::SubagentFinalSummary
         )
     {
         return false;
@@ -240,8 +255,8 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
             total_saved_bytes = total_saved_bytes.saturating_add(candidate.saved_bytes);
         }
     }
-    // 前缀已精简，重置实测锚点让下一步使用更新后的估算或新实测值。
-    context.reset_measured_anchor();
+    // 前缀已精简，保守从实测锚点扣减估算回收量（不直接清零，避免高密度中文/代码场景退回 chars/4 低估）。
+    context.deduct_measured_anchor_tokens(saved_tokens);
     tracing::info!(
         target: "lx::agent",
         cleared_tools = call_ids.len(),

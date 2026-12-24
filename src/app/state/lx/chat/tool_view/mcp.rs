@@ -41,6 +41,9 @@ impl McpDetailView {
                 return None;
             }
             (server.to_string(), tool.to_string())
+        } else if name == crate::chat::tools::MCP_CALL_TOOL {
+            crate::mcp::search::parse_mcp_call_target_parts(arguments_json)
+                .unwrap_or_else(|| ("mcp".to_string(), name.to_string()))
         } else if matches!(
             name,
             "list_resources" | "list_resource_templates" | "read_resource"

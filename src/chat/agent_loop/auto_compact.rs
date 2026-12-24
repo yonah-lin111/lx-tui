@@ -29,7 +29,9 @@ impl ModelContext {
     /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token，含工具 schema）。
     pub(crate) fn estimated_tokens(&self) -> u64 {
         let mut chars = self.request.resolve_system_prompt().chars().count();
-        chars = chars.saturating_add(estimate_tools_chars(&self.request.declared_tools()));
+        if !self.tools_explicitly_disabled {
+            chars = chars.saturating_add(estimate_tools_chars(&self.request.declared_tools()));
+        }
         if let Some(summary) = &self.compact_summary {
             chars = chars.saturating_add(compact_summary_prompt(summary).chars().count());
         }
@@ -320,15 +322,12 @@ where
     if context.items.len() <= 1 || !has_compactable_prefix(&context.items) {
         return Ok(());
     }
-    let (due, predicted, window) = context.auto_compact_trigger_state();
+    let (due, _, _) = context.auto_compact_trigger_state();
     if !due {
         return Ok(());
     }
-    // 连续无效压缩防抖熔断：软阈值下暂停自动摘要，仅保留硬超限兜底。
-    if context.auto_compact_thrashing && predicted < window {
-        return Ok(());
-    }
-    // 第 2 层优先：发起 LLM 摘要前先尝试零成本 Micro-Compact；若清理后已回落到触发线以下则跳过 LLM 摘要。
+    // 第 2 层优先：发起 LLM 摘要前（包括防抖熔断态）均先尝试零成本 Micro-Compact；
+    // 若清理后已回落到触发线以下则直接跳过 LLM 摘要。
     let idle_ttl_ms = context.idle_cache_ttl_ms();
     if super::micro_compact::maybe_micro_compact(host, context, None, idle_ttl_ms, true).await {
         let (still_due, _, _) = context.auto_compact_trigger_state();
@@ -337,6 +336,10 @@ where
         }
     }
     let (_, predicted, window) = context.auto_compact_trigger_state();
+    // 连续无效压缩防抖熔断：软阈值下暂停自动摘要，仅保留硬超限兜底。
+    if context.auto_compact_thrashing && predicted < window {
+        return Ok(());
+    }
     // 软阈值压缩失败后实施实质退避：在未触达硬窗口且增量不足 5% 窗口前不原地反复请求摘要模型。
     if let Some(failed_at) = context.last_failed_compact_tokens
         && predicted < window
@@ -364,7 +367,8 @@ where
         return Ok(());
     }
 
-    let threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
+    let threshold =
+        (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100).min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
     let total_chunk_items: usize = chunks.iter().map(|(_, n)| *n).sum();
     let mut rolling_summary = context.compact_summary.clone();
     for (idx, (chunk_body, chunk_items)) in chunks.iter().enumerate() {
@@ -455,9 +459,11 @@ where
     match host.notify_auto_compact(&notice).await {
         Ok(()) => {
             let summary_chars = notice.summary.chars().count();
+            // 防抖前后统一使用 `estimated_tokens()` 同一口径，避免 `measured_anchor` 与 `chars/4` 混比误判。
+            let before_est = context.estimated_tokens();
             context.apply_auto_compact(summary);
-            let after_tokens = context.estimated_tokens();
-            if predicted > 0 && after_tokens.saturating_mul(10) >= predicted.saturating_mul(9) {
+            let after_est = context.estimated_tokens();
+            if before_est > 0 && after_est.saturating_mul(10) >= before_est.saturating_mul(9) {
                 context.consecutive_ineffective_compacts =
                     context.consecutive_ineffective_compacts.saturating_add(1);
                 if context.consecutive_ineffective_compacts >= MAX_CONSECUTIVE_INEFFECTIVE_COMPACTS
@@ -465,8 +471,8 @@ where
                     context.auto_compact_thrashing = true;
                     tracing::warn!(
                         target: "lx::agent",
-                        before = predicted,
-                        after = after_tokens,
+                        before = before_est,
+                        after = after_est,
                         "auto-compact paused after 3 consecutive ineffective compactions"
                     );
                 }

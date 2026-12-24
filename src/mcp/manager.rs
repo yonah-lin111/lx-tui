@@ -131,6 +131,10 @@ pub struct McpManager {
     retain_lock: Arc<Mutex<()>>,
     /// 已结算进入终态（`Failed` / `NeedsLogin`）的 server 集合（按规范化项目根索引，同步短锁）。
     settled_terminal: Arc<StdMutex<HashMap<PathBuf, HashSet<String>>>>,
+    /// 每个项目根的生效延迟加载阈值（来自 user/project `mcp.json`）。
+    defer_thresholds: Arc<StdMutex<HashMap<PathBuf, Option<usize>>>>,
+    /// 每个 `(项目根, server)` 最新配置的 `always_load` 标志（切换该开关不触发重连，仅刷新快照）。
+    always_load_overrides: Arc<StdMutex<HashMap<(PathBuf, String), bool>>>,
 }
 
 impl McpManager {
@@ -144,6 +148,16 @@ impl McpManager {
             roots: Arc::new(StdMutex::new(RootCoordinator::default())),
             retain_lock: Arc::new(Mutex::new(())),
             settled_terminal: Arc::new(StdMutex::new(HashMap::new())),
+            defer_thresholds: Arc::new(StdMutex::new(HashMap::new())),
+            always_load_overrides: Arc::new(StdMutex::new(HashMap::new())),
+        }
+    }
+
+    /// 设置指定项目根的生效 `defer_threshold`（来自合并后的 `mcp.json`）。
+    pub fn set_defer_threshold(&self, project_root: &Path, threshold: Option<usize>) {
+        let norm = normalize_root(project_root);
+        if let Ok(mut map) = self.defer_thresholds.lock() {
+            map.insert(norm, threshold);
         }
     }
 
@@ -324,6 +338,14 @@ impl McpManager {
         cancel: watch::Receiver<bool>,
     ) -> McpToolSnapshot {
         let norm = normalize_root(project_root);
+        if let Ok(mut map) = self.always_load_overrides.lock() {
+            for server in servers {
+                map.insert(
+                    (norm.clone(), server.name.clone()),
+                    server.config.always_load,
+                );
+            }
+        }
         let launch_epoch = self.register_root_epoch(&norm);
         self.snapshot_for_with_epoch(project_root, servers, cancel, Some(launch_epoch))
             .await
@@ -474,8 +496,14 @@ impl McpManager {
     /// 从当前已就绪连接汇总快照并写入 `snapshot_cache`。
     async fn refresh_cached_snapshot(&self, project_root: &Path) -> McpToolSnapshot {
         let norm = normalize_root(project_root);
+        let defer_threshold = self
+            .defer_thresholds
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&norm).copied().flatten());
         let mut snapshot = McpToolSnapshot {
             project: Some(norm.clone()),
+            defer_threshold,
             ..McpToolSnapshot::default()
         };
         let slots = self.slots.lock().await;
@@ -490,9 +518,19 @@ impl McpManager {
         }
         drop(slots);
         ready.sort_by(|left, right| left.0.cmp(&right.0));
+        let always_load_map = self
+            .always_load_overrides
+            .lock()
+            .ok()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
         let mut taken = HashSet::new();
         for (name, connection) in ready {
-            if connection.config.always_load {
+            let is_always_load = always_load_map
+                .get(&(norm.clone(), name.clone()))
+                .copied()
+                .unwrap_or(connection.config.always_load);
+            if is_always_load {
                 snapshot.always_load_servers.insert(name.clone());
             }
             if connection.tools_changed.swap(false, Ordering::SeqCst) {
@@ -532,6 +570,7 @@ impl McpManager {
             left.server
                 .cmp(&right.server)
                 .then(left.raw_name.cmp(&right.raw_name))
+                .then(left.qualified.cmp(&right.qualified))
         });
         self.store_snapshot(snapshot.clone());
         snapshot
@@ -650,7 +689,10 @@ impl McpManager {
     }
 
     fn fingerprint(&self, server: &EffectiveServer) -> u64 {
-        let config = serde_json::to_vec(&server.config).unwrap_or_default();
+        // `always_load` 纯属工具声明展示策略，不影响底层 MCP 连接本身，排除在指纹外避免误重启。
+        let mut cfg = server.config.clone();
+        cfg.always_load = false;
+        let config = serde_json::to_vec(&cfg).unwrap_or_default();
         let mut seed = config;
         // 凭据写入（登录/登出/刷新）会推进 credentials.json 的 revision；
         // 内存计数让测试与「尚未落盘」的变更同样能触发重连。

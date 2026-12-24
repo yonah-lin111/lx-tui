@@ -239,6 +239,36 @@ fn effective_servers_project_overrides_user_and_respects_trust() {
 }
 
 #[test]
+fn effective_defer_threshold_prefers_trusted_project_over_user() {
+    let user = McpConfigFile {
+        project_root: None,
+        mcp: McpSection {
+            servers: BTreeMap::new(),
+            defer_threshold: Some(12),
+        },
+    };
+    let project = McpConfigFile {
+        project_root: Some(PathBuf::from("/repo")),
+        mcp: McpSection {
+            servers: BTreeMap::new(),
+            defer_threshold: Some(0),
+        },
+    };
+    assert_eq!(
+        effective_defer_threshold(Some(&user), Some(&project), true, Some(Path::new("/repo"))),
+        Some(0)
+    );
+    assert_eq!(
+        effective_defer_threshold(Some(&user), Some(&project), false, Some(Path::new("/repo"))),
+        Some(12)
+    );
+    assert_eq!(
+        effective_defer_threshold(Some(&user), Some(&project), true, Some(Path::new("/other"))),
+        Some(12)
+    );
+}
+
+#[test]
 fn project_scope_path_is_stable() {
     let path = project_mcp_path(Path::new("/Users/yonah/projects/agent/lx-tui")).expect("path");
     let text = path.to_string_lossy();

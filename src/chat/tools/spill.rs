@@ -31,7 +31,10 @@ pub fn is_spill_exempt(tool_name: &str) -> bool {
     )
 }
 
-/// 仅落盘原始大输出并返回文件路径（供 `exec_command` 等内部经 `rtk` 预截断的工具保留完整可回查副本）。
+/// 统一落盘路径提示标记（供 `spill.rs`、`executor.rs` 与 `micro_compact.rs` 共享唯一真相源）。
+pub const SPILLED_OUTPUT_MARKER: &str = "Full output saved to: ";
+
+/// 仅落盘原始大输出并返回文件路径（供 `exec_command` / `write_stdin` 在截断前保留完整可回查副本）。
 pub fn spill_raw_output(
     session_id: &str,
     call_id: &str,
@@ -40,14 +43,63 @@ pub fn spill_raw_output(
     if raw_content.len() <= TOOL_OUTPUT_SPILL_THRESHOLD_BYTES || session_id.trim().is_empty() {
         return None;
     }
-    let path = crate::platform::tool_output_file_path(session_id, call_id).ok()?;
+    let path = match crate::platform::tool_output_file_path(session_id, call_id) {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::warn!(
+                target: "lx::agent::tool",
+                session = %session_id,
+                call_id = %call_id,
+                error = %err,
+                "failed to resolve raw tool output spill path"
+            );
+            return None;
+        }
+    };
     if let Some(parent) = path.parent()
-        && std::fs::create_dir_all(parent).is_err()
+        && let Err(err) = std::fs::create_dir_all(parent)
     {
+        tracing::warn!(
+            target: "lx::agent::tool",
+            path = %parent.display(),
+            error = %err,
+            "failed to create raw tool output spill directory"
+        );
         return None;
     }
-    std::fs::write(&path, raw_content).ok()?;
+    if let Err(err) = std::fs::write(&path, raw_content) {
+        tracing::warn!(
+            target: "lx::agent::tool",
+            path = %path.display(),
+            error = %err,
+            "failed to write raw spilled tool output"
+        );
+        return None;
+    }
     Some(path)
+}
+
+/// 构造附加在已截断进程输出末尾的英文落盘路径提示（复用 [`SPILLED_OUTPUT_MARKER`]）。
+pub fn format_raw_spilled_note(path: &Path, raw_bytes: usize) -> String {
+    format!(
+        "\n[Full untruncated command output ({raw_bytes} bytes). {SPILLED_OUTPUT_MARKER}{} — use `read` with offset/limit or `search` on that file to inspect omitted lines.]",
+        path.display()
+    )
+}
+
+/// 从落盘预览或进程输出尾部提示中提取落盘文件路径（兼容当前统一标记与旧版进程提示）。
+pub fn extract_spilled_path(content: &str) -> Option<&str> {
+    let rest = content
+        .split_once(SPILLED_OUTPUT_MARKER)
+        .or_else(|| content.split_once("saved to: "))?
+        .1;
+    let end = rest
+        .find(" — ")
+        .or_else(|| rest.find(']'))
+        .or_else(|| rest.find('\n'))
+        .unwrap_or(rest.len());
+    let path = rest[..end].trim();
+    (!path.is_empty()).then_some(path)
 }
 
 /// 若 `content` 超过 20 KiB 且工具不豁免，将全文落盘并返回英文头尾预览文本；
@@ -105,14 +157,14 @@ pub(crate) fn spill_to_path(path: &Path, content: &str) -> Option<String> {
 }
 
 /// 构造确定性英文头尾预览（UTF-8 字符边界安全，优先在换行处截断）。
-pub(crate) fn format_spilled_preview(path: &Path, content: &str) -> String {
+pub fn format_spilled_preview(path: &Path, content: &str) -> String {
     let total_bytes = content.len();
     let total_lines = content.lines().count();
     let head = take_head_utf8(content, SPILL_HEAD_BYTES);
     let tail = take_tail_utf8(content, SPILL_TAIL_BYTES);
     let omitted_bytes = total_bytes.saturating_sub(head.len() + tail.len());
     format!(
-        "[Output too large for inline context: {total_bytes} bytes ({total_lines} lines). Full output saved to: {} — use `read` with offset/limit or `search` on that file to inspect specific sections.]\n\n\
+        "[Output too large for inline context: {total_bytes} bytes ({total_lines} lines). {SPILLED_OUTPUT_MARKER}{} — use `read` with offset/limit or `search` on that file to inspect specific sections.]\n\n\
          --- Head preview ---\n\
          {head}\n\n\
          ... [{omitted_bytes} bytes omitted] ...\n\n\

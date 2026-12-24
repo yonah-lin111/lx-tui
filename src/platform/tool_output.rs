@@ -93,9 +93,26 @@ pub(crate) fn resolve_tool_output_root(home: &Path, is_dev: bool) -> PathBuf {
     home.join(root).join("tool-outputs")
 }
 
-/// 将任意 ID 清洗为安全的单段文件名（只保留 ASCII 字母数字与 `-_`，限制长度）。
+/// 将任意 ID 清洗为安全的单段文件名（只保留 ASCII 字母数字与 `-_`，限制长度；
+/// 若发生字符替换或超长截断，在末尾附加 8 位确定性 FNV-1a 哈希避免碰撞）。
 pub(crate) fn sanitize_path_component(raw: &str) -> String {
-    raw.chars()
+    if raw.is_empty() {
+        return String::new();
+    }
+    let clean_len_ok = raw.len() <= 96
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if clean_len_ok {
+        return raw.to_string();
+    }
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in raw.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    let prefix: String = raw
+        .chars()
         .map(|ch| {
             if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
                 ch
@@ -103,8 +120,9 @@ pub(crate) fn sanitize_path_component(raw: &str) -> String {
                 '_'
             }
         })
-        .take(96)
-        .collect()
+        .take(87)
+        .collect();
+    format!("{prefix}_{hash:08x}")
 }
 
 #[cfg(test)]

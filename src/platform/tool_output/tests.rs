@@ -14,9 +14,22 @@ fn resolve_tool_output_root_separates_prod_and_dev() {
 }
 
 #[test]
-fn sanitize_path_component_strips_traversal_and_separators() {
-    assert_eq!(sanitize_path_component("../sess/1:2"), "___sess_1_2");
+fn sanitize_path_component_strips_traversal_and_prevents_collisions() {
+    let sanitized = sanitize_path_component("../sess/1:2");
+    assert!(sanitized.starts_with("___sess_1_2_"), "{sanitized}");
+    assert!(!sanitized.contains('/') && !sanitized.contains(".."));
     assert_eq!(sanitize_path_component("call_abc-123"), "call_abc-123");
+    assert_ne!(
+        sanitize_path_component("sess:a"),
+        sanitize_path_component("sess_a"),
+        "sanitized components must not collide with raw underscore IDs"
+    );
+    let long_a = format!("{}a", "x".repeat(100));
+    let long_b = format!("{}b", "x".repeat(100));
+    let sa = sanitize_path_component(&long_a);
+    let sb = sanitize_path_component(&long_b);
+    assert!(sa.len() <= 96 && sb.len() <= 96);
+    assert_ne!(sa, sb);
 }
 
 #[test]

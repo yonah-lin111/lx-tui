@@ -349,6 +349,13 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         cache_policy.send_openai_cache_key,
         cache_policy.force_openai_cache_key,
     );
+    let prev_turn_ts = messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant")
+        .map(|m| m.created_at_ms);
+    let idle_ttl_ms =
+        crate::chat::agent_loop::micro_compact::idle_cache_ttl_ms(&model.transport, false);
     let context = ModelContext::new(request, effective_cwd.clone())
         .with_context_limit(model.context_limit)
         .with_output_reserve(model.output_limit)
@@ -357,7 +364,9 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
             session_work_mode.epoch,
             session_work_mode.bound_docs,
         )
-        .with_plan_mode_config(plan_mode_config);
+        .with_plan_mode_config(plan_mode_config)
+        .with_idle_cache_ttl_ms(idle_ttl_ms)
+        .with_previous_turn_finished_at_ms(prev_turn_ts);
 
     Ok(ExecTurnConfig {
         workspace: workspace.to_path_buf(),
@@ -818,6 +827,13 @@ fn effective_mcp_servers(workspace: &Path) -> Vec<crate::config::mcp::EffectiveS
     let load = |path: Option<PathBuf>| path.and_then(|path| load_mcp(&path).ok().flatten());
     let user = load(user_mcp_path().ok());
     let project = load(project_mcp_path(workspace).ok());
+    let threshold = crate::config::mcp::effective_defer_threshold(
+        user.as_ref(),
+        project.as_ref(),
+        true,
+        Some(workspace),
+    );
+    crate::mcp::global_manager().set_defer_threshold(workspace, threshold);
     effective_servers(user.as_ref(), project.as_ref(), true, Some(workspace))
 }
 
