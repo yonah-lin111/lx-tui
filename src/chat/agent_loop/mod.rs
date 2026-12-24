@@ -1127,28 +1127,10 @@ where
                                 context.work_mode = snapshot.mode;
                                 context.work_mode_epoch = snapshot.epoch;
                                 context.plan_bound_docs = bound_docs.clone();
-                                let has_bound = !bound_docs.is_empty();
                                 let empty_mcp = crate::mcp::McpToolSnapshot::default();
                                 let live_mcp = executor.mcp_snapshot().unwrap_or(&empty_mcp);
-                                let mut next_tools = (*context.request.tools).clone();
-                                if has_bound {
-                                    crate::chat::tools::ensure_plan_bound_write_tools(
-                                        &mut next_tools,
-                                        Some((
-                                            context.request.model.provider.as_str(),
-                                            context.request.model.model.as_str(),
-                                        )),
-                                    );
-                                }
-                                let filtered =
-                                    crate::chat::tools::filter_tools_for_work_mode_with_config(
-                                        next_tools,
-                                        snapshot.mode,
-                                        has_bound,
-                                        live_mcp,
-                                        context.plan_mode_config(),
-                                    );
-                                context.request.tools = std::sync::Arc::new(filtered);
+                                // 保持 `context.request.tools` 不变，避免轮中切入 Plan 或绑定 `bound_docs`
+                                // 改动工具前缀导致 Prompt Cache 失效；模式与路径限制由 `admission` 硬拦截。
                                 work_mode_cancel_rest = true;
                                 let summary = if bound_docs.is_empty() {
                                     "Plan mode active (no bound documents). Write tools are disabled until you bind plan documents via enter_plan(bound_docs=[...]) or the user approves your proposal via request_build.".to_string()

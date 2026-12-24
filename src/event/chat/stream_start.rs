@@ -380,13 +380,9 @@ pub(super) fn start_stream(
                 Some((&frozen.provider, &frozen.model)),
             )
         };
-        let tool_decls = crate::chat::tools::filter_tools_for_work_mode_with_config(
-            tool_decls,
-            work_mode,
-            !plan_bound_docs.is_empty(),
-            &mcp_snapshot,
-            &state.plan_mode_config,
-        );
+        // 保持会话级 `tools` 数组恒定（含 `request_build`），避免 Plan↔Build 切换与 `bound_docs` 变更
+        // 触发 `tools_changed=true` 击穿 Prompt Cache；全部 Plan 模式约束由尾部 `<turn_context>` 与
+        // `admission::check_tool_admission` 运行时硬拦截保证。
         assembled.request.tools = std::sync::Arc::new(tool_decls);
         let policy = state.models.settings.prompt_cache_policy(
             &frozen.provider,

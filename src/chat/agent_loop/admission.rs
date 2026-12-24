@@ -106,6 +106,14 @@ pub(super) fn check_tool_admission(
         )));
     }
 
+    if context.work_mode == WorkMode::Build
+        && call.name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+    {
+        return Some(deny(
+            "Tool 'request_build' is only available in Plan mode; call enter_plan first.",
+        ));
+    }
+
     if context.work_mode == WorkMode::Plan {
         return check_plan_mode_admission(context, call);
     }
@@ -190,11 +198,54 @@ fn check_plan_mode_admission(
             validate_patch_paths_for_plan(context, &patch_text)
         }
         "spawn_agent" => {
+            if !plan_cfg.is_builtin_enabled("spawn_agent") {
+                return Some(deny(
+                    "Tool 'spawn_agent' is disabled in Plan mode settings.",
+                ));
+            }
             let role = extract_spawn_role(&call.arguments_json);
             if role != Some(AgentRole::Explorer) {
                 return Some(deny(
                     "Plan mode only permits spawning read-only 'explorer' subagents.",
                 ));
+            }
+            None
+        }
+        "interrupt_agent" | "close_agent" | "list_agents" | "cancel_agent_input" | "wait_agent" => {
+            if !plan_cfg.is_builtin_enabled("spawn_agent") {
+                return Some(deny(format!(
+                    "Tool '{}' is disabled in Plan mode settings.",
+                    call.name
+                )));
+            }
+            None
+        }
+        "web_search" | "curr_time" => {
+            if !plan_cfg.is_builtin_enabled(call.name.as_str()) {
+                return Some(deny(format!(
+                    "Tool '{}' is disabled in Plan mode settings.",
+                    call.name
+                )));
+            }
+            None
+        }
+        name if name == crate::chat::tools::ASK_TOOL
+            || name == crate::chat::tools::ASK_ASYNC_TOOL =>
+        {
+            if !plan_cfg.is_builtin_enabled("ask") {
+                return Some(deny(format!(
+                    "Tool '{}' is disabled in Plan mode settings.",
+                    call.name
+                )));
+            }
+            None
+        }
+        "list_resources" | "list_resource_templates" | "read_resource" => {
+            if !plan_cfg.is_builtin_enabled("mcp_resources") {
+                return Some(deny(format!(
+                    "Tool '{}' is disabled in Plan mode settings.",
+                    call.name
+                )));
             }
             None
         }

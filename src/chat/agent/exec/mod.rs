@@ -327,14 +327,8 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         Some((&model.provider, &model.model)),
     );
     let plan_mode_config = Arc::new(crate::config::plan_mode::load_plan_mode().unwrap_or_default());
-    let tool_decls = crate::chat::tools::filter_tools_for_work_mode_with_config(
-        all_tools,
-        session_work_mode.mode,
-        !session_work_mode.bound_docs.is_empty(),
-        &mcp_snapshot,
-        &plan_mode_config,
-    );
-    request.tools = Arc::new(tool_decls);
+    // 保持 `tools` 数组恒定以保护 Prompt Cache，Plan 模式边界由运行时 `admission` 硬拦截。
+    request.tools = Arc::new(all_tools);
     let ai_settings = crate::config::ai::ai_config_path()
         .ok()
         .and_then(|path| {
