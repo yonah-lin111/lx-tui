@@ -537,3 +537,54 @@ fn disconnect_propagates_corrupted_connect_file() {
     std::fs::write(dir.join("connect.json"), "{not valid json").expect("write connect");
     assert!(disconnect_preset_on_disk_with_env(&ai_path, "openai", |_| None).is_err());
 }
+
+#[test]
+fn load_custom_for_runtime_preserves_recent_models_when_default_model_dangling() {
+    let dir = temp_dir("runtime-custom-recent");
+    let ai_path = dir.join("ai.json");
+    let model_id = openai_model_id();
+    let ai_json = format!(
+        r#"{{"ai":{{"enabled_providers":[],"providers":{{}},"defaultModel":{{"provider":"deleted","model":"gone"}},"recentModels":[{{"provider":"openai","model":"{model_id}"}}]}}}}"#
+    );
+    std::fs::write(&ai_path, &ai_json).expect("write ai");
+
+    let mut loaded = crate::config::ai::connect::load_custom_for_runtime(&ai_path)
+        .expect("tolerant load")
+        .expect("exists");
+    assert!(loaded.default_model.is_none(), "悬空 defaultModel 应被清理");
+    assert_eq!(loaded.recent_models.len(), 1);
+    assert_eq!(loaded.recent_models[0].provider, "openai");
+    assert_eq!(loaded.recent_models[0].model, model_id);
+
+    loaded.recent_models.push(ModelSelection {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4-5".into(),
+        variant: None,
+    });
+    save_ai(&ai_path, &loaded).expect("save after tolerant load");
+    let reloaded = crate::config::ai::connect::load_custom_for_runtime(&ai_path)
+        .expect("reload")
+        .expect("exists");
+    assert_eq!(reloaded.recent_models.len(), 2);
+}
+
+#[test]
+fn validate_with_connect_none_routes_builtin_preset_through_preset_validator() {
+    let mut settings = AiSettings::empty();
+    settings.default_model = Some(ModelSelection {
+        provider: "openai".into(),
+        model: openai_model_id(),
+        variant: None,
+    });
+    // 无 connect.json（connect = None）时，内置预设必须走预设校验而不是报 "is not defined"。
+    let err = settings
+        .validate_with_connect(None)
+        .err()
+        .map(|e| e.to_string());
+    if let Some(msg) = err {
+        assert!(
+            !msg.contains("is not defined"),
+            "builtin preset with connect=None must use preset validator, got: {msg}"
+        );
+    }
+}

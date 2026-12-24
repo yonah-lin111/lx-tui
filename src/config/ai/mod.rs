@@ -664,10 +664,12 @@ fn sanitize_selection_slot_with_connect(
         return;
     };
     let Some(provider) = providers.get(&selection.provider) else {
-        if connect.is_some_and(|settings| {
-            connect::sanitize_connected_preset_selection(settings, selection)
-        }) {
-            return;
+        if presets::find_preset(&selection.provider).is_some() {
+            let empty_connect = connect::ConnectSettings::default();
+            let effective_connect = connect.unwrap_or(&empty_connect);
+            if connect::sanitize_connected_preset_selection(effective_connect, selection) {
+                return;
+            }
         }
         tracing::warn!(
             role,
@@ -759,10 +761,10 @@ fn validate_selection_with_connect(
     if providers.contains_key(&selection.provider) {
         return validate_selection(role, selection, providers, enabled);
     }
-    if presets::find_preset(&selection.provider).is_some()
-        && let Some(settings) = connect
-    {
-        return connect::validate_connected_preset_selection(settings, role, selection);
+    if presets::find_preset(&selection.provider).is_some() {
+        let empty_connect = connect::ConnectSettings::default();
+        let effective_connect = connect.unwrap_or(&empty_connect);
+        return connect::validate_connected_preset_selection(effective_connect, role, selection);
     }
     validate_selection(role, selection, providers, enabled)
 }

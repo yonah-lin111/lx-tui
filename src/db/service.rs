@@ -673,7 +673,7 @@ impl Persistence {
                         return false;
                     }
                 };
-                match crate::config::ai::load_ai(&path) {
+                match crate::config::ai::connect::load_custom_for_runtime(&path) {
                     Ok(current) => {
                         let mut settings =
                             current.unwrap_or_else(crate::config::ai::AiSettings::empty);

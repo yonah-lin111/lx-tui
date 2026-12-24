@@ -555,13 +555,15 @@ pub async fn refresh_connected_provider_models_with_status(
     let connect = load_connect(&connect_file)
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
-    let mut custom = super::load_ai(ai_path)
+    let custom = super::connect::load_custom_for_runtime(ai_path)
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
     let targets = collect_refresh_targets(&connect, &custom, provider_id)?;
     let mut total = 0;
     let mut custom_changed = false;
     let mut connect_changed = false;
+    let mut refreshed_custom_models: BTreeMap<String, BTreeMap<String, ModelConfig>> =
+        BTreeMap::new();
     let mut refreshed_models: BTreeMap<String, BTreeMap<String, ModelConfig>> = BTreeMap::new();
     let mut last_error = None;
     for target in targets {
@@ -579,11 +581,8 @@ pub async fn refresh_connected_provider_models_with_status(
                         &discovered,
                     );
                     total += merged.len();
-                    if let Some(provider) = custom.providers.get_mut(&target.id)
-                        && provider.models != merged
-                    {
-                        provider.models = merged;
-                        custom_changed = true;
+                    if existing != merged {
+                        refreshed_custom_models.insert(target.id.clone(), merged);
                     }
                 } else {
                     let existing = connect
@@ -624,8 +623,23 @@ pub async fn refresh_connected_provider_models_with_status(
             }
         }
     }
-    if custom_changed {
-        super::save_ai(ai_path, &custom).map_err(|error| error.to_string())?;
+    // 网络探测期间 ai.json 可能已被 /model 等入口改写（如 recentModels / defaultModel）：
+    // 重新加载最新磁盘快照后再仅合并更新的 provider.models，避免旧快照覆盖写回。
+    if !refreshed_custom_models.is_empty() {
+        let mut latest = super::connect::load_custom_for_runtime(ai_path)
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default();
+        for (provider_id, models) in refreshed_custom_models {
+            if let Some(provider) = latest.providers.get_mut(&provider_id)
+                && provider.models != models
+            {
+                provider.models = models;
+                custom_changed = true;
+            }
+        }
+        if custom_changed {
+            super::save_ai(ai_path, &latest).map_err(|error| error.to_string())?;
+        }
     }
     // 网络探测期间 connect.json 可能已被其它入口改写：重新加载后再合并写入。
     if !refreshed_models.is_empty() {
