@@ -50,3 +50,9 @@ fn spill_handles_multibyte_utf8_safely() {
     assert!(preview.contains("--- Tail preview ---"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn spill_raw_output_respects_20k_threshold() {
+    assert!(spill_raw_output("sess-1", "call-small", "small").is_none());
+    assert!(spill_raw_output("", "call-empty-sess", &"x".repeat(30 * 1024)).is_none());
+}

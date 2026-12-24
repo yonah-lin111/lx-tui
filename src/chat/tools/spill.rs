@@ -31,6 +31,25 @@ pub fn is_spill_exempt(tool_name: &str) -> bool {
     )
 }
 
+/// 仅落盘原始大输出并返回文件路径（供 `exec_command` 等内部经 `rtk` 预截断的工具保留完整可回查副本）。
+pub fn spill_raw_output(
+    session_id: &str,
+    call_id: &str,
+    raw_content: &str,
+) -> Option<std::path::PathBuf> {
+    if raw_content.len() <= TOOL_OUTPUT_SPILL_THRESHOLD_BYTES || session_id.trim().is_empty() {
+        return None;
+    }
+    let path = crate::platform::tool_output_file_path(session_id, call_id).ok()?;
+    if let Some(parent) = path.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return None;
+    }
+    std::fs::write(&path, raw_content).ok()?;
+    Some(path)
+}
+
 /// 若 `content` 超过 20 KiB 且工具不豁免，将全文落盘并返回英文头尾预览文本；
 /// 否则返回 `None`（调用方保留原内容）。磁盘写入失败时优雅降级返回 `None`。
 pub fn spill_if_oversized(

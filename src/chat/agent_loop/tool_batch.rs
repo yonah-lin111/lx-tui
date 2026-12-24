@@ -283,15 +283,37 @@ pub(super) async fn commit_result_with_notes<H: AgentHost>(
         content.push_str("\n[image omitted: this model does not support image input]");
     }
     // 第 1 层治理：超过 20 KiB 的非豁免工具输出落盘至会话输出目录，模型仅接收头尾预览与路径。
+    // 特例：`exec_command` / `write_stdin` 在 `format_for_model` 中可能已先经 `rtk` 压缩截断，
+    // 若原始 `proc_res.output` > 20 KiB，仍把完整未截断输出落盘并附带路径提示，确保中间日志可回查。
+    let mut process_spilled_note: Option<String> = None;
+    if let ToolExecutionResult::Process(ref proc_res) = result
+        && proc_res.output.len() > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
+        && let Some(path) = crate::chat::tools::spill::spill_raw_output(
+            &ticket.session_id,
+            &call.call_id,
+            &proc_res.output,
+        )
+    {
+        process_spilled_note = Some(format!(
+            "\n[Full untruncated command output ({} bytes) saved to: {} — use `read` with offset/limit or `search` on that file to inspect omitted lines.]",
+            proc_res.output.len(),
+            path.display()
+        ));
+    }
     let spilled = crate::chat::tools::spill::spill_if_oversized(
         &ticket.session_id,
         &call.call_id,
         &call.name,
         &content,
     );
-    let effective = spilled.as_deref().unwrap_or(&content);
+    let mut effective = spilled.unwrap_or(content);
+    if let Some(note) = process_spilled_note
+        && !effective.contains("Full output saved to:")
+    {
+        effective.push_str(&note);
+    }
     // 同轮采样与后续历史回放共用同一份已截断的模型文本（DB 存 `model_output`）。
-    let model_output = crate::chat::context::truncate_result_for_replay(effective);
+    let model_output = crate::chat::context::truncate_result_for_replay(&effective);
     // 结果必须先落库再进入上下文；落库失败即停止本轮，**不重试写入**。
     host.finish_tool(
         ticket,
