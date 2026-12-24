@@ -58,10 +58,19 @@ pub(crate) fn begin_tool(
         }));
         return true;
     }
+    let is_auto_cd = crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id).is_some();
     let preferred_position = state.pane_anywhere(key.pane).and_then(|pane| {
-        super::timeline::tool_position_in_chat(&pane.lx.chat, &assistant_id, &call.call_id)
+        if is_auto_cd {
+            // 运行时合成的 `auto-cd:<cid>` 必须避开同批流式已预分配的兄弟工具位置，
+            // 否则 `MAX(position)+1` 会抢占后续工具的预留槽位触发 `PositionConflict`。
+            super::timeline::next_unreserved_position_in_chat(&pane.lx.chat, &assistant_id)
+        } else {
+            super::timeline::tool_position_in_chat(&pane.lx.chat, &assistant_id, &call.call_id)
+        }
     });
     // ① pending 事务提交：失败即不执行文件 IO，本轮失败。
+    // 双保险：若 `preferred_position` 仍被其它异步/合成步骤占用，降级为 `None`（DB `MAX+1`）并同步内存位置。
+    let mut position_shifted = false;
     let ticket = match persistence.begin_tool_call_with_metadata(
         &workspace,
         &key.session,
@@ -73,6 +82,47 @@ pub(crate) fn begin_tool(
         call.provider_metadata_json.as_deref(),
     ) {
         Ok(ticket) => ticket,
+        Err(crate::db::DbError::PositionConflict) if preferred_position.is_some() => {
+            tracing::warn!(
+                target: "lx::agent::tool",
+                pane = key.pane.raw(),
+                session = %key.session,
+                call_id = %call.call_id,
+                name = %call.name,
+                preferred_position = ?preferred_position,
+                "tool call preferred position conflict, retrying with auto-allocated position"
+            );
+            match persistence.begin_tool_call_with_metadata(
+                &workspace,
+                &key.session,
+                &assistant_id,
+                &call.call_id,
+                &call.name,
+                &call.arguments_json,
+                None,
+                call.provider_metadata_json.as_deref(),
+            ) {
+                Ok(ticket) => {
+                    position_shifted = true;
+                    ticket
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        target: "lx::agent::tool",
+                        pane = key.pane.raw(),
+                        session = %key.session,
+                        call_id = %call.call_id,
+                        name = %call.name,
+                        code = error.code(),
+                        "tool call pending record failed"
+                    );
+                    let _ = reply.send(Err(HostError::Failed {
+                        code: format!("{BEGIN_TOOL_FAILED_CODE} · {}", error.code()),
+                    }));
+                    return true;
+                }
+            }
+        }
         Err(error) => {
             tracing::warn!(
                 target: "lx::agent::tool",
@@ -99,9 +149,12 @@ pub(crate) fn begin_tool(
         "tool call started"
     );
     // ② 状态转 Pending（DB 已提交）；调用方随后安排下一帧，用户先看到 loading。
-    if crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id).is_some() {
+    if is_auto_cd {
         update::on_auto_tool_pending(state, &key, &call, ticket.position);
     } else {
+        if position_shifted {
+            update::sync_tool_position(state, &key, &call.call_id, ticket.position);
+        }
         update::on_tool_pending(state, &key, &call.call_id);
     }
     let pending = PendingBegin {

@@ -252,6 +252,14 @@ impl LxChat {
         true
     }
 
+    /// 同步修正指定工具在内存时间线中的 position（DB 冲突顺延后调用）。
+    pub fn sync_tool_position(&mut self, call_id: &str, position: i64) -> bool {
+        let Some(message) = self.streaming_message_mut() else {
+            return false;
+        };
+        message.sync_tool_position(call_id, position)
+    }
+
     /// 把指定工具步骤标为失败（超限/非法等）；步骤不存在时返回 false。
     pub fn tool_fail(&mut self, call_id: &str, error: &str) -> bool {
         let Some(message) = self.streaming_message_mut() else {

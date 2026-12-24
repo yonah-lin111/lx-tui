@@ -17,6 +17,20 @@ pub(super) fn tool_position_in_chat(
         .map(|call| call.position)
 }
 
+/// 当前内存助手消息所有步骤中尚未被预分配的下一个 position（`MAX(position) + 1`）。
+///
+/// 供写前自动目录切换等运行时合成工具避开同批已预分配的兄弟工具位置。
+pub(super) fn next_unreserved_position_in_chat(
+    chat: &crate::app::state::LxChat,
+    assistant_id: &str,
+) -> Option<i64> {
+    chat.messages
+        .iter()
+        .find(|message| message.id == assistant_id)
+        .and_then(|message| message.steps.iter().map(|step| step.position()).max())
+        .map(|max_pos| max_pos.saturating_add(1))
+}
+
 /// 任意聊天视图内该工具位置之前的 parts 快照（保持真实 position）。
 pub(super) fn parts_before_in_chat(
     chat: &crate::app::state::LxChat,
