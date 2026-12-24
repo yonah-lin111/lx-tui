@@ -7,6 +7,7 @@ pub mod naming;
 pub mod oauth;
 pub mod result;
 pub mod schema;
+pub mod search;
 
 pub use manager::{
     McpEvent, McpManager, McpToolSnapshot, ServerSnapshot, ServerStatus, manager as global_manager,

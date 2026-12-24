@@ -312,6 +312,7 @@ impl McpManager {
             project: Some(project_root),
             tools,
             servers,
+            ..McpToolSnapshot::default()
         });
     }
 
@@ -491,6 +492,9 @@ impl McpManager {
         ready.sort_by(|left, right| left.0.cmp(&right.0));
         let mut taken = HashSet::new();
         for (name, connection) in ready {
+            if connection.config.always_load {
+                snapshot.always_load_servers.insert(name.clone());
+            }
             if connection.tools_changed.swap(false, Ordering::SeqCst) {
                 match connection.client.list_all_tools().await {
                     Ok(tools) => {

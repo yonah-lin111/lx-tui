@@ -278,6 +278,7 @@ async fn hooks_api_lists_enabled_mcp_servers_without_disabled_or_untrusted_ones(
         tool_timeout_sec: None,
         enabled_tools: None,
         disabled_tools: Vec::new(),
+        always_load: false,
     };
 
     let (service, _events, dir) = start("hooks-mcp-tools").await;

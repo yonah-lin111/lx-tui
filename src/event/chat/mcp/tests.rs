@@ -55,6 +55,7 @@ fn echo_server(name: &str, command: &str, args: Vec<String>) -> EffectiveServer 
             tool_timeout_sec: Some(30),
             enabled_tools: None,
             disabled_tools: Vec::new(),
+            always_load: false,
         },
         shadowed_user: false,
     }

@@ -41,6 +41,7 @@ fn server(name: &str, extra_env: BTreeMap<String, String>, startup_sec: u64) -> 
             tool_timeout_sec: Some(30),
             enabled_tools: None,
             disabled_tools: Vec::new(),
+            always_load: false,
         },
         shadowed_user: false,
     }

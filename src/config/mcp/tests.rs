@@ -27,6 +27,7 @@ fn stdio_server() -> McpServerConfig {
         tool_timeout_sec: None,
         enabled_tools: None,
         disabled_tools: Vec::new(),
+        always_load: false,
     }
 }
 
@@ -214,12 +215,14 @@ fn effective_servers_project_overrides_user_and_respects_trust() {
                 ("github".into(), stdio_server()),
                 ("linear".into(), stdio_server()),
             ]),
+            defer_threshold: None,
         },
     };
     let project = McpConfigFile {
         project_root: Some(PathBuf::from("/repo")),
         mcp: McpSection {
             servers: BTreeMap::from([("github".into(), stdio_server())]),
+            defer_threshold: None,
         },
     };
     let merged = effective_servers(Some(&user), Some(&project), true, Some(Path::new("/repo")));
