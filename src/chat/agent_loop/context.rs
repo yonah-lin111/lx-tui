@@ -286,6 +286,21 @@ impl ModelContext {
         &self.items
     }
 
+    /// 可变结构化历史（供 Micro-Compact 原地替换旧工具输出）。
+    pub(crate) fn items_mut(&mut self) -> &mut Vec<ModelItem> {
+        &mut self.items
+    }
+
+    /// 重置实测锚点（Micro-Compact 精简前缀后调用，迫使下一步重新按最新条目估算）。
+    pub(crate) fn reset_measured_anchor(&mut self) {
+        self.measured_anchor = None;
+    }
+
+    /// 根据当前请求模型/供应商推导空闲缓存过期阈值（毫秒）。
+    pub(crate) fn idle_cache_ttl_ms(&self) -> u64 {
+        super::micro_compact::idle_cache_ttl_ms_for_provider(&self.request.model.provider, false)
+    }
+
     /// 下一次采样请求：turns/model 不变，items 为本轮累计结果。
     pub(crate) fn next_request(&self) -> ChatRequest {
         // 压缩摘要作为历史首项注入，绝不改写系统前缀：压缩前后 tools + system 保持同一段缓存。

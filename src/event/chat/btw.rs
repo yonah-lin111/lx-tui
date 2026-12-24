@@ -884,6 +884,10 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             let _ = reply.send(Vec::new());
             false
         }
+        AgentHostEvent::MarkToolsContextCleared { reply, .. } => {
+            let _ = reply.send(Ok(()));
+            false
+        }
     }
 }
 

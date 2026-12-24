@@ -44,8 +44,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// 当前 Schema 版本；v56 为 `agent_tool_call` 新增 `provider_metadata_json` 列。
-pub const SCHEMA_VERSION: i64 = 56;
+/// 当前 Schema 版本；v57 为 `agent_tool_call` 新增 `context_cleared_at_ms` 列。
+pub const SCHEMA_VERSION: i64 = 57;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]

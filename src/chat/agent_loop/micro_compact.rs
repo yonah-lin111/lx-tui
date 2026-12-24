@@ -1,0 +1,258 @@
+//! 第 2 层上下文治理：缓存感知 Micro-Compaction（零 LLM 成本旧工具输出清理）。
+//!
+//! 仅在「Prompt Cache 大概率已过期（空闲 ≥ 传输层自适应 TTL）且可回收 ≥ 20K tokens」
+//! 或「上下文突破软红线 `min(window * 65%, 200K)` 且可回收 ≥ 10K tokens」时一次性执行，
+//! 避免高频改写消息前缀击穿高命中率的 Prompt Cache。
+//!
+//! 跨轮一致性不变量：
+//! - 先通过 `AgentHost::mark_tools_context_cleared` 将 `context_cleared_at_ms` 写入 DB（非破坏性，
+//!   不改动原 `result_json` / `model_output`）；
+//! - 轮内替换与 `src/chat/context/replay.rs` 跨轮回放共用同一纯函数
+//!   [`format_cleared_tool_placeholder`]，确保跨轮前缀字节级完全一致。
+
+use std::collections::HashMap;
+
+use crate::chat::events::ModelItem;
+
+use super::context::ModelContext;
+use super::{AgentHost, FALLBACK_CONTEXT_LIMIT_TOKENS};
+
+/// 始终保护不动、不清理的最近工具调用数量。
+pub const MICRO_COMPACT_KEEP_RECENT_TOOL_CALLS: usize = 10;
+/// 空闲缓存过期路径触发所需的最小净回收 token 数。
+pub const MICRO_COMPACT_MIN_IDLE_SAVINGS_TOKENS: u64 = 20_000;
+/// 软上限压力路径触发所需的最小净回收 token 数。
+pub const MICRO_COMPACT_MIN_PRESSURE_SAVINGS_TOKENS: u64 = 10_000;
+/// 软上限比例（%）。
+pub const MICRO_COMPACT_SOFT_PERCENT: u64 = 65;
+/// 软上限封顶（针对 1M 等大窗口模型，避免拖到 650K 才开始清理）。
+pub const MICRO_COMPACT_SOFT_CAP_TOKENS: u64 = 200_000;
+/// 小于该字节数的工具输出不做清理（收益微弱且常为关键状态回执）。
+pub const MICRO_COMPACT_MIN_ITEM_BYTES: usize = 1024;
+/// 占位符前缀（用于识别已被清理的工具结果，避免重复处理）。
+pub const CLEARED_PLACEHOLDER_PREFIX: &str = "[Old tool result cleared:";
+
+/// 按供应商/传输层返回合理的空闲缓存过期判定阈值（毫秒）。
+///
+/// - Anthropic（默认 5 分钟 ephemeral TTL）：6 分钟（360s）；若配置 1 小时 TTL 则 65 分钟（3900s）；
+/// - OpenAI / Responses / Google Gemini / DeepSeek（无写缓存溢价，隐式/内存缓存常在 5–15m 驱逐）：10 分钟（600s）。
+pub fn idle_cache_ttl_ms_for_provider(provider: &str, prompt_cache_ttl_1h: bool) -> u64 {
+    let lower = provider.to_ascii_lowercase();
+    if lower.contains("anthropic") || lower.contains("claude") {
+        if prompt_cache_ttl_1h {
+            65 * 60 * 1_000
+        } else {
+            6 * 60 * 1_000
+        }
+    } else {
+        10 * 60 * 1_000
+    }
+}
+
+/// 豁免 Micro-Compact 的工具名单：计划、提问、子代理调度与 MCP schema 检索结果需保留。
+pub fn is_micro_compact_exempt(tool_name: &str) -> bool {
+    matches!(
+        tool_name,
+        "update_plan"
+            | "enter_plan"
+            | "request_build"
+            | "ask"
+            | "ask_async"
+            | "spawn_agent"
+            | "wait_agent"
+            | "mcp_search"
+    )
+}
+
+/// 从第 1 层落盘预览文本中提取完整落盘文件路径（若存在）。
+pub fn extract_spilled_path(content: &str) -> Option<&str> {
+    const MARKER: &str = "Full output saved to: ";
+    let rest = content.split_once(MARKER)?.1;
+    let end = rest
+        .find(" — ")
+        .or_else(|| rest.find('\n'))
+        .unwrap_or(rest.len());
+    let path = rest[..end].trim();
+    (!path.is_empty()).then_some(path)
+}
+
+/// 构造确定性英文紧凑占位符（轮内清理与跨轮 `replay.rs` 回放唯一真相源）。
+pub fn format_cleared_tool_placeholder(
+    tool_name: &str,
+    original_bytes: usize,
+    spilled_path: Option<&str>,
+) -> String {
+    match spilled_path {
+        Some(path) => format!(
+            "{CLEARED_PLACEHOLDER_PREFIX} `{tool_name}` ({original_bytes} bytes; full output saved at {path}). Re-read if needed.]"
+        ),
+        None => format!(
+            "{CLEARED_PLACEHOLDER_PREFIX} `{tool_name}` ({original_bytes} bytes). Re-run or re-read if needed.]"
+        ),
+    }
+}
+
+/// Micro-Compact 候选替换项。
+struct ClearCandidate {
+    item_index: usize,
+    call_id: String,
+    placeholder: String,
+    saved_bytes: usize,
+}
+
+/// 规划可清理的旧工具结果列表（纯函数，便于单测）。
+fn plan_candidates(items: &[ModelItem]) -> (Vec<ClearCandidate>, u64) {
+    // 1. 建立 call_id -> tool_name 映射，并收集所有 ToolResult 索引。
+    let mut call_names: HashMap<&str, &str> = HashMap::new();
+    let mut result_indices: Vec<usize> = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        match item {
+            ModelItem::AssistantToolCall { call_id, name, .. } => {
+                call_names.insert(call_id.as_str(), name.as_str());
+            }
+            ModelItem::ToolResult { .. } => {
+                result_indices.push(idx);
+            }
+            _ => {}
+        }
+    }
+    if result_indices.len() <= MICRO_COMPACT_KEEP_RECENT_TOOL_CALLS {
+        return (Vec::new(), 0);
+    }
+    let clearable_count = result_indices.len() - MICRO_COMPACT_KEEP_RECENT_TOOL_CALLS;
+    let mut candidates = Vec::new();
+    let mut total_saved_bytes = 0usize;
+
+    for &idx in &result_indices[..clearable_count] {
+        let ModelItem::ToolResult {
+            call_id,
+            content,
+            images,
+            ..
+        } = &items[idx]
+        else {
+            continue;
+        };
+        if content.starts_with(CLEARED_PLACEHOLDER_PREFIX) {
+            continue;
+        }
+        if content.len() < MICRO_COMPACT_MIN_ITEM_BYTES && images.is_empty() {
+            continue;
+        }
+        let tool_name = call_names.get(call_id.as_str()).copied().unwrap_or("tool");
+        if is_micro_compact_exempt(tool_name) {
+            continue;
+        }
+        let spilled_path = extract_spilled_path(content);
+        let placeholder = format_cleared_tool_placeholder(tool_name, content.len(), spilled_path);
+        let image_bytes_equiv = images.len() * 1600 * 4;
+        let original_equiv = content.len().saturating_add(image_bytes_equiv);
+        if original_equiv <= placeholder.len() {
+            continue;
+        }
+        let saved = original_equiv - placeholder.len();
+        total_saved_bytes = total_saved_bytes.saturating_add(saved);
+        candidates.push(ClearCandidate {
+            item_index: idx,
+            call_id: call_id.clone(),
+            placeholder,
+            saved_bytes: saved,
+        });
+    }
+
+    let saved_tokens = u64::try_from(total_saved_bytes.div_ceil(4)).unwrap_or(u64::MAX);
+    (candidates, saved_tokens)
+}
+
+/// 计算当前窗口对应的 Micro-Compact 软上限（`min(window * 65%, 200K)`）。
+pub fn soft_threshold_tokens(context_limit: Option<u64>) -> u64 {
+    let window = context_limit
+        .unwrap_or(FALLBACK_CONTEXT_LIMIT_TOKENS)
+        .max(1);
+    let pct = window.saturating_mul(MICRO_COMPACT_SOFT_PERCENT) / 100;
+    pct.min(MICRO_COMPACT_SOFT_CAP_TOKENS)
+}
+
+/// 在采样前按缓存感知策略尝试执行零 LLM 成本 Micro-Compact。
+///
+/// 返回 `true` 表示已成功落库并原地替换旧工具结果，调用方可据此跳过 LLM Auto-Compact。
+pub(crate) async fn maybe_micro_compact<H: AgentHost>(
+    host: &mut H,
+    context: &mut ModelContext,
+    idle_elapsed_ms: Option<u64>,
+    idle_ttl_ms: u64,
+    force_pressure_check: bool,
+) -> bool {
+    if context.items().len() <= 1
+        || matches!(
+            context.request.purpose,
+            crate::chat::events::RequestPurpose::CompactSummary
+                | crate::chat::events::RequestPurpose::Report
+                | crate::chat::events::RequestPurpose::Btw
+        )
+    {
+        return false;
+    }
+    let predicted = context.predicted_next_tokens();
+    let soft_limit = soft_threshold_tokens(context.context_limit);
+    let idle_expired = idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms);
+    let under_pressure = force_pressure_check || predicted >= soft_limit;
+    if !idle_expired && !under_pressure {
+        return false;
+    }
+
+    let (candidates, saved_tokens) = plan_candidates(context.items());
+    if candidates.is_empty() {
+        return false;
+    }
+    let min_savings = if under_pressure {
+        MICRO_COMPACT_MIN_PRESSURE_SAVINGS_TOKENS
+    } else {
+        MICRO_COMPACT_MIN_IDLE_SAVINGS_TOKENS
+    };
+    if saved_tokens < min_savings {
+        return false;
+    }
+
+    let call_ids: Vec<String> = candidates.iter().map(|c| c.call_id.clone()).collect();
+    let cleared_at_ms = crate::db::now_ms();
+    if let Err(err) = host
+        .mark_tools_context_cleared(&call_ids, cleared_at_ms)
+        .await
+    {
+        tracing::warn!(
+            target: "lx::agent",
+            error = ?err,
+            cleared_count = call_ids.len(),
+            "micro-compact DB persistence failed; skipping in-memory clear to preserve replay parity"
+        );
+        return false;
+    }
+
+    let mut total_saved_bytes = 0usize;
+    for candidate in candidates {
+        if let Some(ModelItem::ToolResult {
+            content, images, ..
+        }) = context.items_mut().get_mut(candidate.item_index)
+        {
+            *content = candidate.placeholder;
+            images.clear();
+            total_saved_bytes = total_saved_bytes.saturating_add(candidate.saved_bytes);
+        }
+    }
+    // 前缀已精简，重置实测锚点让下一步使用更新后的估算或新实测值。
+    context.reset_measured_anchor();
+    tracing::info!(
+        target: "lx::agent",
+        cleared_tools = call_ids.len(),
+        saved_tokens,
+        saved_bytes = total_saved_bytes,
+        idle_expired,
+        under_pressure,
+        "micro-compact cleared stale tool results"
+    );
+    true
+}
+
+#[cfg(test)]
+mod tests;

@@ -178,6 +178,13 @@ pub enum AgentHostEvent {
         key: RequestKey,
         reply: oneshot::Sender<Vec<crate::chat::hooks::HookContextPayload>>,
     },
+    /// Micro-Compact 非破坏性落库：标记指定工具调用在模型上下文中已折叠。
+    MarkToolsContextCleared {
+        key: RequestKey,
+        call_ids: Vec<String>,
+        cleared_at_ms: i64,
+        reply: oneshot::Sender<Result<(), HostError>>,
+    },
 }
 
 impl AgentHostEvent {
@@ -199,7 +206,8 @@ impl AgentHostEvent {
             | Self::HybridAgent { key, .. }
             | Self::ChangeDirectory { key, .. }
             | Self::RunHook { key, .. }
-            | Self::DrainAsyncHooks { key, .. } => Some(key),
+            | Self::DrainAsyncHooks { key, .. }
+            | Self::MarkToolsContextCleared { key, .. } => Some(key),
             Self::Mutation(_)
             | Self::FinishToolChangeDirectory { .. }
             | Self::CompleteApprovedChangeDirectory { .. }
@@ -229,6 +237,31 @@ impl AgentHost for EventHost {
                 notice,
                 reply: Some(reply),
             });
+            match receiver.await {
+                Ok(result) => result,
+                Err(_) => Err(HostError::Cancelled),
+            }
+        }
+    }
+
+    fn mark_tools_context_cleared(
+        &mut self,
+        call_ids: &[String],
+        cleared_at_ms: i64,
+    ) -> impl std::future::Future<Output = Result<(), HostError>> + Send {
+        let sender = self.sender.clone();
+        let key = self.key.clone();
+        let call_ids = call_ids.to_vec();
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            let _ = sender.send(AppEvent::AgentHost(
+                AgentHostEvent::MarkToolsContextCleared {
+                    key,
+                    call_ids,
+                    cleared_at_ms,
+                    reply,
+                },
+            ));
             match receiver.await {
                 Ok(result) => result,
                 Err(_) => Err(HostError::Cancelled),
@@ -628,6 +661,30 @@ pub fn handle_agent_host_event(
         } => super::hooks::handle_run_hook(streams, key, request, reply),
         AgentHostEvent::DrainAsyncHooks { key, reply } => {
             super::hooks::handle_drain_async_hooks(state, streams, persistence, &key, reply)
+        }
+        AgentHostEvent::MarkToolsContextCleared {
+            key,
+            call_ids,
+            cleared_at_ms,
+            reply,
+        } => {
+            let outcome = if let Some(workspace) = streams.db_workspaces.get(&key) {
+                persistence
+                    .mark_tool_calls_context_cleared(
+                        workspace,
+                        &key.session,
+                        &call_ids,
+                        cleared_at_ms,
+                    )
+                    .map(|_| ())
+                    .map_err(|err| HostError::Failed {
+                        code: err.code().to_string(),
+                    })
+            } else {
+                Err(HostError::Cancelled)
+            };
+            let _ = reply.send(outcome);
+            false
         }
         other @ (AgentHostEvent::ChangeDirectory { .. }
         | AgentHostEvent::FinishToolChangeDirectory { .. }

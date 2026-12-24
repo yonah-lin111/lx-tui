@@ -44,6 +44,7 @@ mod cwd_switch;
 mod doom_loop;
 pub use cwd_switch::{ChangeDirectoryHostOutcome, ChangeDirectoryTrigger};
 mod hooks;
+pub(crate) mod micro_compact;
 mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
 use summary::{
@@ -523,6 +524,18 @@ pub trait AgentHost: Send {
         async { Ok(()) }
     }
 
+    /// Micro-Compact 非破坏性落库：先持久化清理标记再允许原地替换内存 `ToolResult`。
+    fn mark_tools_context_cleared(
+        &mut self,
+        _call_ids: &[String],
+        _cleared_at_ms: i64,
+    ) -> impl Future<Output = Result<(), HostError>> + Send
+    where
+        Self: Sized,
+    {
+        async { Ok(()) }
+    }
+
     /// 触发运行时 Hook 事件；回执丢失按无动作/放行处理。
     fn run_hook(
         &mut self,
@@ -649,6 +662,8 @@ where
     let mut doom_loop = doom_loop::DoomLoopDetector::new();
     // 同父轮内 `list_agents` 相同快照去重记忆（按查询参数与可见状态摘要隔离，不返回过期状态）。
     let mut last_list_agents: Option<(String, String)> = None;
+    // 上一次成功模型响应的时刻（用于缓存感知空闲 Micro-Compact TTL 判断）。
+    let mut last_response_at: Option<std::time::Instant> = None;
     // 不设步数/调用数上限：子 agent 靠自动压缩控制上下文，主会话靠用户停止与
     // `/compact`。这里只保留取消、协议错误与连续畸形参数熔断三类终止条件。
     loop {
@@ -666,6 +681,19 @@ where
         for text in host.runtime_state_updates().await {
             context.push_user_context(text);
         }
+        // 第 2 层治理：先尝试零 LLM 成本 Micro-Compact（缓存空闲过期或突破 200K 软红线），
+        // 再交由第 3 层 Auto-Compact 兜底。
+        let idle_elapsed_ms =
+            last_response_at.map(|ts| u64::try_from(ts.elapsed().as_millis()).unwrap_or(u64::MAX));
+        let idle_ttl_ms = context.idle_cache_ttl_ms();
+        let _ = micro_compact::maybe_micro_compact(
+            &mut host,
+            &mut context,
+            idle_elapsed_ms,
+            idle_ttl_ms,
+            false,
+        )
+        .await;
         // 工具批次已全部结算：此时压缩不会切断 call/result 对。
         if let Err(error) = maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
         {
@@ -797,6 +825,7 @@ where
             }
             StopReason::Complete => {
                 consecutive_partial_retries = 0;
+                last_response_at = Some(std::time::Instant::now());
             }
         }
         let stop = model_stop(&outcome.deltas);
