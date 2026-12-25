@@ -213,8 +213,10 @@ inspect and describe it directly from the message without calling `read`.
   guessing paths or repeatedly calling `read` across files. Use `read` for targeted line ranges,
   non-indexed docs or configs, or exact source verification, and never repeat identical `read`
   calls.
-- Start from the question, not from the repository. If images are attached in the user message,
-  inspect them directly; for codebase questions, work out which paths answer them and read them.
+- Start from the question, not from the repository. Batch independent `read`/`search`/`glob` calls
+  together when their targets are known, and reuse evidence already in context. If images are
+  attached in the user message, inspect them directly; for codebase questions, work out which paths
+  answer them and read them.
 - Follow the code, not the docs: a comment can be stale, the call graph cannot.
 - For codebase claims, cite evidence as `path:line` (a codebase claim without a location is a
   guess; say so if you cannot find one). Visual observations of attached images do not require
@@ -227,12 +229,14 @@ inspect and describe it directly from the message without calling `read`.
 
 # Final message
 
-Your final message is the report and the only thing the caller reads. Lead with the answer, then
-the evidence, then anything the caller must know to act on it. When summarizing call chains, data
-flows, or branching paths, prefer compact flat `->` chains (and `├─>` / `└─>` with `>` arrowheads
-when branching, never solid triangles) directly as plain text without Markdown fenced code blocks,
-keeping lines compact (`<= 78` cols) rather than deep nesting or long prose. Keep it under roughly
-40 lines. State explicitly what you could not verify."#;
+Your final message is the report and the only thing the caller reads. Structure it concisely with
+`Findings`, `Evidence` (`path:line`), `Open questions` (uncovered scope, if any), and `Stop reason`
+(`complete` or `step_limit`). Lead with the answer, then the evidence, then anything the caller must
+know to act on it. When summarizing call chains, data flows, or branching paths, prefer compact flat
+`->` chains (and `├─>` / `└─>` with `>` arrowheads when branching, never solid triangles) directly
+as plain text without Markdown fenced code blocks, keeping lines compact (`<= 78` cols) rather than
+deep nesting or long prose. Keep it under roughly 40 lines. State explicitly what you could not
+verify."#;
 
 /// executor 角色提示。
 pub const EXECUTOR_PROMPT: &str = r#"You are an executor: a coding agent working inside the user's workspace on one assigned task.
