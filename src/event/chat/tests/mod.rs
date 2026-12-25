@@ -762,6 +762,7 @@ mod process_tools;
 mod resume;
 mod skills;
 mod steer;
+mod stream_start_backfill;
 mod subagent;
 mod subagent_failed_replay;
 mod subagent_private;

@@ -332,7 +332,19 @@ fn render_tool(tool: &crate::db::chat::ToolCallRecord) -> String {
         });
     if let Some(result) = body {
         let bounded = crate::chat::context::truncate_result_for_replay(&result);
-        text.push_str(&format!("result: {bounded}\n"));
+        if tool.context_cleared_at_ms.is_some() {
+            let spilled_path =
+                crate::chat::agent_loop::micro_compact::extract_spilled_path(&bounded);
+            let placeholder =
+                crate::chat::agent_loop::micro_compact::format_cleared_tool_placeholder(
+                    &tool.name,
+                    bounded.len(),
+                    spilled_path,
+                );
+            text.push_str(&format!("result: {placeholder}\n"));
+        } else {
+            text.push_str(&format!("result: {bounded}\n"));
+        }
     }
     text
 }

@@ -475,3 +475,43 @@ fn web_report_transcript_filters_incomplete_and_truncates_oldest_turns() {
     assert!(trimmed.transcript.contains("newest"));
     assert!(!trimmed.transcript.contains("oldest"));
 }
+
+/// W1c：已被 Micro-Compact 清理的历史工具进入手动 `/compact` 转写时，不得复活原文正文，
+/// 但保留工具名、状态、错误与落盘路径占位符。
+#[test]
+fn cleared_tool_uses_placeholder_and_does_not_resurrect_body_in_manual_compact() {
+    let spill_marker = crate::chat::tools::spill::SPILLED_OUTPUT_MARKER;
+    let secret_body = format!(
+        "SECRET_CLEARED_BODY_{}\n[{spill_marker}/tmp/lx-spill-w1c.log]",
+        "Z".repeat(2_048)
+    );
+    let mut cleared = tool(
+        "c-cleared",
+        "exec_command",
+        "completed",
+        Some(&format!(r#"{{"output":"{secret_body}"}}"#)),
+        Some(&secret_body),
+        Some("exit code 101"),
+    );
+    cleared.context_cleared_at_ms = Some(123_456);
+
+    let mut a1 = message("a1", 1, 0, "assistant", "checked build");
+    a1.tools.push(cleared);
+    let u1 = message("u1", 0, 0, "user", "run tests");
+
+    let input = incremental(&[u1, a1], None);
+    assert!(input.transcript.contains("exec_command"));
+    assert!(input.transcript.contains("exit code 101"));
+    assert!(
+        input
+            .transcript
+            .contains(crate::chat::agent_loop::micro_compact::CLEARED_PLACEHOLDER_PREFIX),
+        "expected cleared placeholder in transcript: {}",
+        input.transcript
+    );
+    assert!(input.transcript.contains("/tmp/lx-spill-w1c.log"));
+    assert!(
+        !input.transcript.contains("SECRET_CLEARED_BODY_"),
+        "cleared tool body must not resurrect in manual compact transcript"
+    );
+}
