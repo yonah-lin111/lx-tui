@@ -386,6 +386,10 @@ impl StreamDecoder for Decoder {
                     u.get("input_tokens_details")
                         .and_then(|details| json_i64(details, "cached_tokens"))
                 });
+                let cache_write = usage.and_then(|u| {
+                    u.get("input_tokens_details")
+                        .and_then(|details| json_i64(details, "cache_write_tokens"))
+                });
                 let reasoning = usage.and_then(|u| {
                     u.get("output_tokens_details")
                         .and_then(|details| json_i64(details, "reasoning_tokens"))
@@ -393,6 +397,7 @@ impl StreamDecoder for Decoder {
                 if input.is_some()
                     || output.is_some()
                     || cache_read.is_some()
+                    || cache_write.is_some()
                     || reasoning.is_some()
                     || reported_cost_nano_usd.is_some()
                 {
@@ -400,7 +405,7 @@ impl StreamDecoder for Decoder {
                         input,
                         output,
                         cache_read,
-                        cache_write: None,
+                        cache_write,
                         reasoning,
                         reported_cost_nano_usd,
                     }));

@@ -193,6 +193,14 @@ pub fn cache_hit_percent(input_tokens: i64, cache_read_tokens: i64) -> Option<f6
     Some(pct.clamp(0.0, 100.0))
 }
 
+/// 会话族累计费用与定价覆盖率（区分无数据、全部未定价、部分定价与全量定价）。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SessionFamilyCostCoverage {
+    pub total_cost_usd: f64,
+    pub total_requests: u64,
+    pub priced_requests: u64,
+}
+
 impl Database {
     /// 只读聚合整棵会话树（Main + Subagents + BTW + External）的用量与工具统计。
     pub fn aggregate_session_usage(
@@ -214,10 +222,11 @@ impl Database {
         )
     }
 
-    /// 查询当前会话（含递归 Subagent 与 BTW 线程）的累计总费用（USD）。
-    ///
-    /// 复用 `/usage` 卡片的会话族收集逻辑，保持状态栏 `$n.mm` 与 `/usage` 卡片 100% 同口径。
-    pub fn session_family_cost_usd(&self, session_id: &str) -> Result<f64> {
+    /// 查询当前会话（含递归 Subagent 与 BTW 线程）的累计总费用与定价覆盖率。
+    pub fn session_family_cost_coverage(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionFamilyCostCoverage> {
         let (_, sub_ids) = load_subagent_tree(&self.conn, session_id)?;
         let (_, btw_ids) = load_btw_summary(&self.conn, session_id)?;
         let mut all_ids: Vec<&str> = Vec::with_capacity(1 + sub_ids.len() + btw_ids.len());
@@ -229,22 +238,40 @@ impl Database {
         for id in &btw_ids {
             push_unique_session(&mut all_ids, &mut seen, id.as_str());
         }
-        let mut total = 0.0_f64;
+        let mut cov = SessionFamilyCostCoverage::default();
         for chunk in all_ids.chunks(IN_CHUNK_SIZE) {
             let placeholders = sql_placeholders(chunk.len());
             let sql = format!(
-                "SELECT COALESCE(SUM(total_cost_usd), 0.0) FROM usage_log WHERE session_id IN ({placeholders})"
+                "SELECT COALESCE(SUM(total_cost_usd), 0.0), \
+                        COUNT(*), \
+                        COALESCE(SUM(CASE WHEN total_cost_usd IS NOT NULL THEN 1 ELSE 0 END), 0) \
+                 FROM usage_log WHERE session_id IN ({placeholders})"
             );
-            let sum: f64 =
+            let (sum, reqs, priced): (f64, i64, i64) =
                 self.conn
                     .query_row(&sql, params_from_iter(chunk.iter().copied()), |row| {
-                        row.get(0)
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                     })?;
             if sum.is_finite() && sum > 0.0 {
-                total += sum;
+                cov.total_cost_usd += sum;
             }
+            cov.total_requests = cov
+                .total_requests
+                .saturating_add(u64::try_from(reqs).unwrap_or(0));
+            cov.priced_requests = cov
+                .priced_requests
+                .saturating_add(u64::try_from(priced).unwrap_or(0));
         }
-        Ok(total)
+        Ok(cov)
+    }
+
+    /// 查询当前会话（含递归 Subagent 与 BTW 线程）的累计总费用（USD）。
+    ///
+    /// 复用 `/usage` 卡片的会话族收集逻辑，保持状态栏 `$n.mm` 与 `/usage` 卡片 100% 同口径。
+    pub fn session_family_cost_usd(&self, session_id: &str) -> Result<f64> {
+        Ok(self
+            .session_family_cost_coverage(session_id)?
+            .total_cost_usd)
     }
 
     /// 聚合当前用量并写入或原地刷新指定消息上的 `/usage` 卡片（同 `message_id` UPSERT）。

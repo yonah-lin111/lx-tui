@@ -685,3 +685,105 @@ fn chunks_more_than_500_sessions_across_batches() {
         "expected 0.02, got {family_cost}"
     );
 }
+
+#[test]
+fn session_family_cost_coverage_and_labels_distinguish_empty_unpriced_zero_and_partial() {
+    let (db, workspace, turn) = setup();
+    let model = ModelSnapshot {
+        provider: "google".into(),
+        model: "gemini-4-neon".into(),
+        variant: None,
+    };
+
+    // 1. 无账目：total_requests = 0 -> None
+    let empty = db
+        .session_family_cost_coverage(&turn.session_id)
+        .expect("empty cov");
+    assert_eq!(empty.total_requests, 0);
+    assert_eq!(empty.priced_requests, 0);
+    assert_eq!(
+        crate::ui::text::chat::session_cost_coverage_label(0, 0, 0),
+        None
+    );
+
+    // 2. 子会话 1 条缺价：total=1, priced=0 -> Unpriced
+    let sub = db
+        .begin_subagent_turn(
+            &workspace,
+            &turn.session_id,
+            AgentRole::Explorer,
+            "exp-1",
+            "explore",
+            &model,
+            Some(&turn.assistant_message_id),
+        )
+        .expect("sub");
+    insert_usage(
+        &db,
+        &workspace,
+        &sub.child_session_id,
+        UsagePurpose::Subagent,
+        "gemini-4-neon",
+        1000,
+        0,
+        0,
+        100,
+        None,
+        50,
+    );
+    let unpriced = db
+        .session_family_cost_coverage(&turn.session_id)
+        .expect("unpriced cov");
+    assert_eq!(unpriced.total_requests, 1);
+    assert_eq!(unpriced.priced_requests, 0);
+    assert_eq!(
+        crate::ui::text::chat::session_cost_coverage_label(
+            0,
+            unpriced.total_requests,
+            unpriced.priced_requests
+        )
+        .as_deref(),
+        Some("Unpriced")
+    );
+
+    // 3. 主会话补充 1 条有价 $23.29：total=2, priced=1 -> "$23.29 (partial · 1/2 priced)"
+    insert_usage(
+        &db,
+        &workspace,
+        &turn.session_id,
+        UsagePurpose::Chat,
+        "gemini-4-neon",
+        5000,
+        4000,
+        0,
+        200,
+        Some(23.29),
+        120,
+    );
+    let partial = db
+        .session_family_cost_coverage(&turn.session_id)
+        .expect("partial cov");
+    assert_eq!(partial.total_requests, 2);
+    assert_eq!(partial.priced_requests, 1);
+    assert!((partial.total_cost_usd - 23.29).abs() < 1e-9);
+    let micro = (partial.total_cost_usd * 1_000_000.0).round() as u64;
+    assert_eq!(
+        crate::ui::text::chat::session_cost_coverage_label(
+            micro,
+            partial.total_requests,
+            partial.priced_requests
+        )
+        .as_deref(),
+        Some("$23.29 (partial · 1/2 priced)")
+    );
+
+    // 4. 全量确认零价：底栏隐藏（None）；全量正价：常规 "$23.29"。
+    assert_eq!(
+        crate::ui::text::chat::session_cost_coverage_label(0, 5, 5),
+        None
+    );
+    assert_eq!(
+        crate::ui::text::chat::session_cost_coverage_label(23_290_000, 5, 5).as_deref(),
+        Some("$23.29")
+    );
+}
