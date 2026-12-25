@@ -313,10 +313,22 @@ where
     }
     super::validate_base_url(&base_url).ok()?;
 
-    let models = record
-        .and_then(|record| record.models.clone())
+    // 内置预设物化以最新进程内云端/嵌入目录为权威（对齐 opencode-v2 热重载语义），
+    // 叠加 connect.json 已发现的额外模型与显式 transport 覆盖，避免旧快照锁死计费与模型名。
+    let catalog_models = default_models_for_preset(spec.id);
+    let models = match record
+        .and_then(|record| record.models.as_ref())
         .filter(|models| !models.is_empty())
-        .unwrap_or_else(|| default_models_for_preset(spec.id));
+    {
+        Some(saved) => super::verify::merge_catalog_for_builtin_preset(
+            spec.id,
+            spec.transport,
+            catalog_models,
+            Some(saved),
+            &[],
+        ),
+        None => catalog_models,
+    };
     let enabled = record.map(|record| record.enabled).unwrap_or(true);
     let mut extra = serde_json::Map::new();
     if matches!(source, ConnectionSource::OAuth { .. }) {
