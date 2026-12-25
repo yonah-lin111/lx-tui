@@ -803,10 +803,11 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
 
     let amber = Color::Indexed(214);
     let accent_fg = style::accent().fg.expect("accent fg");
+    let active_fg = style::todo_status_active().fg.expect("active fg");
     let sel_bg = style::overlay_selection().bg.expect("selection bg");
     let open_fg = style::todo_status_open().fg.unwrap_or(Color::Reset);
 
-    // 第 1 张卡片（BoundCurrent + active，单行）：蓝色 ❯ + 橙色 [] + 蓝色 ~ + 蓝色 [current]，且保留选中底色。
+    // 第 1 张卡片（BoundCurrent + active，单行）：蓝色 ❯ + 橙色 [] + 黄色 ~ + 蓝色 [current]，且保留选中底色。
     let y0 = layout.content.y;
     let marker_x = find_col(y0, text::CURRENT_ITEM_MARKER);
     assert_eq!(buf[(marker_x, y0)].fg, accent_fg);
@@ -814,7 +815,7 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
     let bracket0_x = find_col(y0, "[~]");
     assert_eq!(buf[(bracket0_x, y0)].fg, amber);
     assert_eq!(buf[(bracket0_x, y0)].bg, sel_bg);
-    assert_eq!(buf[(bracket0_x + 1, y0)].fg, accent_fg);
+    assert_eq!(buf[(bracket0_x + 1, y0)].fg, active_fg);
     assert_eq!(buf[(bracket0_x + 1, y0)].bg, sel_bg);
     assert_eq!(buf[(bracket0_x + 2, y0)].fg, amber);
     assert_eq!(buf[(bracket0_x + 2, y0)].bg, sel_bg);

@@ -1330,7 +1330,10 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
         .into_iter()
         .map(|item| item.reference_target())
         .collect();
-    assert_eq!(native_roles, vec!["explorer", "executor", "monitor"]);
+    assert_eq!(
+        native_roles,
+        vec!["explorer", "executor", "monitor", "reviewer"]
+    );
 }
 
 #[test]

@@ -42,11 +42,14 @@ pub fn review_title(target: &ReviewTarget) -> String {
         ReviewTarget::BaseBranch(branch) => format!("Review: vs {branch}"),
         ReviewTarget::Commit(sha) => format!("Review: commit {sha}"),
         ReviewTarget::Custom(instructions) => {
-            let trimmed = instructions.trim();
-            if trimmed.is_empty() {
+            let collapsed = instructions
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if collapsed.is_empty() {
                 "Review: custom".to_string()
             } else {
-                let preview: String = trimmed.chars().take(32).collect();
+                let preview: String = collapsed.chars().take(32).collect();
                 format!("Review: {preview}")
             }
         }

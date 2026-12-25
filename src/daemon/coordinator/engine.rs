@@ -244,6 +244,7 @@ async fn run_engine_loop(
                                 },
                                 attachments: Vec::new(),
                                 subagent_report_json: None,
+                                superseded_build_review_title: None,
                             };
                             match allocate_virtual_pane(
                                 &mut state,
@@ -619,6 +620,7 @@ async fn handle_start_turn(
             target.lx.plan_bound_docs.clear();
             target.lx.pending_build_review = None;
         }
+        target.lx.superseded_build_review_title = req.superseded_build_review_title.clone();
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
         }

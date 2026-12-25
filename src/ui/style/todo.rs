@@ -7,17 +7,17 @@ use crate::db::todo::{TodoPriority, TodoStatus};
 
 use super::{accent, muted, right_tab_active, text};
 
-/// 待办行状态框：正文色（未开始，不强调）。
+/// 待办行状态框：默认正文色（未完成，不强调）。
 pub fn todo_status_open() -> Style {
     text()
 }
 
-/// 进行中行状态框与文本：强调色（与 prompt 焦点同色系，一眼可见）。
+/// 进行中行状态框与文本：黄色高亮（与 plan 步骤及 Prompt Todo 统一）。
 pub fn todo_status_active() -> Style {
-    accent()
+    Style::default().fg(Color::Yellow)
 }
 
-/// 已完成行：压暗（不显示删除线）。
+/// 已完成行：压暗灰色（不显示删除线）。
 pub fn todo_status_done() -> Style {
     muted()
 }
@@ -40,9 +40,9 @@ pub fn todo_chooser_bound_tag() -> Style {
 /// 聚合组树形连接符样式（`┌─ / ├─ / └─ / │`）：跟随整组状态着色，但已完成时不加删除线以免糊掉框线。
 pub fn todo_group_connector(status: TodoStatus) -> Style {
     match status {
-        TodoStatus::Todo => text(),
-        TodoStatus::InProgress => accent(),
-        TodoStatus::Done => muted(),
+        TodoStatus::Todo => todo_status_open(),
+        TodoStatus::InProgress => todo_status_active(),
+        TodoStatus::Done => todo_status_done(),
     }
 }
 

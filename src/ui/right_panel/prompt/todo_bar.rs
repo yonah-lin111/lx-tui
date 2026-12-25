@@ -601,9 +601,13 @@ fn status_style(status: TodoStatus) -> Style {
     }
 }
 
-fn text_style(_status: TodoStatus) -> Style {
-    // Prompt 中的 todo item 正文颜色恒定不变，仅顶部 `[ ]` 状态标记随状态变色。
-    style::text()
+fn text_style(status: TodoStatus) -> Style {
+    // 与右侧 Todo 面板及 Plan 步骤统一：未完成默认、进行中黄色、已完成灰色。
+    match status {
+        TodoStatus::Todo => style::text(),
+        TodoStatus::InProgress => style::todo_status_active(),
+        TodoStatus::Done => style::todo_status_done(),
+    }
 }
 
 #[cfg(test)]

@@ -9,11 +9,14 @@
 | # | 模块 | 目标 | 关键结论（已与用户确认） |
 |---|------|------|--------------------------|
 | 1 | 底部状态栏后台任务直达 | 点击 `process / subagent / external / blocked` 指标打开后台任务管理页 | 指标位于底部状态栏 `src/ui/main_content/lx/status.rs`；按分段精确命中：`process -> Processes`、`subagent`/`blocked -> Agents`、`external -> External`。 |
-| 2 | `/review` 代码评审命令 | 新增 `/review` 命令 | 混合方案（Codex 目标选择面板 + Claude Code 内联参数 + 独立只读后台子代理）：无参打开 4 项预设面板，带参直接启动；复用 `BaseRole::Explorer` 只读工具面与专属英文 `REVIEW_PROMPT`；在后台运行（`Agents` 页可见），完成后回传 `[P0]`–`[P3]` 结构化报告到主会话。 |
-| 3 | `update_plan` 与 Todo 样式统一（去删除线 + Prompt 正文恒定色） | Plan 卡片对齐 Todo 样式；三处去删除线；Prompt Todo 仅 `[ ]` 变色 | `update_plan` 三态标记与样式全量对齐 `ui/text/todo.rs` & `ui/style/todo.rs`（`[ ]` / `[~]` / `[x]`）；从 `ui/style/todo.rs` 根源移除 `Modifier::CROSSED_OUT`；Prompt 面板的 Todo 条目（`todo_bar.rs` & `panels/slash.rs`）正文颜色恒定保持 `style::text()`，仅前置 `[ ]`/`[~]`/`[x]` 按状态变色。 |
+| 2 | `/review` 代码评审命令与内置 `reviewer` 角色 | 新增 `/review` 命令与第 4 个内置角色 `reviewer` | 混合方案（Codex 目标选择面板 + Claude Code 内联参数 + 独立只读内置 `reviewer` 后台子代理）：无参打开 4 项预设面板，带参直接启动；`BaseRole::Reviewer` / `AgentRole::Reviewer` 拥有只读工具面并允许派发最多 4 个并行 `explorer`（最大深度 2）；发起时立即渲染常显 `◆ Code review` 系统卡片（对齐 `Spawn agent` 样式，点击直达 `TaskTab::Agents`）且不立刻唤醒主代理；完成后自动回传 `[P0]`–`[P3]` 结构化报告唤醒主会话。 |
+| 3 | `update_plan` 与 Todo 样式统一（去删除线 + 三态配色统一） | Plan 卡片与 Todo / Prompt Todo 全面统一 | `update_plan`、右侧 Todo 面板、Prompt 绑定 Todo 栏、`/addTodo` 选择器四处三态标记与配色完全统一：`[ ]` 未完成默认正文色、`[~]` 进行中**黄色**（`Color::Yellow`）、`[x]` 已完成**灰色压暗**（纯 `muted()`，全局移除 Todo/Plan 删除线）。 |
 | 4 | `/model` 最近使用模型重启消失（Bug 修复） | 修复重启应用后 `Recent` 丢失 | 修复 3 处 `ai.json` 持久化/覆盖漏洞：`validate_selection_with_connect` 缺 `connect.json` 时拒存 env 预设；`catalog_refresh.rs` 异步探测后用旧快照覆盖 `ai.json`；`db/service.rs` 写入前采用容错加载并保留 `recentModels`/`favoriteModels`。 |
 | 5 | `/model` 模型收藏 | 参考 `/resume` 增加收藏功能 | 完全对齐 `/resume`：`Ctrl+F` 与点击 2 列宽 `★` 原地切换不关面板；空过滤按 `Favorites` -> `Recent` -> `All models` 分组去重；持久化为 `ai.json` 的 `favoriteModels`（紧邻 `recentModels`，无需 DB 迁移）。 |
-| 6 | Plan 模式多轮追问与修订 `.md` | Plan 输出 `.md` 后支持反复追问与修改 `.md` | 参考最新 Claude Code `ExitPlanMode` 多轮反馈闭环，在 `Build Approval` 面板区分并支持多次选择：`Ask follow-up in plan`（保留待审提案多轮追问，回答后自动保留/重弹审批）与 `Revise plan docs`（保持 `plan_bound_docs` 绑定并要求更新 `.md` 后再次 `request_build`）。 |
+| 6 | Plan 模式与 `update_plan` 隔离、对齐 Claude Code 的 Build Approval | 清晰区分 Plan 模式与 `update_plan`；简化审批交互无 XML 污染 | `BuildReviewPanel` 精简为 3 项（`Approve and build`、`Compact context ... and build`、`Stay in plan`）；关闭审批面板后发送普通消息不再弹窗拦截，直接发送纯净用户输入（禁止向用户消息注入 `<plan_follow_up>`/`<plan_revision>`），自动作废旧提案并通过系统 `<turn_context><runtime_context><plan_review_superseded>` 通知模型继续修订。 |
+| 7 | 写操作工具独立大折叠组 | 连续写操作与读/搜折叠分离 | `SummaryGroupKind::Write` 在连续 `>= 2` 个 `edit`/`write`/`apply_patch` 时独立折叠，吸收短过渡独白，折叠态前缀 `± ` + 彩色 `+N -M`（展开态 `« `），支持自由点击展开/收起。 |
+| 8 | `TaskTab::Agents` 列对齐与嵌套紧凑树 | 顶层 `[role]` 对齐、子代理紧凑树形展示 | 顶层行拆分 `name` 与 `[role]` 两列垂直对齐；`depth >= 2` 嵌套子代理紧凑显示为 `  ├─ ■ <identity>` / `  └─ ■ <identity>`（保留完整选中/查看/追问能力）。 |
+| 9 | `ask` 面板去除 `Other...` 虚线分隔 | 精简 `ask` 面板视觉噪音 | 移除 `OtherDivider`（`┄┄┄`），改用 `RowKind::OptionGap` 空行分隔。 |
 
 ---
 
@@ -251,9 +254,9 @@ pub struct ReviewPanel {
      - `update_plan` 工具卡片 (`src/ui/main_content/lx/history/tool/plan.rs`)
 2. **统一 `plan_marker` 字符来源** (`src/ui/text/agent.rs:586`)：
    直接复用 `crate::ui::text::todo::{TODO_MARKER_OPEN, TODO_MARKER_ACTIVE, TODO_MARKER_DONE}`（`"[ ]"` / `"[~]"` / `"[x]"`），保证单一来源。
-3. **Prompt 面板 Todo 条目正文颜色恒定，仅 `[ ]` 状态标记变色**：
-   - `src/ui/right_panel/prompt/todo_bar.rs:596-610`：保留 `status_style(status)` 按三态返回 `todo_status_open()` / `todo_status_active()` / `todo_status_done()`；将 `text_style(_status)` 统一返回 `style::text()`（`Todo` / `InProgress` / `Done` 正文颜色均不改变）。
-   - `src/ui/right_panel/prompt/panels/slash.rs:228-255`：同理，`/todo` 面板中仅 `[ ]` / `[~]` / `[x]` 状态标记使用 `todo_status_*`，正文恒定保持 `style::text()`。
+3. **Prompt 面板与 Todo 面板三态配色完全统一（进行中黄色 / 已完成灰色 / 未完成默认）**：
+   - `src/ui/style/todo.rs`：`todo_status_open()` = `text()`、`todo_status_active()` = `Style::default().fg(Color::Yellow)`、`todo_status_done()` = `muted()`；`todo_group_connector(status)` 同样复用三态样式。
+   - `src/ui/right_panel/prompt/todo_bar.rs` & `src/ui/right_panel/prompt/panels/slash.rs`：`status_style` 与 `text_style` 均按三态着色（未完成默认、进行中黄色、已完成灰色），与右侧 Todo 面板及 `update_plan` 卡片保持一致。
 4. **改造 `update_plan` 卡片渲染** (`src/ui/main_content/lx/history/tool/plan.rs:195-231`)：
 
 ```rust
@@ -492,6 +495,25 @@ Host opens Build Approval panel (v:old_ver)
      - 发送修订轮次（附加轻量英文引导：revise the bound plan documents according to user feedback and call `request_build` again once updated; do not implement source code）。
      - 模型修改 `.md` 并再次调用 `request_build` 后，主机收到新 `BuildReviewRequest`（新 `content_version`）自动弹出 `Build Approval` 面板。
    - `try_send` 拦截配合：当 `AskFollowUp` 发送追问或 `RevisePlanDocs` 发送修订时，走受控发送入口绕过 `pending_build_review` 拦截，避免死循环重弹。
+
+---
+
+## 后续演进补充（模块 2 / 6 / 7 / 8 / 9 最终实现口径）
+
+1. **模块 2 升级为内置 `reviewer` 角色 + `◆ Code review` 卡片**：
+   - `BaseRole::Reviewer` / `AgentRole::Reviewer` 作为第 4 个内置角色（`ToolSurface::Reviewer` 只读工具面 + 允许派发最多 4 个并行 `explorer` 子代理，最大深度 2），在设置页 Subagents、CLI `exec` 与 `spawn_agent` 中统一可见与可配置。
+   - `/review` 发起时立即持久化独立 `<reviews>` 注入记录，渲染为常显 `◆ Code review` 卡片（`└─ <nick> [reviewer] — <title> (<model>)`），点击通过 `CardKind::AgentLink` 直达 `TaskTab::Agents` 对应子代理；发起时不唤醒主代理，评审完成后经子代理汇报管道唤醒主代理。
+2. **模块 6 收敛为对齐 Claude Code 的无干扰 3 项审批**：
+   - `BuildReviewPanel` 仅保留 3 项：`Approve and build`、`Compact context (N% used) and build`、`Stay in plan`（移除 `AskFollowUpInPlan`、`RevisePlanDocs`、`PlanReviewDraftIntent` 与草稿拦截弹窗）。
+   - 关闭审批面板后在 Plan 模式发送普通消息时，不再二次弹窗拦截，也不向用户消息注入任何 XML；在通过发送校验后自动作废旧 `pending_build_review`（保留 `plan_bound_docs`），并通过 `<turn_context><runtime_context><plan_review_superseded>` 告知模型（含 Daemon 模式跨进程透传）。
+   - 系统提示词与工具 schema 明确区分 Plan 模式（`enter_plan`/`request_build`）与 `update_plan` 进度清单工具，`PROMPT_VERSION` 递增。
+3. **模块 7 写操作独立大折叠组**：
+   - `SummaryGroupKind::{Activity, Write}`：连续 `>= 2` 个写工具（`edit`/`write`/`apply_patch`）独立折叠，吸收短过渡独白，折叠态前缀 `± ` + 彩色 `+N -M`（`counts_known == false` 时附加 `(?)`），展开态 `« `，缓存指纹纳入写工具 diff 计数，支持自由切换展开/折叠。
+4. **模块 8 `TaskTab::Agents` 列对齐与嵌套紧凑树**：
+   - 顶层行拆分为 `name` 列与 `[role]` 列，仅按顶层行测宽，不同长度昵称后的 `[role]` 严格垂直对齐；窄宽自动回退整段省略号。
+   - 嵌套子代理（`depth >= 2`）缩进渲染为 `  ├─ ■ <identity>` / `  └─ ■ <identity>`，省略状态/时长/描述保持紧凑，仍支持选中查看与追问输入。
+5. **模块 9 `ask` 面板去虚线**：
+   - 移除 `OtherDivider`（`┄┄┄`），改用 `RowKind::OptionGap` 留白分隔。
 
 ---
 

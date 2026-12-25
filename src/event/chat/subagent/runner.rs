@@ -97,10 +97,22 @@ pub(super) fn spawn(
         } else {
             pane_cwd().unwrap_or_else(|| startup_cwd.clone())
         };
-    let max_depth = state
+    let caller_is_reviewer = streams
+        .subagents
+        .get(&parent_session)
+        .is_some_and(|handle| handle.role.base() == crate::chat::agent::BaseRole::Reviewer);
+    if caller_is_reviewer && role.base() != crate::chat::agent::BaseRole::Explorer {
+        return Err("reviewer subagents may only spawn explorer subagents".to_string());
+    }
+    let configured_max_depth = state
         .subagents_config
         .max_depth
         .clamp(1, crate::config::subagents::MAX_AGENT_DEPTH_LIMIT);
+    let max_depth = if caller_is_reviewer {
+        configured_max_depth.max(2)
+    } else {
+        configured_max_depth
+    };
     let next_depth = tree.caller_depth.saturating_add(1);
     if next_depth > max_depth {
         return Err(DEPTH_LIMIT_REACHED_CODE.to_string());
@@ -109,7 +121,26 @@ pub(super) fn spawn(
         .subagents_config
         .max_concurrent
         .clamp(1, crate::config::subagents::MAX_CONCURRENT_SUBAGENTS_LIMIT);
-    if running_in_tree(streams, &tree.root_session) >= max_concurrent {
+    if caller_is_reviewer {
+        let reviewer_children_running = streams
+            .subagents
+            .values()
+            .filter(|handle| {
+                handle.parent.session == parent_session && handle.status == STATUS_RUNNING
+            })
+            .count();
+        if reviewer_children_running >= crate::chat::agent::MAX_CONCURRENT_SUBAGENTS {
+            return Err(LIMIT_REACHED_CODE.to_string());
+        }
+        // `reviewer` 自身运行时不挤占其内部最多 4 个并行 `explorer` 名额。
+        if running_in_tree(streams, &tree.root_session)
+            >= max_concurrent
+                .max(crate::chat::agent::MAX_CONCURRENT_SUBAGENTS)
+                .saturating_add(1)
+        {
+            return Err(LIMIT_REACHED_CODE.to_string());
+        }
+    } else if running_in_tree(streams, &tree.root_session) >= max_concurrent {
         return Err(LIMIT_REACHED_CODE.to_string());
     }
     let parent_frozen = streams

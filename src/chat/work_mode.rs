@@ -212,11 +212,7 @@ pub enum BuildReviewDecision {
     CompactAndBuild,
     /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切入 Build 并携带冻结草稿发起实施轮。
     CompactAndBuildWithMessage { message: String },
-    /// 留在 Plan 模式继续追问（保留当前待审提案与绑定文档，回复结束后自动重弹审批面板，支持多次选择）。
-    AskFollowUp { question: String },
-    /// 留在 Plan 模式修订绑定 `.md` 文档（作废旧版本、保留绑定文档，模型修订后再次调用 `request_build`）。
-    RevisePlanDocs { feedback: String },
-    /// 留在 Plan 模式并提交修订反馈。
+    /// 留在 Plan 模式并作废待审提案（可选携带修订反馈）。
     RequestChanges { feedback: String },
     /// 留在 Plan 模式（仅关闭审批面板）。
     StayInPlan,
@@ -602,6 +598,7 @@ pub fn render_plan_mode_context_with_tools(
     format!(
         "<plan_mode>\n\
          Plan mode is active. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents.\n\
+         Note: `update_plan` is a Build-mode task execution checklist and is disabled in Plan mode; author plans in bound `.md`/`.txt` documents or pass a proposal to `request_build`.\n\
          Allowed actions: read-only inspection (`read`, `search`, `glob`, `inspect_command`, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`, read-only `explorer` subagents), clarifying user questions (`ask`){cwd_note}, binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
          {inspect_summary}\n\
          {mcp_summary}\n\
@@ -612,6 +609,43 @@ pub fn render_plan_mode_context_with_tools(
          3. Once ready for user sign-off, call `request_build` and end your turn. Never ask for plan approval in plain text or via `ask` — only `request_build` opens the host approval panel and transitions to Build mode.\n\
          </plan_mode>"
     )
+}
+
+/// 生成注入 `<turn_context><runtime_context>` 的系统提示：
+/// 用户关闭审批面板后在 Plan 模式继续发消息，旧待审提案已自动作废（不污染用户消息正文）。
+pub fn render_plan_review_superseded_context(title: &str) -> String {
+    let trimmed = escape_xml_text(title.trim());
+    if trimmed.is_empty() {
+        "<plan_review_superseded>\n\
+         The user sent a new message in Plan mode instead of approving your previous `request_build` proposal, so that pending review was automatically cancelled. Stay in Plan mode (do NOT modify source code), address the user's message or revise any bound plan documents as requested, and call `request_build` again once ready for approval.\n\
+         </plan_review_superseded>"
+            .to_string()
+    } else {
+        format!(
+            "<plan_review_superseded>\n\
+             The user sent a new message in Plan mode instead of approving your previous `request_build` proposal (\"{trimmed}\"), so that pending review was automatically cancelled. Stay in Plan mode (do NOT modify source code), address the user's message or revise any bound plan documents as requested, and call `request_build` again once ready for approval.\n\
+             </plan_review_superseded>"
+        )
+    }
+}
+
+fn escape_xml_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_control() {
+            out.push(' ');
+            continue;
+        }
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Build 批准后注入给模型的系统提示词外层标签（用于免迁移识别 `◆ Build approved` 系统事件卡）。

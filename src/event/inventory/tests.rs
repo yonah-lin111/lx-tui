@@ -386,10 +386,10 @@ fn refresh_subagent_mentions_syncs_user_and_trusted_project_roles_to_panes() {
     let project_agents_dir = dir.join(".lx").join("agents");
     std::fs::create_dir_all(&project_agents_dir).expect("create .lx/agents");
     std::fs::write(
-        project_agents_dir.join("reviewer.json"),
-        r#"{"name":"reviewer","baseRole":"explorer","description":"Project security reviewer","systemPrompt":"Audit security."}"#,
+        project_agents_dir.join("sec_auditor.json"),
+        r#"{"name":"sec_auditor","baseRole":"explorer","description":"Project security auditor","systemPrompt":"Audit security."}"#,
     )
-    .expect("write reviewer.json");
+    .expect("write sec_auditor.json");
 
     let db_path = dir.join("lx.db");
     let database = crate::db::Database::open(&db_path).expect("open db");
@@ -424,9 +424,9 @@ fn refresh_subagent_mentions_syncs_user_and_trusted_project_roles_to_panes() {
         .map(|r| r.name)
         .collect();
     assert!(untrusted_roles.contains(&"user_auditor".to_string()));
-    assert!(!untrusted_roles.contains(&"reviewer".to_string()));
+    assert!(!untrusted_roles.contains(&"sec_auditor".to_string()));
 
-    // 授予工作区信任后，项目级角色 reviewer 一并同步进窗格 `@` 提及候选。
+    // 授予工作区信任后，项目级角色 sec_auditor 一并同步进窗格 `@` 提及候选。
     state.effects.push(crate::app::effects::Effect::GrantTrust {
         path: dir.clone(),
         name: "repo".to_string(),
@@ -441,8 +441,8 @@ fn refresh_subagent_mentions_syncs_user_and_trusted_project_roles_to_panes() {
     assert!(
         trusted_roles
             .iter()
-            .any(|r| r.name == "reviewer" && r.is_project_scoped),
-        "授信后应包含项目级自定义角色 reviewer: {trusted_roles:?}"
+            .any(|r| r.name == "sec_auditor" && r.is_project_scoped),
+        "授信后应包含项目级自定义角色 sec_auditor: {trusted_roles:?}"
     );
     assert!(
         trusted_roles

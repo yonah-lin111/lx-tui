@@ -12,9 +12,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use crate::config::subagents::{BaseRole, MAX_ROLE_NAME_LEN, is_valid_role_name};
 
-use super::{EXECUTOR_PROMPT, EXPLORER_PROMPT, MONITOR_PROMPT, ToolSurface};
+use super::{EXECUTOR_PROMPT, EXPLORER_PROMPT, MONITOR_PROMPT, REVIEWER_PROMPT, ToolSurface};
 
-/// 子 agent 角色标识（内置 `Explorer` / `Executor` / `Monitor` 或自定义角色）。
+/// 子 agent 角色标识（内置 `Explorer` / `Executor` / `Monitor` / `Reviewer` 或自定义角色）。
 #[derive(Debug, Clone, Copy)]
 pub enum AgentRole {
     /// 内置只读调查角色（`"explorer"`）。
@@ -23,6 +23,8 @@ pub enum AgentRole {
     Executor,
     /// 内置长耗时命令与进程监控角色（`"monitor"`）。
     Monitor,
+    /// 内置只读代码评审角色（`"reviewer"`，可并行委派最多 4 个 `explorer`）。
+    Reviewer,
     /// 用户自定义角色（名称满足 `[a-z][a-z0-9_]{0,31}`，绑定冻结的基础权限档位）。
     Custom { name: &'static str, base: BaseRole },
 }
@@ -56,15 +58,21 @@ impl<'de> Deserialize<'de> for AgentRole {
 }
 
 impl AgentRole {
-    /// 三个内置角色（固定顺序）。
-    pub const ALL: [AgentRole; 3] = [Self::Explorer, Self::Executor, Self::Monitor];
+    /// 四个内置角色（固定顺序）。
+    pub const ALL: [AgentRole; 4] = [
+        Self::Explorer,
+        Self::Executor,
+        Self::Monitor,
+        Self::Reviewer,
+    ];
 
-    /// 稳定角色名（如 `"explorer"`、`"executor"`、`"monitor"` 或自定义 `"reviewer"`）。
+    /// 稳定角色名（如 `"explorer"`、`"executor"`、`"monitor"`、`"reviewer"` 或自定义角色）。
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Explorer => "explorer",
             Self::Executor => "executor",
             Self::Monitor => "monitor",
+            Self::Reviewer => "reviewer",
             Self::Custom { name, .. } => name,
         }
     }
@@ -75,13 +83,17 @@ impl AgentRole {
             Self::Explorer => BaseRole::Explorer,
             Self::Executor => BaseRole::Executor,
             Self::Monitor => BaseRole::Monitor,
+            Self::Reviewer => BaseRole::Reviewer,
             Self::Custom { base, .. } => base,
         }
     }
 
-    /// 是否为内置角色（`explorer` / `executor` / `monitor`）。
+    /// 是否为内置角色（`explorer` / `executor` / `monitor` / `reviewer`）。
     pub const fn is_builtin(self) -> bool {
-        matches!(self, Self::Explorer | Self::Executor | Self::Monitor)
+        matches!(
+            self,
+            Self::Explorer | Self::Executor | Self::Monitor | Self::Reviewer
+        )
     }
 
     /// 用指定基础权限档位更新自定义角色（内置角色保持不变）。
@@ -90,6 +102,7 @@ impl AgentRole {
             Self::Explorer => Self::Explorer,
             Self::Executor => Self::Executor,
             Self::Monitor => Self::Monitor,
+            Self::Reviewer => Self::Reviewer,
             Self::Custom { name, .. } => Self::Custom { name, base },
         }
     }
@@ -100,6 +113,7 @@ impl AgentRole {
             "explorer" => Some(Self::Explorer),
             "executor" => Some(Self::Executor),
             "monitor" => Some(Self::Monitor),
+            "reviewer" => Some(Self::Reviewer),
             other if is_valid_role_name(other) => Some(Self::Custom {
                 name: intern_role_name(other),
                 base: base.unwrap_or(BaseRole::Explorer),
@@ -113,12 +127,13 @@ impl AgentRole {
         Self::from_name_and_base(text, None)
     }
 
-    /// 解析仅限内置角色名（`"explorer"` / `"executor"` / `"monitor"`）。
+    /// 解析仅限内置角色名（`"explorer"` / `"executor"` / `"monitor"` / `"reviewer"`）。
     pub fn parse_builtin(text: &str) -> Option<Self> {
         match text {
             "explorer" => Some(Self::Explorer),
             "executor" => Some(Self::Executor),
             "monitor" => Some(Self::Monitor),
+            "reviewer" => Some(Self::Reviewer),
             _ => None,
         }
     }
@@ -129,6 +144,7 @@ impl AgentRole {
             BaseRole::Explorer => EXPLORER_PROMPT,
             BaseRole::Executor => EXECUTOR_PROMPT,
             BaseRole::Monitor => MONITOR_PROMPT,
+            BaseRole::Reviewer => REVIEWER_PROMPT,
         }
     }
 

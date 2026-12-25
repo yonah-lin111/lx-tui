@@ -242,11 +242,10 @@ fn build_review_panel_dynamically_orders_compact_option_by_context_usage() {
         "Compact context (39% used) and build"
     );
 
-    // >= 40%：Compact 动态置顶第 1（默认高亮），Approve 排第 2。
-    let panel_threshold = BuildReviewPanel::for_review_with_usage(
-        req.clone(),
-        Some(BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT),
-    );
+    // >= 40%：Compact 动态置顶第 1（默认高亮），Approve 排第 2，StayInPlan 排第 3。
+    let panel_threshold =
+        BuildReviewPanel::for_review_with_usage(req, Some(BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT));
+    assert_eq!(panel_threshold.options.len(), 3);
     assert_eq!(
         panel_threshold.options[0].kind,
         BuildReviewOptionKind::CompactAndBuild
@@ -256,21 +255,24 @@ fn build_review_panel_dynamically_orders_compact_option_by_context_usage() {
         BuildReviewOptionKind::ApproveAndBuild
     );
     assert_eq!(
+        panel_threshold.options[2].kind,
+        BuildReviewOptionKind::StayInPlan
+    );
+    assert_eq!(
         panel_threshold.options[0].label,
         "Compact context (40% used) and build"
     );
+}
 
-    let panel_high_draft = BuildReviewPanel::for_review_with_draft_and_usage(req, Some(78));
-    assert_eq!(
-        panel_high_draft.options[0].kind,
-        BuildReviewOptionKind::CompactAndBuildWithDraft
-    );
-    assert_eq!(
-        panel_high_draft.options[0].label,
-        "Compact context (78% used) and build with message"
-    );
-    assert_eq!(
-        panel_high_draft.options[1].kind,
-        BuildReviewOptionKind::ApproveAndBuildWithDraft
-    );
+#[test]
+fn render_plan_review_superseded_context_wraps_system_tag() {
+    let ctx = render_plan_review_superseded_context("Refactor plan");
+    assert!(ctx.starts_with("<plan_review_superseded>"));
+    assert!(ctx.ends_with("</plan_review_superseded>"));
+    assert!(ctx.contains("Refactor plan"));
+    assert!(ctx.contains("request_build"));
+
+    let plan_ctx = render_plan_mode_context(&[]);
+    assert!(plan_ctx.contains("update_plan"));
+    assert!(plan_ctx.contains("disabled in Plan mode"));
 }

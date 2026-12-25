@@ -240,7 +240,6 @@ pub use web::{
     toggle_ai_web_prompt_injection, trigger_ai_web_original_image_download, try_send_ai_web,
 };
 pub use web_report::on_web_report_finished;
-pub use work_mode::send_lx_bypass_build_review;
 
 /// 尝试发送：校验 Native 入口、非空草稿、请求空闲与有效模型后冻结快照并入队效应。
 ///
@@ -326,27 +325,6 @@ fn try_send_internal(
     }
     // `/btw` 在排队/steer 之前拦截：生成期间也必须进入旁路，不注入主任务。
     if btw::try_submit_btw_command(state, pane) {
-        return true;
-    }
-    // Plan 模式存在未决 Build Approval 提案时，用户关闭面板后手动发普通文本消息：
-    // 不盲目以 Plan 模式发出（避免浪费一轮再被权限拦截），也不按自然语言隐式放权，
-    // 而是保留草稿并弹出二选一审批面板（批准切 Build 发送 / 按 Plan 修订反馈发送）。
-    if record_history
-        && prebuilt_attachments.is_none()
-        && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
-            let local = matches!(
-                target.lx.entry,
-                crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
-            );
-            let idle = !target.lx.chat.request.is_busy();
-            let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
-            let has_text = !target.lx.input.trim().is_empty();
-            (state.is_lx_pane(pane) && local && idle && in_plan && has_text)
-                .then(|| target.lx.pending_build_review.clone())
-                .flatten()
-        })
-    {
-        work_mode::open_build_review_with_draft(state, pane, req);
         return true;
     }
     // 仅本地命令在跑：普通聊天冻结入队，等结果落库后再发送。
@@ -455,6 +433,43 @@ fn try_send_internal(
     ) else {
         return true;
     };
+    // 发送已通过全部校验：若 Plan 模式存在未决 Build Approval 提案，在此自动作废（保留
+    // `plan_bound_docs`），并通过 `<turn_context><runtime_context>` 系统注入告知模型，
+    // 避免无效斜杠命令/缺模型/附件错误提前销毁提案。
+    if record_history
+        && !has_prebuilt_attachments
+        && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
+            let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
+            (in_plan && !draft.is_empty())
+                .then(|| target.lx.pending_build_review.clone())
+                .flatten()
+        })
+    {
+        for pane_id in state.all_pane_ids() {
+            if let Some(target) = state.pane_mut_anywhere(pane_id)
+                && target.lx.chat.session_id.as_deref() == Some(req.session_id.as_str())
+            {
+                target.lx.pending_build_review = None;
+                target.lx.dismissed_build_review_id = None;
+            }
+        }
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.superseded_build_review_title = Some(req.title.clone());
+        }
+        state
+            .effects
+            .push(crate::app::effects::Effect::ResolveBuildReview {
+                pane,
+                session_id: req.session_id,
+                request_id: req.request_id,
+                epoch: req.epoch,
+                content_version: req.content_version,
+                operation_id: crate::db::new_external_id("supersede-build-review"),
+                decision: crate::chat::work_mode::BuildReviewDecision::RequestChanges {
+                    feedback: String::new(),
+                },
+            });
+    }
     // 发送已通过全部校验：取消同会话在途 recap，避免旧回顾挂到推进后的时间线上。
     let _ = recap::cancel_pending_recap(state, pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
@@ -1022,22 +1037,6 @@ pub fn on_stream_finished_with_interrupt_reason(
         });
     if usage_updated {
         refresh_lx_status(state, key.pane);
-    }
-    if matches!(reason, StopReason::Complete) {
-        let reopen_req = state.pane_mut_anywhere(key.pane).and_then(|t| {
-            if t.lx.reopen_build_review_after_turn
-                && t.lx.work_mode == crate::chat::work_mode::WorkMode::Plan
-            {
-                t.lx.reopen_build_review_after_turn = false;
-                t.lx.pending_build_review.clone()
-            } else {
-                t.lx.reopen_build_review_after_turn = false;
-                None
-            }
-        });
-        if let Some(req) = reopen_req {
-            work_mode::open_build_review_panel(state, key.pane, req);
-        }
     }
     true
 }

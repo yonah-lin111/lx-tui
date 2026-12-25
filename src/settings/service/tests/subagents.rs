@@ -39,7 +39,7 @@ async fn subagents_api_crud_and_events() {
         &write(
             "POST",
             &format!("/api/subagents/roles?token={token}"),
-            r#"{"name":"reviewer","baseRole":"explorer","description":"Review code.","systemPrompt":"You review code.","nicknameCandidates":["Ada"]}"#,
+            r#"{"name":"auditor","baseRole":"explorer","description":"Audit code.","systemPrompt":"You audit code.","nicknameCandidates":["Ada"]}"#,
             Some(&origin),
         ),
     )
@@ -49,7 +49,7 @@ async fn subagents_api_crud_and_events() {
         Ok(SettingsEvent::SubagentsChanged(section)) => {
             assert_eq!(section.max_concurrent, 2);
             assert_eq!(section.roles.len(), 1);
-            assert_eq!(section.roles[0].name, "reviewer");
+            assert_eq!(section.roles[0].name, "auditor");
             assert_eq!(section.roles[0].nickname_candidates, ["Ada"]);
         }
         other => panic!("expected SubagentsChanged, got {other:?}"),
@@ -76,7 +76,7 @@ async fn subagents_api_crud_and_events() {
     let after = request(port, &get(&url)).await;
     let saved = body(&after);
     assert!(saved.contains("\"maxConcurrent\":2"), "{saved}");
-    assert!(saved.contains("\"name\":\"reviewer\""), "{saved}");
+    assert!(saved.contains("\"name\":\"auditor\""), "{saved}");
     service.shutdown();
 }
 
@@ -189,7 +189,7 @@ async fn subagents_put_partial_payload_preserves_custom_roles() {
         &write(
             "POST",
             &format!("/api/subagents/roles?token={token}"),
-            r#"{"name":"reviewer","baseRole":"explorer","description":"Review code.","systemPrompt":"You review code."}"#,
+            r#"{"name":"auditor","baseRole":"explorer","description":"Audit code.","systemPrompt":"You audit code."}"#,
             Some(&origin),
         ),
     )
@@ -212,14 +212,14 @@ async fn subagents_put_partial_payload_preserves_custom_roles() {
         Ok(SettingsEvent::SubagentsChanged(section)) => {
             assert_eq!(section.max_concurrent, 4);
             assert_eq!(section.roles.len(), 1, "partial PUT must keep custom roles");
-            assert_eq!(section.roles[0].name, "reviewer");
+            assert_eq!(section.roles[0].name, "auditor");
         }
         other => panic!("expected SubagentsChanged, got {other:?}"),
     }
 
     let response = request(port, &get(&format!("/api/subagents?token={token}"))).await;
     let listing = body(&response);
-    assert!(listing.contains("\"name\":\"reviewer\""), "{listing}");
+    assert!(listing.contains("\"name\":\"auditor\""), "{listing}");
     service.shutdown();
 }
 

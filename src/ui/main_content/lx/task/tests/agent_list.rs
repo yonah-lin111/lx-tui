@@ -120,30 +120,25 @@ fn columns_align_across_identity_widths_and_depths() {
         .find(|line| line.contains("Ada"))
         .expect("grand");
 
-    let identity = |line: &str| {
-        if line.contains("Curie") {
-            column(line, "Curie")
-        } else if line.contains("Ada") {
-            column(line, "Ada")
-        } else {
-            column(line, "executor")
-        }
-    };
-    assert_eq!(identity(parent), identity(child), "身份列对齐");
-    assert_eq!(identity(child), identity(grand));
-    let status = |line: &str| {
-        if line.contains("completed") {
-            column(line, "completed")
-        } else {
-            column(line, "running")
-        }
-    };
-    assert_eq!(status(parent), status(child), "状态列对齐");
-    assert_eq!(status(child), status(grand));
-    let title = |line: &str, needle: &str| column(line, needle);
-    let title_x = title(parent, "short");
-    assert_eq!(title_x, title(child, "a much longer"));
-    assert_eq!(title_x, title(grand, "title"));
+    // 顶层父行不加树形偏移，保留完整列（状态/时长/标题）；
+    // 嵌套子/孙行逐级向右缩进并仅展示 `├─/└─ ■ <identity>`，不渲染状态/时长/描述。
+    assert!(parent.contains("completed"), "{parent:?}");
+    assert!(parent.contains("short"), "{parent:?}");
+    assert!(
+        child.contains("└─ ") && child.contains("Curie"),
+        "{child:?}"
+    );
+    assert!(
+        !child.contains("running") && !child.contains("a much longer"),
+        "{child:?}"
+    );
+    assert!(grand.contains("└─ ") && grand.contains("Ada"), "{grand:?}");
+    assert!(
+        !grand.contains("running") && !grand.contains("title"),
+        "{grand:?}"
+    );
+    assert!(column(parent, "executor") < column(child, "Curie"));
+    assert!(column(child, "Curie") < column(grand, "Ada"));
 }
 
 #[test]
@@ -774,13 +769,55 @@ fn tree_sibling_parent_comparison_is_case_insensitive() {
         ..TaskPage::default()
     };
     let lines = draw_list_lines(60, 3, &agents, &page);
-    let c1 = lines.iter().find(|line| line.contains("c1")).expect("c1");
-    let c2 = lines.iter().find(|line| line.contains("c2")).expect("c2");
+    let c1 = &lines[1];
+    let c2 = &lines[2];
     assert!(
         c1.contains("├─"),
         "大小写不同的同级兄弟仍应使用分支符：{c1:?}"
     );
     assert!(c2.contains("└─"), "最后一个兄弟收口：{c2:?}");
+}
+
+#[test]
+fn top_level_role_badges_align_vertically_across_nickname_lengths() {
+    let mut rev = agent(
+        "r1",
+        "/root/turing",
+        Some("Turing"),
+        "completed",
+        "Review: uncommitted changes",
+    );
+    rev.role = crate::chat::agent::AgentRole::Reviewer;
+    let mut exp = agent(
+        "e1",
+        "/root/curie",
+        Some("Curie"),
+        "completed",
+        "调查项目用途与结构",
+    );
+    exp.role = crate::chat::agent::AgentRole::Explorer;
+    let agents = AgentsState {
+        runs: vec![rev, exp],
+        cards_dirty: false,
+        ..Default::default()
+    };
+    let page = TaskPage {
+        tab: TaskTab::Agents,
+        ..TaskPage::default()
+    };
+    let lines = draw_list_lines(80, 2, &agents, &page);
+    assert_eq!(
+        column(&lines[0], "[reviewer]"),
+        column(&lines[1], "[explorer]"),
+        "不同昵称长度的 [role] 标签必须垂直对齐：\n{}\n{}",
+        lines[0],
+        lines[1]
+    );
+    assert_eq!(
+        column(&lines[0], "completed"),
+        column(&lines[1], "completed"),
+        "状态列必须垂直对齐"
+    );
 }
 
 #[test]

@@ -341,6 +341,7 @@ fn role_reference_block(
         BaseRole::Explorer => AgentRole::Explorer,
         BaseRole::Executor => AgentRole::Executor,
         BaseRole::Monitor => AgentRole::Monitor,
+        BaseRole::Reviewer => AgentRole::Reviewer,
     };
     let mut tools = ToolSurface::from_role(base_agent_role)
         .names()

@@ -499,19 +499,7 @@ impl Builder<'_> {
             },
         );
         self.rows += block.rows;
-        if let BlockPaint::SystemEvent { card } = &*block.paint
-            && let Some(span) = card.click_span()
-        {
-            self.snapshot.cards.push(CardRegion {
-                kind: CardKind::ContextInjection {
-                    message_id: message.id.clone(),
-                },
-                card_start: start.saturating_add(span.offset),
-                card_rows: span.rows,
-                card_cols: CardCols::Text(span.cols),
-                clickable: true,
-            });
-        }
+        self.push_context_injection_cards(&block.paint, start, &sections, &message.id);
         self.snapshot.entries.push(SnapEntry {
             start,
             end: self.rows,
@@ -559,19 +547,7 @@ impl Builder<'_> {
             },
         );
         self.rows += block.rows;
-        if let BlockPaint::SystemEvent { card } = &*block.paint
-            && let Some(span) = card.click_span()
-        {
-            self.snapshot.cards.push(CardRegion {
-                kind: CardKind::ContextInjection {
-                    message_id: item.id.clone(),
-                },
-                card_start: start.saturating_add(span.offset),
-                card_rows: span.rows,
-                card_cols: CardCols::Text(span.cols),
-                clickable: true,
-            });
-        }
+        self.push_context_injection_cards(&block.paint, start, &sections, &item.id);
         self.snapshot.entries.push(SnapEntry {
             start,
             end: self.rows,
@@ -579,6 +555,42 @@ impl Builder<'_> {
             id: Some(item.id.clone()),
             blocks: vec![block],
         });
+    }
+
+    fn push_context_injection_cards(
+        &mut self,
+        paint: &BlockPaint,
+        start: usize,
+        sections: &[super::context_injection::InjectedSection],
+        message_id: &str,
+    ) {
+        let BlockPaint::SystemEvent { card } = paint else {
+            return;
+        };
+        let review_links = super::context_injection::review_agent_links(sections);
+        if !review_links.is_empty() {
+            for (idx, agent_id) in review_links.into_iter().enumerate() {
+                if let Some(span) = card.node_click_span(idx) {
+                    self.snapshot.cards.push(CardRegion {
+                        kind: CardKind::AgentLink { agent_id },
+                        card_start: start.saturating_add(span.offset),
+                        card_rows: span.rows,
+                        card_cols: CardCols::Text(span.cols),
+                        clickable: true,
+                    });
+                }
+            }
+        } else if let Some(span) = card.click_span() {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::ContextInjection {
+                    message_id: message_id.to_string(),
+                },
+                card_start: start.saturating_add(span.offset),
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
+                clickable: true,
+            });
+        }
     }
 
     /// 汇报块：一条消息可有多份，逐条一个块。

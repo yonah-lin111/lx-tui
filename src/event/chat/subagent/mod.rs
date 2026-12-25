@@ -791,6 +791,7 @@ pub fn apply_subagent_effects(
                 | Effect::DrainSubagentReports { .. }
                 | Effect::SendSubagentUserInput { .. }
                 | Effect::SteerSubagent { .. }
+                | Effect::LaunchReview { .. }
         )
     });
     let mut changed = false;
@@ -1086,7 +1087,7 @@ fn launch_review_subagent(
         persistence,
         &key,
         None,
-        crate::chat::agent::AgentRole::Explorer,
+        crate::chat::agent::AgentRole::Reviewer,
         &title,
         Some("reviewer"),
         &task,
@@ -1096,9 +1097,66 @@ fn launch_review_subagent(
         None,
         None,
         None,
-        Some(crate::chat::agent::ExplorerThoroughness::VeryThorough),
+        None,
     ) {
-        Ok(_) => {
+        Ok(outcome) => {
+            let (agent_id, reviewer_name, model_attr) = match &outcome {
+                crate::chat::agent::SubagentOutcome::Spawned {
+                    agent_id,
+                    nickname,
+                    model,
+                    reasoning_effort,
+                    ..
+                } => {
+                    let model_token = model
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|m| !m.is_empty())
+                        .map(|m| {
+                            match reasoning_effort
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|e| !e.is_empty())
+                            {
+                                Some(effort) => format!(" model={m}#{effort}"),
+                                None => format!(" model={m}"),
+                            }
+                        });
+                    (
+                        agent_id.as_str(),
+                        nickname.as_deref().unwrap_or("reviewer"),
+                        model_token.unwrap_or_default(),
+                    )
+                }
+                _ => ("reviewer", "reviewer", String::new()),
+            };
+            let safe_reviewer = reviewer_name
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join("_");
+            let safe_title = title
+                .replace('"', "'")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let review_xml = format!(
+                "<turn_context>\n<runtime_context>\n<reviews>\n- id={agent_id} reviewer={safe_reviewer} role=reviewer status=running{model_attr} title=\"{safe_title}\"\n</reviews>\n</runtime_context>\n</turn_context>"
+            );
+            if crate::event::chat::persist_standalone_context_injection(
+                state,
+                persistence,
+                pane,
+                &key.session,
+                &review_xml,
+            )
+            .is_none()
+            {
+                tracing::warn!(
+                    session = %key.session,
+                    agent_id,
+                    "failed to persist standalone <reviews> context injection card"
+                );
+            }
             crate::app::update::show_lx_toast(
                 state,
                 pane,

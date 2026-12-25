@@ -195,7 +195,7 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     for (step, status) in &view.steps {
         let marker = text::agent::plan_marker(*status);
-        // 与右侧 Todo 条目样式对齐：`[ ]` 正文色、`[~]` 强调色、`[x]` 压暗（无删除线）。
+        // 与右侧 Todo 与 Prompt Todo 条目样式统一：`[ ]` 默认正文色、`[~]` 黄色、`[x]` 灰色（无删除线）。
         let (marker_style, step_style) = match status {
             PlanStepView::Pending => (style::todo_status_open(), style::text()),
             PlanStepView::InProgress => (style::todo_status_active(), style::todo_status_active()),

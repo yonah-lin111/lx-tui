@@ -123,3 +123,43 @@ fn dedupes_already_announced_subagent_stop_across_mid_turn_and_next_turn() {
         "仅保留新出现的未展示事件行"
     );
 }
+
+#[test]
+fn code_review_card_renders_always_visible_subagent_leaf_without_xml() {
+    let xml = "<turn_context>\n<runtime_context>\n<reviews>\n- id=sub-18f472623bbc9658-5 reviewer=Turing role=reviewer status=running model=gemini-4-helium#medium title=\"Review: uncommitted changes\"\n</reviews>\n</runtime_context>\n</turn_context>";
+    let sections = collect_sections_from_text(xml);
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].label, "Code review");
+    assert_eq!(
+        review_agent_links(&sections),
+        vec!["sub-18f472623bbc9658-5".to_string()]
+    );
+
+    let card = build(&sections, 100, false);
+    assert!(card.rows() >= 2, "Code review 卡片应常显标题 + └─ 内容行");
+    let area = ratatui::layout::Rect::new(0, 0, 100, card.rows() as u16);
+    let mut grid = crate::ui::main_content::lx::Grid::new(area);
+    let mut row = 0usize;
+    card.draw(&mut grid, area, 0, &mut row);
+    let rendered = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| grid.cell(x, y).ch)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("◆ Code review"), "{rendered}");
+    assert!(
+        rendered.contains(
+            "└─ Turing [reviewer] — Review: uncommitted changes (gemini-4-helium#medium)"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("<reviews>"),
+        "不得直接展示 XML：{rendered}"
+    );
+}

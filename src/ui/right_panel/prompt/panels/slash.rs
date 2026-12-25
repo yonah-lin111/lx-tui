@@ -247,8 +247,12 @@ fn slash_row(
                 let badge = entry.priority.as_str();
                 let badge_style = style::todo_priority_badge(entry.priority, entry.status);
                 let prefix_style = style::todo_group_connector(entry.status);
-                // Prompt 中的 todo item 正文颜色恒定不变，仅前置 `[ ]` 状态标记随状态变色。
-                let text_style = style::text();
+                // 与右侧 Todo 面板及 Plan 步骤统一：未完成默认、进行中黄色、已完成灰色。
+                let text_style = match entry.status {
+                    TodoStatus::Todo => style::text(),
+                    TodoStatus::InProgress => style::todo_status_active(),
+                    TodoStatus::Done => style::todo_status_done(),
+                };
                 // 首行固定前缀宽度：`"[ ] "(4) + "P1 "(3) = 7` 列；若放得下 `bind_tag`，再预留 `1 + bind_tag.width()`。
                 let head_fixed = status.width() + 1 + badge.width() + 1;
                 let head_avail = content_avail.saturating_sub(head_fixed);

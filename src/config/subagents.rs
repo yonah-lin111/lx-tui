@@ -52,6 +52,8 @@ pub const DEFAULT_EXECUTOR_DESCRIPTION: &str =
     "Bounded implementation worker with file and process tools (`edit`, `write`, `exec_command`).";
 /// 内置 `monitor` 默认简短英文描述。
 pub const DEFAULT_MONITOR_DESCRIPTION: &str = "Long-running command and process monitor (`exec_command`, `write_stdin`, `read`, `search`). Use for lengthy builds, test suites, or background process polling without file-modification risk.";
+/// 内置 `reviewer` 默认简短英文描述。
+pub const DEFAULT_REVIEWER_DESCRIPTION: &str = "Read-only code reviewer (`read`, `search`, `glob`, `inspect_command`, `web_search`) that may delegate up to 4 parallel `explorer` subagents to inspect broad diffs or multiple modules without modifying code.";
 
 const fn default_max_concurrent() -> usize {
     DEFAULT_MAX_CONCURRENT_SUBAGENTS
@@ -76,27 +78,36 @@ pub enum BaseRole {
     Executor,
     /// 长耗时命令与进程监控：`read` / `search` / `exec_command` / `write_stdin`（无写文件与派发权限）。
     Monitor,
+    /// 只读代码评审：`explorer` 只读工具集 + 仅限派发 `explorer` 子代理（最多 4 并发）。
+    Reviewer,
 }
 
 impl BaseRole {
     /// 全部内置基础权限档位（固定顺序）。
-    pub const ALL: [BaseRole; 3] = [Self::Explorer, Self::Executor, Self::Monitor];
+    pub const ALL: [BaseRole; 4] = [
+        Self::Explorer,
+        Self::Executor,
+        Self::Monitor,
+        Self::Reviewer,
+    ];
 
-    /// 稳定协议/存储值：`explorer` / `executor` / `monitor`。
+    /// 稳定协议/存储值：`explorer` / `executor` / `monitor` / `reviewer`。
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Explorer => "explorer",
             Self::Executor => "executor",
             Self::Monitor => "monitor",
+            Self::Reviewer => "reviewer",
         }
     }
 
-    /// 解析稳定值；仅接受 `"explorer"`、`"executor"` 或 `"monitor"`。
+    /// 解析稳定值；仅接受 `"explorer"`、`"executor"`、`"monitor"` 或 `"reviewer"`。
     pub fn parse(text: &str) -> Option<Self> {
         match text.trim() {
             "explorer" => Some(Self::Explorer),
             "executor" => Some(Self::Executor),
             "monitor" => Some(Self::Monitor),
+            "reviewer" => Some(Self::Reviewer),
             _ => None,
         }
     }
@@ -107,6 +118,7 @@ impl BaseRole {
             Self::Explorer => DEFAULT_EXPLORER_DESCRIPTION,
             Self::Executor => DEFAULT_EXECUTOR_DESCRIPTION,
             Self::Monitor => DEFAULT_MONITOR_DESCRIPTION,
+            Self::Reviewer => DEFAULT_REVIEWER_DESCRIPTION,
         }
     }
 }
@@ -246,6 +258,8 @@ pub struct BuiltinRoleOverrides {
     pub executor: RoleOverrideConfig,
     #[serde(default)]
     pub monitor: RoleOverrideConfig,
+    #[serde(default)]
+    pub reviewer: RoleOverrideConfig,
 }
 
 /// 内置角色的可选覆写字段（空值表示使用内置默认或继承父模型）。
@@ -396,6 +410,7 @@ impl SubagentsSection {
                 explorer: self.builtins.explorer.normalized(),
                 executor: self.builtins.executor.normalized(),
                 monitor: self.builtins.monitor.normalized(),
+                reviewer: self.builtins.reviewer.normalized(),
             },
             roles: self
                 .roles
@@ -429,11 +444,12 @@ impl SubagentsSection {
         validate_override("explorer", &self.builtins.explorer)?;
         validate_override("executor", &self.builtins.executor)?;
         validate_override("monitor", &self.builtins.monitor)?;
+        validate_override("reviewer", &self.builtins.reviewer)?;
 
         let mut seen = HashSet::new();
         for role in &self.roles {
             let name = role.name.trim();
-            if matches!(name, "explorer" | "executor" | "monitor") {
+            if matches!(name, "explorer" | "executor" | "monitor" | "reviewer") {
                 return Err(SubagentsConfigError::Invalid(format!(
                     "custom role name '{name}' is reserved for built-in roles"
                 )));
@@ -530,6 +546,23 @@ impl SubagentsSection {
                     nickname_candidates: ov.nickname_candidates,
                 })
             }
+            "reviewer" => {
+                let ov = self.builtins.reviewer.normalized();
+                Some(ResolvedRoleSpec {
+                    name: "reviewer".to_string(),
+                    base_role: BaseRole::Reviewer,
+                    is_builtin: true,
+                    is_project_scoped: false,
+                    description: ov
+                        .description
+                        .unwrap_or_else(|| BaseRole::Reviewer.default_description().to_string()),
+                    system_prompt_override: ov.system_prompt,
+                    default_model: ov.model,
+                    lock_model: ov.lock_model,
+                    capabilities: ov.capabilities,
+                    nickname_candidates: ov.nickname_candidates,
+                })
+            }
             custom_name => self
                 .roles
                 .iter()
@@ -552,9 +585,9 @@ impl SubagentsSection {
         }
     }
 
-    /// 按固定顺序返回所有生效角色（`explorer`、`executor`、`monitor` + 自定义角色列表）。
+    /// 按固定顺序返回所有生效角色（`explorer`、`executor`、`monitor`、`reviewer` + 自定义角色列表）。
     pub fn all_roles(&self) -> Vec<ResolvedRoleSpec> {
-        let mut out = Vec::with_capacity(3 + self.roles.len());
+        let mut out = Vec::with_capacity(4 + self.roles.len());
         if let Some(exp) = self.resolve_role("explorer") {
             out.push(exp);
         }
@@ -563,6 +596,9 @@ impl SubagentsSection {
         }
         if let Some(mon) = self.resolve_role("monitor") {
             out.push(mon);
+        }
+        if let Some(rev) = self.resolve_role("reviewer") {
+            out.push(rev);
         }
         for custom in &self.roles {
             if let Some(resolved) = self.resolve_role(&custom.name) {

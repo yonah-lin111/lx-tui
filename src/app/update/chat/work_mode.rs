@@ -245,41 +245,12 @@ pub fn open_build_review_panel(state: &mut AppState, pane: PaneId, req: BuildRev
         let used_percent = t.lx.chat.context_used_percent();
         t.lx.pending_build_review = Some(req.clone());
         t.lx.dismissed_build_review_id = None;
+        t.lx.superseded_build_review_title = None;
         t.lx.slash = Some(SlashPanel::BuildReview(Box::new(
             BuildReviewPanel::for_review_with_usage(req, used_percent),
         )));
     }
     crate::app::update::mark_pane_layout_dirty(state, pane);
-}
-
-/// 待审态用户关闭面板后手动发消息时，弹出保留草稿的审批面板（批准切 Build / 压缩并切 Build / 继续追问 / 修订文档）。
-pub fn open_build_review_with_draft(state: &mut AppState, pane: PaneId, req: BuildReviewRequest) {
-    if let Some(t) = state.pane_mut_anywhere(pane) {
-        let used_percent = t.lx.chat.context_used_percent();
-        let intent = t.lx.plan_review_draft_intent.take();
-        t.lx.pending_build_review = Some(req.clone());
-        t.lx.dismissed_build_review_id = None;
-        t.lx.slash = Some(SlashPanel::BuildReview(Box::new(
-            BuildReviewPanel::for_review_with_draft_and_intent(req, used_percent, intent),
-        )));
-    }
-    crate::app::update::mark_pane_layout_dirty(state, pane);
-}
-
-/// 临时绕过 `pending_build_review` 拦截发送 Plan 追问消息，发送完成后恢复待审提案供多轮继续审批。
-pub fn send_lx_bypass_build_review(state: &mut AppState, pane: PaneId) -> bool {
-    let saved = state
-        .pane_mut_anywhere(pane)
-        .and_then(|t| t.lx.pending_build_review.take());
-    let sent = super::try_send(state, pane);
-    if let Some(req) = saved
-        && let Some(t) = state.pane_mut_anywhere(pane)
-        && t.lx.work_mode == WorkMode::Plan
-        && t.lx.pending_build_review.is_none()
-    {
-        t.lx.pending_build_review = Some(req);
-    }
-    sent
 }
 
 /// 确认独立 Build Approval 面板当前高亮选项。
@@ -301,7 +272,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
     }
     match opt_kind {
         BuildReviewOptionKind::StayInPlan => {
-            // 仅关闭面板，保持 Plan 与待审提案（可随时 `/build` 重开），并记住已关闭 ID 防重连反复弹窗。
+            // 仅关闭面板，保持 Plan 与待审提案（可随时 `/build` 重开，或直接发消息自动作废旧提案继续规划）。
             if let Some(req) = panel.request.as_ref()
                 && let Some(t) = state.pane_mut_anywhere(pane)
             {
@@ -367,33 +338,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             });
             true
         }
-        BuildReviewOptionKind::ApproveAndBuildWithDraft => {
-            let Some(req) = panel.request else {
-                return true;
-            };
-            let draft = state
-                .pane_anywhere(pane)
-                .map(|t| t.lx.input.trim().to_string())
-                .unwrap_or_default();
-            let operation_id = crate::db::new_external_id("approve-build");
-            let decision = if draft.is_empty() {
-                BuildReviewDecision::ApproveAndBuild
-            } else {
-                BuildReviewDecision::ApproveAndBuildWithMessage { message: draft }
-            };
-            state.effects.push(Effect::ResolveBuildReview {
-                pane,
-                session_id: req.session_id.clone(),
-                request_id: req.request_id.clone(),
-                epoch: req.epoch,
-                content_version: req.content_version.clone(),
-                operation_id,
-                decision,
-            });
-            true
-        }
-        BuildReviewOptionKind::CompactAndBuild
-        | BuildReviewOptionKind::CompactAndBuildWithDraft => {
+        BuildReviewOptionKind::CompactAndBuild => {
             let Some(req) = panel.request else {
                 return true;
             };
@@ -416,19 +361,6 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 );
                 return true;
             }
-            let decision = if matches!(opt_kind, BuildReviewOptionKind::CompactAndBuildWithDraft) {
-                let draft = state
-                    .pane_anywhere(pane)
-                    .map(|t| t.lx.input.trim().to_string())
-                    .unwrap_or_default();
-                if draft.is_empty() {
-                    BuildReviewDecision::CompactAndBuild
-                } else {
-                    BuildReviewDecision::CompactAndBuildWithMessage { message: draft }
-                }
-            } else {
-                BuildReviewDecision::CompactAndBuild
-            };
             let operation_id = crate::db::new_external_id("approve-build");
             state.effects.push(Effect::ResolveBuildReview {
                 pane,
@@ -437,158 +369,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 epoch: req.epoch,
                 content_version: req.content_version.clone(),
                 operation_id,
-                decision,
-            });
-            true
-        }
-        BuildReviewOptionKind::AskFollowUpInPlan => {
-            let Some(req) = panel.request else {
-                return true;
-            };
-            let draft = state
-                .pane_anywhere(pane)
-                .map(|t| t.lx.input.trim().to_string())
-                .unwrap_or_default();
-            if draft.is_empty() {
-                // 无草稿态：关闭面板、保留待审提案与绑定文档，记住追问意图以便下次输入回车自动高亮。
-                if let Some(t) = state.pane_mut_anywhere(pane) {
-                    t.lx.dismissed_build_review_id = Some(req.request_id.clone());
-                    t.lx.plan_review_draft_intent =
-                        Some(crate::app::state::lx::work_mode::PlanReviewDraftIntent::AskFollowUp);
-                }
-                crate::app::update::show_lx_toast(
-                    state,
-                    pane,
-                    Toast::new(
-                        ToastKind::Default,
-                        txt::LX_WORK_MODE_FOLLOW_UP_PROMPT,
-                        Some(pane),
-                        Instant::now(),
-                    ),
-                );
-                return true;
-            }
-            let Some(sid) = session_id else {
-                return true;
-            };
-            // 带草稿态：保留 pending_build_review 与 plan_bound_docs，发出追问并在回复完成后自动重弹审批面板。
-            if let Some(t) = state.pane_mut_anywhere(pane) {
-                t.lx.clear_for_command();
-                t.lx.dismissed_build_review_id = Some(req.request_id.clone());
-                t.lx.plan_review_draft_intent = None;
-                t.lx.reopen_build_review_after_turn = true;
-            }
-            state.effects.push(Effect::ResolveBuildReview {
-                pane,
-                session_id: sid,
-                request_id: req.request_id,
-                epoch: req.epoch,
-                content_version: req.content_version,
-                operation_id: crate::db::new_external_id("follow-up-plan"),
-                decision: BuildReviewDecision::AskFollowUp { question: draft },
-            });
-            true
-        }
-        BuildReviewOptionKind::RevisePlanDocs => {
-            let Some(req) = panel.request else {
-                return true;
-            };
-            let draft = state
-                .pane_anywhere(pane)
-                .map(|t| t.lx.input.trim().to_string())
-                .unwrap_or_default();
-            if draft.is_empty() {
-                // 无草稿态：关闭面板、保持 Plan 模式与绑定文档，记住修订意图以便下次输入回车自动高亮。
-                if let Some(t) = state.pane_mut_anywhere(pane) {
-                    t.lx.dismissed_build_review_id = Some(req.request_id.clone());
-                    t.lx.plan_review_draft_intent =
-                        Some(crate::app::state::lx::work_mode::PlanReviewDraftIntent::ReviseDocs);
-                }
-                crate::app::update::show_lx_toast(
-                    state,
-                    pane,
-                    Toast::new(
-                        ToastKind::Default,
-                        txt::LX_WORK_MODE_REVISE_DOCS_PROMPT,
-                        Some(pane),
-                        Instant::now(),
-                    ),
-                );
-                return true;
-            }
-            let Some(sid) = session_id else {
-                return true;
-            };
-            // 带草稿态：作废旧版本提案（但保留 plan_bound_docs），让模型修改绑定 .md 后再次 request_build。
-            if let Some(t) = state.pane_mut_anywhere(pane) {
-                t.lx.clear_for_command();
-                t.lx.pending_build_review = None;
-                t.lx.dismissed_build_review_id = None;
-                t.lx.plan_review_draft_intent = None;
-                t.lx.reopen_build_review_after_turn = false;
-            }
-            state.effects.push(Effect::ResolveBuildReview {
-                pane,
-                session_id: sid,
-                request_id: req.request_id,
-                epoch: req.epoch,
-                content_version: req.content_version,
-                operation_id: crate::db::new_external_id("revise-plan-docs"),
-                decision: BuildReviewDecision::RevisePlanDocs { feedback: draft },
-            });
-            true
-        }
-        BuildReviewOptionKind::RequestChanges => {
-            let Some(req) = panel.request else {
-                return true;
-            };
-            if let Some(t) = state.pane_mut_anywhere(pane) {
-                t.lx.pending_build_review = None;
-            }
-            let operation_id = crate::db::new_external_id("reject-build");
-            state.effects.push(Effect::ResolveBuildReview {
-                pane,
-                session_id: req.session_id.clone(),
-                request_id: req.request_id.clone(),
-                epoch: req.epoch,
-                content_version: req.content_version.clone(),
-                operation_id,
-                decision: BuildReviewDecision::RequestChanges {
-                    feedback: String::new(),
-                },
-            });
-            crate::app::update::show_lx_toast(
-                state,
-                pane,
-                Toast::new(
-                    ToastKind::Default,
-                    txt::LX_WORK_MODE_REVIEW_REJECTED,
-                    Some(pane),
-                    Instant::now(),
-                ),
-            );
-            true
-        }
-        BuildReviewOptionKind::SendAsPlanFeedback => {
-            let Some(req) = panel.request else {
-                return true;
-            };
-            let draft = state
-                .pane_anywhere(pane)
-                .map(|t| t.lx.input.trim().to_string())
-                .unwrap_or_default();
-            if let Some(t) = state.pane_mut_anywhere(pane) {
-                t.lx.pending_build_review = None;
-            }
-            let operation_id = crate::db::new_external_id("reject-build");
-            state.effects.push(Effect::ResolveBuildReview {
-                pane,
-                session_id: req.session_id.clone(),
-                request_id: req.request_id.clone(),
-                epoch: req.epoch,
-                content_version: req.content_version.clone(),
-                operation_id,
-                decision: BuildReviewDecision::RequestChanges { feedback: draft },
+                decision: BuildReviewDecision::CompactAndBuild,
             });
             true
         }
@@ -618,6 +399,7 @@ pub fn sync_work_mode_across_panes(
             target.lx.pending_build_review = pending_review.clone();
             if snapshot.mode == WorkMode::Build {
                 target.lx.pending_build_after_compact = None;
+                target.lx.superseded_build_review_title = None;
                 if matches!(target.lx.slash, Some(SlashPanel::BuildReview(_))) {
                     target.lx.slash = None;
                 }

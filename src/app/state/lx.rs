@@ -320,10 +320,8 @@ pub struct Lx {
     pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
     /// 用户通过 `Esc` / `Stay in plan` 主动关闭过的提案 ID，防止 SSE 重连重复弹出同一面板。
     pub dismissed_build_review_id: Option<String>,
-    /// 无草稿态在 `Build Approval` 面板点击“追问”或“修订文档”时记录的意图，供下次带草稿打开面板时默认高亮。
-    pub plan_review_draft_intent: Option<work_mode::PlanReviewDraftIntent>,
-    /// `AskFollowUpInPlan` 追问轮次完成后自动重弹 `Build Approval` 面板以支持多次选择。
-    pub reopen_build_review_after_turn: bool,
+    /// 待审提案因用户在 Plan 模式继续发消息而自动作废时暂存的标题（单次消费，注入 `<turn_context>`）。
+    pub superseded_build_review_title: Option<String>,
     /// `CompactAndBuild` 压缩在途期间暂存的待续审批上下文（`/compact` 完成后推进切 Build）。
     pub pending_build_after_compact:
         Option<crate::app::state::lx::work_mode::PendingBuildAfterCompact>,
@@ -507,8 +505,7 @@ impl Lx {
             plan_bound_docs: Vec::new(),
             pending_build_review: None,
             dismissed_build_review_id: None,
-            plan_review_draft_intent: None,
-            reopen_build_review_after_turn: false,
+            superseded_build_review_title: None,
             pending_build_after_compact: None,
             btw: LxBtw::default(),
             openclaw: LxOpenClawState::default(),

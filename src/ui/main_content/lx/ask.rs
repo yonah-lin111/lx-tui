@@ -78,10 +78,8 @@ enum RowKind {
     OptionLabel { index: usize, line: usize },
     /// 选项描述折行第 `line` 行（0 基；缩进对齐 `ROW_PREFIX_OPTION`，无机械前缀）。
     OptionDesc { index: usize, line: usize },
-    /// 相邻选项块之间的 1 行呼吸留白。
+    /// 相邻选项块之间（以及最后一个选项与 `Other...` 之间）的 1 行呼吸留白。
     OptionGap,
-    /// 预设选项与 `Other...` 之间的轻虚线分隔 `┄┄┄`。
-    OtherDivider,
     /// 原地 `Other...` 行（或 0 选项纯自由文本编辑框）第 `line` 行。
     Other { line: usize },
     /// `Submit` 汇总页：题目头（状态图标 + header）。
@@ -813,7 +811,7 @@ fn rows_model(ask: &AskState, width: u16) -> Vec<RowKind> {
         }
     }
     if !question.options.is_empty() {
-        out.push(RowKind::OtherDivider);
+        out.push(RowKind::OptionGap);
     }
     for line in 0..other_rows(ask, other_w) {
         out.push(RowKind::Other { line });
@@ -892,7 +890,6 @@ fn item_index(ask: &AskState, kind: RowKind) -> Option<usize> {
         RowKind::OptionLabel { index, .. } | RowKind::OptionDesc { index, .. } => Some(index),
         RowKind::Other { .. } => Some(ask.other_row()),
         RowKind::OptionGap
-        | RowKind::OtherDivider
         | RowKind::ReviewHeader { .. }
         | RowKind::ReviewQuestion { .. }
         | RowKind::ReviewAnswer { .. }
@@ -942,7 +939,6 @@ fn place_rows(lay: &mut AskLayout, ask: &AskState) {
             }
             RowKind::Other { .. } => Some(AskHit::Other),
             RowKind::OptionGap
-            | RowKind::OtherDivider
             | RowKind::ReviewHeader { .. }
             | RowKind::ReviewQuestion { .. }
             | RowKind::ReviewAnswer { .. }

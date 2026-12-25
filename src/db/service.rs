@@ -368,6 +368,7 @@ impl Persistence {
             | Effect::LoadSubagentSession { .. }
             | Effect::CancelSubagents { .. }
             | Effect::DrainSubagentReports { .. }
+            | Effect::LaunchReview { .. }
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
             | Effect::CancelExternalAgents { .. }
@@ -814,6 +815,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelSubagents { .. }
             | Effect::StopSubagentsByUser { .. }
             | Effect::DrainSubagentReports { .. }
+            | Effect::LaunchReview { .. }
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
             | Effect::CancelExternalAgents { .. }

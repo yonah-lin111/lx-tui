@@ -10,8 +10,8 @@ const HOOK_NON_TOOL_PLACEHOLDERS = {
   SessionEnd: 'clear|logout|prompt_input_exit|other',
   PreCompact: 'manual|auto',
   PostCompact: 'manual|auto',
-  SubagentStart: 'explorer|executor|monitor',
-  SubagentStop: 'explorer|executor|monitor'
+  SubagentStart: 'explorer|executor|monitor|reviewer',
+  SubagentStop: 'explorer|executor|monitor|reviewer'
 };
 
 const HOOK_TOOL_CATEGORY_ORDER = [

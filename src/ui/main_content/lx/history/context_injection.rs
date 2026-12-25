@@ -38,6 +38,7 @@ pub(super) fn collect_sections_from_text(raw: &str) -> Vec<InjectedSection> {
         ("previews", "Preview"),
         ("subagents", "Subagent"),
         ("external_agents", "External"),
+        ("reviews", "Code review"),
     ] {
         if let Some(body) = extract_xml_block(trimmed, tag)
             && is_user_visible_section(tag, &body)
@@ -62,6 +63,7 @@ fn is_user_visible_section(tag: &str, body: &str) -> bool {
     match tag {
         "previews" => body.contains("status=cancelled") || body.contains("status=pending"),
         "subagents" | "external_agents" => body.contains("stopped_by_user=true"),
+        "reviews" => !body.trim().is_empty(),
         _ => false,
     }
 }
@@ -87,6 +89,7 @@ pub(super) fn collect_unannounced_sections_from_text(
             "Preview" => "previews",
             "Subagent" => "subagents",
             "External" => "external_agents",
+            "Code review" => "reviews",
             _ => continue,
         };
         let mut kept_lines = Vec::new();
@@ -128,6 +131,7 @@ fn is_user_visible_line(label: &str, line: &str) -> bool {
     match label {
         "Preview" => line.contains("status=cancelled") || line.contains("status=pending"),
         "Subagent" | "External" => line.contains("stopped_by_user=true"),
+        "Code review" => !line.is_empty(),
         _ => false,
     }
 }
@@ -150,6 +154,10 @@ fn line_event_key(label: &str, line: &str) -> Option<String> {
         "External" if line.contains("stopped_by_user=true") => {
             let id = extract_token(line, "id=")?;
             Some(format!("external:{id}"))
+        }
+        "Code review" => {
+            let id = extract_token(line, "id=")?;
+            Some(format!("review:{id}"))
         }
         _ => None,
     }
@@ -199,10 +207,21 @@ fn header_suffix(sections: &[InjectedSection]) -> String {
     }
 }
 
-/// 构造菱形 `◆ Context injected` 可折叠系统事件卡片：
-/// 默认仅展示单行标题（无 `├─`/`└─`、无 `▸`），点击整卡任意行展开/收起树体详情。
+/// 构造菱形 `◆ Context injected`（单项 `/review` 时直出 `◆ Code review` + 常显 `└─` 委派行）系统事件卡片：
+/// - 单项 `Code review` 参考 `spawn_agent` 卡片展示 `Turing (reviewer) · <title>`，不暴露原始 XML 且常显不隐藏；
+/// - 其余 `Context injected` 默认折叠为单行标题，点击整卡任意行展开/收起树体详情。
 pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) -> SystemCard {
     let glyph = StepMark::Done.segment(StepKind::System, 0, false);
+    if let [single] = sections
+        && single.label == "Code review"
+    {
+        let header = vec![Segment::new(
+            format!("{glyph}Code review"),
+            style::chat_system_event(),
+        )];
+        let fixed = build_review_nodes(&single.body);
+        return SystemCard::new(width, header, fixed, Vec::new(), false);
+    }
     let suffix = header_suffix(sections);
     let header = vec![
         Segment::new(
@@ -236,3 +255,83 @@ pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) ->
 
 #[cfg(test)]
 mod tests;
+
+/// 提取单项 `Code review` 卡片中每行对应的 `agent_id`（用于绑定 `CardKind::AgentLink` 点击直达后台面板）。
+pub(super) fn review_agent_links(sections: &[InjectedSection]) -> Vec<String> {
+    let [single] = sections else {
+        return Vec::new();
+    };
+    if single.label != "Code review" {
+        return Vec::new();
+    }
+    single
+        .body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && *line != "<reviews>" && *line != "</reviews>")
+        .filter_map(|line| extract_token(line, "id=").map(str::to_string))
+        .collect()
+}
+
+/// 将 `<reviews>` 内每条记录解析为与 `spawn_agent` 卡片完全对齐的常显树节点：
+/// `Curie [reviewer] — Review: uncommitted changes (model#variant)`。
+fn build_review_nodes(body: &str) -> Vec<Node> {
+    let mut nodes = Vec::new();
+    for raw_line in body.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line == "<reviews>" || line == "</reviews>" {
+            continue;
+        }
+        let meta = strip_review_title(line);
+        let reviewer = extract_token(&meta, "reviewer=");
+        let role = extract_token(&meta, "role=").unwrap_or("reviewer");
+        let identity = crate::chat::agent::format_agent_identity(reviewer, role);
+        let mut head = if identity.is_empty() {
+            role.to_string()
+        } else {
+            identity
+        };
+        if let Some(title) = extract_review_title(line) {
+            head.push_str(" — ");
+            head.push_str(&title);
+        }
+        let mut spans = vec![Segment::new(head, style::md_read_body())];
+        if let Some(model) = extract_token(&meta, "model=") {
+            spans.push(Segment::new(
+                format!(" ({model})"),
+                style::agent_step_detail(),
+            ));
+        }
+        nodes.push(Node::new(spans));
+    }
+    if nodes.is_empty() {
+        nodes.push(Node::new(vec![Segment::new(
+            "reviewer",
+            style::md_read_body(),
+        )]));
+    }
+    nodes
+}
+
+fn strip_review_title(body: &str) -> String {
+    let Some(start) = body.find("title=\"") else {
+        return body.to_string();
+    };
+    let after = &body[start + "title=\"".len()..];
+    if let Some(end) = after.find('"') {
+        let mut out = String::with_capacity(body.len());
+        out.push_str(&body[..start]);
+        out.push_str(&after[end + 1..]);
+        out
+    } else {
+        body[..start].to_string()
+    }
+}
+
+fn extract_review_title(body: &str) -> Option<String> {
+    let start = body.find("title=\"")? + "title=\"".len();
+    let rest = &body[start..];
+    let end = rest.find('"')?;
+    let title = rest[..end].trim();
+    (!title.is_empty()).then(|| title.to_string())
+}

@@ -1001,40 +1001,48 @@ fn summary_prefix_and_header_animate_running_chevron_with_constant_two_cols() {
 
     // 1. 纯前缀状态机：运行且 animating 时按 STEP_BREATH_TICKS 交替亮/暗且恒占 2 列。
     for frame in [0, ticks - 1, ticks * 2] {
-        let col_bright = summary_prefix(false, true, frame, true);
+        let col_bright = summary_prefix(false, false, true, frame, true);
         assert_eq!(col_bright, ("» ", style::chat_step_mark_running_body()));
         assert_eq!(col_bright.0.width(), 2);
 
-        let exp_bright = summary_prefix(true, true, frame, true);
+        let exp_bright = summary_prefix(false, true, true, frame, true);
         assert_eq!(exp_bright, ("« ", style::chat_step_mark_running_body()));
         assert_eq!(exp_bright.0.width(), 2);
     }
     for frame in [ticks, ticks * 2 - 1] {
-        let col_dim = summary_prefix(false, true, frame, true);
+        let col_dim = summary_prefix(false, false, true, frame, true);
         assert_eq!(col_dim, ("» ", style::muted()));
         assert_eq!(col_dim.0.width(), 2);
 
-        let exp_dim = summary_prefix(true, true, frame, true);
+        let exp_dim = summary_prefix(false, true, true, frame, true);
         assert_eq!(exp_dim, ("« ", style::muted()));
         assert_eq!(exp_dim.0.width(), 2);
     }
 
-    // 动画冻结或完成后立即停在静态压暗 `» ` / `« `。
+    // 动画冻结或完成后立即停在静态压暗 `» ` / `« `（写工具折叠态为 `± `，展开态为 `« `）。
     for frame in [0, ticks] {
         assert_eq!(
-            summary_prefix(false, true, frame, false),
+            summary_prefix(false, false, true, frame, false),
             ("» ", style::muted())
         );
         assert_eq!(
-            summary_prefix(true, true, frame, false),
+            summary_prefix(false, true, true, frame, false),
             ("« ", style::muted())
         );
         assert_eq!(
-            summary_prefix(false, false, frame, true),
+            summary_prefix(false, false, false, frame, true),
             ("» ", style::muted())
         );
         assert_eq!(
-            summary_prefix(true, false, frame, true),
+            summary_prefix(false, true, false, frame, true),
+            ("« ", style::muted())
+        );
+        assert_eq!(
+            summary_prefix(true, false, false, frame, false),
+            ("± ", style::muted())
+        );
+        assert_eq!(
+            summary_prefix(true, true, false, frame, false),
             ("« ", style::muted())
         );
     }

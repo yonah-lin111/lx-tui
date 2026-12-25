@@ -8,7 +8,7 @@ use serde_json::json;
 use super::handlers::{Request, Response};
 use super::{ServiceState, SettingsEvent, ai_path};
 use crate::chat::agent::{
-    DEFAULT_NICKNAME_CANDIDATES, EXECUTOR_PROMPT, EXPLORER_PROMPT, MONITOR_PROMPT,
+    DEFAULT_NICKNAME_CANDIDATES, EXECUTOR_PROMPT, EXPLORER_PROMPT, MONITOR_PROMPT, REVIEWER_PROMPT,
 };
 use crate::config::ai::{AiSettings, ModelSelection};
 use crate::config::subagents::{
@@ -26,9 +26,11 @@ pub async fn route(request: &Request, state: &ServiceState) -> Response {
         ("PUT", "/api/subagents/builtins/explorer") => put_builtin("explorer", request, state),
         ("PUT", "/api/subagents/builtins/executor") => put_builtin("executor", request, state),
         ("PUT", "/api/subagents/builtins/monitor") => put_builtin("monitor", request, state),
+        ("PUT", "/api/subagents/builtins/reviewer") => put_builtin("reviewer", request, state),
         ("DELETE", "/api/subagents/builtins/explorer") => reset_builtin("explorer", state),
         ("DELETE", "/api/subagents/builtins/executor") => reset_builtin("executor", state),
         ("DELETE", "/api/subagents/builtins/monitor") => reset_builtin("monitor", state),
+        ("DELETE", "/api/subagents/builtins/reviewer") => reset_builtin("reviewer", state),
         ("POST", "/api/subagents/roles") => create_role(request, state),
         ("PUT", path) if path.starts_with("/api/subagents/roles/") => {
             let name = path.trim_start_matches("/api/subagents/roles/");
@@ -153,6 +155,11 @@ fn build_response_json(section: &SubagentsSection, state: &ServiceState) -> Resp
                 "description": BaseRole::Monitor.default_description(),
                 "systemPrompt": MONITOR_PROMPT,
             },
+            "reviewer": {
+                "baseRole": "reviewer",
+                "description": BaseRole::Reviewer.default_description(),
+                "systemPrompt": REVIEWER_PROMPT,
+            },
             "nicknameCandidates": DEFAULT_NICKNAME_CANDIDATES,
         },
         "models": available_models_json(state),
@@ -186,6 +193,8 @@ struct PartialBuiltinRoleOverrides {
     executor: Option<RoleOverrideConfig>,
     #[serde(default)]
     monitor: Option<RoleOverrideConfig>,
+    #[serde(default)]
+    reviewer: Option<RoleOverrideConfig>,
 }
 
 #[derive(Deserialize)]
@@ -233,6 +242,9 @@ fn put_subagents_all(request: &Request, state: &ServiceState) -> Response {
         }
         if let Some(monitor) = builtins.monitor {
             file.subagents.builtins.monitor = monitor;
+        }
+        if let Some(reviewer) = builtins.reviewer {
+            file.subagents.builtins.reviewer = reviewer;
         }
     }
     if let Some(roles) = payload.roles {
@@ -334,6 +346,7 @@ fn put_builtin(role: &str, request: &Request, state: &ServiceState) -> Response 
         "explorer" => file.subagents.builtins.explorer.clone(),
         "executor" => file.subagents.builtins.executor.clone(),
         "monitor" => file.subagents.builtins.monitor.clone(),
+        "reviewer" => file.subagents.builtins.reviewer.clone(),
         _ => return Response::error(404, "unknown built-in role"),
     };
     // 若提交的描述或系统提示词与内置默认值完全一致，自动视作未覆写（None）。
@@ -341,12 +354,14 @@ fn put_builtin(role: &str, request: &Request, state: &ServiceState) -> Response 
         "explorer" => BaseRole::Explorer.default_description(),
         "executor" => BaseRole::Executor.default_description(),
         "monitor" => BaseRole::Monitor.default_description(),
+        "reviewer" => BaseRole::Reviewer.default_description(),
         _ => "",
     };
     let default_prompt = match role {
         "explorer" => EXPLORER_PROMPT,
         "executor" => EXECUTOR_PROMPT,
         "monitor" => MONITOR_PROMPT,
+        "reviewer" => REVIEWER_PROMPT,
         _ => "",
     };
     let ov = RoleOverrideConfig {
@@ -374,6 +389,7 @@ fn put_builtin(role: &str, request: &Request, state: &ServiceState) -> Response 
         "explorer" => file.subagents.builtins.explorer = ov,
         "executor" => file.subagents.builtins.executor = ov,
         "monitor" => file.subagents.builtins.monitor = ov,
+        "reviewer" => file.subagents.builtins.reviewer = ov,
         _ => return Response::error(404, "unknown built-in role"),
     }
     match commit_and_notify(&path, &file, state) {
@@ -391,6 +407,7 @@ fn reset_builtin(role: &str, state: &ServiceState) -> Response {
         "explorer" => file.subagents.builtins.explorer = RoleOverrideConfig::default(),
         "executor" => file.subagents.builtins.executor = RoleOverrideConfig::default(),
         "monitor" => file.subagents.builtins.monitor = RoleOverrideConfig::default(),
+        "reviewer" => file.subagents.builtins.reviewer = RoleOverrideConfig::default(),
         _ => return Response::error(404, "unknown built-in role"),
     }
     match commit_and_notify(&path, &file, state) {

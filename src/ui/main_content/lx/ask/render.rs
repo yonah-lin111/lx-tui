@@ -229,7 +229,6 @@ fn draw_rows(grid: &mut Grid, lay: &AskLayout, ask: &AskState) {
             RowKind::OptionDesc { index, line } => {
                 draw_option_desc(grid, row.rect, ask, index, line);
             }
-            RowKind::OtherDivider => draw_other_divider(grid, row.rect),
             RowKind::Other { line } => draw_other(grid, row.rect, ask, line),
             RowKind::ReviewHeader { index } => draw_review_header(grid, row.rect, ask, index),
             RowKind::ReviewQuestion { index } => draw_review_question(grid, row.rect, ask, index),
@@ -417,20 +416,6 @@ fn draw_preview_scrollbar(grid: &mut Grid, lay: &AskLayout) {
             grid.set(track.x, y, '▐', style::text());
         }
     }
-}
-
-/// 预设选项与 `Other...` 之间的轻虚线分隔 `┄┄┄`。
-fn draw_other_divider(grid: &mut Grid, rect: Rect) {
-    if rect.width == 0 {
-        return;
-    }
-    grid.put_clipped(
-        rect.x,
-        rect.y,
-        &"┄".repeat(usize::from(rect.width)),
-        style::muted_on_border(),
-        rect.width,
-    );
 }
 
 /// 「其他」行：非编辑态一行占位/已写文本；编辑态原地展开 1~3 行软折行输入框。

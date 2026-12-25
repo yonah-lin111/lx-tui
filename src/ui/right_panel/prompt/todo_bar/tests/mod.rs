@@ -682,12 +682,14 @@ fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
         );
     }
 
-    // Done 末项连接符 muted 不带删除线；Prompt Todo 正文恒定为默认正文色（不压暗、不加删除线）。
+    // InProgress 项连接符与正文均为黄色高亮；Done 末项连接符与正文均为压暗灰色（不带删除线）。
+    let active_text = &buf[(block_x + 3, area.y + 2)];
+    assert_eq!(active_text.fg, Color::Yellow);
     let done_conn = &buf[(block_x, area.y + 3)];
     assert!(done_conn.modifier.contains(Modifier::DIM));
     assert!(!done_conn.modifier.contains(Modifier::CROSSED_OUT));
     let done_text = &buf[(block_x + 3, area.y + 3)];
-    assert!(!done_text.modifier.contains(Modifier::DIM));
+    assert!(done_text.modifier.contains(Modifier::DIM));
     assert!(!done_text.modifier.contains(Modifier::CROSSED_OUT));
 
     assert_eq!(

@@ -231,6 +231,7 @@ pub(super) fn start_stream(
             .map(crate::app::state::CwdSwitchNoticeView::to_record)
             .collect();
         let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
+        let superseded_review_title = pane.lx.superseded_build_review_title.clone();
         // 先构建运行摘要（存活进程 + 当前计划 + 工作模式 + 委派模式 + 在册子 agent），
         // 再交由 `context::assemble` 与环境快照合并成增量 `<turn_context>`。
         let mut summary = streams
@@ -247,6 +248,12 @@ pub(super) fn start_stream(
                     &mcp_snapshot,
                 ),
             );
+            if let Some(title) = superseded_review_title.as_deref() {
+                append_summary(
+                    &mut summary,
+                    &crate::chat::work_mode::render_plan_review_superseded_context(title),
+                );
+            }
         } else if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
             effective_subagents.delegation_mode,
             frozen.variant.as_deref(),
@@ -261,6 +268,20 @@ pub(super) fn start_stream(
         );
         if !subagent_lines.is_empty() {
             append_summary(&mut summary, &subagent_lines.join("\n"));
+        }
+        let review_blocks: Vec<&str> = pane
+            .lx
+            .chat
+            .standalone_context_injections
+            .iter()
+            .filter_map(|item| {
+                let start = item.content.find("<reviews>")?;
+                let end = item.content[start..].find("</reviews>")? + "</reviews>".len();
+                Some(item.content[start..start + end].trim())
+            })
+            .collect();
+        if !review_blocks.is_empty() {
+            append_summary(&mut summary, &review_blocks.join("\n"));
         }
         if is_hybrid
             && let Some(ext_summary) = hybrid::snapshot::known_external_lines(
@@ -531,16 +552,18 @@ pub(super) fn start_stream(
         return true;
     };
     // 冻结本轮增量上下文：同步写入 DB 与内存视图，后续第 N+1 轮按同一份字节回放。
-    if let Some(pane) = state.pane_mut_anywhere(key.pane)
-        && let Some(user_msg) = pane
+    if let Some(pane) = state.pane_mut_anywhere(key.pane) {
+        pane.lx.superseded_build_review_title = None;
+        if let Some(user_msg) = pane
             .lx
             .chat
             .messages
             .iter_mut()
             .rev()
             .find(|message| message.id == user_message_id)
-    {
-        user_msg.turn_context = turn_context.clone();
+        {
+            user_msg.turn_context = turn_context.clone();
+        }
     }
     if let Some(database) = persistence.database()
         && let Err(error) = database.set_user_message_turn_context(

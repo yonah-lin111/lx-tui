@@ -172,18 +172,32 @@ const STEP_MARK_COLS: u16 = 2;
 /// 固定列几何；所有 x 都是相对 `list.x` 的偏移。
 #[derive(Debug, Clone, Copy)]
 struct ListColumns {
-    /// 树形层级槽宽度（第一层也留空占位）。
-    gutter: u16,
-    /// 身份列最大宽度。
-    identity_w: u16,
+    /// 名称列最大宽度（有昵称时为昵称，无昵称时为角色名）。
+    name_w: u16,
+    /// `[role]` 角色标签列最大宽度（全员无昵称时为 0）。
+    role_w: u16,
     /// 状态列最大宽度。
     status_w: u16,
     /// 时长列最大宽度。
     age_w: u16,
-    x_identity: u16,
+    x_name: u16,
+    x_role: u16,
     x_status: u16,
     x_age: u16,
     x_title: u16,
+}
+
+/// 拆出列表身份列的 `(名称, 可选 "[role]" 标签)`，供顶层行让名称列与 `[role]` 列分别垂直对齐。
+fn identity_parts(run: &SubagentRun) -> (&str, Option<String>) {
+    match run
+        .nickname
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    {
+        Some(nick) => (nick, Some(format!("[{}]", run.role.as_str()))),
+        None => (run.role.as_str(), None),
+    }
 }
 
 /// 当前筛选集的树形前缀：列宽计算与绘制共用，避免每行重复回溯兄弟节点。
@@ -203,21 +217,32 @@ fn text_width(value: &str) -> u16 {
     u16::try_from(width).unwrap_or(u16::MAX)
 }
 
-/// 按当前筛选结果计算固定列；滚动时列不跳。
+/// 按当前筛选结果计算顶层行的固定列；滚动时列不跳，且嵌套子行不挤偏顶层列对齐。
 fn list_columns(runs: &[&SubagentRun], prefixes: &[Option<String>], now_ms: i64) -> ListColumns {
-    let gutter = prefixes
+    let top_level: Vec<&SubagentRun> = runs
         .iter()
-        .flatten()
-        .map(|prefix| text_width(prefix))
-        .max()
-        .unwrap_or(0);
-    let identity_w = runs
+        .enumerate()
+        .filter(|(idx, _)| prefixes.get(*idx).and_then(Option::as_deref).is_none())
+        .map(|(_, run)| *run)
+        .collect();
+    let measure_runs: &[&SubagentRun] = if top_level.is_empty() {
+        runs
+    } else {
+        &top_level
+    };
+    let name_w = measure_runs
         .iter()
-        .map(|run| text_width(&run.display_identity()))
+        .map(|run| text_width(identity_parts(run).0))
         .max()
         .unwrap_or(0)
         .max(ROLE_MIN);
-    let status_w = runs
+    let role_w = measure_runs
+        .iter()
+        .filter_map(|run| identity_parts(run).1)
+        .map(|badge| text_width(&badge))
+        .max()
+        .unwrap_or(0);
+    let status_w = measure_runs
         .iter()
         .map(|run| {
             text_width(&text::agent_status_with_queue(
@@ -228,7 +253,7 @@ fn list_columns(runs: &[&SubagentRun], prefixes: &[Option<String>], now_ms: i64)
         .max()
         .unwrap_or(0)
         .max(STATUS_MIN);
-    let age_w = runs
+    let age_w = measure_runs
         .iter()
         .map(|run| {
             text_width(&crate::app::state::lx::task::age_label(
@@ -237,21 +262,24 @@ fn list_columns(runs: &[&SubagentRun], prefixes: &[Option<String>], now_ms: i64)
         })
         .max()
         .unwrap_or(0);
-    // 状态图标本身是 `■ ` 两列；身份紧跟其后，不再额外加 gap。
-    let x_identity = super::MARKER_COLS
-        .saturating_add(gutter)
-        .saturating_add(STEP_MARK_COLS);
-    let x_status = x_identity
-        .saturating_add(identity_w)
-        .saturating_add(CELL_GAP);
+    // 顶层行不加树形前缀偏移：`❯ ` + `■ ` + 名称 + ` ` + `[role]`，保证不同长度昵称的 `[role]` 垂直对齐。
+    let x_name = super::MARKER_COLS.saturating_add(STEP_MARK_COLS);
+    let (x_role, identity_end) = if role_w > 0 {
+        let xr = x_name.saturating_add(name_w).saturating_add(1);
+        (xr, xr.saturating_add(role_w))
+    } else {
+        (x_name.saturating_add(name_w), x_name.saturating_add(name_w))
+    };
+    let x_status = identity_end.saturating_add(CELL_GAP);
     let x_age = x_status.saturating_add(status_w).saturating_add(CELL_GAP);
     let x_title = x_age.saturating_add(age_w).saturating_add(CELL_GAP);
     ListColumns {
-        gutter,
-        identity_w,
+        name_w,
+        role_w,
         status_w,
         age_w,
-        x_identity,
+        x_name,
+        x_role,
         x_status,
         x_age,
         x_title,
@@ -405,21 +433,24 @@ pub(super) fn draw_list(grid: &mut Grid, list: Rect, page: &TaskPage, agents: &A
         } else {
             style::muted()
         };
-        // 层级槽：前缀只写在自己的槽内；第一层不画连接符，但同样留空占位。
+        // 顶层行从 `gutter_x` 直接画 `■` + 固定列；嵌套子行缩进画 `  ├─ ■ xxx [explorer]`，
+        // 省略状态/时长/描述保持树体紧凑，仍支持选中打开与追问输入。
         let gutter_x = list.x.saturating_add(super::MARKER_COLS);
-        let mark_x = gutter_x.saturating_add(columns.gutter);
-        // 连层级槽 + 状态图标都放不下时只保留选择标记，禁止把连接符写进滚动条列，
+        let prefix = prefixes.get(index).and_then(Option::as_deref);
+        let prefix_w = prefix.map_or(0, text_width);
+        let mark_x = gutter_x.saturating_add(prefix_w);
+        // 连层级前缀 + 状态图标都放不下时只保留选择标记，禁止把连接符写进滚动条列，
         // 也禁止留下没有图标收口的裸 `└─`。
         if gutter_x >= right || mark_x.saturating_add(STEP_MARK_COLS) > right {
             continue;
         }
-        if let Some(prefix) = prefixes.get(index).and_then(Option::as_deref) {
+        if let Some(prefix) = prefix {
             grid.put_clipped(
                 gutter_x,
                 y,
                 prefix,
                 style::chat_notice_connector(),
-                columns.gutter,
+                prefix_w,
             );
         }
         // 行首：步骤标记（与历史同一套字形：运行中 `●`、失败/取消/完成各自语义）。
@@ -446,19 +477,45 @@ pub(super) fn draw_list(grid: &mut Grid, list: Rect, page: &TaskPage, agents: &A
             mark.style(StepKind::Tool, false),
             STEP_MARK_COLS,
         );
-        let identity_x = list.x.saturating_add(columns.x_identity);
+        let identity = run.display_identity();
+        if prefix.is_some() {
+            let child_identity_x = mark_x.saturating_add(STEP_MARK_COLS);
+            let child_room = right.saturating_sub(child_identity_x);
+            if child_room > 0 {
+                let clipped = clip_ellipsis(&identity, child_room);
+                grid.put_clipped(child_identity_x, y, &clipped, row_style, child_room);
+            }
+            continue;
+        }
+        let identity_x = list.x.saturating_add(columns.x_name);
         let identity_room = right.saturating_sub(identity_x);
         if identity_room == 0 {
             continue;
         }
-        let identity = run.display_identity();
-        if columns.identity_w <= identity_room {
-            grid.put_clipped(identity_x, y, &identity, row_style, columns.identity_w);
-        } else {
-            // 极端窄窗格：身份也必须保留，按显示宽度用单字符省略号收尾。
+        let (name, role_badge) = identity_parts(run);
+        let needs_badge = role_badge.is_some();
+        let full_role_fits = !needs_badge
+            || list
+                .x
+                .saturating_add(columns.x_role)
+                .saturating_add(columns.role_w)
+                <= right;
+        if !full_role_fits {
             let clipped = clip_ellipsis(&identity, identity_room);
             grid.put_clipped(identity_x, y, &clipped, row_style, identity_room);
             continue;
+        }
+        if columns.name_w <= identity_room {
+            grid.put_clipped(identity_x, y, name, row_style, columns.name_w);
+        } else {
+            // 极端窄窗格：名称也必须保留，按显示宽度用单字符省略号收尾。
+            let clipped = clip_ellipsis(name, identity_room);
+            grid.put_clipped(identity_x, y, &clipped, row_style, identity_room);
+            continue;
+        }
+        if let Some(badge) = role_badge {
+            let role_x = list.x.saturating_add(columns.x_role);
+            grid.put_clipped(role_x, y, &badge, row_style, columns.role_w);
         }
         let status_x = list.x.saturating_add(columns.x_status);
         if status_x.saturating_add(columns.status_w) > right {
@@ -552,7 +609,7 @@ fn tree_prefix(run: &SubagentRun, runs: &[&SubagentRun], index: usize) -> Option
     } else {
         text::agent::TREE_BRANCH.trim_start()
     };
-    let indent = "  ".repeat(depth.saturating_sub(2));
+    let indent = "  ".repeat(depth.saturating_sub(1));
     Some(format!("{indent}{connector}"))
 }
 

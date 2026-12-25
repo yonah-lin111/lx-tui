@@ -540,6 +540,7 @@ pub fn handle_rewind_finished(
                         target.lx.plan_bound_docs.clear();
                         target.lx.pending_build_review = None;
                         target.lx.pending_build_after_compact = None;
+                        target.lx.superseded_build_review_title = None;
                         target.lx.model_switch.reset();
                         target.lx.permission_switch.reset();
                         target.lx.cwd_switch.reset();

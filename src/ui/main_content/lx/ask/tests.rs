@@ -476,24 +476,26 @@ fn single_and_multi_select_have_gaps_other_divider_and_no_submit_button_row() {
         lay_single
             .rows
             .iter()
-            .any(|r| matches!(r.kind, RowKind::OtherDivider)),
-        "预设选项与 Other 之间应有轻虚线分隔"
+            .filter(|r| matches!(r.kind, RowKind::OptionGap))
+            .count()
+            == 2,
+        "选项之间与 Other 上方应各有 1 行留白（不再画虚线）"
     );
-    // 2 个带描述选项 (4) + 1 选项空行 + 1 OtherDivider + 1 Other = 7 行。
+    // 2 个带描述选项 (4) + 1 选项空行 + 1 Other 前空行 + 1 Other = 7 行。
     assert_eq!(lay_single.rows.len(), 7);
 
     let grid = paint(&single, surface(80, 30));
-    let divider = lay_single
-        .rows
-        .iter()
-        .find(|r| matches!(r.kind, RowKind::OtherDivider))
-        .expect("divider");
-    assert!(row_text(&grid, surface(80, 30), divider.rect.y).contains('┄'));
+    for r in &lay_single.rows {
+        assert!(
+            !row_text(&grid, surface(80, 30), r.rect.y).contains('┄'),
+            "Other 上方不得再渲染虚线分隔"
+        );
+    }
 
     let multi = lx_with(vec![question("q", true, vec![option("A", "da", None)])]);
     let lay_multi = computed(&multi, surface(80, 30));
     assert_eq!(lay_multi.tabs.len(), 2, "单题多选顶部显示题目与 Submit tab");
-    // 1 个带描述选项 (2) + 1 OtherDivider + 1 Other = 4 行。
+    // 1 个带描述选项 (2) + 1 Other 前空行 + 1 Other = 4 行。
     assert_eq!(lay_multi.rows.len(), 4);
 }
 

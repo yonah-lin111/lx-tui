@@ -142,9 +142,20 @@
 
 ---
 
-## Stage 7：收尾验证
+## Stage 7：补充迭代需求（内置 `reviewer`、写工具折叠、Agents 对齐、`ask` 去虚线、三态配色统一）
 
-- [ ] 运行 `cargo fmt --check`
-- [ ] 运行 `cargo clippy --all-targets -- -D warnings`
-- [ ] 运行受影响模块精确测试与完整 `cargo test`
-- [ ] 核对所有新增 UI 文案均为英文、生产代码无 `unwrap()`/`expect()`、测试全部在外部文件。
+- [x] **7.1 Plan 模式与 `update_plan` 隔离、3 项 Build Approval 与 `<plan_review_superseded>`**
+- [x] **7.2 内置 `reviewer` 角色与 `◆ Code review` 常显可点击卡片**
+- [x] **7.3 写操作工具独立折叠组（`SummaryGroupKind::Write`、`± `/`« `、`+N -M`）**
+- [x] **7.4 `TaskTab::Agents` 顶层 `[role]` 列垂直对齐与嵌套紧凑树**
+- [x] **7.5 `ask` 面板移除 `Other...` 上方 `┄┄┄` 虚线分隔**
+- [x] **7.6 Plan 与 Todo（右侧 Todo / Prompt Todo 栏 / `/addTodo`）三态配色统一为进行中黄色 / 已完成灰色 / 未完成默认**
+
+---
+
+## Stage 8：Code Review 修复与收尾验证（见 `review.md`）
+
+- [x] **8.1 修复 P1-1~P1-8**（Settings API `reviewer` 路由与写回、`reviewer` 校验与保留名、CLI `exec` 规则对齐、`◆ Code review` 折行命中、发送校验后作废 `pending_build_review`、并发 `Ok(false)` 撤回 `BeginChatTurn`、Daemon 透传 `superseded_build_review_title`、`toggle_summary_group` 适配 `Write`）
+- [x] **8.2 修复 P2-1~P2-8**（`review_title`/token 解析防御、`<reviews>` 独立落卡不混入普通注入、`superseded_build_review_title` 全生命周期清零、XML 转义、`PROMPT_VERSION` 递增、写工具缓存指纹与 `counts_known`/`saturating_add`、`find_summary_anchor_step` 显式索引、落卡失败日志）
+- [x] **8.3 清理 P3 项与同步测试**
+- [x] **8.4 执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 及受影响模块全量单测**
