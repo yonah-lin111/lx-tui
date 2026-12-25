@@ -45,8 +45,11 @@ pub fn render_catalog_with_omitted(
         return (None, 0);
     }
     let policy = render_policy(subagent);
-    let fixed = format!("{HEADER}\n{INTRO}\n{AVAILABLE}\n") + &policy;
-    let mut lines: Vec<String> = visible
+    let header_block = format!("{HEADER}\n{INTRO}\n{AVAILABLE}\n");
+    let fixed_chars = header_block.chars().count() + policy.chars().count();
+    let budget_for_entries = MAX_CATALOG_CHARS.saturating_sub(fixed_chars);
+
+    let full_lines: Vec<String> = visible
         .iter()
         .map(|entry| {
             let description = truncate_chars(&entry.description, MAX_CATALOG_DESCRIPTION_CHARS);
@@ -58,14 +61,56 @@ pub fn render_catalog_with_omitted(
             )
         })
         .collect();
-    let mut body = format!("{HEADER}\n{INTRO}\n{AVAILABLE}\n");
+    let full_total_chars: usize = full_lines.iter().map(|l| l.chars().count() + 1).sum();
+
+    let lines: Vec<String> = if full_total_chars <= budget_for_entries {
+        full_lines
+    } else {
+        // 名称优先分配（对齐 Codex K2 目录预算）：先给每条 skill 保留名称与路径骨架，
+        // 剩余预算再均匀分给描述，避免长描述把后续 skill 整行挤出目录。
+        let skeletons: Vec<String> = visible
+            .iter()
+            .map(|entry| format!("- {} (file: {})", entry.name, entry.path.display()))
+            .collect();
+        let skeleton_total: usize = skeletons.iter().map(|l| l.chars().count() + 1).sum();
+        if skeleton_total <= budget_for_entries {
+            let remaining = budget_for_entries.saturating_sub(skeleton_total);
+            let per_desc = remaining / visible.len().max(1);
+            visible
+                .iter()
+                .map(|entry| {
+                    // 需要至少 6 个字符才值得附带 ": <desc>"，否则保留纯名称+路径。
+                    if per_desc >= 6 {
+                        let desc_cap = per_desc
+                            .saturating_sub(2)
+                            .min(MAX_CATALOG_DESCRIPTION_CHARS);
+                        let desc = truncate_chars(&entry.description, desc_cap);
+                        format!(
+                            "- {}: {} (file: {})",
+                            entry.name,
+                            desc,
+                            entry.path.display()
+                        )
+                    } else {
+                        format!("- {} (file: {})", entry.name, entry.path.display())
+                    }
+                })
+                .collect()
+        } else {
+            skeletons
+        }
+    };
+
+    let mut body = header_block;
     let mut included = 0usize;
-    for line in lines.drain(..) {
-        let candidate = format!("{body}{line}\n");
-        if candidate.chars().count() + fixed.chars().count() > MAX_CATALOG_CHARS {
+    for line in lines {
+        let candidate_chars =
+            body.chars().count() + line.chars().count() + 1 + policy.chars().count();
+        if candidate_chars > MAX_CATALOG_CHARS {
             break;
         }
-        body = candidate;
+        body.push_str(&line);
+        body.push('\n');
         included += 1;
     }
     let omitted = visible.len().saturating_sub(included);

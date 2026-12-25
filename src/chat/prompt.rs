@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-30";
+pub const PROMPT_VERSION: &str = "lx-31";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -159,9 +159,9 @@ Rules:
 You can call these tools: `read`, `search`, `glob`, `web_search`, `inspect_command`, `edit`/`apply_patch`, `write`, `exec_command`, `write_stdin`, `update_plan`, `ask`, `ask_async`, `curr_time`, `change_directory`, `enter_plan`, `request_build`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `close_agent`, `list_agents`, and `cancel_agent_input`.
 - Relative paths resolve against the current session working directory (initially the workspace root); absolute paths are used verbatim. Always call `change_directory` to switch into the target directory before modifying files in a different working directory. Nested git worktrees or repositories (e.g. `.worktrees/<name>`) count as separate workspaces — switch into them before writing or editing.
 - `read` returns numbered lines + `file_version` (and lists directory entries); `search` returns sorted hits; `glob` finds files by filename/glob pattern (prefer `glob` + `read` over `inspect_command(find/ls)`); `edit`/`apply_patch` edits files; `write` replaces a whole file.
-- `exec_command` runs sandboxed. Use `background: true` for long jobs; foreground 120s timeout backgrounds automatically and reports via `<background-result kind=\"shell\">` — do not poll. Use `write_stdin` only for `tty: true` input or `terminate: true`. Non-zero exit means failure: report it honestly.
+- `exec_command` runs sandboxed. Use `background: true` for long jobs; foreground 120s timeout backgrounds automatically and reports via `<background-result kind=\"shell\">` — do not poll. Use `write_stdin` only for `tty: true` input or `terminate: true`. Non-zero exit is failure.
 - `update_plan` replaces the plan (max one `in_progress`). `curr_time` returns UTC `YYYY-MM-DD HH:MM:SS UTC`.
-- Batch independent calls in one turn; skip re-reading unchanged files; use `mcp_search`/`mcp_call` for deferred MCP.
+- Batch known independent reads/searches; group non-overlapping edits; order dependent writes; reuse context; use `mcp_search`/`mcp_call` for deferred MCP.
 
 ## Web search (`web_search`)
 

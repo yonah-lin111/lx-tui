@@ -57,6 +57,32 @@ fn budget_drops_whole_lines_and_reports_omitted_count() {
 }
 
 #[test]
+fn name_first_budget_keeps_all_skill_names_before_dropping_entries() {
+    // 构造足够多且描述很长的 skill，使完整描述总长超过 MAX_CATALOG_CHARS，但名称+路径骨架仍在预算内。
+    let entries: Vec<SkillEntry> = (0..60)
+        .map(|index| {
+            entry(
+                &format!("skill-{index:02}"),
+                &"long description ".repeat(20),
+            )
+        })
+        .collect();
+    let (catalog, omitted) = render_catalog_with_omitted(&entries, false);
+    let text = catalog.expect("catalog");
+    assert_eq!(
+        omitted, 0,
+        "name-first allocation should preserve all 60 skill names"
+    );
+    for index in 0..60 {
+        assert!(
+            text.contains(&format!("- skill-{index:02}")),
+            "missing skill-{index:02} in catalog"
+        );
+    }
+    assert!(text.chars().count() <= MAX_CATALOG_CHARS);
+}
+
+#[test]
 fn injection_truncates_on_a_char_boundary() {
     let (block, truncated) = render_injection("big", Path::new("/x/SKILL.md"), "abcdef", 4);
     assert!(truncated);

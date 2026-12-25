@@ -156,22 +156,78 @@ pub(crate) fn spill_to_path(path: &Path, content: &str) -> Option<String> {
     Some(format_spilled_preview(path, content))
 }
 
-/// 构造确定性英文头尾预览（UTF-8 字符边界安全，优先在换行处截断）。
+/// 预览中段关键诊断最大字节数（1.5 KiB）。
+const SPILL_DIAGNOSTIC_BYTES: usize = 1536;
+/// 预览中段关键诊断最多保留行数。
+const SPILL_DIAGNOSTIC_MAX_LINES: usize = 16;
+
+/// 构造确定性英文头尾预览（UTF-8 字符边界安全，优先在换行处截断，并从被省略中段提取关键错误诊断）。
 pub fn format_spilled_preview(path: &Path, content: &str) -> String {
     let total_bytes = content.len();
     let total_lines = content.lines().count();
     let head = take_head_utf8(content, SPILL_HEAD_BYTES);
     let tail = take_tail_utf8(content, SPILL_TAIL_BYTES);
     let omitted_bytes = total_bytes.saturating_sub(head.len() + tail.len());
+    let middle_start = head.len();
+    let middle_end = total_bytes.saturating_sub(tail.len());
+    let diagnostics = if middle_end > middle_start {
+        extract_middle_diagnostics(&content[middle_start..middle_end])
+    } else {
+        None
+    };
+    let middle_section = match diagnostics {
+        Some(diag) => format!(
+            "... [{omitted_bytes} bytes omitted] ...\n\n\
+             --- Key diagnostics from omitted middle ---\n\
+             {diag}"
+        ),
+        None => format!("... [{omitted_bytes} bytes omitted] ..."),
+    };
     format!(
         "[Output too large for inline context: {total_bytes} bytes ({total_lines} lines). {SPILLED_OUTPUT_MARKER}{} — use `read` with offset/limit or `search` on that file to inspect specific sections.]\n\n\
          --- Head preview ---\n\
          {head}\n\n\
-         ... [{omitted_bytes} bytes omitted] ...\n\n\
+         {middle_section}\n\n\
          --- Tail preview ---\n\
          {tail}",
         path.display()
     )
+}
+
+/// 从被省略的中段输出中提取高信号错误/失败诊断行（受行数与 UTF-8 字节上限约束）。
+fn extract_middle_diagnostics(middle: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut kept = 0usize;
+    for line in middle.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !is_diagnostic_line(trimmed) {
+            continue;
+        }
+        if kept >= SPILL_DIAGNOSTIC_MAX_LINES {
+            break;
+        }
+        let clipped = take_head_utf8(trimmed, 240);
+        let needed = clipped.len() + usize::from(!out.is_empty());
+        if out.len() + needed > SPILL_DIAGNOSTIC_BYTES {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(clipped);
+        kept += 1;
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+fn is_diagnostic_line(line: &str) -> bool {
+    line.contains("error[E")
+        || line.starts_with("error:")
+        || line.contains("FAILED")
+        || line.contains("panicked at")
+        || line.starts_with("test result:")
+        || line.starts_with("thread '")
+        || line.contains("assertion ")
 }
 
 fn take_head_utf8(text: &str, max_bytes: usize) -> &str {

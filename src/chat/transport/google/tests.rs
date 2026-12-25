@@ -777,6 +777,53 @@ fn error_response_is_rejected() {
     assert!(error.contains("quota exceeded"));
 }
 
+/// W2a：单条 Google 响应携带多个独立 functionCall 时，全部解码为唯一 call_id 并保持原顺序。
+#[test]
+fn multiple_independent_function_calls_decode_with_unique_ids_and_order() {
+    let mut decoder = decoder();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"read","args":{"path":"a.rs"}}},{"functionCall":{"name":"read","args":{"path":"b.rs"}}},{"functionCall":{"name":"search","args":{"pattern":"foo"}}}],"role":"model"},"finishReason":"STOP","index":0}]}"#,
+        ],
+    );
+    let started: Vec<(String, String)> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::ToolInputStarted { call_id, name, .. } => {
+                Some((call_id.clone(), name.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let ended: Vec<String> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::ToolInputEnded { call_id, .. } => Some(call_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 3);
+    assert_eq!(ended.len(), 3);
+    let unique_ids: std::collections::HashSet<&str> =
+        started.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(unique_ids.len(), 3, "every call must get a unique call_id");
+    assert_eq!(
+        started.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(),
+        vec!["read", "read", "search"]
+    );
+    assert_eq!(
+        started
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ended.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    assert!(deltas.contains(&ChatDelta::ResponseFinished {
+        stop: ModelStepStop::ToolCalls
+    }));
+}
+
 #[test]
 fn eof_without_stop_finish_reason_is_protocol_error() {
     let mut decoder = decoder();
