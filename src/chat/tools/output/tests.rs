@@ -627,6 +627,47 @@ fn web_search_text_summary_and_json() {
     );
 }
 
+#[test]
+fn shell_verification_summary_distinguishes_zero_tests_compile_errors_failures_and_timeout() {
+    // P9/P17：exit 0 但全部 suite 为 0 passed; 0 failed -> 明确标注 No tests matched。
+    let zero_out = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8800 filtered out\n";
+    let zero_summary = summarize_shell_verification("exited", Some(0), zero_out)
+        .expect("zero matched tests must warn");
+    assert!(zero_summary.contains("No tests matched"));
+
+    // 多 suite 中只要有一个 suite 跑过测试，就不误报 No tests matched。
+    let mixed_out = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored\n\
+                     running 3 tests\ntest result: ok. 3 passed; 0 failed; 0 ignored\n";
+    assert!(summarize_shell_verification("exited", Some(0), mixed_out).is_none());
+
+    // sh_12 场景：编译/配置结构体缺字段（exit 101）。
+    let compile_out = "error[E0063]: missing field `base_url` in initializer of `ProviderConfig`\n  --> src/config/tests.rs:42:5\n";
+    let compile_summary = summarize_shell_verification("exited", Some(101), compile_out)
+        .expect("compile error summary");
+    assert!(compile_summary.contains("exit 101"));
+    assert!(compile_summary.contains("error[E0063]"));
+
+    // sh_32 场景：两个失败测试，必须同时列出失败测试名与 test result 摘要。
+    let fail_out = "running 4 tests\n\
+                    test work_mode::tests::build_review_keeps_plan ... FAILED\n\
+                    test work_mode::tests::plan_blocks_write ... FAILED\n\
+                    test result: FAILED. 2 passed; 2 failed; 0 ignored\n";
+    let fail_summary =
+        summarize_shell_verification("exited", Some(101), fail_out).expect("test failure summary");
+    assert!(fail_summary.contains("exit 101"));
+    assert!(fail_summary.contains("work_mode::tests::build_review_keeps_plan"));
+    assert!(fail_summary.contains("work_mode::tests::plan_blocks_write"));
+    assert!(fail_summary.contains("2 passed; 2 failed"));
+
+    // 超时与中断各自给出明确英文摘要。
+    let timeout_summary =
+        summarize_shell_verification("timed_out", None, "").expect("timeout summary");
+    assert!(timeout_summary.contains("timed out"));
+    let interrupted_summary =
+        summarize_shell_verification("interrupted", None, "").expect("interrupted summary");
+    assert!(interrupted_summary.contains("interrupted"));
+}
+
 /// 同批次混合命中 Exa 与 Tavily：落库 `provider` 必须是 `exa+tavily`。
 #[test]
 fn mixed_provider_batch_reports_both_engines_in_json() {

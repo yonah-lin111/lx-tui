@@ -295,6 +295,12 @@ fn format_process(result: &crate::chat::process::ProcessResult) -> String {
     if let Some(warning) = result.background_job_warning() {
         text.push_str(&format!("warning: {warning}\n"));
     }
+    if result.state.is_terminal()
+        && let Some(summary) =
+            summarize_shell_verification(result.state.as_str(), result.exit_code, &result.output)
+    {
+        text.push_str(&format!("verification_summary: {summary}\n"));
+    }
     if result.output.is_empty() {
         text.push_str("no output\n");
     } else {
@@ -305,6 +311,86 @@ fn format_process(result: &crate::chat::process::ProcessResult) -> String {
         }
     }
     text
+}
+
+/// 从终态进程输出提取结构化英文验证摘要（不修改真实退出码与进程状态）。
+///
+/// 区分：超时、中断、退出码 0 但 0 个测试命中（`No tests matched`）、编译失败、断言/测试失败。
+pub(crate) fn summarize_shell_verification(
+    state: &str,
+    exit_code: Option<i32>,
+    output: &str,
+) -> Option<String> {
+    if state == "timed_out" {
+        return Some(
+            "timed out before completion; inspect partial output and re-run with a narrower scope or background: true."
+                .to_string(),
+        );
+    }
+    if state == "interrupted" {
+        return Some(
+            "interrupted before completion; final command/test status is unknown.".to_string(),
+        );
+    }
+
+    let test_result_lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("test result:"))
+        .collect();
+
+    if exit_code == Some(0) {
+        if !test_result_lines.is_empty()
+            && test_result_lines
+                .iter()
+                .all(|line| line.contains("0 passed; 0 failed"))
+        {
+            return Some(
+                "No tests matched (0 passed; 0 failed despite exit code 0). Check the test filter or target before claiming verification passed."
+                    .to_string(),
+            );
+        }
+        return None;
+    }
+
+    let code = exit_code?;
+    if code == 0 {
+        return None;
+    }
+
+    if let Some(compile_err) = output.lines().map(str::trim).find(|line| {
+        line.starts_with("error[E")
+            || line.starts_with("error: could not compile")
+            || line.starts_with("error:")
+    }) {
+        let clipped: String = compile_err.chars().take(200).collect();
+        return Some(format!("compile/command error (exit {code}): {clipped}"));
+    }
+
+    let failed_tests: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| {
+            let rest = line.strip_prefix("test ")?;
+            let name = rest.strip_suffix(" ... FAILED")?;
+            Some(name.trim())
+        })
+        .take(6)
+        .collect();
+    if !failed_tests.is_empty() {
+        let summary_tail = test_result_lines
+            .iter()
+            .rev()
+            .find(|line| line.contains("FAILED"))
+            .copied()
+            .unwrap_or("test failure");
+        return Some(format!(
+            "test failure (exit {code}): {} ({summary_tail})",
+            failed_tests.join(", ")
+        ));
+    }
+
+    None
 }
 
 /// 计划结果：已提交的完整快照（模型据此确认替换生效）。
