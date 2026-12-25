@@ -444,3 +444,61 @@ fn run_stream_with_log_automatically_persists_usage_log_when_test_db_is_set() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn opencode_go_uses_allowance_when_cost_is_zero_and_falls_back_to_catalog_pricing_for_paid_models()
+{
+    use crate::chat::transport::StreamDecoder;
+
+    // 1. OpenCode Go 返回 cost: 0 + opencode.allowance: 0.0042 -> 优先提取 allowance。
+    let mut dec = crate::chat::transport::openai::Decoder::default();
+    let deltas = dec
+        .decode_frame(
+            r#"{"choices":[],"usage":{"prompt_tokens":18371,"completion_tokens":62,"prompt_tokens_details":{"cached_tokens":10240},"cost":0,"opencode":{"allowance":0.0042}}}"#,
+        )
+        .expect("decode opencode-go usage");
+    let usage = extract_step_usage(&deltas);
+    assert_eq!(usage.reported_cost_nano_usd, Some(4_200_000));
+
+    // 2. OpenCode Go 仅返回 cost: 0（无 allowance）且模型有正数目录单价 -> 回退按目录单价计算。
+    let mut req = sample_request(RequestPurpose::Chat);
+    req.model.provider = "opencode-go".into();
+    req.model.model = "deepseek-v4.1-flash".into();
+    let pricing = ModelPricing {
+        input: Some(0.15),
+        output: Some(0.60),
+        cache_read: Some(0.003),
+        cache_write: None,
+        tiers: Vec::new(),
+    };
+    let deltas_zero = vec![ChatDelta::Usage(Usage {
+        input: Some(18_371),
+        output: Some(62),
+        cache_read: Some(10_240),
+        cache_write: Some(0),
+        reasoning: None,
+        reported_cost_nano_usd: Some(0),
+    })];
+    let log = StreamLog::default();
+    let insert = build_usage_log_insert(
+        &log,
+        &req,
+        &deltas_zero,
+        &StopReason::Complete,
+        1_000,
+        Some(pricing),
+    );
+    // fresh=8131 * 0.15 + cached=10240 * 0.003 + out=62 * 0.60 = 1287.57 / 1e6 = $0.00128757
+    approx_eq(insert.rates.total_cost_usd, 0.001_287_57);
+
+    // 3. OpenCode Go 免费模型（ModelPricing::zero()）仍保持 $0.00。
+    let insert_free = build_usage_log_insert(
+        &log,
+        &req,
+        &deltas_zero,
+        &StopReason::Complete,
+        1_000,
+        Some(ModelPricing::zero()),
+    );
+    approx_eq(insert_free.rates.total_cost_usd, 0.0);
+}

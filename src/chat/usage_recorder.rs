@@ -132,13 +132,27 @@ pub fn build_usage_log_insert(
         cache_read: usage.cache_read.unwrap_or(0).max(0),
         cache_write: usage.cache_write.unwrap_or(0).max(0),
     };
+    // OpenCode Go 订阅端点在未附带 `opencode.allowance` 时可能只报 `cost: 0`（表示订阅包月免额外扣款）；
+    // 对目录中具备正数单价的 Go 模型回退按目录单价估算额度消耗，免费模型（has_positive() == false）仍保持 $0。
+    let effective_reported = if request
+        .model
+        .provider
+        .trim()
+        .eq_ignore_ascii_case("opencode-go")
+        && usage.reported_cost_nano_usd == Some(0)
+        && pricing.as_ref().is_some_and(ModelPricing::has_positive)
+    {
+        None
+    } else {
+        usage.reported_cost_nano_usd
+    };
     let rates = UsageRates::compute_with_reported(
         tokens.input,
         tokens.output,
         tokens.cache_read,
         tokens.cache_write,
         pricing.as_ref(),
-        usage.reported_cost_nano_usd,
+        effective_reported,
     );
     let (status, error_message) = resolve_status(stop);
     let session_id = log
