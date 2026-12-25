@@ -186,6 +186,40 @@ pub fn soft_threshold_tokens(context_limit: Option<u64>) -> u64 {
     pct.min(MICRO_COMPACT_SOFT_CAP_TOKENS)
 }
 
+/// Micro-Compact 清理回本观测摘要（只读指标；不改变硬容量保护决策）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(dead_code)]
+pub struct MicroCompactPaybackEstimate {
+    pub candidate_count: usize,
+    pub earliest_mutated_index: usize,
+    pub saved_tokens: u64,
+    pub at_risk_cached_tokens: Option<u64>,
+    pub break_even_requests: Option<f64>,
+}
+
+/// 计算一次清理的简单回本步数：`D * (pF - pR) / (S * pR)`。
+///
+/// 仅在 `S > 0`、`D` 已知且费率合法（`pR > 0`, `pF > pR`）时返回确定值；
+/// 任何缺价、零除或非正溢价均返回 `None`，绝不猜测或强行相除。
+#[allow(dead_code)]
+pub fn estimate_payback_requests(
+    saved_tokens: u64,
+    at_risk_cached_tokens: Option<u64>,
+    fresh_price_per_m: Option<f64>,
+    cache_read_price_per_m: Option<f64>,
+) -> Option<f64> {
+    if saved_tokens == 0 {
+        return None;
+    }
+    let d = at_risk_cached_tokens?;
+    let p_f = fresh_price_per_m?;
+    let p_r = cache_read_price_per_m?;
+    if !p_f.is_finite() || !p_r.is_finite() || p_r <= 0.0 || p_f <= p_r {
+        return None;
+    }
+    Some((d as f64) * (p_f - p_r) / ((saved_tokens as f64) * p_r))
+}
+
 /// 在采样前按缓存感知策略尝试执行零 LLM 成本 Micro-Compact。
 ///
 /// 返回 `true` 表示已成功落库并原地替换旧工具结果，调用方可据此跳过 LLM Auto-Compact。
@@ -244,6 +278,7 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
         return false;
     }
 
+    let earliest_mutated_index = candidates.first().map(|c| c.item_index);
     let mut total_saved_bytes = 0usize;
     for candidate in candidates {
         if let Some(ModelItem::ToolResult {
@@ -260,10 +295,12 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
     tracing::info!(
         target: "lx::agent",
         cleared_tools = call_ids.len(),
+        earliest_mutated_index = ?earliest_mutated_index,
         saved_tokens,
         saved_bytes = total_saved_bytes,
         idle_expired,
         under_pressure,
+        force_pressure_check,
         "micro-compact cleared stale tool results"
     );
     true

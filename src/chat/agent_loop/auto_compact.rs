@@ -76,37 +76,15 @@ impl ModelContext {
 
     /// 将当前 items 拆分为不超过 `MAX_TRANSCRIPT_CHARS` 的连续分块（保护 tool call/result 对），
     /// 供长上下文逐块累进摘要，确保较老内容不会被静默跳过却标为已覆盖。
+    #[cfg(test)]
     pub(crate) fn compact_transcript_chunks(&self) -> Vec<(String, usize)> {
-        if self.items.is_empty() {
-            return Vec::new();
-        }
-        let mut chunks: Vec<(String, usize)> = Vec::new();
-        let mut cur = String::new();
-        let mut cur_chars = 0usize;
-        let mut cur_items = 0usize;
-
-        for item in &self.items {
-            let rendered = render_item_for_compact(item);
-            let chars = rendered.chars().count();
-            if cur_items > 0 && cur_chars.saturating_add(chars) > MAX_TRANSCRIPT_CHARS {
-                chunks.push((std::mem::take(&mut cur), cur_items));
-                cur_chars = 0;
-                cur_items = 0;
-            }
-            if chars > MAX_TRANSCRIPT_CHARS {
-                let clipped: String = rendered.chars().take(MAX_TRANSCRIPT_CHARS).collect();
-                cur.push_str(&clipped);
-                cur.push_str("\n[single item truncated to fit summary chunk budget]\n\n");
-                cur_chars = MAX_TRANSCRIPT_CHARS;
-                cur_items = cur_items.saturating_add(1);
-            } else {
-                cur.push_str(&rendered);
-                cur_chars = cur_chars.saturating_add(chars);
-                cur_items = cur_items.saturating_add(1);
-            }
-        }
-        if cur_items > 0 {
-            chunks.push((cur, cur_items));
+        let mut chunks = Vec::new();
+        let mut cursor = 0usize;
+        while let Some((body, count, next)) =
+            pack_next_compact_chunk(&self.items, cursor, MAX_TRANSCRIPT_CHARS)
+        {
+            chunks.push((body, count));
+            cursor = next;
         }
         chunks
     }
@@ -350,8 +328,7 @@ where
             return Ok(());
         }
     }
-    let chunks = context.compact_transcript_chunks();
-    if chunks.is_empty() {
+    if context.items().is_empty() {
         return Ok(());
     }
     let pre = host
@@ -370,37 +347,44 @@ where
 
     let threshold =
         (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100).min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
-    let total_chunk_items: usize = chunks.iter().map(|(_, n)| *n).sum();
+    let total_items = context.items().len();
     let mut rolling_summary = context.compact_summary.clone();
-    for (idx, (chunk_body, chunk_items)) in chunks.iter().enumerate() {
-        let mut transcript = String::new();
+    let mut cursor = 0usize;
+    let mut chunk_idx = 0usize;
+    while cursor < total_items {
+        let mut header = String::new();
         if let Some(prev) = rolling_summary.as_deref() {
-            transcript.push_str(&format!("### Earlier compact summary\n{prev}\n\n"));
+            header.push_str(&format!("### Earlier compact summary\n{prev}\n\n"));
         }
-        if chunks.len() > 1 {
-            transcript.push_str(&format!("### Chunk {} of {}\n", idx + 1, chunks.len()));
-        }
-        // 扣除前续 rolling_summary 已占用的字符数，防止单次摘要请求总长超过 120k 预算。
+        // 预先扣除前续 rolling_summary 与分段标题的真实字符数，再按完整历史单元装填，
+        // 放不下的完整项顺延至下一块，绝不静默截断块尾却仍把游标推进为已覆盖。
+        let chunk_header_reserve = 32usize;
         let remaining_budget = MAX_TRANSCRIPT_CHARS
-            .saturating_sub(transcript.chars().count())
+            .saturating_sub(header.chars().count().saturating_add(chunk_header_reserve))
             .max(4_096);
-        if chunk_body.chars().count() > remaining_budget {
-            let truncated: String = chunk_body.chars().take(remaining_budget).collect();
-            transcript.push_str(&truncated);
-            transcript.push_str("\n[chunk trimmed to fit summary budget]\n");
-        } else {
-            transcript.push_str(chunk_body);
+        let Some((chunk_body, chunk_items, next_cursor)) =
+            pack_next_compact_chunk(context.items(), cursor, remaining_budget)
+        else {
+            break;
+        };
+        let is_multi_chunk = chunk_idx > 0 || next_cursor < total_items;
+        let mut transcript = header;
+        if is_multi_chunk {
+            transcript.push_str(&format!("### Chunk {}\n", chunk_idx + 1));
         }
-        let omitted_items = total_chunk_items.saturating_sub(*chunk_items);
+        transcript.push_str(&chunk_body);
+        let omitted_items = total_items.saturating_sub(chunk_items);
         let request = crate::chat::compact::summary_request_from_transcript(
             &transcript,
             0,
-            i64::try_from(total_chunk_items).unwrap_or(i64::MAX),
-            *chunk_items,
+            i64::try_from(total_items).unwrap_or(i64::MAX),
+            chunk_items,
             omitted_items,
             &context.request.model,
             context.request.variant_params.clone(),
         );
+        cursor = next_cursor;
+        chunk_idx += 1;
         let outcome = stream_one(request, cancel.clone()).await;
         if *cancel.borrow() {
             return Err(HostError::Cancelled);
@@ -532,6 +516,42 @@ fn handle_compact_failure(
         );
     }
     Ok(())
+}
+
+/// 按给定字符预算从 `start` 起装填完整历史单元，返回 `(body, item_count, next_index)`。
+///
+/// 放不下的完整项保留在 `next_index` 顺延给下一块，绝不静默截断块尾；
+/// 仅单项本身超过 `max_chunk_chars` 时生成显式有界投影并推进 1 项。
+pub(crate) fn pack_next_compact_chunk(
+    items: &[ModelItem],
+    start: usize,
+    max_chunk_chars: usize,
+) -> Option<(String, usize, usize)> {
+    if start >= items.len() {
+        return None;
+    }
+    let budget = max_chunk_chars.max(1);
+    let mut cur = String::new();
+    let mut cur_chars = 0usize;
+    let mut idx = start;
+    while idx < items.len() {
+        let rendered = render_item_for_compact(&items[idx]);
+        let chars = rendered.chars().count();
+        if idx > start && cur_chars.saturating_add(chars) > budget {
+            break;
+        }
+        if chars > budget {
+            let clipped: String = rendered.chars().take(budget).collect();
+            cur.push_str(&clipped);
+            cur.push_str("\n[single item truncated to fit summary chunk budget]\n\n");
+            idx += 1;
+            break;
+        }
+        cur.push_str(&rendered);
+        cur_chars = cur_chars.saturating_add(chars);
+        idx += 1;
+    }
+    Some((cur, idx.saturating_sub(start), idx))
 }
 
 /// 估算已声明工具列表的序列化字符数（用于无实测锚点时的上下文占用回退估算）。

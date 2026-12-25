@@ -138,3 +138,18 @@ async fn micro_compact_strips_missing_image_suffix_for_replay_parity_and_skips_f
         "non-emergency micro-compact must be skipped when tools_explicitly_disabled"
     );
 }
+
+#[test]
+fn payback_estimate_matches_formula_and_guards_unknown_or_zero_inputs() {
+    // 设计文档 5.2 算例：S=10_000, D=100_000, F=$3, R=$0.15 => 100_000 * 2.85 / (10_000 * 0.15) = 190.0
+    let steps = estimate_payback_requests(10_000, Some(100_000), Some(3.0), Some(0.15))
+        .expect("valid payback");
+    assert!((steps - 190.0).abs() < 1e-9, "got {steps}");
+
+    // 边界保护：S=0、未知 D、未知价格、R=0、pF<=pR 均返回 None。
+    assert!(estimate_payback_requests(0, Some(100_000), Some(3.0), Some(0.15)).is_none());
+    assert!(estimate_payback_requests(10_000, None, Some(3.0), Some(0.15)).is_none());
+    assert!(estimate_payback_requests(10_000, Some(100_000), None, Some(0.15)).is_none());
+    assert!(estimate_payback_requests(10_000, Some(100_000), Some(3.0), Some(0.0)).is_none());
+    assert!(estimate_payback_requests(10_000, Some(100_000), Some(0.15), Some(0.15)).is_none());
+}
