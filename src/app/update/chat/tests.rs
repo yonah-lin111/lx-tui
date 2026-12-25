@@ -1236,6 +1236,7 @@ fn finish_model_selection_persists_default_model() {
             crate::app::effects::Effect::SaveModelChoice {
                 default_model: Some(saved),
                 recent: Some(recent),
+                ..
             } if *saved == selection && recent.first() == Some(&selection)
         )),
         "入队持久化默认模型与最近使用：{:?}",
@@ -1286,6 +1287,7 @@ fn try_send_pins_fallback_selection_and_records_recent_model() {
             crate::app::effects::Effect::SaveModelChoice {
                 default_model: None,
                 recent: Some(recent),
+                ..
             } if recent.first() == Some(&expected)
         )),
         "只记 recentModels，不改 defaultModel：{:?}",

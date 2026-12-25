@@ -247,6 +247,7 @@ fn slash_row(
                 let badge = entry.priority.as_str();
                 let badge_style = style::todo_priority_badge(entry.priority, entry.status);
                 let prefix_style = style::todo_group_connector(entry.status);
+                // 与右侧 Todo 面板及 Plan 步骤统一：未完成默认、进行中黄色、已完成灰色。
                 let text_style = match entry.status {
                     TodoStatus::Todo => style::text(),
                     TodoStatus::InProgress => style::todo_status_active(),

@@ -803,10 +803,11 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
 
     let amber = Color::Indexed(214);
     let accent_fg = style::accent().fg.expect("accent fg");
+    let active_fg = style::todo_status_active().fg.expect("active fg");
     let sel_bg = style::overlay_selection().bg.expect("selection bg");
     let open_fg = style::todo_status_open().fg.unwrap_or(Color::Reset);
 
-    // 第 1 张卡片（BoundCurrent + active，单行）：蓝色 ❯ + 橙色 [] + 蓝色 ~ + 蓝色 [current]，且保留选中底色。
+    // 第 1 张卡片（BoundCurrent + active，单行）：蓝色 ❯ + 橙色 [] + 黄色 ~ + 蓝色 [current]，且保留选中底色。
     let y0 = layout.content.y;
     let marker_x = find_col(y0, text::CURRENT_ITEM_MARKER);
     assert_eq!(buf[(marker_x, y0)].fg, accent_fg);
@@ -814,7 +815,7 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
     let bracket0_x = find_col(y0, "[~]");
     assert_eq!(buf[(bracket0_x, y0)].fg, amber);
     assert_eq!(buf[(bracket0_x, y0)].bg, sel_bg);
-    assert_eq!(buf[(bracket0_x + 1, y0)].fg, accent_fg);
+    assert_eq!(buf[(bracket0_x + 1, y0)].fg, active_fg);
     assert_eq!(buf[(bracket0_x + 1, y0)].bg, sel_bg);
     assert_eq!(buf[(bracket0_x + 2, y0)].fg, amber);
     assert_eq!(buf[(bracket0_x + 2, y0)].bg, sel_bg);
@@ -1266,7 +1267,7 @@ fn add_todo_chooser_highlights_builtin_and_custom_type_prefixes() {
     let ops_style = style::todo_type_prefix(TodoTypeColor::Purple, TodoStatus::Todo, false);
     assert_eq!(buf[(ops_x, ops_y)].fg, ops_style.fg.expect("ops fg"));
 
-    // 已完成条目：`add:` 仍带绿色前景且叠加 DIM + CROSSED_OUT。
+    // 已完成条目：`add:` 仍带绿色前景且叠加 DIM（不带删除线）。
     let (done_x, done_y) = find_row("add: already shipped");
     let done_style = style::todo_type_prefix(TodoTypeColor::Emerald, TodoStatus::Done, false);
     assert_eq!(
@@ -1275,7 +1276,7 @@ fn add_todo_chooser_highlights_builtin_and_custom_type_prefixes() {
     );
     assert!(buf[(done_x, done_y)].modifier.contains(Modifier::DIM));
     assert!(
-        buf[(done_x, done_y)]
+        !buf[(done_x, done_y)]
             .modifier
             .contains(Modifier::CROSSED_OUT)
     );

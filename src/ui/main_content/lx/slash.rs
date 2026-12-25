@@ -29,7 +29,15 @@ pub(super) fn items<'a>(
     time_labels: &'a [String],
     extra_tags: &'a [String],
 ) -> Vec<CommandItem<'a>> {
-    items_with_extra(panel, time_labels, extra_tags, &[], &[], None)
+    items_with_extra(
+        panel,
+        crate::app::state::LxEntry::Native,
+        time_labels,
+        extra_tags,
+        &[],
+        &[],
+        None,
+    )
 }
 
 /// 测试辅助：按与 `render` 完全同源的分组模型产出当前面板所有可见行标签（含分组头）。
@@ -41,9 +49,10 @@ pub(super) fn rendered_labels(panel: &crate::app::state::SlashPanel) -> Vec<Stri
     let time_labels = history_time_labels(panel);
     let dummy = Rect::new(0, 0, 80, 24);
     let (extra_labels, extra_previews, extra_tags, grouped_model) =
-        panel_extras(panel, dummy, dummy);
+        panel_extras(panel, crate::app::state::LxEntry::Native, dummy, dummy);
     items_with_extra(
         panel,
+        crate::app::state::LxEntry::Native,
         &time_labels,
         &extra_tags,
         &extra_labels,
@@ -54,7 +63,8 @@ pub(super) fn rendered_labels(panel: &crate::app::state::SlashPanel) -> Vec<Stri
     .map(|item| match item {
         CommandItem::Inline { label, .. }
         | CommandItem::McpRow { label, .. }
-        | CommandItem::Stacked { label, .. } => label.to_string(),
+        | CommandItem::Stacked { label, .. }
+        | CommandItem::ModelRow { label, .. } => label.to_string(),
         CommandItem::TreeRow { line1, .. } => line1.to_string(),
         CommandItem::SessionRow { label, .. } => label.to_string(),
     })
@@ -63,6 +73,7 @@ pub(super) fn rendered_labels(panel: &crate::app::state::SlashPanel) -> Vec<Stri
 
 fn items_with_extra<'a>(
     panel: &'a crate::app::state::SlashPanel,
+    entry: crate::app::state::LxEntry,
     time_labels: &'a [String],
     extra_tags: &'a [String],
     extra_labels: &'a [String],
@@ -85,7 +96,14 @@ fn items_with_extra<'a>(
                 },
             })
             .collect(),
-        SlashPanel::Model(picker) => slash_model::model_items(picker, grouped_model),
+        SlashPanel::Model(picker) => slash_model::model_items(
+            picker,
+            grouped_model,
+            matches!(
+                entry,
+                crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+            ),
+        ),
         SlashPanel::Permission(picker) => {
             if picker.is_filter_empty() {
                 return vec![CommandItem::Inline {
@@ -119,6 +137,67 @@ fn items_with_extra<'a>(
                 tag: "",
             })
             .collect(),
+        SlashPanel::Review(panel) => match &panel.stage {
+            crate::app::state::lx::slash_review::ReviewPanelStage::Presets => {
+                crate::app::state::lx::slash_review::ReviewPreset::ALL
+                    .iter()
+                    .map(|preset| match preset {
+                        crate::app::state::lx::slash_review::ReviewPreset::Uncommitted => {
+                            CommandItem::Inline {
+                                label: text::chat::LX_REVIEW_PRESET_UNCOMMITTED,
+                                preview: text::chat::LX_REVIEW_PRESET_UNCOMMITTED_DESC,
+                                tag: "",
+                            }
+                        }
+                        crate::app::state::lx::slash_review::ReviewPreset::BaseBranch => {
+                            CommandItem::Inline {
+                                label: text::chat::LX_REVIEW_PRESET_BASE_BRANCH,
+                                preview: text::chat::LX_REVIEW_PRESET_BASE_BRANCH_DESC,
+                                tag: panel.default_base_branch.as_deref().unwrap_or(""),
+                            }
+                        }
+                        crate::app::state::lx::slash_review::ReviewPreset::Commit => {
+                            CommandItem::Inline {
+                                label: text::chat::LX_REVIEW_PRESET_COMMIT,
+                                preview: text::chat::LX_REVIEW_PRESET_COMMIT_DESC,
+                                tag: "",
+                            }
+                        }
+                        crate::app::state::lx::slash_review::ReviewPreset::Custom => {
+                            CommandItem::Inline {
+                                label: text::chat::LX_REVIEW_PRESET_CUSTOM,
+                                preview: text::chat::LX_REVIEW_PRESET_CUSTOM_DESC,
+                                tag: "",
+                            }
+                        }
+                    })
+                    .collect()
+            }
+            crate::app::state::lx::slash_review::ReviewPanelStage::PickBaseBranch { branches } => {
+                branches
+                    .iter()
+                    .map(|branch| CommandItem::Inline {
+                        label: branch.as_str(),
+                        preview: "",
+                        tag: if panel.default_base_branch.as_deref() == Some(branch.as_str()) {
+                            "default"
+                        } else {
+                            ""
+                        },
+                    })
+                    .collect()
+            }
+            crate::app::state::lx::slash_review::ReviewPanelStage::PickCommit { commits } => {
+                commits
+                    .iter()
+                    .map(|(sha, subject)| CommandItem::Inline {
+                        label: sha.as_str(),
+                        preview: subject.as_str(),
+                        tag: "",
+                    })
+                    .collect()
+            }
+        },
         SlashPanel::History(history) => {
             if history.loading {
                 return vec![CommandItem::Inline {
@@ -393,6 +472,7 @@ fn action_label(action: crate::app::state::RewindAction) -> &'static str {
 /// 当前面板的额外标签、主列文案与预览文案（`/model` 与 `/agent` 走分组模型）。
 fn panel_extras(
     panel: &crate::app::state::SlashPanel,
+    entry: crate::app::state::LxEntry,
     input: Rect,
     area: Rect,
 ) -> (
@@ -407,7 +487,13 @@ fn panel_extras(
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            slash_model::build_model_panel_model(picker),
+            slash_model::build_model_panel_model(
+                picker,
+                matches!(
+                    entry,
+                    crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+                ),
+            ),
         ),
         SlashPanel::OpenClawAgent(agent_panel) => {
             if agent_panel.all_entries.is_empty() || agent_panel.is_filter_empty() {
@@ -556,7 +642,8 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
         crate::app::state::SlashPanel::Hooks(p) => p.item_count() == 0,
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
-        crate::app::state::SlashPanel::BuildReview(_) => false,
+        crate::app::state::SlashPanel::BuildReview(_)
+        | crate::app::state::SlashPanel::Review(_) => false,
         crate::app::state::SlashPanel::Cd(p) => super::slash_cd::is_placeholder(p),
         crate::app::state::SlashPanel::Move(p) => {
             p.loading || p.active_candidates().is_empty() || !p.has_matches()
@@ -642,7 +729,16 @@ fn view<'a>(
                 text::LX_MODEL_VARIANT_PANEL_TITLE
             },
             picker.window,
-            text::LX_SLASH_PANEL_FOOTER,
+            if matches!(picker.stage, ModelPickerStage::Models)
+                && matches!(
+                    entry,
+                    crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+                )
+            {
+                text::chat::LX_MODEL_PANEL_FOOTER
+            } else {
+                text::LX_SLASH_PANEL_FOOTER
+            },
         ),
         SlashPanel::Permission(picker) => (
             text::LX_PERMISSION_PANEL_TITLE,
@@ -654,6 +750,21 @@ fn view<'a>(
                 text::work_mode::LX_BUILD_REVIEW_HEADER
             } else {
                 text::work_mode::LX_BUILD_REVIEW_EMPTY_HEADER
+            },
+            panel.window,
+            text::LX_SLASH_PANEL_FOOTER,
+        ),
+        SlashPanel::Review(panel) => (
+            match &panel.stage {
+                crate::app::state::lx::slash_review::ReviewPanelStage::Presets => {
+                    text::chat::LX_REVIEW_PANEL_TITLE
+                }
+                crate::app::state::lx::slash_review::ReviewPanelStage::PickBaseBranch {
+                    ..
+                } => text::chat::LX_REVIEW_BRANCH_PANEL_TITLE,
+                crate::app::state::lx::slash_review::ReviewPanelStage::PickCommit { .. } => {
+                    text::chat::LX_REVIEW_COMMIT_PANEL_TITLE
+                }
             },
             panel.window,
             text::LX_SLASH_PANEL_FOOTER,
@@ -864,9 +975,11 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
         return Some(panel_layout);
     }
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
+    let (extra_labels, extra_previews, extra_tags, agent_model) =
+        panel_extras(panel, lx.entry, input, area);
     let items = items_with_extra(
         panel,
+        lx.entry,
         &time_labels,
         &extra_tags,
         &extra_labels,
@@ -932,9 +1045,11 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
         return model.vis_to_filtered.get(hit).copied().flatten();
     }
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
+    let (extra_labels, extra_previews, extra_tags, agent_model) =
+        panel_extras(panel, lx.entry, input, area);
     let items = items_with_extra(
         panel,
+        lx.entry,
         &time_labels,
         &extra_tags,
         &extra_labels,
@@ -960,6 +1075,73 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
     match agent_model {
         Some(model) => model.vis_to_filtered.get(hit).copied().flatten(),
         None => Some(hit),
+    }
+}
+
+/// `/model` 面板鼠标左键命中：区分点击右侧星标列（原地切换收藏）与点击条目主体（选中模型）。
+pub(crate) fn model_hit_at(
+    area: Rect,
+    lx: &Lx,
+    column: u16,
+    row: u16,
+) -> Option<slash_model::ModelHit> {
+    if super::approval::visible(lx) {
+        return None;
+    }
+    let editor = lx.active_editor();
+    let panel = editor.slash.as_ref()?;
+    let SlashPanel::Model(picker) = panel else {
+        return None;
+    };
+    let show_favorite_slot =
+        matches!(
+            lx.entry,
+            crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+        ) && matches!(picker.stage, crate::app::state::ModelPickerStage::Models)
+            && picker.stage_len() > 0
+            && !picker.is_filter_empty();
+    let input = super::input_rect(area, lx)?;
+    let time_labels = history_time_labels(panel);
+    let (extra_labels, extra_previews, extra_tags, grouped_model) =
+        panel_extras(panel, lx.entry, input, area);
+    let items = items_with_extra(
+        panel,
+        lx.entry,
+        &time_labels,
+        &extra_tags,
+        &extra_labels,
+        &extra_previews,
+        grouped_model.as_ref(),
+    );
+    let disabled = disabled_mask(panel, grouped_model.as_ref());
+    let context_lines = panel_context_lines(panel);
+    let layout = command_panel::layout(
+        area_of(input, area),
+        &view(
+            &items,
+            panel,
+            disabled.as_deref(),
+            grouped_model.as_ref(),
+            &context_lines,
+            lx.entry,
+            input,
+            area,
+        ),
+    )?;
+    let vis_hit = command_panel::item_at(&layout, &items, column, row)?;
+    let filtered_idx = match grouped_model {
+        Some(model) => model.vis_to_filtered.get(vis_hit).copied().flatten()?,
+        None => vis_hit,
+    };
+    if show_favorite_slot
+        && let Some((star_start, star_end)) =
+            command_panel::model_row_star_hit_range(layout.content.x, layout.content.width, true)
+        && column >= star_start
+        && column < star_end
+    {
+        Some(slash_model::ModelHit::ToggleFavorite(filtered_idx))
+    } else {
+        Some(slash_model::ModelHit::SelectModel(filtered_idx))
     }
 }
 
@@ -1013,9 +1195,11 @@ pub(super) fn render_with_openclaw(
         return;
     }
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
+    let (extra_labels, extra_previews, extra_tags, agent_model) =
+        panel_extras(panel, lx.entry, input, area);
     let items = items_with_extra(
         panel,
+        lx.entry,
         &time_labels,
         &extra_tags,
         &extra_labels,

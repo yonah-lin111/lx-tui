@@ -86,6 +86,20 @@ impl ModelsSnapshot {
         true
     }
 
+    /// 切换指定模型的收藏状态：按 `(provider, model)` 匹配；已收藏则移除返回 `false`，未收藏则插入头部返回 `true`。
+    pub fn toggle_favorite(&mut self, selection: &ModelSelection) -> bool {
+        let favs = &mut self.settings.favorite_models;
+        if let Some(pos) = favs
+            .iter()
+            .position(|item| item.provider == selection.provider && item.model == selection.model)
+        {
+            favs.remove(pos);
+            return false;
+        }
+        favs.insert(0, selection.clone());
+        true
+    }
+
     pub(crate) fn validated_selection(
         &self,
         selection: Option<&ModelSelection>,

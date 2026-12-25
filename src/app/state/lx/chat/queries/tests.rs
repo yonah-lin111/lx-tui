@@ -277,6 +277,7 @@ fn scan_summary_group_absorbs_trailing_streaming_and_finished_reasoning() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 2,
             anchor_step: 0,
@@ -298,6 +299,7 @@ fn scan_summary_group_absorbs_trailing_streaming_and_finished_reasoning() {
     assert_eq!(
         chat.scan_summary_group_in(1, &chat.messages[1], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 2,
             anchor_step: 0,
@@ -333,6 +335,7 @@ fn scan_summary_group_bridges_invisible_whitespace_text_without_splitting() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -358,6 +361,7 @@ fn scan_summary_group_bridges_invisible_whitespace_text_without_splitting() {
     assert_eq!(
         chat.scan_summary_group_in(1, &chat.messages[1], 1),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 6,
             anchor_step: 3,
@@ -385,6 +389,7 @@ fn scan_summary_group_stops_before_manually_expanded_trailing_reasoning_when_col
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 1,
             anchor_step: 0,
@@ -396,6 +401,7 @@ fn scan_summary_group_stops_before_manually_expanded_trailing_reasoning_when_col
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 3),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 3,
             end: 4,
             anchor_step: 3,
@@ -436,6 +442,7 @@ fn toggle_summary_group_clears_trailing_expanded_reasoning_across_whitespace_bri
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 5,
             anchor_step: 2,
@@ -481,6 +488,7 @@ fn toggle_summary_group_cleans_stale_inner_summary_slots_on_expand_and_collapse(
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -524,6 +532,7 @@ fn scan_summary_group_rejects_leading_manual_thought_and_bridges_newline_whitesp
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 3),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 3,
             end: 4,
             anchor_step: 3,
@@ -654,6 +663,7 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 5,
             anchor_step: 1,
@@ -698,6 +708,7 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
         assert_eq!(
             chat.scan_summary_group_in(msg_idx, &chat.messages[msg_idx], 0),
             Some(SummaryGroupSpan {
+                kind: SummaryGroupKind::Activity,
                 start: 0,
                 end: 1,
                 anchor_step: 0,
@@ -712,6 +723,7 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
         assert_eq!(
             chat.scan_summary_group_in(msg_idx, &chat.messages[msg_idx], 3),
             Some(SummaryGroupSpan {
+                kind: SummaryGroupKind::Activity,
                 start: 3,
                 end: 4,
                 anchor_step: 3,
@@ -747,6 +759,7 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
     assert_eq!(
         chat.scan_summary_group_in(idx_inline, &chat.messages[idx_inline], 2),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 2,
             end: 3,
             anchor_step: 2,
@@ -813,6 +826,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -831,6 +845,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -841,6 +856,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 1),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 3,
             anchor_step: 1,
@@ -874,6 +890,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         background.scan_summary_group_in(0, &background.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 2,
             anchor_step: 0,
@@ -884,6 +901,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         background.scan_summary_group_in(0, &background.messages[0], 1),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 2,
             anchor_step: 1,
@@ -937,6 +955,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         reloaded.scan_summary_group_in(0, &reloaded.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -947,6 +966,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         reloaded.scan_summary_group_in(0, &reloaded.messages[0], 1),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 3,
             anchor_step: 1,
@@ -957,6 +977,7 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         reloaded.scan_summary_group_in(0, &reloaded.messages[0], 2),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 2,
             end: 3,
             anchor_step: 2,
@@ -992,12 +1013,47 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         daemon_chat.scan_summary_group_in(0, &daemon_chat.messages[0], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 2,
             anchor_step: 0,
             anchor_call_id: "c_r".into(),
             expanded: false,
         })
+    );
+}
+
+#[test]
+fn toggle_summary_group_write_clears_inner_thinking_toggled_on_collapse() {
+    let mut chat = LxChat::default();
+    chat.messages.push(assistant_message(
+        "m_write",
+        0,
+        vec![
+            tool_step(0, "w1", "edit"),
+            tool_step(1, "w2", "write"),
+            thought_step(2),
+            tool_step(3, "w3", "edit"),
+        ],
+    ));
+    assert!(chat.toggle_summary_group("m_write", "w1"));
+    assert!(chat.summary_is_expanded("m_write", "w1"));
+    chat.thinking_toggled.push((0, 2, true));
+    assert!(
+        chat.thinking_toggled
+            .iter()
+            .any(|(m, s, _)| *m == 0 && *s == 2)
+    );
+
+    // 收起写工具大折叠组时必须清除组内后续思考块的手动展开记录。
+    assert!(chat.toggle_summary_group("m_write", "w1"));
+    assert!(!chat.summary_is_expanded("m_write", "w1"));
+    assert!(
+        !chat
+            .thinking_toggled
+            .iter()
+            .any(|(m, s, _)| *m == 0 && *s == 2),
+        "collapse must clear thinking_toggled inside write summary group"
     );
 }
 
@@ -1020,6 +1076,7 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 1),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 4,
             anchor_step: 1,
@@ -1043,6 +1100,7 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     assert_eq!(
         chat.scan_summary_group_in(1, &chat.messages[1], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 1,
             anchor_step: 0,
@@ -1068,6 +1126,7 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     assert_eq!(
         chat.scan_summary_group_in(2, &chat.messages[2], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 1,
             anchor_step: 0,
@@ -1079,6 +1138,7 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     assert_eq!(
         chat.scan_summary_group_in(2, &chat.messages[2], 2),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 2,
             end: 3,
             anchor_step: 2,
@@ -1098,6 +1158,7 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     assert_eq!(
         chat.scan_summary_group_in(3, &chat.messages[3], 0),
         Some(SummaryGroupSpan {
+            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 1,
             anchor_step: 0,

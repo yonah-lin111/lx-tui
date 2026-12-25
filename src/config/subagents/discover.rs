@@ -237,7 +237,7 @@ fn is_symlink_path(path: &Path) -> bool {
 
 fn validate_single_project_role(role: &CustomRoleConfig) -> Result<(), String> {
     let name = role.name.trim();
-    if matches!(name, "explorer" | "executor" | "monitor") {
+    if matches!(name, "explorer" | "executor" | "monitor" | "reviewer") {
         return Err(format!("role name '{name}' is reserved for built-in roles"));
     }
     if !is_valid_role_name(name) {

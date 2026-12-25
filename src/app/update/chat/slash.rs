@@ -8,7 +8,10 @@ use crate::ui::text;
 use super::session::{new_session, rename_session, resume_session, show_lx_hint};
 
 pub(super) use super::slash_model::variant_keys_for_pane;
-pub use super::slash_model::{apply_models_changed, persist_default_model, remember_model_used};
+pub use super::slash_model::{
+    apply_models_changed, persist_default_model, remember_model_used, toggle_model_picker_favorite,
+    toggle_model_picker_favorite_at,
+};
 use super::slash_model::{current_variant_index_for_pane, default_variant_index_for_pane};
 pub(crate) use super::slash_model::{finish_model_selection, next_pane_sequence};
 
@@ -142,6 +145,7 @@ fn apply_slash_confirm(state: &mut AppState, pane: PaneId, from_tab: bool) -> bo
             super::permission_switch::apply_permission_selection(state, pane, mode)
         }
         SlashPanel::BuildReview(_) => super::work_mode::apply_build_review_enter(state, pane),
+        SlashPanel::Review(_) => super::review::apply_review_panel_enter(state, pane),
         SlashPanel::Model(picker) => match &picker.stage {
             ModelPickerStage::Models => {
                 // 高亮位置是**过滤视图**内的位置，采纳时换算回原始候选索引。
@@ -427,6 +431,7 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
             }
             false
         }
+        SlashCommand::Review => super::review::open_review_panel(state, pane),
         SlashCommand::Cd => super::slash_cd::open_cd_panel(state, pane),
         SlashCommand::Move => super::slash_move::open_move_panel(state, pane),
         // `/btw` 与 AI Web `/report` 采纳后回显为带参命令，参数由用户继续输入。
@@ -813,6 +818,11 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
         }
         if command == crate::app::state::SlashCommand::Cd
             && super::slash_cd::open_cd_panel(state, pane)
+        {
+            return true;
+        }
+        if command == crate::app::state::SlashCommand::Review
+            && super::review::open_review_panel(state, pane)
         {
             return true;
         }

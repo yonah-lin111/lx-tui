@@ -644,7 +644,7 @@ fn subagents_tab_defaults_to_builtin_roles_without_events() {
         .into_iter()
         .map(|item| item.reference_target())
         .collect();
-    assert_eq!(names, vec!["explorer", "executor", "monitor"]);
+    assert_eq!(names, vec!["explorer", "executor", "monitor", "reviewer"]);
 }
 
 #[test]
@@ -734,6 +734,7 @@ fn subagents_tab_orders_active_runs_then_builtin_then_custom_roles() {
             "explorer",
             "executor",
             "monitor",
+            "reviewer",
             "project_helper",
             "user_helper",
         ],

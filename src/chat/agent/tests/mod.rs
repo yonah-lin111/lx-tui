@@ -38,11 +38,23 @@ fn role_parse_roundtrips_and_rejects_unknown() {
     assert_eq!(planner.base(), BaseRole::Explorer);
     assert!(!planner.is_builtin());
     assert!(!has_cjk(planner.system_prompt()));
-    let reviewer =
-        AgentRole::from_name_and_base("reviewer", Some(BaseRole::Executor)).expect("reviewer");
-    assert_eq!(reviewer.as_str(), "reviewer");
-    assert_eq!(reviewer.base(), BaseRole::Executor);
-    assert!(!reviewer.is_builtin());
+    let auditor =
+        AgentRole::from_name_and_base("auditor", Some(BaseRole::Executor)).expect("auditor");
+    assert_eq!(auditor.as_str(), "auditor");
+    assert_eq!(auditor.base(), BaseRole::Executor);
+    assert!(!auditor.is_builtin());
+    let reviewer = AgentRole::parse("reviewer").expect("builtin reviewer");
+    assert_eq!(reviewer, AgentRole::Reviewer);
+    assert_eq!(reviewer.base(), BaseRole::Reviewer);
+    assert!(reviewer.is_builtin());
+    assert_eq!(
+        ToolSurface::from_role_at_depth(AgentRole::Reviewer, 1, 1),
+        ToolSurface::Reviewer
+    );
+    assert_eq!(
+        ToolSurface::from_role_at_depth(AgentRole::Reviewer, 2, 2),
+        ToolSurface::Explorer
+    );
 }
 
 #[test]

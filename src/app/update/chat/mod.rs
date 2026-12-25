@@ -42,6 +42,7 @@ pub mod permission_switch;
 mod process;
 pub mod recap;
 pub mod report_fill;
+pub mod review;
 pub mod rewind;
 mod rewind_system;
 mod session;
@@ -161,6 +162,7 @@ pub use recap::{
 pub use report_fill::{
     GeneratedReportReady, fill_main_input, format_report_body, on_generated_report_ready,
 };
+pub use review::{apply_review_panel_enter, open_review_panel, try_submit_review_command};
 pub use rewind::{
     apply_enter as apply_rewind_enter, apply_input as apply_rewind_input,
     cancel_on_scroll as cancel_rewind_on_scroll, clear_expired_arms,
@@ -180,6 +182,7 @@ use slash::unknown_slash_command;
 pub use slash::{
     accept_slash_command, apply_models_changed, apply_slash_command, apply_slash_enter,
     open_history, open_model_picker, persist_default_model, remember_model_used,
+    toggle_model_picker_favorite, toggle_model_picker_favorite_at,
 };
 pub(crate) use slash::{apply_slash_tab, refresh_slash_panel};
 pub use slash_move::{
@@ -200,8 +203,8 @@ pub use subagent::{
 };
 pub use task_page::{
     close_task_page, on_process_listed, on_process_listed_for, on_task_output, on_task_output_for,
-    open_task_page, open_task_page_at, scroll_task_list, scroll_task_output, select_task_tab,
-    set_task_list_scroll, set_task_output_scroll, stop_selected_process,
+    open_task_page, open_task_page_at, open_task_page_on_tab, scroll_task_list, scroll_task_output,
+    select_task_tab, set_task_list_scroll, set_task_output_scroll, stop_selected_process,
 };
 pub use thinking::cycle_thinking_variant;
 pub use title::{
@@ -305,6 +308,10 @@ fn try_send_internal(
     if work_mode::try_submit_work_mode_command(state, pane) {
         return true;
     }
+    // `/review [instructions]`：无参打开交互目标面板，带参直接启动后台只读评审子代理。
+    if review::try_submit_review_command(state, pane) {
+        return true;
+    }
     let has_non_empty_lx_draft = state
         .pane_anywhere(pane)
         .is_some_and(|target| state.is_lx_pane(pane) && !target.lx.input.trim().is_empty());
@@ -318,27 +325,6 @@ fn try_send_internal(
     }
     // `/btw` 在排队/steer 之前拦截：生成期间也必须进入旁路，不注入主任务。
     if btw::try_submit_btw_command(state, pane) {
-        return true;
-    }
-    // Plan 模式存在未决 Build Approval 提案时，用户关闭面板后手动发普通文本消息：
-    // 不盲目以 Plan 模式发出（避免浪费一轮再被权限拦截），也不按自然语言隐式放权，
-    // 而是保留草稿并弹出二选一审批面板（批准切 Build 发送 / 按 Plan 修订反馈发送）。
-    if record_history
-        && prebuilt_attachments.is_none()
-        && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
-            let local = matches!(
-                target.lx.entry,
-                crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
-            );
-            let idle = !target.lx.chat.request.is_busy();
-            let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
-            let has_text = !target.lx.input.trim().is_empty();
-            (state.is_lx_pane(pane) && local && idle && in_plan && has_text)
-                .then(|| target.lx.pending_build_review.clone())
-                .flatten()
-        })
-    {
-        work_mode::open_build_review_with_draft(state, pane, req);
         return true;
     }
     // 仅本地命令在跑：普通聊天冻结入队，等结果落库后再发送。
@@ -447,6 +433,43 @@ fn try_send_internal(
     ) else {
         return true;
     };
+    // 发送已通过全部校验：若 Plan 模式存在未决 Build Approval 提案，在此自动作废（保留
+    // `plan_bound_docs`），并通过 `<turn_context><runtime_context>` 系统注入告知模型，
+    // 避免无效斜杠命令/缺模型/附件错误提前销毁提案。
+    if record_history
+        && !has_prebuilt_attachments
+        && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
+            let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
+            (in_plan && !draft.is_empty())
+                .then(|| target.lx.pending_build_review.clone())
+                .flatten()
+        })
+    {
+        for pane_id in state.all_pane_ids() {
+            if let Some(target) = state.pane_mut_anywhere(pane_id)
+                && target.lx.chat.session_id.as_deref() == Some(req.session_id.as_str())
+            {
+                target.lx.pending_build_review = None;
+                target.lx.dismissed_build_review_id = None;
+            }
+        }
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.superseded_build_review_title = Some(req.title.clone());
+        }
+        state
+            .effects
+            .push(crate::app::effects::Effect::ResolveBuildReview {
+                pane,
+                session_id: req.session_id,
+                request_id: req.request_id,
+                epoch: req.epoch,
+                content_version: req.content_version,
+                operation_id: crate::db::new_external_id("supersede-build-review"),
+                decision: crate::chat::work_mode::BuildReviewDecision::RequestChanges {
+                    feedback: String::new(),
+                },
+            });
+    }
     // 发送已通过全部校验：取消同会话在途 recap，避免旧回顾挂到推进后的时间线上。
     let _ = recap::cancel_pending_recap(state, pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {

@@ -400,6 +400,20 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     | super::super::state::SlashPanel::OpenClawQueue(_) => {
                         lx.slash = None;
                     }
+                    // `/review` 面板 Esc：二级分支/提交选择退回一级预设，一级预设关闭面板。
+                    super::super::state::SlashPanel::Review(_) => {
+                        let went_back =
+                            if let Some(super::super::state::SlashPanel::Review(panel)) =
+                                lx.slash.as_mut()
+                            {
+                                panel.back_to_presets()
+                            } else {
+                                false
+                            };
+                        if !went_back {
+                            lx.slash = None;
+                        }
+                    }
                     // Build 审批面板 Esc：关闭面板、保留输入框草稿并记住已关闭的提案 ID（防 SSE 重连重弹）。
                     super::super::state::SlashPanel::BuildReview(panel) => {
                         if let Some(req) = panel.request.as_ref() {
@@ -459,12 +473,19 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             // 命令候选面板：编辑键放行（继续输入过滤 / 删除 `/` 关闭）；二级面板同样放行，
             // 但过滤词改为输入框全文（见下方 `refresh_slash_filter`）。
             _ if editable => {}
-            // `/resume` 历史面板专属快捷键（`⇧↵` 编辑、`^C` 复制 id），排在编辑键放行之前。
+            // `/resume` 历史面板专属快捷键（`⇧↵` 编辑、`^C` 复制 id、`^F` 切换收藏），排在编辑键放行之前。
             command
                 if matches!(slash, super::super::state::SlashPanel::History(_))
                     && super::resume_edit::is_history_panel_shortcut(command) =>
             {
                 super::resume_edit::handle_history_panel_shortcut(state, pane_id, command);
+                return;
+            }
+            // `/model` 面板：`^F` 原地切换当前高亮模型收藏状态（保持面板打开）。
+            LxInput::ToggleFavorite
+                if matches!(slash, super::super::state::SlashPanel::Model(_)) =>
+            {
+                super::chat::toggle_model_picker_favorite(state, pane_id);
                 return;
             }
             // `/mcp` 面板：`Space` 原地切换当前高亮 MCP 启用/禁用（保持面板打开，不写入输入框）。

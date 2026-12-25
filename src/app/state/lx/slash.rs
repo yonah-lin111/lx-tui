@@ -24,7 +24,7 @@ pub use move_ws::{
 pub use openclaw::{AUTOMATION_COMMANDS, openclaw_command_entries};
 pub use parse::{
     active_argument_hint, active_argument_hint_for, parse_btw_command, parse_cd_command,
-    parse_rename_command, parse_report_command, slash_trigger,
+    parse_rename_command, parse_report_command, parse_review_command, slash_trigger,
 };
 pub(crate) use parse::{alias_prefix_score, command_score};
 pub use permission::{PermissionPicker, permission_candidates};
@@ -136,6 +136,8 @@ pub enum SlashCommand {
     Plan,
     /// `/build`：打开独立实施审批入口以切换回 Build 模式。
     Build,
+    /// `/review [instructions]`（别名 `/code-review`）：后台独立只读代码评审。
+    Review,
     /// `/cd [path]`（别名 `/dir`、`/cwd`）：切换当前会话工作目录。
     Cd,
     /// `/move`（别名 `/mv`）：将当前会话迁移到另一工作区。
@@ -156,7 +158,7 @@ pub enum SlashCommand {
 
 impl SlashCommand {
     /// 全部命令（固定顺序）。
-    pub const ALL: [SlashCommand; 20] = [
+    pub const ALL: [SlashCommand; 21] = [
         SlashCommand::Model,
         SlashCommand::Resume,
         SlashCommand::Fork,
@@ -174,6 +176,7 @@ impl SlashCommand {
         SlashCommand::Permission,
         SlashCommand::Plan,
         SlashCommand::Build,
+        SlashCommand::Review,
         SlashCommand::Cd,
         SlashCommand::Move,
         SlashCommand::Exit,
@@ -220,6 +223,7 @@ impl SlashCommand {
             Self::Permission => "permission",
             Self::Plan => "plan",
             Self::Build => "build",
+            Self::Review => "review",
             Self::Cd => "cd",
             Self::Move => "move",
             Self::Agent => "agent",
@@ -251,6 +255,7 @@ impl SlashCommand {
             Self::Permission => &["permissions", "sandbox"],
             Self::Plan => &[],
             Self::Build => &[],
+            Self::Review => &["code-review"],
             Self::Cd => &["dir", "cwd"],
             Self::Move => &["mv"],
             Self::Agent => &["agents"],
@@ -282,6 +287,7 @@ impl SlashCommand {
             Self::Permission => "/permission",
             Self::Plan => "/plan",
             Self::Build => "/build",
+            Self::Review => "/review",
             Self::Cd => "/cd",
             Self::Move => "/move",
             Self::Agent => "/agent",
@@ -313,6 +319,7 @@ impl SlashCommand {
             Self::Permission => crate::ui::text::LX_PERMISSION_COMMAND_DESC,
             Self::Plan => crate::ui::text::work_mode::LX_PLAN_COMMAND_DESC,
             Self::Build => crate::ui::text::work_mode::LX_BUILD_COMMAND_DESC,
+            Self::Review => crate::ui::text::chat::LX_REVIEW_COMMAND_DESC,
             Self::Cd => crate::ui::text::LX_CD_COMMAND_DESC,
             Self::Move => crate::ui::text::move_ws::LX_MOVE_COMMAND_DESC,
             Self::Agent => crate::ui::text::LX_AGENT_COMMAND_DESC,
@@ -336,6 +343,7 @@ impl SlashCommand {
             Self::Btw => Some("/btw "),
             Self::Plan => Some("/plan "),
             Self::Build => Some("/build "),
+            Self::Review => Some("/review "),
             Self::Cd => Some("/cd "),
             Self::Report => Some("/report "),
             _ => None,
@@ -349,6 +357,7 @@ impl SlashCommand {
             Self::Btw => Some(crate::ui::text::LX_BTW_ARG_HINT),
             Self::Plan => Some(crate::ui::text::work_mode::LX_PLAN_ARG_HINT),
             Self::Build => Some(crate::ui::text::work_mode::LX_BUILD_ARG_HINT),
+            Self::Review => Some(crate::ui::text::chat::LX_REVIEW_ARG_HINT),
             Self::Cd => Some(crate::ui::text::LX_CD_ARG_HINT),
             Self::Report => Some(crate::ui::text::detail::LX_REPORT_ARG_HINT),
             _ => None,
@@ -389,7 +398,10 @@ pub struct ModelPicker {
     pub stage: ModelPickerStage,
     /// 第一级候选：启用的 provider × 其模型（含展示名）。
     pub candidates: Vec<ModelCandidate>,
-    /// 最近使用且仍存在于 `candidates` 中的索引（按最近使用倒序去重，最多 `MODEL_PICKER_RECENT_LIMIT` 条）。
+    /// 用户收藏且仍存在于 `candidates` 中的索引（按收藏顺序去重）。
+    /// 非本地面板（`AiWeb` / `OpenClaw` / `for_provider`）保持为空，不渲染 `Favorites` 分组。
+    pub favorites: Vec<usize>,
+    /// 最近使用且仍存在于 `candidates` 中的索引（按最近使用倒序去重，且剔除已在 `favorites` 中的项，最多 `MODEL_PICKER_RECENT_LIMIT` 条）。
     /// 非本地面板（`AiWeb` / `OpenClaw` / `for_provider`）保持为空，不渲染 `Recent` 分组。
     pub recent: Vec<usize>,
     /// 当前生效的模型在 `candidates` 中的索引（行首 `❯` 与底色标记）；
@@ -412,16 +424,13 @@ pub struct ModelPicker {
 }
 
 impl ModelPicker {
-    /// 从 `settings.recent_models` 解析当前可用且去重的最近模型索引（最多 5 条）。
-    pub fn resolve_recent_indices(
+    /// 从 `settings.favorite_models` 解析当前可用且去重的收藏模型索引。
+    pub fn resolve_favorite_indices(
         candidates: &[ModelCandidate],
         settings: &AiSettings,
     ) -> Vec<usize> {
-        let mut out = Vec::with_capacity(MODEL_PICKER_RECENT_LIMIT);
-        for item in &settings.recent_models {
-            if out.len() >= MODEL_PICKER_RECENT_LIMIT {
-                break;
-            }
+        let mut out = Vec::new();
+        for item in &settings.favorite_models {
             if let Some(idx) = candidates.iter().position(|candidate| {
                 candidate.selection.provider == item.provider
                     && candidate.selection.model == item.model
@@ -433,13 +442,37 @@ impl ModelPicker {
         out
     }
 
-    /// 构造本地全量 `/model` 面板：含 `Recent` 分组与去重后的 `All models` 顺序，
+    /// 从 `settings.recent_models` 解析当前可用且去重的最近模型索引（排除已收藏项，最多 5 条）。
+    pub fn resolve_recent_indices(
+        candidates: &[ModelCandidate],
+        settings: &AiSettings,
+    ) -> Vec<usize> {
+        let favorites = Self::resolve_favorite_indices(candidates, settings);
+        let mut out = Vec::with_capacity(MODEL_PICKER_RECENT_LIMIT);
+        for item in &settings.recent_models {
+            if out.len() >= MODEL_PICKER_RECENT_LIMIT {
+                break;
+            }
+            if let Some(idx) = candidates.iter().position(|candidate| {
+                candidate.selection.provider == item.provider
+                    && candidate.selection.model == item.model
+            }) && !favorites.contains(&idx)
+                && !out.contains(&idx)
+            {
+                out.push(idx);
+            }
+        }
+        out
+    }
+
+    /// 构造本地全量 `/model` 面板：含 `Favorites` / `Recent` 分组与去重后的 `All models` 顺序，
     /// 并把高亮初始定位到当前生效模型在 `filtered` 中的位置。
     pub fn for_local(settings: &AiSettings, current: Option<&ModelSelection>) -> Option<Self> {
         let candidates = Self::candidates(settings);
         if candidates.is_empty() {
             return None;
         }
+        let favorites = Self::resolve_favorite_indices(&candidates, settings);
         let recent = Self::resolve_recent_indices(&candidates, settings);
         let current_index = current.and_then(|selection| {
             candidates.iter().position(|candidate| {
@@ -450,6 +483,7 @@ impl ModelPicker {
         let mut picker = Self {
             stage: ModelPickerStage::Models,
             candidates,
+            favorites,
             recent,
             current: current_index,
             current_variant: None,
@@ -491,6 +525,7 @@ impl ModelPicker {
         ModelPicker {
             stage: ModelPickerStage::Models,
             candidates,
+            favorites: Vec::new(),
             recent: Vec::new(),
             current: current_index,
             current_variant: None,
@@ -532,25 +567,35 @@ impl ModelPicker {
 }
 
 impl ModelPicker {
-    /// 当前是否处于「展示 `Recent` 分组头」的无过滤态。
+    /// 当前候选索引是否已收藏。
+    pub fn is_favorite(&self, candidate_index: usize) -> bool {
+        self.favorites.contains(&candidate_index)
+    }
+
+    /// 当前是否处于「展示分组头（`Favorites` / `Recent` / `All models`）」的无过滤态。
     pub fn has_recent_sections(&self) -> bool {
         matches!(self.stage, ModelPickerStage::Models)
             && self.filter.trim().is_empty()
-            && !self.recent.is_empty()
+            && (!self.favorites.is_empty() || !self.recent.is_empty())
     }
 
-    /// 无过滤词时的完整候选视图顺序：`Recent` 置顶，下方 `All models` 自动剔除 `Recent` 项。
+    /// 无过滤词时的完整候选视图顺序：`Favorites` -> `Recent` -> `All models`（严格去重）。
     pub fn unfiltered_order(&self) -> Vec<usize> {
         match &self.stage {
             ModelPickerStage::Variants { variants, .. } => (0..variants.len()).collect(),
             ModelPickerStage::Models => {
-                if self.recent.is_empty() {
+                if self.favorites.is_empty() && self.recent.is_empty() {
                     return (0..self.candidates.len()).collect();
                 }
                 let mut out = Vec::with_capacity(self.candidates.len());
-                out.extend(self.recent.iter().copied());
+                out.extend(self.favorites.iter().copied());
+                for &idx in &self.recent {
+                    if !self.favorites.contains(&idx) {
+                        out.push(idx);
+                    }
+                }
                 for idx in 0..self.candidates.len() {
-                    if !self.recent.contains(&idx) {
+                    if !self.favorites.contains(&idx) && !self.recent.contains(&idx) {
                         out.push(idx);
                     }
                 }
@@ -628,6 +673,7 @@ impl ModelPicker {
             return false;
         }
         let next_candidates = Self::candidates(settings);
+        let next_favorites = Self::resolve_favorite_indices(&next_candidates, settings);
         let next_recent = Self::resolve_recent_indices(&next_candidates, settings);
         let next_current = current_selection.and_then(|selection| {
             next_candidates.iter().position(|candidate| {
@@ -636,6 +682,7 @@ impl ModelPicker {
             })
         });
         if self.candidates == next_candidates
+            && self.favorites == next_favorites
             && self.recent == next_recent
             && self.current == next_current
         {
@@ -646,6 +693,7 @@ impl ModelPicker {
             .map(|c| (c.selection.provider.clone(), c.selection.model.clone()));
         let had_viewport = self.window.viewport;
         self.candidates = next_candidates;
+        self.favorites = next_favorites;
         self.recent = next_recent;
         self.current = next_current;
         let query = self.filter.clone();
@@ -718,6 +766,8 @@ pub enum SlashPanel {
     Permission(Box<PermissionPicker>),
     /// `/build` 与 `request_build` 共享的独立实施审批面板。
     BuildReview(Box<super::work_mode::BuildReviewPanel>),
+    /// `/review` 交互目标选择面板（4 项预设 + 基线分支/提交二级选择）。
+    Review(Box<super::slash_review::ReviewPanel>),
     /// `/cd` 二级目录选择面板（原项目置顶 + 会话历史切换倒序）。
     Cd(Box<CdPanel>),
     /// `/move` 双 Tab 会话工作区迁移面板。
@@ -827,6 +877,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.item_count(),
             Self::Permission(picker) => picker.candidate_count(),
             Self::BuildReview(panel) => panel.options.len(),
+            Self::Review(panel) => panel.len(),
             Self::Cd(panel) => panel.filtered.len(),
             Self::Move(panel) => panel.active_filtered().len(),
             Self::OpenClawAgent(panel) => panel.filtered.len(),
@@ -850,6 +901,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.window,
             Self::Permission(picker) => picker.window,
             Self::BuildReview(panel) => panel.window,
+            Self::Review(panel) => panel.window,
             Self::Cd(panel) => panel.window,
             Self::Move(panel) => panel.window,
             Self::OpenClawAgent(panel) => panel.window,
@@ -885,6 +937,7 @@ impl SlashPanel {
             Self::Hooks(_) => None,
             Self::Permission(picker) => picker.current_index(),
             Self::BuildReview(_) => None,
+            Self::Review(_) => None,
             Self::Cd(panel) => panel.current_index(),
             Self::Move(panel) => panel.current_index(),
             Self::OpenClawAgent(panel) => panel.current_filtered_index(),
@@ -910,6 +963,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.window = window,
             Self::Permission(picker) => picker.window = window,
             Self::BuildReview(panel) => panel.window = window,
+            Self::Review(panel) => panel.window = window,
             Self::Cd(panel) => panel.window = window,
             Self::Move(panel) => panel.window = window,
             Self::OpenClawAgent(panel) => panel.sync_window(window),

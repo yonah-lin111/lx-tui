@@ -583,10 +583,29 @@ impl ExecSubagentPool {
                     crate::chat::agent::ROOT_AGENT_PATH.to_string(),
                 )
             });
-        let max_depth = self
+        let tree_records = db
+            .list_subagent_tree(&self.workspace, &root_session)
+            .or_else(|_| db.list_subagents(&self.workspace, &self.parent_session_id))
+            .unwrap_or_default();
+        let caller_is_reviewer = tree_records
+            .iter()
+            .find(|record| record.child_session_id == self.parent_session_id)
+            .and_then(|record| self.subagents_config.resolve_role(record.role.as_str()))
+            .is_some_and(|spec| spec.base_role == crate::chat::agent::BaseRole::Reviewer);
+        if caller_is_reviewer && role.base() != crate::chat::agent::BaseRole::Explorer {
+            return Err(failed(
+                "reviewer subagents may only spawn explorer subagents",
+            ));
+        }
+        let configured_max_depth = self
             .subagents_config
             .max_depth
             .clamp(1, crate::config::subagents::MAX_AGENT_DEPTH_LIMIT);
+        let max_depth = if caller_is_reviewer {
+            configured_max_depth.max(2)
+        } else {
+            configured_max_depth
+        };
         let next_depth = caller_depth.saturating_add(1);
         if next_depth > max_depth {
             return Err(failed(DEPTH_LIMIT_REACHED_CODE));
@@ -595,7 +614,12 @@ impl ExecSubagentPool {
             .subagents_config
             .max_concurrent
             .clamp(1, crate::config::subagents::MAX_CONCURRENT_SUBAGENTS_LIMIT);
-        if self.running.len() >= max_concurrent {
+        let effective_max_concurrent = if caller_is_reviewer {
+            max_concurrent.max(crate::chat::agent::MAX_CONCURRENT_SUBAGENTS)
+        } else {
+            max_concurrent
+        };
+        if self.running.len() >= effective_max_concurrent {
             return Err(failed(LIMIT_REACHED_CODE));
         }
         let locked = role_spec.lock_model && role_spec.default_model.is_some();
@@ -611,10 +635,6 @@ impl ExecSubagentPool {
             effective_model_override,
             effective_effort_override,
         )?;
-        let tree_records = db
-            .list_subagent_tree(&self.workspace, &root_session)
-            .or_else(|_| db.list_subagents(&self.workspace, &self.parent_session_id))
-            .unwrap_or_default();
         let used_nicknames: Vec<String> = tree_records
             .iter()
             .filter_map(|record| record.nickname.clone())

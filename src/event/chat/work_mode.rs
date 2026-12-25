@@ -133,7 +133,8 @@ pub(super) fn resolve_build_review(
                     true
                 }
                 Ok(false) => {
-                    // 并发裁决下另一端已批准/消费该提案：回读 DB 权威模式，绝不把计划修订误发为 Build 轮次。
+                    // 并发裁决下另一端已批准/消费该提案：回读 DB 权威模式，并撤回同 tick 已入队的
+                    // BeginChatTurn，绝不把 Plan 跟进消息误发为 Build 轮次。
                     if let Ok(authoritative) = db.session_work_mode(session_id) {
                         update::work_mode::sync_work_mode_across_panes(
                             state,
@@ -145,6 +146,29 @@ pub(super) fn resolve_build_review(
                             Some(authoritative.bound_docs),
                             authoritative.pending_review,
                         );
+                        if authoritative.mode != crate::chat::work_mode::WorkMode::Plan {
+                            state.effects.retain(|eff| {
+                                !matches!(
+                                    eff,
+                                    crate::app::effects::Effect::BeginChatTurn {
+                                        pane: p,
+                                        session_id: sid,
+                                        ..
+                                    } if *p == pane && sid.as_deref() == Some(session_id)
+                                )
+                            });
+                            if let Some(target) = state.pane_mut_anywhere(pane)
+                                && target.lx.chat.session_id.as_deref() == Some(session_id)
+                            {
+                                target.lx.superseded_build_review_title = None;
+                                if matches!(
+                                    target.lx.chat.request,
+                                    crate::app::state::RequestState::Committing { .. }
+                                ) {
+                                    target.lx.chat.request = crate::app::state::RequestState::Idle;
+                                }
+                            }
+                        }
                     }
                     update::show_lx_toast(
                         state,

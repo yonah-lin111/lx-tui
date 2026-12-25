@@ -20,6 +20,7 @@ mod path;
 mod permission_switch;
 mod prompts;
 mod report;
+pub mod review_prompt;
 mod role;
 mod status;
 
@@ -46,6 +47,7 @@ pub use report::{
     reports_from_json, reports_to_json, sanitize_report_text, subagent_report_header,
     synthesize_partial_report_body, truncate_report_body, web_report_header,
 };
+pub use review_prompt::{ReviewTarget, build_review_prompt, review_title};
 pub use role::{AgentRole, BaseRole, MAX_ROLE_NAME_LEN, is_valid_role_name};
 pub use status::*;
 
@@ -67,6 +69,8 @@ pub enum ToolSurface {
     ExecutorCoordinator,
     /// 专职监控子 agent：4 项工具（`read`, `search`, `exec_command`, `write_stdin`），任何深度均不含写文件与控制工具。
     Monitor,
+    /// 只读代码评审子 agent：`explorer` 只读工具集 + 7 个子 agent 控制工具（硬限制仅可派发 `explorer`）。
+    Reviewer,
     /// CLI exec 无头主 agent：剔除交互式 ask/ask_async + 计划审批后的全部主工具（18 项）。
     ExecMain,
     /// 旁路问答（`/btw`）：只读文件检索与时间，不暴露进程、写入或控制工具。
@@ -189,6 +193,22 @@ const EXECUTOR_COORDINATOR_TOOLS: [&str; 15] = [
 /// monitor 工具名白名单（5 项：只读文件检索 + 命令执行/轮询，严禁 edit/write 与控制工具）。
 pub const MONITOR_TOOLS: [&str; 5] = ["read", "search", "glob", "exec_command", "write_stdin"];
 
+/// reviewer 工具名白名单（12 项：`EXPLORER_TOOLS` 5 项只读工具 + 7 个子 agent 控制工具，仅允许派发 `explorer`）。
+pub const REVIEWER_TOOLS: [&str; 12] = [
+    "read",
+    "search",
+    "glob",
+    "web_search",
+    "inspect_command",
+    "spawn_agent",
+    "send_input",
+    "interrupt_agent",
+    "resume_agent",
+    "close_agent",
+    "list_agents",
+    "cancel_agent_input",
+];
+
 /// 旁路问答工具名（4 项：只读检索 + 时间；不含进程、写入、提问与控制工具）。
 pub const BTW_TOOLS: [&str; 4] = ["read", "search", "glob", "curr_time"];
 
@@ -202,6 +222,7 @@ impl ToolSurface {
             Self::Executor => &EXECUTOR_TOOLS,
             Self::ExecutorCoordinator => &EXECUTOR_COORDINATOR_TOOLS,
             Self::Monitor => &MONITOR_TOOLS,
+            Self::Reviewer => &REVIEWER_TOOLS,
             Self::ExecMain => &EXEC_MAIN_TOOLS,
             Self::Btw => &BTW_TOOLS,
         }
@@ -213,15 +234,25 @@ impl ToolSurface {
             BaseRole::Explorer => Self::Explorer,
             BaseRole::Executor => Self::Executor,
             BaseRole::Monitor => Self::Monitor,
+            BaseRole::Reviewer => Self::Reviewer,
         }
     }
 
     /// 角色在指定深度下的工具面：`Executor` 仅在 `depth < max_depth` 时获得控制工具；
+    /// `Reviewer` 在 `depth < max_depth`（或至少深度 1 -> 2）时获得只读 + 委派工具（硬限制仅可派发 `explorer`）；
     /// `Explorer` 与 `Monitor` 在任何深度均为叶子节点。
     pub const fn from_role_at_depth(role: AgentRole, depth: usize, max_depth: usize) -> Self {
         match role.base() {
             BaseRole::Explorer => Self::Explorer,
             BaseRole::Monitor => Self::Monitor,
+            BaseRole::Reviewer => {
+                let effective_max = if max_depth < 2 { 2 } else { max_depth };
+                if depth < effective_max {
+                    Self::Reviewer
+                } else {
+                    Self::Explorer
+                }
+            }
             BaseRole::Executor => {
                 if depth < max_depth {
                     Self::ExecutorCoordinator

@@ -185,6 +185,7 @@ fn session_loaded_records_recent_model_without_touching_default() {
             crate::app::effects::Effect::SaveModelChoice {
                 default_model: None,
                 recent: Some(recent),
+                ..
             } if recent.first() == Some(&selection)
         )),
         "只落盘 recentModels：{:?}",

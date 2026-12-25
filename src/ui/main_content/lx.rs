@@ -27,7 +27,9 @@ mod slash_hooks;
 mod slash_model;
 mod slash_move;
 
+pub(crate) use slash::model_hit_at;
 pub(crate) use slash_history::{HistoryHit, history_hit_at};
+pub(crate) use slash_model::ModelHit;
 pub(crate) use slash_move::tab_at as slash_tab_at;
 
 pub(crate) use approval::{
@@ -90,6 +92,17 @@ pub(crate) use history_hit::{
     task_external_card_target_at, user_action_at, visible_user_message_rects,
 };
 pub(crate) use slash::{item_at as slash_item_at, layout as slash_layout};
+
+/// 底部状态栏运行指标（`process / subagent / external / blocked`）点击命中检测。
+pub(crate) fn status_activity_hit(
+    area: Rect,
+    lx: &Lx,
+    column: u16,
+    row: u16,
+) -> Option<crate::app::state::TaskTab> {
+    let lay = layout(area, lx);
+    status::status_activity_hit(lay.bottom_bar?, lx, column, row)
+}
 
 use grid::{CONTINUATION, Grid};
 

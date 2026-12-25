@@ -195,15 +195,11 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     for (step, status) in &view.steps {
         let marker = text::agent::plan_marker(*status);
-        // 「进行中」与其它运行中工具同档（橙黄）；完成用 dim，待办同步 Crisp Slate 阅读正文色 `#dce2ec`。
-        let step_style = match status {
-            PlanStepView::Completed => style::agent_step_detail(),
-            PlanStepView::InProgress => style::chat_tool_verb_running(),
-            PlanStepView::Pending => style::md_read_body(),
-        };
-        let marker_style = match status {
-            PlanStepView::InProgress => style::chat_step_label_alive(),
-            _ => style::agent_step_detail(),
+        // 与右侧 Todo 与 Prompt Todo 条目样式统一：`[ ]` 默认正文色、`[~]` 黄色、`[x]` 灰色（无删除线）。
+        let (marker_style, step_style) = match status {
+            PlanStepView::Pending => (style::todo_status_open(), style::text()),
+            PlanStepView::InProgress => (style::todo_status_active(), style::todo_status_active()),
+            PlanStepView::Completed => (style::todo_status_done(), style::todo_status_done()),
         };
         let cleaned = single_line(step, EXPLANATION_SAMPLE_CHARS);
         if !can_hang {

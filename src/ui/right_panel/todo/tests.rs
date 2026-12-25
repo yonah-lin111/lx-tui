@@ -409,7 +409,7 @@ fn selected_row_uses_selection_style_without_inheriting_border_accent() {
 }
 
 #[test]
-fn done_row_is_muted_and_crossed_out() {
+fn done_row_is_muted_without_strikethrough() {
     let mut state = AppState::demo();
     let area = panel(38);
     state
@@ -422,8 +422,8 @@ fn done_row_is_muted_and_crossed_out() {
     for offset in 0..u16::try_from("finished".len()).unwrap_or(u16::MAX) {
         let cell = &buffer[(text_x.saturating_add(offset), list.y)];
         assert!(
-            cell.modifier.contains(Modifier::CROSSED_OUT),
-            "已完成行正文必须带删除线: {cell:?}"
+            !cell.modifier.contains(Modifier::CROSSED_OUT),
+            "已完成行正文不应带删除线: {cell:?}"
         );
         assert!(
             cell.modifier.contains(Modifier::DIM),

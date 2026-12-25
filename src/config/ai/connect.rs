@@ -559,7 +559,7 @@ pub fn load_runtime_ai(ai_path: &Path) -> Result<Option<AiSettings>, AiConfigErr
 }
 
 /// 运行时加载：`defaultModel` 悬空时清理而不是让整份运行时配置失效。
-fn load_custom_for_runtime(ai_path: &Path) -> Result<Option<AiSettings>, AiConfigError> {
+pub(crate) fn load_custom_for_runtime(ai_path: &Path) -> Result<Option<AiSettings>, AiConfigError> {
     let text = match std::fs::read_to_string(ai_path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

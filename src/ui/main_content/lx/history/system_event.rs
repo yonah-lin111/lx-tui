@@ -188,6 +188,25 @@ impl SystemCard {
         &self.extra_clicks
     }
 
+    /// 指定树体节点的精确点击区（相对卡首，兼容标题与节点多行折行及文字宽度）。
+    pub(super) fn node_click_span(&self, node_index: usize) -> Option<ClickSpan> {
+        let start = *self.body.node_rows.get(node_index)?;
+        let end = self
+            .body
+            .node_rows
+            .get(node_index + 1)
+            .copied()
+            .unwrap_or(self.body.rows.len());
+        if end <= start {
+            return None;
+        }
+        Some(ClickSpan {
+            offset: self.header.len().saturating_add(start),
+            rows: end - start,
+            cols: self.body.row_cols().get(start..end).unwrap_or(&[]).to_vec(),
+        })
+    }
+
     /// 绘制并推进内容行号；行数恒等于 [`Self::rows`]。
     pub(super) fn draw(
         &self,

@@ -602,6 +602,7 @@ fn status_style(status: TodoStatus) -> Style {
 }
 
 fn text_style(status: TodoStatus) -> Style {
+    // 与右侧 Todo 面板及 Plan 步骤统一：未完成默认、进行中黄色、已完成灰色。
     match status {
         TodoStatus::Todo => style::text(),
         TodoStatus::InProgress => style::todo_status_active(),

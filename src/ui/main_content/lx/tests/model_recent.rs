@@ -33,6 +33,7 @@ fn grouped_model_lx(models: &[(&str, &str)], recent: Vec<usize>, current: Option
     let mut picker = ModelPicker {
         stage: ModelPickerStage::Models,
         candidates,
+        favorites: Vec::new(),
         recent,
         current,
         current_variant: None,
@@ -290,4 +291,120 @@ fn explicit_viewport_on_all_models_first_item_keeps_yellow_header_and_no_oscilla
     assert_eq!(labels[0], text::chat::LX_MODEL_SECTION_RECENT);
     assert_eq!(labels[4], text::chat::LX_MODEL_SECTION_ALL);
     assert_eq!(labels[5], "Model 3");
+}
+
+#[test]
+fn favorites_recent_all_sections_dedup_and_star_click_hits_toggle_favorite() {
+    let area = Rect::new(0, 0, 80, 24);
+    let mut lx = grouped_model_lx(
+        &[
+            ("GPT-5", "OpenAI"),
+            ("Gemini 4 Neon", "Google"),
+            ("Claude Sonnet 4", "Anthropic"),
+            ("DeepSeek R1", "DeepSeek"),
+        ],
+        vec![1, 2],
+        Some(0),
+    );
+    if let Some(SlashPanel::Model(picker)) = lx.slash.as_mut() {
+        // 收藏 index 2（原本也在 recent 中）：应只在 Favorites 出现，从 Recent 中去重。
+        picker.favorites = vec![2];
+        picker.recent = vec![1];
+        picker.filtered = picker.unfiltered_order();
+        picker.window = PanelWindow::new(0);
+    }
+
+    let panel = lx.slash.as_ref().expect("slash panel");
+    let labels = super::slash::rendered_labels(panel);
+    assert_eq!(labels[0], text::chat::LX_MODEL_SECTION_FAVORITES);
+    assert_eq!(labels[1], "Claude Sonnet 4");
+    assert_eq!(labels[2], text::chat::LX_MODEL_SECTION_RECENT);
+    assert_eq!(labels[3], "Gemini 4 Neon");
+    assert_eq!(labels[4], text::chat::LX_MODEL_SECTION_ALL);
+    assert_eq!(labels[5], "GPT-5");
+    assert_eq!(labels[6], "DeepSeek R1");
+
+    let mut buf = Buffer::empty(area);
+    let mut cache = PaneCache::default();
+    render(area, &mut buf, &lx, true, None, &mut cache);
+    let lines = buffer_lines(&buf, area);
+    let fav_row_y = lines
+        .iter()
+        .position(|line| line.contains("Claude Sonnet 4"))
+        .expect("favorite model row") as u16;
+    assert!(
+        lines[usize::from(fav_row_y)].contains(text::chat::SESSION_FAVORITE_STAR),
+        "收藏模型行应渲染星标：{:?}",
+        lines[usize::from(fav_row_y)]
+    );
+
+    let lay = slash_layout(area, &lx).expect("layout");
+    let star_x = lay.content.x + lay.content.width - 1;
+    assert_eq!(
+        model_hit_at(area, &lx, star_x, fav_row_y),
+        Some(ModelHit::ToggleFavorite(0)),
+        "点击右侧星标列应命中 ToggleFavorite"
+    );
+    assert_eq!(
+        model_hit_at(area, &lx, lay.content.x + 3, fav_row_y),
+        Some(ModelHit::SelectModel(0)),
+        "点击条目主体应命中 SelectModel"
+    );
+}
+
+#[test]
+fn ctrl_f_toggles_model_favorite_in_place_without_closing_panel() {
+    let mut state = crate::app::state::AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    let ai_json = r#"{
+        "ai": {
+            "enabled_providers": ["p"],
+            "providers": {
+                "p": {
+                    "id": "p",
+                    "name": "Provider",
+                    "type": "openai",
+                    "npm": "@ai-sdk/openai-compatible",
+                    "options": { "apiKey": "k", "baseURL": "https://api.example.com/v1" },
+                    "models": {
+                        "alpha": { "id": "alpha", "name": "alpha" },
+                        "beta": { "id": "beta", "name": "beta" }
+                    }
+                }
+            }
+        }
+    }"#;
+    state.models.settings =
+        crate::config::ai::parse_ai(ai_json).expect("parse ai settings for favorite test");
+    assert!(crate::app::update::open_model_picker(&mut state, pane));
+
+    // Ctrl+F 原地收藏，面板保持打开并落盘 favoriteModels。
+    crate::app::update::apply_lx_input(&mut state, crate::app::actions::LxInput::ToggleFavorite);
+    assert!(
+        matches!(
+            state.pane_anywhere(pane).and_then(|t| t.lx.slash.as_ref()),
+            Some(SlashPanel::Model(p)) if p.favorites.len() == 1
+        ),
+        "Ctrl+F 后应保持面板打开且收藏数=1"
+    );
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            crate::app::effects::Effect::SaveModelChoice {
+                favorites: Some(favs),
+                ..
+            } if favs.len() == 1
+        )),
+        "应入队 SaveModelChoice.favorites"
+    );
+
+    // 再次 Ctrl+F 原地取消收藏。
+    crate::app::update::apply_lx_input(&mut state, crate::app::actions::LxInput::ToggleFavorite);
+    assert!(
+        matches!(
+            state.pane_anywhere(pane).and_then(|t| t.lx.slash.as_ref()),
+            Some(SlashPanel::Model(p)) if p.favorites.is_empty()
+        ),
+        "再次 Ctrl+F 应取消收藏且保持面板打开"
+    );
 }

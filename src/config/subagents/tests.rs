@@ -41,7 +41,10 @@ fn missing_file_returns_none_and_default_section_resolves_builtins() {
     let executor = section.resolve_role("executor").expect("executor");
     assert_eq!(executor.base_role, BaseRole::Executor);
     assert!(executor.is_builtin);
-    assert_eq!(section.resolve_role("reviewer"), None);
+    let reviewer = section.resolve_role("reviewer").expect("reviewer");
+    assert_eq!(reviewer.base_role, BaseRole::Reviewer);
+    assert!(reviewer.is_builtin);
+    assert_eq!(section.resolve_role("nonexistent_custom"), None);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -69,12 +72,13 @@ fn save_and_load_round_trip_with_builtin_overrides_and_custom_roles() {
                 },
                 executor: RoleOverrideConfig::default(),
                 monitor: RoleOverrideConfig::default(),
+                reviewer: RoleOverrideConfig::default(),
             },
             roles: vec![CustomRoleConfig {
-                name: "reviewer".into(),
+                name: "auditor".into(),
                 base_role: BaseRole::Explorer,
-                description: "Strict security and regression reviewer.".into(),
-                system_prompt: "You are a code reviewer.".into(),
+                description: "Strict security and regression auditor.".into(),
+                system_prompt: "You are a code auditor.".into(),
                 model: Some(ModelSelection {
                     provider: "anthropic".into(),
                     model: "claude-sonnet-4-5".into(),
@@ -101,17 +105,17 @@ fn save_and_load_round_trip_with_builtin_overrides_and_custom_roles() {
         vec!["Turing".to_string(), "Curie".to_string()]
     );
 
-    let reviewer = loaded
+    let auditor = loaded
         .subagents
-        .resolve_role("reviewer")
-        .expect("reviewer resolved");
-    assert_eq!(reviewer.base_role, BaseRole::Explorer);
-    assert!(!reviewer.is_builtin);
+        .resolve_role("auditor")
+        .expect("auditor resolved");
+    assert_eq!(auditor.base_role, BaseRole::Explorer);
+    assert!(!auditor.is_builtin);
     assert_eq!(
-        reviewer.system_prompt_override.as_deref(),
-        Some("You are a code reviewer.")
+        auditor.system_prompt_override.as_deref(),
+        Some("You are a code auditor.")
     );
-    assert_eq!(loaded.subagents.all_roles().len(), 4);
+    assert_eq!(loaded.subagents.all_roles().len(), 5);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -138,7 +142,7 @@ fn monitor_base_role_roundtrips_through_serde_and_parse() {
     assert_eq!(resolved.base_role, BaseRole::Monitor);
     assert!(resolved.is_builtin);
     assert_eq!(resolved.system_prompt_override, None);
-    assert_eq!(section.all_roles().len(), 3);
+    assert_eq!(section.all_roles().len(), 4);
 }
 
 #[test]
@@ -239,8 +243,8 @@ fn discovers_project_roles_when_trusted_and_defaults_name_to_stem() {
     let workspace = temp_dir("project-discover");
     write_role_json(
         &workspace.join(".lx").join("agents"),
-        "reviewer.json",
-        r#"{"baseRole":"explorer","description":"Review changes.","systemPrompt":"You review."}"#,
+        "sec_auditor.json",
+        r#"{"baseRole":"explorer","description":"Audit changes.","systemPrompt":"You audit."}"#,
     );
     write_role_json(
         &workspace.join(".agents").join("roles"),
@@ -250,11 +254,11 @@ fn discovers_project_roles_when_trusted_and_defaults_name_to_stem() {
 
     let discovered = discover_project_roles(&workspace);
     assert_eq!(discovered.len(), 2);
-    let reviewer = discovered
+    let sec_auditor = discovered
         .iter()
-        .find(|role| role.name == "reviewer")
-        .expect("reviewer discovered from file stem");
-    assert_eq!(reviewer.base_role, BaseRole::Explorer);
+        .find(|role| role.name == "sec_auditor")
+        .expect("sec_auditor discovered from file stem");
+    assert_eq!(sec_auditor.base_role, BaseRole::Explorer);
     let watcher = discovered
         .iter()
         .find(|role| role.name == "watcher")
@@ -278,7 +282,7 @@ fn discovers_project_roles_when_trusted_and_defaults_name_to_stem() {
 fn project_roles_cannot_shadow_builtins_or_global_custom_roles() {
     let workspace = temp_dir("project-shadow");
     let roles_dir = workspace.join(".lx").join("agents");
-    for name in ["explorer", "executor", "monitor"] {
+    for name in ["explorer", "executor", "monitor", "reviewer"] {
         write_role_json(
             &roles_dir,
             &format!("{name}.json"),
@@ -287,7 +291,7 @@ fn project_roles_cannot_shadow_builtins_or_global_custom_roles() {
     }
     write_role_json(
         &roles_dir,
-        "reviewer.json",
+        "sec_auditor.json",
         r#"{"description":"Shadowed global role.","systemPrompt":"Shadowed."}"#,
     );
     write_role_json(
@@ -298,10 +302,10 @@ fn project_roles_cannot_shadow_builtins_or_global_custom_roles() {
 
     let base = SubagentsSection {
         roles: vec![CustomRoleConfig {
-            name: "reviewer".into(),
+            name: "sec_auditor".into(),
             base_role: BaseRole::Explorer,
-            description: "Global reviewer.".into(),
-            system_prompt: "You review.".into(),
+            description: "Global auditor.".into(),
+            system_prompt: "You audit.".into(),
             ..CustomRoleConfig::default()
         }],
         ..SubagentsSection::default()
@@ -312,14 +316,14 @@ fn project_roles_cannot_shadow_builtins_or_global_custom_roles() {
             .iter()
             .map(|role| role.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["auditor", "reviewer"],
+        vec!["auditor", "sec_auditor"],
         "built-in names are skipped before merging"
     );
 
     let merged = merge_project_roles(&base, Some(workspace.as_path()), true);
     assert_eq!(merged.roles.len(), 2);
-    assert_eq!(merged.roles[0].name, "reviewer");
-    assert_eq!(merged.roles[0].description, "Global reviewer.");
+    assert_eq!(merged.roles[0].name, "sec_auditor");
+    assert_eq!(merged.roles[0].description, "Global auditor.");
     assert_eq!(merged.roles[1].name, "auditor");
     assert!(merged.roles[1].is_project_scoped);
     let _ = std::fs::remove_dir_all(workspace);

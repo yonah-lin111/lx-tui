@@ -11,15 +11,8 @@ pub const BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT: u8 = 40;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildReviewOptionKind {
     ApproveAndBuild,
-    /// 待审态用户关闭面板后手动发消息被拦截：批准切 Build 并带着输入正文发出。
-    ApproveAndBuildWithDraft,
     /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切 Build 并按计划执行。
     CompactAndBuild,
-    /// 待审态带草稿拦截变体：先 `/compact`，成功后自动批准切 Build 并携带冻结草稿发起实施轮。
-    CompactAndBuildWithDraft,
-    RequestChanges,
-    /// 待审态用户关闭面板后手动发消息被拦截：保持 Plan、作废旧提案并把输入作为修订意见发出。
-    SendAsPlanFeedback,
     StayInPlan,
     ReturnToBuildEmpty,
 }
@@ -64,19 +57,19 @@ pub struct BuildReviewPanel {
     pub window: PanelWindow,
 }
 
-fn compact_option_label(used_percent: Option<u8>, with_draft: bool) -> String {
+fn compact_option_label(used_percent: Option<u8>) -> String {
     use crate::ui::text::work_mode as txt;
-    let suffix = if with_draft {
-        txt::LX_BUILD_REVIEW_COMPACT_WITH_MSG_SUFFIX
-    } else {
-        txt::LX_BUILD_REVIEW_COMPACT_SUFFIX
-    };
     match used_percent {
         Some(pct) => format!(
-            "{} ({pct}% used) {suffix}",
-            txt::LX_BUILD_REVIEW_COMPACT_PREFIX
+            "{} ({pct}% used) {}",
+            txt::LX_BUILD_REVIEW_COMPACT_PREFIX,
+            txt::LX_BUILD_REVIEW_COMPACT_SUFFIX
         ),
-        None => format!("{} {suffix}", txt::LX_BUILD_REVIEW_COMPACT_PREFIX),
+        None => format!(
+            "{} {}",
+            txt::LX_BUILD_REVIEW_COMPACT_PREFIX,
+            txt::LX_BUILD_REVIEW_COMPACT_SUFFIX
+        ),
     }
 }
 
@@ -125,13 +118,13 @@ impl BuildReviewPanel {
             kind: BuildReviewOptionKind::ApproveAndBuild,
         };
         let compact = BuildReviewOption {
-            label: compact_option_label(used_percent, false),
+            label: compact_option_label(used_percent),
             preview: txt::LX_BUILD_REVIEW_COMPACT_DESC.to_string(),
             kind: BuildReviewOptionKind::CompactAndBuild,
         };
         let prefer_compact =
             used_percent.is_some_and(|p| p >= BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT);
-        let mut options = Vec::with_capacity(4);
+        let mut options = Vec::with_capacity(3);
         if prefer_compact {
             options.push(compact);
             options.push(approve);
@@ -139,65 +132,9 @@ impl BuildReviewPanel {
             options.push(approve);
             options.push(compact);
         }
-        options.push(BuildReviewOption {
-            label: txt::LX_BUILD_REVIEW_CHANGES.to_string(),
-            preview: txt::LX_BUILD_REVIEW_CHANGES_DESC.to_string(),
-            kind: BuildReviewOptionKind::RequestChanges,
-        });
         options.push(BuildReviewOption {
             label: txt::LX_BUILD_REVIEW_STAY.to_string(),
             preview: txt::LX_BUILD_REVIEW_STAY_DESC.to_string(),
-            kind: BuildReviewOptionKind::StayInPlan,
-        });
-        Self {
-            request: Some(req),
-            header_meta,
-            context_lines,
-            options,
-            window: PanelWindow::new(0),
-        }
-    }
-
-    /// 待审态用户关闭面板后手动发消息时的拦截面板（无上下文读数时默认直接批准排第 1）。
-    pub fn for_review_with_draft(req: BuildReviewRequest) -> Self {
-        Self::for_review_with_draft_and_usage(req, None)
-    }
-
-    /// 待审态带草稿拦截面板，按上下文占用 `>= 40%` 动态将压缩执行项置顶。
-    pub fn for_review_with_draft_and_usage(
-        req: BuildReviewRequest,
-        used_percent: Option<u8>,
-    ) -> Self {
-        use crate::ui::text::work_mode as txt;
-        let (header_meta, context_lines) = Self::review_header_and_context(&req);
-        let approve = BuildReviewOption {
-            label: txt::LX_BUILD_REVIEW_APPROVE_WITH_MSG.to_string(),
-            preview: txt::LX_BUILD_REVIEW_APPROVE_WITH_MSG_DESC.to_string(),
-            kind: BuildReviewOptionKind::ApproveAndBuildWithDraft,
-        };
-        let compact = BuildReviewOption {
-            label: compact_option_label(used_percent, true),
-            preview: txt::LX_BUILD_REVIEW_COMPACT_WITH_MSG_DESC.to_string(),
-            kind: BuildReviewOptionKind::CompactAndBuildWithDraft,
-        };
-        let prefer_compact =
-            used_percent.is_some_and(|p| p >= BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT);
-        let mut options = Vec::with_capacity(4);
-        if prefer_compact {
-            options.push(compact);
-            options.push(approve);
-        } else {
-            options.push(approve);
-            options.push(compact);
-        }
-        options.push(BuildReviewOption {
-            label: txt::LX_BUILD_REVIEW_SEND_FEEDBACK.to_string(),
-            preview: txt::LX_BUILD_REVIEW_SEND_FEEDBACK_DESC.to_string(),
-            kind: BuildReviewOptionKind::SendAsPlanFeedback,
-        });
-        options.push(BuildReviewOption {
-            label: txt::LX_BUILD_REVIEW_STAY.to_string(),
-            preview: txt::LX_BUILD_REVIEW_STAY_KEEP_DRAFT_DESC.to_string(),
             kind: BuildReviewOptionKind::StayInPlan,
         });
         Self {

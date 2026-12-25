@@ -57,7 +57,7 @@ fn title_has_progress_and_steps_form_one_block() {
     let text = flat(&call, 70);
     assert!(text.contains("1/3 completed"), "{text}");
     assert!(text.contains("[x] Implement command tools"), "{text}");
-    assert!(text.contains("[>] Verify process cleanup"), "{text}");
+    assert!(text.contains("[~] Verify process cleanup"), "{text}");
     assert!(text.contains("[ ] Review terminal display"), "{text}");
     assert!(
         !text.contains("checking behavior"),
@@ -154,7 +154,7 @@ fn wrapped_step_indents_continuations_to_text_column_and_avoids_word_split() {
         );
         let in_progress_start = lines
             .iter()
-            .position(|line| line.starts_with(&format!("{}[>] ", text::agent::TREE_PAD)))
+            .position(|line| line.starts_with(&format!("{}[~] ", text::agent::TREE_PAD)))
             .expect("in-progress step start");
         let pending_start = lines
             .iter()
@@ -340,19 +340,16 @@ fn pending_step_uses_crisp_slate_body_color() {
     let mut row = 0;
     draw(&mut grid, rect, 0, &mut row, &call, 0, false);
 
-    // 第 1 行 Completed、第 2 行 InProgress、第 3 行 Pending；前 9 列为树前缀 + 状态标记。
+    // 第 1 行 Completed（灰色）、第 2 行 InProgress（黄色）、第 3 行 Pending（默认）；前 9 列为树前缀 + 状态标记。
     let text_col = 9u16;
-    assert_eq!(grid.cell(text_col, 1).style, style::agent_step_detail());
+    assert_eq!(grid.cell(text_col, 1).style, style::todo_status_done());
+    assert_eq!(grid.cell(text_col, 2).style, style::todo_status_active());
     assert_eq!(
-        grid.cell(text_col, 2).style,
-        style::chat_tool_verb_running()
+        grid.cell(text_col, 2).style.fg,
+        Some(ratatui::style::Color::Yellow)
     );
     assert_eq!(grid.cell(text_col, 3).ch, 'T');
-    assert_eq!(grid.cell(text_col, 3).style, style::md_read_body());
-    assert_eq!(
-        grid.cell(text_col, 3).style.fg,
-        Some(ratatui::style::Color::Rgb(0xdc, 0xe2, 0xec))
-    );
+    assert_eq!(grid.cell(text_col, 3).style, style::text());
 }
 
 #[test]

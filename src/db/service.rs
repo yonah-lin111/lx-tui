@@ -368,6 +368,7 @@ impl Persistence {
             | Effect::LoadSubagentSession { .. }
             | Effect::CancelSubagents { .. }
             | Effect::DrainSubagentReports { .. }
+            | Effect::LaunchReview { .. }
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
             | Effect::CancelExternalAgents { .. }
@@ -665,6 +666,7 @@ impl Persistence {
             Effect::SaveModelChoice {
                 default_model,
                 recent,
+                favorites,
             } => {
                 let path = match crate::config::ai::ai_config_path() {
                     Ok(path) => path,
@@ -673,7 +675,7 @@ impl Persistence {
                         return false;
                     }
                 };
-                match crate::config::ai::load_ai(&path) {
+                match crate::config::ai::connect::load_custom_for_runtime(&path) {
                     Ok(current) => {
                         let mut settings =
                             current.unwrap_or_else(crate::config::ai::AiSettings::empty);
@@ -684,6 +686,10 @@ impl Persistence {
                         }
                         if let Some(recent) = recent {
                             settings.recent_models = recent;
+                            changed = true;
+                        }
+                        if let Some(favorites) = favorites {
+                            settings.favorite_models = favorites;
                             changed = true;
                         }
                         if changed && let Err(error) = crate::config::ai::save_ai(&path, &settings)
@@ -809,6 +815,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::CancelSubagents { .. }
             | Effect::StopSubagentsByUser { .. }
             | Effect::DrainSubagentReports { .. }
+            | Effect::LaunchReview { .. }
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
             | Effect::CancelExternalAgents { .. }

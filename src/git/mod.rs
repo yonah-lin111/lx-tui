@@ -2,6 +2,7 @@
 //!
 //! 唯一执行 git 命令的模块；由事件层在后台线程调用，app 只接收转换后的纯数据。
 
+pub(crate) mod review;
 mod snapshot;
 pub use snapshot::{WorktreeIdentity, identify, read_blob, write_blob};
 

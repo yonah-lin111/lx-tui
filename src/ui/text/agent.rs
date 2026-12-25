@@ -240,6 +240,8 @@ pub fn group_cancelled_label(count: usize) -> String {
 
 /// 折叠态摘要行的行首指示符（与 `● ` / `■ ` 同宽 2 列，点击该行文字区域展开，绘制时压暗）。
 pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
+/// 写工具独立大折叠的折叠态行首指示符（与 `» ` / `● ` / `■ ` 同宽 2 列，直接复用 `±`）。
+pub const WRITE_SUMMARY_COLLAPSED_PREFIX: &str = "± ";
 /// 展开态摘要行的行首指示符（与 `» ` 镜像配对、与 `● ` / `■ ` 同宽 2 列，点击该行文字区域收起，绘制时压暗）。
 pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";
 /// 摘要计数项之间的连接符（如 `2 thoughts, 3 reads, 1 command`）。
@@ -312,6 +314,18 @@ pub fn summary_system_tool_count_label(name: &str, count: usize) -> String {
     format!("{count} {name}")
 }
 
+/// 已完成编辑计数（`edit` / `apply_patch`）：`1 edit` / `2 edits`。
+pub fn summary_edit_count_label(count: usize) -> String {
+    let unit = if count == 1 { "edit" } else { "edits" };
+    format!("{count} {unit}")
+}
+
+/// 已完成写入计数（`write`）：`1 write` / `2 writes`。
+pub fn summary_write_count_label(count: usize) -> String {
+    let unit = if count == 1 { "write" } else { "writes" };
+    format!("{count} {unit}")
+}
+
 /// 尚无任何已完成项时的首个运行态短状态词（不含动态路径/参数，防止标题宽度抖动）。
 pub fn summary_busy_label(kind: &str, detail: Option<&str>) -> String {
     match kind {
@@ -322,6 +336,8 @@ pub fn summary_busy_label(kind: &str, detail: Option<&str>) -> String {
         "web_search" => "Searching web".to_string(),
         "command" => "Running command".to_string(),
         "curr_time" => "Checking time".to_string(),
+        "edit" => "Editing".to_string(),
+        "write" => "Writing".to_string(),
         "mcp" => match detail {
             Some(server) if !server.is_empty() => format!("Calling {server}"),
             _ => "Calling mcp".to_string(),
@@ -582,12 +598,12 @@ pub fn plan_progress(completed: usize, total: usize) -> String {
     format!("{completed}/{total} {PLAN_COMPLETED_SUFFIX}")
 }
 
-/// 计划步骤标记。
+/// 计划步骤标记（与 Todo 条目三态标记 `[ ]` / `[~]` / `[x]` 统一）。
 pub fn plan_marker(status: crate::app::state::PlanStepView) -> &'static str {
     match status {
-        crate::app::state::PlanStepView::Pending => PLAN_PENDING,
-        crate::app::state::PlanStepView::InProgress => PLAN_IN_PROGRESS,
-        crate::app::state::PlanStepView::Completed => PLAN_COMPLETED,
+        crate::app::state::PlanStepView::Pending => super::todo::TODO_STATUS_TODO,
+        crate::app::state::PlanStepView::InProgress => super::todo::TODO_STATUS_IN_PROGRESS,
+        crate::app::state::PlanStepView::Completed => super::todo::TODO_STATUS_DONE,
     }
 }
 

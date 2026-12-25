@@ -23,7 +23,8 @@ pub(crate) const fn spawn_agent_spec() -> ToolSpec {
          tools: built-in `explorer` is strictly read-only (`read`/`search`/`web_search`/`inspect_command` \
          plus read-only MCP; supports optional `thoroughness`: `quick` 8 steps, `medium` 20 steps default, \
          `very_thorough` 40 steps), `executor` has file and process tools (no `ask`, no `update_plan`), \
-         and `monitor` is leaf-only command polling. By default (`fork_context=false`) it starts with \
+         `monitor` is leaf-only command polling, and `reviewer` is a strictly read-only code reviewer \
+         that may delegate up to 4 parallel `explorer` subagents. By default (`fork_context=false`) it starts with \
          a clean context (a fresh agent does not know this conversation); set `fork_context=true` or \
          `fork_turns` (1-64) only when recent completed turns are needed. Optionally pass `model`, \
          `reasoning_effort`, `max_tokens`, and `task_name`. Always give a short `title` plus `task` \

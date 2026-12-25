@@ -264,6 +264,22 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
+    // `/model` 面板点击区分：点击右侧星标列原地切换收藏（不关面板），点击其余区域选中模型。
+    let model_hit = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::model_hit_at(inner, &target.lx, mouse.column, mouse.row)
+    });
+    if let Some(hit) = model_hit {
+        match hit {
+            ui::main_content::lx::ModelHit::ToggleFavorite(index) => {
+                update::toggle_model_picker_favorite_at(state, pane, index);
+            }
+            ui::main_content::lx::ModelHit::SelectModel(index) => {
+                update::select_lx_slash(state, pane, index);
+            }
+        }
+        *dirty = true;
+        return;
+    }
     // `/` 命令面板顶部 Tab（如 `/move` 的 `Switched` / `Workspaces`）：优先于条目与下层命中。
     let slash_tab_hit = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::slash_tab_at(inner, &target.lx, mouse.column, mouse.row)
@@ -333,6 +349,13 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         notice_count: state.openclaw_notices.len(),
         notice_has_failure: state.openclaw_notices.iter().any(|n| n.kind.is_failure()),
     };
+    if let Some(tab) = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::status_activity_hit(inner, &target.lx, mouse.column, mouse.row)
+    }) {
+        update::open_task_page_on_tab(state, pane, tab);
+        *dirty = true;
+        return;
+    }
     let site = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::ai_web_site_hit(inner, &target.lx, mouse.column, mouse.row)
     });

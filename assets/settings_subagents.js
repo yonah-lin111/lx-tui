@@ -176,7 +176,8 @@ function subagentBaseRoleOptions() {
   return [
     {value: 'explorer', label: t('explorer (read-only)')},
     {value: 'executor', label: t('executor (read & write)')},
-    {value: 'monitor', label: t('monitor (command & process watcher)')}
+    {value: 'monitor', label: t('monitor (command & process watcher)')},
+    {value: 'reviewer', label: t('reviewer (read-only code review + parallel explorers)')}
   ];
 }
 
@@ -367,6 +368,7 @@ async function loadSubagents(showReloadToast) {
     subagentBaselines.set('explorer', builtinRecordFromState('explorer', builtins.explorer, defaults.explorer));
     subagentBaselines.set('executor', builtinRecordFromState('executor', builtins.executor, defaults.executor));
     subagentBaselines.set('monitor', builtinRecordFromState('monitor', builtins.monitor, defaults.monitor));
+    subagentBaselines.set('reviewer', builtinRecordFromState('reviewer', builtins.reviewer, defaults.reviewer));
 
     for (const r of (data.roles || [])) {
       const rec = customRecordFromState(r);
@@ -495,7 +497,7 @@ function hideSubagentEditor() {
 }
 
 async function resetBuiltinRoleToDefault() {
-  if (!subagentsSelectedName || (subagentsSelectedName !== 'explorer' && subagentsSelectedName !== 'executor' && subagentsSelectedName !== 'monitor')) {
+  if (!subagentsSelectedName || (subagentsSelectedName !== 'explorer' && subagentsSelectedName !== 'executor' && subagentsSelectedName !== 'monitor' && subagentsSelectedName !== 'reviewer')) {
     return;
   }
   try {
@@ -595,6 +597,7 @@ async function saveSubagents() {
   const explorerRec = subagentDrafts.get('explorer') || subagentBaselines.get('explorer');
   const executorRec = subagentDrafts.get('executor') || subagentBaselines.get('executor');
   const monitorRec = subagentDrafts.get('monitor') || subagentBaselines.get('monitor');
+  const reviewerRec = subagentDrafts.get('reviewer') || subagentBaselines.get('reviewer');
 
   const roles = [];
   for (const [name, base] of subagentBaselines.entries()) {
@@ -617,7 +620,8 @@ async function saveSubagents() {
     builtins: {
       explorer: recordToBuiltinOverride(explorerRec, defaults.explorer),
       executor: recordToBuiltinOverride(executorRec, defaults.executor),
-      monitor: recordToBuiltinOverride(monitorRec, defaults.monitor)
+      monitor: recordToBuiltinOverride(monitorRec, defaults.monitor),
+      reviewer: recordToBuiltinOverride(reviewerRec, defaults.reviewer)
     },
     roles: roles
   };

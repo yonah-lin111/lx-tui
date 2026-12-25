@@ -758,6 +758,52 @@ impl Database {
             .filter(|title| !title.trim().is_empty()))
     }
 
+    /// 为尚未发起首轮对话的空白窗格创建一个根会话（供 `/review` 等后台子代理入口挂靠）。
+    pub fn create_empty_chat_session(
+        &self,
+        workspace_path: &Path,
+        entry_mode: &str,
+        title: &str,
+        model: Option<&ModelSnapshot>,
+    ) -> Result<String> {
+        let now = now_ms();
+        let transaction = self.write_transaction()?;
+        let preferred_name = workspace_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("workspace");
+        let workspace_external = super::workspace_active::ensure_workspace_id_in_tx(
+            &transaction,
+            workspace_path,
+            preferred_name,
+        )?;
+        let session_id = new_external_id("sess");
+        let clean_title = single_line_preview(title, 60);
+        let provider = model.map(|m| m.provider.as_str());
+        let model_id = model.map(|m| m.model.as_str());
+        let variant = model.and_then(|m| m.variant.as_deref());
+        transaction.execute(
+            r#"INSERT INTO agent_session
+                   (external_id, workspace_id, source, entry_mode, title, first_user_message,
+                    model_provider, model_id, variant, status, archived,
+                    created_at_ms, updated_at_ms, last_message_at_ms)
+               VALUES (?1, ?2, 'native', ?3, ?4, ?4, ?5, ?6, ?7, 'active', 0,
+                       ?8, ?8, ?8)"#,
+            params![
+                session_id,
+                workspace_external,
+                entry_mode,
+                clean_title,
+                provider,
+                model_id,
+                variant,
+                now,
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(session_id)
+    }
+
     /// 异常重启恢复：把遗留 `streaming` assistant 标记为 `interrupted`，
     /// 同事务补齐 reasoning part 的完成时刻；保留最后 checkpoint 的 parts。
     /// 幂等：第二次调用不再改动任何行，返回 0。

@@ -290,6 +290,9 @@ pub struct StartTurnRequest {
     /// 可选结构化汇报卡片 JSON（复用 `subagent_report_json` 渲染与落库）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_report_json: Option<String>,
+    /// 若本轮在 Plan 模式下自动作废了未决 Build Approval 提案，透传旧提案标题供 Daemon 注入 `<plan_review_superseded>`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_build_review_title: Option<String>,
 }
 
 fn default_record_history() -> bool {

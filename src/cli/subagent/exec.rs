@@ -221,6 +221,7 @@ fn builtin_override_mut(section: &mut SubagentsSection, base: BaseRole) -> &mut 
         BaseRole::Explorer => &mut section.builtins.explorer,
         BaseRole::Executor => &mut section.builtins.executor,
         BaseRole::Monitor => &mut section.builtins.monitor,
+        BaseRole::Reviewer => &mut section.builtins.reviewer,
     }
 }
 fn run_role_set(
@@ -341,7 +342,9 @@ fn run_role_set(
 }
 fn run_role_reset(out: &Output, name: &str) -> Result<(), String> {
     let base = BaseRole::parse(name).ok_or_else(|| {
-        format!("unknown built-in role '{name}'; expected 'explorer', 'executor', or 'monitor'")
+        format!(
+            "unknown built-in role '{name}'; expected 'explorer', 'executor', 'monitor', or 'reviewer'"
+        )
     })?;
     let mut section = load_section()?;
     *builtin_override_mut(&mut section, base) = RoleOverrideConfig::default();

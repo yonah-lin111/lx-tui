@@ -237,7 +237,7 @@ fn plan_card_renders_three_markers_and_count() {
     ]);
     let (text, _) = render(&call, 70, false);
     assert!(text.contains("[x] Implement command tools"), "{text}");
-    assert!(text.contains("[>] Verify process cleanup"), "{text}");
+    assert!(text.contains("[~] Verify process cleanup"), "{text}");
     assert!(text.contains("[ ] Review terminal display"), "{text}");
     assert!(
         text.contains("1/3 completed"),
@@ -947,7 +947,7 @@ fn plan_long_step_uses_hanging_indent_and_preserves_word_boundaries() {
     let lines: Vec<&str> = rendered.lines().collect();
     let in_progress_start = lines
         .iter()
-        .position(|line| line.starts_with(&format!("{}[>] ", text::agent::TREE_PAD)))
+        .position(|line| line.starts_with(&format!("{}[~] ", text::agent::TREE_PAD)))
         .expect("in-progress start");
     let pending_start = lines
         .iter()

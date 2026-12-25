@@ -331,6 +331,7 @@ impl ModelPicker {
         Self {
             stage: ModelPickerStage::Models,
             candidates,
+            favorites: Vec::new(),
             recent: Vec::new(),
             current,
             current_variant: None,

@@ -330,9 +330,30 @@ pub const LX_USAGE_STATUS_FAILED: &str = "failed";
 pub const LX_USAGE_STATUS_INTERRUPTED: &str = "interrupted";
 pub const LX_USAGE_STATUS_CANCELLED: &str = "cancelled";
 
-/// `/model` 面板分组标题：最近使用与全部模型。
+/// `/model` 面板分组标题：收藏、最近使用与全部模型。
+pub const LX_MODEL_SECTION_FAVORITES: &str = "Favorites";
 pub const LX_MODEL_SECTION_RECENT: &str = "Recent";
 pub const LX_MODEL_SECTION_ALL: &str = "All models";
+/// `/model` 本地第一级底部快捷键提示（含 `^f` 收藏）。
+pub const LX_MODEL_PANEL_FOOTER: &str = "↑↓ select · ↵ apply · ^f favorite · esc close";
+/// `/review` 命令描述、参数提示与交互目标面板文案（全部英文）。
+pub const LX_REVIEW_COMMAND_DESC: &str = "Run an independent read-only code review in background";
+pub const LX_REVIEW_ARG_HINT: &str = "[instructions]";
+pub const LX_REVIEW_PANEL_TITLE: &str = "Code Review";
+pub const LX_REVIEW_BRANCH_PANEL_TITLE: &str = "Review · Select base branch";
+pub const LX_REVIEW_COMMIT_PANEL_TITLE: &str = "Review · Select commit";
+pub const LX_REVIEW_PRESET_UNCOMMITTED: &str = "Review uncommitted changes";
+pub const LX_REVIEW_PRESET_UNCOMMITTED_DESC: &str =
+    "Review staged, unstaged, and untracked changes";
+pub const LX_REVIEW_PRESET_BASE_BRANCH: &str = "Review against a base branch";
+pub const LX_REVIEW_PRESET_BASE_BRANCH_DESC: &str = "Compare current HEAD against a base branch";
+pub const LX_REVIEW_PRESET_COMMIT: &str = "Review a commit";
+pub const LX_REVIEW_PRESET_COMMIT_DESC: &str = "Inspect changes introduced by a specific commit";
+pub const LX_REVIEW_PRESET_CUSTOM: &str = "Custom review instructions";
+pub const LX_REVIEW_PRESET_CUSTOM_DESC: &str = "Provide a custom focus, path, or commit range";
+pub const LX_REVIEW_STARTED_TOAST: &str = "Code review started in background (Agents tab)";
+pub const LX_REVIEW_NO_BRANCHES_TOAST: &str = "No local git branches found in current workspace";
+pub const LX_REVIEW_NO_COMMITS_TOAST: &str = "No git commits found in current workspace";
 
 /// 流式期间 `steer_strip` 独立待生效队列的行首标签（与 `Steering` 分开排队）。
 pub const LX_PENDING_MODEL_LABEL: &str = "Model";

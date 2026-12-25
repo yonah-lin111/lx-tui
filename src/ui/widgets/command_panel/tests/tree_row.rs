@@ -142,6 +142,7 @@ fn tree_row_renders_colored_brackets_bind_tag_and_preserves_selection_bg() {
 
     let amber = Color::Indexed(214);
     let accent_fg = style::accent().fg.expect("accent fg");
+    let active_fg = style::todo_status_active().fg.expect("active fg");
     let sel_bg = style::overlay_selection().bg.expect("selection bg");
 
     // 面板自适应宽度必须容纳完整右对齐 `[current]` 标签，且不破坏 P1 徽标自带背景色。
@@ -155,7 +156,7 @@ fn tree_row_renders_colored_brackets_bind_tag_and_preserves_selection_bg() {
     assert_eq!(buf[(b0_x, y0)].fg, amber);
     assert_eq!(buf[(b0_x, y0)].bg, sel_bg);
     assert_eq!(buf[(b0_x + 1, y0)].symbol(), "~");
-    assert_eq!(buf[(b0_x + 1, y0)].fg, accent_fg);
+    assert_eq!(buf[(b0_x + 1, y0)].fg, active_fg);
     assert_eq!(buf[(b0_x + 1, y0)].bg, sel_bg);
     assert_eq!(buf[(b0_x + 2, y0)].symbol(), "]");
     assert_eq!(buf[(b0_x + 2, y0)].fg, amber);

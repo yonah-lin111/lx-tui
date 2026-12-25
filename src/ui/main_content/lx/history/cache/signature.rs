@@ -451,7 +451,8 @@ fn step_signature(
         AssistantStepView::Tool { call, .. } => {
             hash.write_u8(1);
             tool_signature(hash, source, message, call);
-            if super::super::tool_summary::is_collapsible_tool(call)
+            if (super::super::tool_summary::is_collapsible_tool(call)
+                || crate::app::state::lx::chat::is_write_collapsible_tool_name(&call.name))
                 && !message.has_anomalous_tool_hooks(&call.call_id)
             {
                 let anchor_key = crate::app::state::lx::chat::summary_anchor_key(call);
@@ -543,6 +544,17 @@ pub(crate) fn tool_summary_header_signature(
                 hash.write_u8(u8::from(shell_running));
                 if crate::mcp::is_mcp_or_resource_tool(&call.name) {
                     hash.write_str(&super::super::tool_summary::mcp_server_name(call));
+                }
+                if crate::app::state::lx::chat::is_write_collapsible_tool_name(&call.name) {
+                    match call.summary.as_deref() {
+                        Some(s) => {
+                            hash.write_u8(1);
+                            hash.write_u8(u8::from(s.counts_known));
+                            hash.write_usize(s.added.unwrap_or(0));
+                            hash.write_usize(s.removed.unwrap_or(0));
+                        }
+                        None => hash.write_u8(0),
+                    }
                 }
                 let attached = message.visible_tool_hooks(&call.call_id);
                 hash.write_usize(attached.len());

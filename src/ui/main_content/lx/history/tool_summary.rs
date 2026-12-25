@@ -91,6 +91,7 @@ pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
 /// 组内统计快照（对齐 `opencode-v2` `activity_summary`：仅对已完成项单调计数，避免标题宽度频繁跳动）。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SummaryStats {
+    is_write_group: bool,
     thought_done: usize,
     skill_done: usize,
     read_done: usize,
@@ -98,6 +99,11 @@ struct SummaryStats {
     web_search_done: usize,
     command_done: usize,
     curr_time_done: usize,
+    edit_done: usize,
+    write_done: usize,
+    added_lines: usize,
+    removed_lines: usize,
+    counts_unknown: bool,
     /// `(server_name, completed_count)` 按首次出现保序。
     mcp_servers: Vec<(String, usize)>,
     /// `(tool_name, completed_count)` 按首次出现保序（非 MCP 系统/辅助/自定义工具）。
@@ -148,6 +154,9 @@ fn collect_stats(
                 }
             }
             AssistantStepView::Tool { call, .. } => {
+                if crate::app::state::lx::chat::is_write_collapsible_tool_name(&call.name) {
+                    stats.is_write_group = true;
+                }
                 stats.hook_count += message
                     .visible_tool_hooks(&call.call_id)
                     .into_iter()
@@ -184,6 +193,8 @@ fn collect_stats(
                                     ("command", None)
                                 }
                                 "curr_time" => ("curr_time", None),
+                                "edit" | "apply_patch" => ("edit", None),
+                                "write" => ("write", None),
                                 name if crate::mcp::is_mcp_or_resource_tool(name) => {
                                     ("mcp", Some(mcp_server_name(call)))
                                 }
@@ -205,6 +216,32 @@ fn collect_stats(
                             stats.command_done += 1
                         }
                         "curr_time" => stats.curr_time_done += 1,
+                        "edit" | "apply_patch" => {
+                            stats.edit_done += 1;
+                            if let Some(s) = call.summary.as_deref() {
+                                if s.counts_known {
+                                    stats.added_lines =
+                                        stats.added_lines.saturating_add(s.added.unwrap_or(0));
+                                    stats.removed_lines =
+                                        stats.removed_lines.saturating_add(s.removed.unwrap_or(0));
+                                } else {
+                                    stats.counts_unknown = true;
+                                }
+                            }
+                        }
+                        "write" => {
+                            stats.write_done += 1;
+                            if let Some(s) = call.summary.as_deref() {
+                                if s.counts_known {
+                                    stats.added_lines =
+                                        stats.added_lines.saturating_add(s.added.unwrap_or(0));
+                                    stats.removed_lines =
+                                        stats.removed_lines.saturating_add(s.removed.unwrap_or(0));
+                                } else {
+                                    stats.counts_unknown = true;
+                                }
+                            }
+                        }
                         name if crate::mcp::is_mcp_or_resource_tool(name) => {
                             push_named_count(&mut stats.mcp_servers, mcp_server_name(call));
                         }
@@ -230,10 +267,11 @@ fn collect_stats(
 }
 
 /// 计算大折叠左侧箭头前缀与样式：
-/// - 字形恒定为 `» `（折叠态）或 `« `（展开态），永不切换为单尖括号；
+/// - 折叠态字形为 `» `（普通活动组）或 `± `（写操作组），展开态恒为 `« `；
 /// - 静态 / 完成 / 动画冻结：压暗 `style::muted()`；
 /// - 运行中且动画推进中：复用 `STEP_BREATH_TICKS` 节拍，仅在亮粗与压暗间颜色闪烁。
 fn summary_prefix(
+    is_write_group: bool,
     expanded: bool,
     running: bool,
     loading_frame: usize,
@@ -241,6 +279,8 @@ fn summary_prefix(
 ) -> (&'static str, Style) {
     let glyph = if expanded {
         text::agent::SUMMARY_EXPANDED_PREFIX
+    } else if is_write_group {
+        text::agent::WRITE_SUMMARY_COLLAPSED_PREFIX
     } else {
         text::agent::SUMMARY_COLLAPSED_PREFIX
     };
@@ -316,6 +356,12 @@ fn compose_summary_body(stats: &SummaryStats) -> Option<String> {
             stats.curr_time_done,
         ));
     }
+    if stats.edit_done > 0 {
+        clauses.push(text::agent::summary_edit_count_label(stats.edit_done));
+    }
+    if stats.write_done > 0 {
+        clauses.push(text::agent::summary_write_count_label(stats.write_done));
+    }
     for (server, n) in &stats.mcp_servers {
         clauses.push(text::agent::summary_mcp_count_label(server, *n));
     }
@@ -353,12 +399,36 @@ fn build_parts(
     let stats = collect_stats(source, message_index, first_step, count);
     let body = compose_summary_body(&stats)?;
     let (prefix, prefix_style) = summary_prefix(
+        stats.is_write_group,
         expanded,
         stats.any_running,
         source.chat.loading_frame,
         animated && source.animating,
     );
     let mut tail = Vec::new();
+    if stats.is_write_group
+        && (stats.added_lines > 0 || stats.removed_lines > 0 || stats.counts_unknown)
+    {
+        if stats.added_lines > 0 || stats.removed_lines > 0 {
+            tail.push(Segment::new(" ", style::muted()));
+            tail.push(Segment::new(
+                text::agent::added_label(stats.added_lines),
+                style::agent_added(),
+            ));
+            tail.push(Segment::new(" ", style::muted()));
+            tail.push(Segment::new(
+                text::agent::removed_label(stats.removed_lines),
+                style::agent_removed(),
+            ));
+        }
+        if stats.counts_unknown {
+            tail.push(Segment::new(" ", style::muted()));
+            tail.push(Segment::new(
+                text::agent::FILE_DIFF_COUNTS_UNKNOWN,
+                style::muted(),
+            ));
+        }
+    }
     if stats.failed > 0 {
         tail.push(Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()));
         tail.push(Segment::new(

@@ -637,10 +637,8 @@ fn persistence_pump_defers_resolve_build_review_and_work_mode_pump_switches_to_b
 }
 
 #[test]
-fn build_review_panel_splits_short_header_meta_and_context_lines_and_intercepts_manual_send() {
-    use crate::app::actions::LxInput;
-    use crate::app::state::SlashPanel;
-    use crate::app::state::lx::work_mode::{BuildReviewOptionKind, BuildReviewPanel};
+fn build_review_panel_splits_short_header_meta_and_context_lines_and_supersedes_on_manual_send() {
+    use crate::app::state::lx::work_mode::BuildReviewPanel;
     use crate::chat::work_mode::{
         BuildReviewDecision, BuildReviewRequest, ReviewBody, ReviewedFile,
     };
@@ -679,69 +677,53 @@ fn build_review_panel_splits_short_header_meta_and_context_lines_and_intercepts_
     );
     assert_eq!(panel.context_lines[1].0, "docs");
 
-    let mut state = AppState::demo();
-    let pane = state.active_tab().layout.focus();
+    let mut state = ready_state("work-mode-supersede-on-send");
+    let pane = focus_pane(&state);
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
-        target.view = crate::app::state::PaneView::Lx;
         target.lx.chat.session_id = Some("sess-draft".into());
         target.lx.work_mode = WorkMode::Plan;
         target.lx.work_mode_epoch = 1;
+        target.lx.plan_bound_docs = vec!["docs/feature/demo/design.md".into()];
         target.lx.pending_build_review = Some(req.clone());
-        target.lx.replace_input("执行");
+        target.lx.replace_input("补充一下边界条件");
     }
     state.effects.clear();
 
-    // Plan 待审态手动输入文本按 Enter：必须拦截弹出二选一面板并保留草稿，不直接发出 Plan 轮次。
+    // Plan 待审态关闭面板后直接发普通消息：不再弹窗拦截，自动作废旧提案（保留绑定文档），
+    // 并把纯净用户消息直接发往 Plan 模式，同时记录 superseded 标题供系统 `<turn_context>` 注入。
     assert!(crate::app::update::try_send(&mut state, pane));
     assert!(
-        !state
-            .effects
-            .iter()
-            .any(|e| matches!(e, Effect::BeginChatTurn { .. })),
-        "待审态手动发消息不应直接绕过审批发出轮次"
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::ResolveBuildReview {
+                decision: BuildReviewDecision::RequestChanges { feedback },
+                ..
+            } if feedback.is_empty()
+        )),
+        "发新消息应自动作废旧待审提案"
+    );
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::BeginChatTurn { draft, .. } if draft == "补充一下边界条件"
+        )),
+        "用户消息必须保持纯净，不得拼接 XML 标签"
     );
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert_eq!(lx.input, "执行", "拦截弹出面板时必须保留用户输入草稿");
-    let Some(SlashPanel::BuildReview(draft_panel)) = lx.slash.as_ref() else {
-        panic!("应弹出带草稿选项的 BuildReview 面板");
-    };
+    assert!(lx.slash.is_none(), "发消息不得再弹出 BuildReview 选择面板");
+    assert_eq!(lx.work_mode, WorkMode::Plan, "仍保持 Plan 模式");
+    assert!(lx.pending_build_review.is_none(), "旧待审提案必须已清空");
     assert_eq!(
-        draft_panel.options[0].kind,
-        BuildReviewOptionKind::ApproveAndBuildWithDraft
+        lx.plan_bound_docs,
+        vec!["docs/feature/demo/design.md".to_string()],
+        "自动作废旧提案时必须保留 plan_bound_docs"
     );
     assert_eq!(
-        draft_panel.options[1].kind,
-        BuildReviewOptionKind::CompactAndBuildWithDraft
+        lx.superseded_build_review_title.as_deref(),
+        Some(req.title.as_str()),
+        "应记录被取代的提案标题供 `<turn_context>` 系统注入"
     );
-    assert_eq!(
-        draft_panel.options[2].kind,
-        BuildReviewOptionKind::SendAsPlanFeedback
-    );
-
-    // 按 Esc：仅关闭面板，保留草稿，且绝不隐式切到 Build！
-    crate::app::update::apply_lx_input(&mut state, LxInput::Escape);
-    let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert!(lx.slash.is_none());
-    assert_eq!(lx.input, "执行", "Esc 关闭 BuildReview 不得清空草稿");
-    assert_eq!(lx.work_mode, WorkMode::Plan, "Esc 绝不能隐式切换到 Build");
-
-    // 再次发送拦截后选择第 3 项（Send as plan feedback）：发射带 feedback 的 RequestChanges。
-    assert!(crate::app::update::try_send(&mut state, pane));
-    if let Some(SlashPanel::BuildReview(p)) = state
-        .pane_mut_anywhere(pane)
-        .and_then(|t| t.lx.slash.as_mut())
-    {
-        p.window.active = 2;
-    }
-    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::ResolveBuildReview {
-            decision: BuildReviewDecision::RequestChanges { feedback },
-            ..
-        } if feedback == "执行"
-    )));
 }
 
 #[test]
@@ -767,7 +749,7 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
         target.lx.chat.status.input_tokens = Some(156_000); // 78% >= 40%
     }
 
-    // 78% 上下文占用：打开审批面板时压缩执行项自动置顶为第 1 项（默认高亮）。
+    // 78% 上下文占用：打开审批面板时压缩执行项自动置顶为第 1 项（默认高亮），共 3 项。
     crate::app::update::chat::work_mode::open_build_review_panel(&mut state, pane, req.clone());
     {
         let Some(SlashPanel::BuildReview(panel)) =
@@ -775,10 +757,16 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
         else {
             panic!("BuildReview panel must open");
         };
+        assert_eq!(panel.options.len(), 3);
         assert_eq!(
             panel.options[0].kind,
             BuildReviewOptionKind::CompactAndBuild
         );
+        assert_eq!(
+            panel.options[1].kind,
+            BuildReviewOptionKind::ApproveAndBuild
+        );
+        assert_eq!(panel.options[2].kind, BuildReviewOptionKind::StayInPlan);
         assert!(panel.options[0].label.contains("78% used"));
     }
 
@@ -791,27 +779,6 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
             decision: BuildReviewDecision::CompactAndBuild,
             ..
         }
-    )));
-
-    // 带草稿拦截同样在 78% 时将 CompactAndBuildWithDraft 置顶，并携带冻结草稿。
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .replace_input("start with phase 1");
-    crate::app::update::chat::work_mode::open_build_review_with_draft(
-        &mut state,
-        pane,
-        req.clone(),
-    );
-    state.effects.clear();
-    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
-    assert!(state.effects.iter().any(|e| matches!(
-        e,
-        Effect::ResolveBuildReview {
-            decision: BuildReviewDecision::CompactAndBuildWithMessage { message },
-            ..
-        } if message == "start with phase 1"
     )));
 
     // 正在压缩时拒绝重复触发 CompactAndBuild 并弹窗格内 toast。
@@ -832,4 +799,100 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
         "压缩在途不得重复发射 CompactAndBuild"
     );
     assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_some());
+}
+
+#[test]
+fn build_review_stay_in_plan_then_send_does_not_reopen_panel() {
+    let mut state = ready_state("work-mode-stay-and-send");
+    let pane = focus_pane(&state);
+    let req = BuildReviewRequest {
+        request_id: "rev-stay-1".into(),
+        session_id: "sess-stay-1".into(),
+        epoch: 1,
+        title: "Stay and continue plan".into(),
+        body: ReviewBody::Proposal {
+            text: "Plan text".into(),
+        },
+        content_version: "ver1234567890".into(),
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.work_mode = WorkMode::Plan;
+        target.lx.work_mode_epoch = 1;
+        target.lx.plan_bound_docs = vec!["docs/feature/demo/design.md".into()];
+        target.lx.chat.session_id = Some("sess-stay-1".into());
+        target.lx.clear_for_command();
+    }
+
+    // 打开面板并选 StayInPlan 关闭。
+    crate::app::update::chat::work_mode::open_build_review_panel(&mut state, pane, req.clone());
+    if let Some(SlashPanel::BuildReview(p)) = state
+        .pane_mut_anywhere(pane)
+        .and_then(|t| t.lx.slash.as_mut())
+    {
+        let idx = p
+            .options
+            .iter()
+            .position(|o| o.kind == BuildReviewOptionKind::StayInPlan)
+            .expect("StayInPlan option");
+        p.window.active = idx;
+    }
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    assert!(state.pane_anywhere(pane).expect("pane").lx.slash.is_none());
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .pending_build_review
+            .is_some(),
+        "仅关闭面板时保留 pending_build_review，供 `/build` 重开"
+    );
+
+    // 随后直接输入消息并回车：自动作废旧提案并直接发送，不弹选择面板。
+    state.effects.clear();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("为什么这里不用 trait？");
+    assert!(crate::app::update::try_send(&mut state, pane));
+    assert!(state.pane_anywhere(pane).expect("pane").lx.slash.is_none());
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .pending_build_review
+            .is_none()
+    );
+
+    // 模拟本轮流式结束：不再自动重弹旧 Build Approval 面板。
+    let key = crate::app::state::RequestKey {
+        pane,
+        session: "sess-stay-1".into(),
+        generation: state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .generation_counter,
+    };
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.request =
+        crate::app::state::RequestState::Streaming {
+            key: key.clone(),
+            assistant_id: "asst-plan-1".into(),
+        };
+    assert!(crate::app::update::chat::on_stream_finished(
+        &mut state,
+        &key,
+        &crate::chat::StopReason::Complete,
+        crate::db::chat::Usage::default(),
+        crate::db::chat::Usage::default(),
+        crate::chat::agent_loop::TurnThroughput::default(),
+    ));
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.slash.is_none(),
+        "仅在模型重新调用 request_build 时才应再弹出 Build Approval 面板"
+    );
 }

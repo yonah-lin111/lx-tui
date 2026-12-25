@@ -130,6 +130,7 @@ pub fn open_openclaw_model_picker(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.slash = Some(SlashPanel::Model(Box::new(ModelPicker {
         stage: ModelPickerStage::Models,
         candidates,
+        favorites: Vec::new(),
         recent: Vec::new(),
         current,
         current_variant: None,

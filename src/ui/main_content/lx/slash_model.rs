@@ -6,19 +6,28 @@ use crate::app::state::{ModelPicker, ModelPickerStage, OpenClawAgentPanel};
 use crate::ui::widgets::command_panel::CommandItem;
 use crate::ui::{style, text};
 
+/// `/model` 面板鼠标左键命中结果：区分点击右侧星标列与点击条目主体。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelHit {
+    ToggleFavorite(usize),
+    SelectModel(usize),
+}
+
 /// 分组面板通用可见行模型（含不可选分组头与 `filtered` 双向映射）。
 pub(super) struct GroupedPanelModel {
     pub labels: Vec<String>,
     pub previews: Vec<String>,
     pub tags: Vec<String>,
     pub disabled: Vec<bool>,
+    /// 可选的模型收藏星标状态：`Some(is_favorite)` 时按 `CommandItem::ModelRow` 渲染右侧星标列。
+    pub favorites: Vec<Option<bool>>,
     /// 可见行下标 -> `filtered` 下标（分组头为 `None`，点击/悬停返回 `None`）。
     pub vis_to_filtered: Vec<Option<usize>>,
     /// `filtered` 下标 -> 可见行下标（供 `active` / `current` / `window` 换算）。
     pub filtered_to_vis: Vec<usize>,
     /// 分组头自定义主文案样式；`None` 时走默认 `style::muted()`。
     pub header_style: Option<Style>,
-    /// 是否在首项高亮（无显式视口）时锚定第 0 行，防止顶部 `Recent` 标题滚出视口。
+    /// 是否在首项高亮（无显式视口）时锚定第 0 行，防止顶部 `Favorites`/`Recent` 标题滚出视口。
     pub pin_first_header: bool,
 }
 
@@ -26,10 +35,23 @@ impl GroupedPanelModel {
     /// 将分组可见行转为借用其切片的 `CommandItem` 列表。
     pub(super) fn items(&self) -> Vec<CommandItem<'_>> {
         (0..self.labels.len())
-            .map(|idx| CommandItem::Inline {
-                label: self.labels.get(idx).map_or("", String::as_str),
-                preview: self.previews.get(idx).map_or("", String::as_str),
-                tag: self.tags.get(idx).map_or("", String::as_str),
+            .map(|idx| {
+                let label = self.labels.get(idx).map_or("", String::as_str);
+                let preview = self.previews.get(idx).map_or("", String::as_str);
+                if let Some(Some(is_favorite)) = self.favorites.get(idx) {
+                    CommandItem::ModelRow {
+                        label,
+                        preview,
+                        show_favorite_slot: true,
+                        is_favorite: *is_favorite,
+                    }
+                } else {
+                    CommandItem::Inline {
+                        label,
+                        preview,
+                        tag: self.tags.get(idx).map_or("", String::as_str),
+                    }
+                }
             })
             .collect()
     }
@@ -70,55 +92,94 @@ impl GroupedPanelModel {
     }
 }
 
-/// 当 `/model` 处于无过滤且存在可用最近模型的状态时，构建带分组头的渲染模型；否则返回 `None`。
-pub(super) fn build_model_panel_model(picker: &ModelPicker) -> Option<GroupedPanelModel> {
+/// 当 `/model` 处于无过滤且存在可用收藏或最近模型的状态时，构建带分组头的渲染模型；否则返回 `None`。
+pub(super) fn build_model_panel_model(
+    picker: &ModelPicker,
+    show_favorite_slot: bool,
+) -> Option<GroupedPanelModel> {
     if !picker.has_recent_sections() || picker.filtered.is_empty() {
         return None;
     }
-    let recent_count = picker.recent.len().min(picker.filtered.len());
-    let has_rest = picker.filtered.len() > recent_count;
-    let extra_headers = 1 + usize::from(has_rest);
+    let fav_count = picker.favorites.len().min(picker.filtered.len());
+    let recent_end = fav_count
+        .saturating_add(picker.recent.len())
+        .min(picker.filtered.len());
+    let has_favorites = fav_count > 0;
+    let has_recent = recent_end > fav_count;
+    let has_rest = picker.filtered.len() > recent_end;
+    let extra_headers =
+        usize::from(has_favorites) + usize::from(has_recent) + usize::from(has_rest);
     let cap = picker.filtered.len().saturating_add(extra_headers);
 
     let mut labels = Vec::with_capacity(cap);
     let mut previews = Vec::with_capacity(cap);
     let mut tags = Vec::with_capacity(cap);
     let mut disabled = Vec::with_capacity(cap);
+    let mut favorites = Vec::with_capacity(cap);
     let mut vis_to_filtered = Vec::with_capacity(cap);
     let mut filtered_to_vis = Vec::with_capacity(picker.filtered.len());
 
-    // 第 0 行：`Recent` 分组头。
-    labels.push(text::chat::LX_MODEL_SECTION_RECENT.to_string());
-    previews.push(String::new());
-    tags.push(String::new());
-    disabled.push(true);
-    vis_to_filtered.push(None);
+    if has_favorites {
+        labels.push(text::chat::LX_MODEL_SECTION_FAVORITES.to_string());
+        previews.push(String::new());
+        tags.push(String::new());
+        disabled.push(true);
+        favorites.push(None);
+        vis_to_filtered.push(None);
 
-    push_model_candidates(
-        picker,
-        0..recent_count,
-        &mut labels,
-        &mut previews,
-        &mut tags,
-        &mut disabled,
-        &mut vis_to_filtered,
-        &mut filtered_to_vis,
-    );
+        push_model_candidates(
+            picker,
+            0..fav_count,
+            show_favorite_slot,
+            &mut labels,
+            &mut previews,
+            &mut tags,
+            &mut disabled,
+            &mut favorites,
+            &mut vis_to_filtered,
+            &mut filtered_to_vis,
+        );
+    }
+
+    if has_recent {
+        labels.push(text::chat::LX_MODEL_SECTION_RECENT.to_string());
+        previews.push(String::new());
+        tags.push(String::new());
+        disabled.push(true);
+        favorites.push(None);
+        vis_to_filtered.push(None);
+
+        push_model_candidates(
+            picker,
+            fav_count..recent_end,
+            show_favorite_slot,
+            &mut labels,
+            &mut previews,
+            &mut tags,
+            &mut disabled,
+            &mut favorites,
+            &mut vis_to_filtered,
+            &mut filtered_to_vis,
+        );
+    }
 
     if has_rest {
         labels.push(text::chat::LX_MODEL_SECTION_ALL.to_string());
         previews.push(String::new());
         tags.push(String::new());
         disabled.push(true);
+        favorites.push(None);
         vis_to_filtered.push(None);
 
         push_model_candidates(
             picker,
-            recent_count..picker.filtered.len(),
+            recent_end..picker.filtered.len(),
+            show_favorite_slot,
             &mut labels,
             &mut previews,
             &mut tags,
             &mut disabled,
+            &mut favorites,
             &mut vis_to_filtered,
             &mut filtered_to_vis,
         );
@@ -129,6 +190,7 @@ pub(super) fn build_model_panel_model(picker: &ModelPicker) -> Option<GroupedPan
         previews,
         tags,
         disabled,
+        favorites,
         vis_to_filtered,
         filtered_to_vis,
         header_style: Some(style::panel_section_header()),
@@ -141,10 +203,12 @@ pub(super) fn build_model_panel_model(picker: &ModelPicker) -> Option<GroupedPan
 fn push_model_candidates(
     picker: &ModelPicker,
     range: std::ops::Range<usize>,
+    show_favorite_slot: bool,
     labels: &mut Vec<String>,
     previews: &mut Vec<String>,
     tags: &mut Vec<String>,
     disabled: &mut Vec<bool>,
+    favorites: &mut Vec<Option<bool>>,
     vis_to_filtered: &mut Vec<Option<usize>>,
     filtered_to_vis: &mut Vec<usize>,
 ) {
@@ -162,6 +226,7 @@ fn push_model_candidates(
         previews.push(candidate.provider_name.clone());
         tags.push(String::new());
         disabled.push(false);
+        favorites.push(show_favorite_slot.then(|| picker.is_favorite(cand_idx)));
         vis_to_filtered.push(Some(filtered_idx));
         filtered_to_vis.push(vis_idx);
     }
@@ -171,6 +236,7 @@ fn push_model_candidates(
 pub(super) fn model_items<'a>(
     picker: &'a ModelPicker,
     grouped: Option<&'a GroupedPanelModel>,
+    show_favorite_slot: bool,
 ) -> Vec<CommandItem<'a>> {
     if picker.stage_len() == 0 {
         return vec![CommandItem::Inline {
@@ -193,16 +259,22 @@ pub(super) fn model_items<'a>(
         .filtered
         .iter()
         .filter_map(|index| match &picker.stage {
-            ModelPickerStage::Models => {
-                picker
-                    .candidates
-                    .get(*index)
-                    .map(|candidate| CommandItem::Inline {
+            ModelPickerStage::Models => picker.candidates.get(*index).map(|candidate| {
+                if show_favorite_slot {
+                    CommandItem::ModelRow {
+                        label: candidate.model_name.as_str(),
+                        preview: candidate.provider_name.as_str(),
+                        show_favorite_slot: true,
+                        is_favorite: picker.is_favorite(*index),
+                    }
+                } else {
+                    CommandItem::Inline {
                         label: candidate.model_name.as_str(),
                         preview: candidate.provider_name.as_str(),
                         tag: "",
-                    })
-            }
+                    }
+                }
+            }),
             ModelPickerStage::Variants { variants, .. } => {
                 variants.get(*index).map(|variant| CommandItem::Inline {
                     label: variant.as_str(),
@@ -284,6 +356,7 @@ pub(super) fn build_agent_panel_model(panel: &OpenClawAgentPanel) -> GroupedPane
         previews,
         tags,
         disabled,
+        favorites: Vec::new(),
         vis_to_filtered,
         filtered_to_vis,
         header_style: None,

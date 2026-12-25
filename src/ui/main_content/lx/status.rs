@@ -425,6 +425,88 @@ fn activity_text(
     activity_text_with_blocked(tasks, subagents, externals, 0, available)
 }
 
+/// 底部状态栏运行指标的单个可点击分段（与渲染共用同一坐标计算，保证所见即所点）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ActivitySegment {
+    tab: crate::app::state::TaskTab,
+    label: String,
+    rect: Rect,
+}
+
+/// 底部状态栏运行指标命中检测：点击 `process / subagent / external / blocked` 返回对应的后台任务页 Tab。
+pub(crate) fn status_activity_hit(
+    bar: Rect,
+    lx: &Lx,
+    column: u16,
+    row: u16,
+) -> Option<crate::app::state::TaskTab> {
+    if bar.width == 0
+        || bar.height == 0
+        || lx.entry == crate::app::state::LxEntry::Automation
+        || lx.task.is_some()
+    {
+        return None;
+    }
+    let tasks = lx.background_tasks;
+    let subagents = lx.agents.running_count();
+    let externals = lx.external_agents.running_count();
+    let blocked = lx.chat.status.blocked_subagents;
+    let lay = layout(bar, &lx.chat.status, tasks, subagents, externals);
+    if lay.activity.width == 0 || row != lay.activity.y {
+        return None;
+    }
+    let segments = activity_segments(
+        tasks,
+        subagents,
+        externals,
+        blocked,
+        lay.activity.x,
+        lay.activity.y,
+        lay.activity.width,
+    );
+    segments
+        .into_iter()
+        .find(|seg| column >= seg.rect.x && column < seg.rect.x.saturating_add(seg.rect.width))
+        .map(|seg| seg.tab)
+}
+
+/// 按顺序计算能放进 `available` 宽度的运行指标分段及其屏幕矩形。
+fn activity_segments(
+    tasks: usize,
+    subagents: usize,
+    externals: usize,
+    blocked: usize,
+    origin_x: u16,
+    y: u16,
+    available: u16,
+) -> Vec<ActivitySegment> {
+    use crate::app::state::TaskTab;
+    let candidates = [
+        (tasks > 0).then(|| (TaskTab::Processes, text::lx_task_count_label(tasks))),
+        (subagents > 0).then(|| (TaskTab::Agents, text::lx_subagent_count_label(subagents))),
+        (externals > 0).then(|| (TaskTab::External, text::lx_external_count_label(externals))),
+        (blocked > 0).then(|| (TaskTab::Agents, text::lx_subagent_blocked_label(blocked))),
+    ];
+    let sep = sep_w();
+    let mut out = Vec::new();
+    let mut used = 0u16;
+    for (tab, label) in candidates.into_iter().flatten() {
+        let label_w = u16::try_from(label.width()).unwrap_or(u16::MAX);
+        let prefix_w = if out.is_empty() { 0 } else { sep };
+        let next_used = used.saturating_add(prefix_w).saturating_add(label_w);
+        if next_used <= available {
+            let seg_x = origin_x.saturating_add(used).saturating_add(prefix_w);
+            out.push(ActivitySegment {
+                tab,
+                label,
+                rect: Rect::new(seg_x, y, label_w, 1),
+            });
+            used = next_used;
+        }
+    }
+    out
+}
+
 /// 运行指标 + 阻塞提醒：`1 process · 2 subagents · 1 external · 1 blocked`。
 ///
 /// 宽度不足时按后台任务、子 agent、外部 agent、阻塞提醒的顺序尽量保留能放下的段。
@@ -435,27 +517,18 @@ fn activity_text_with_blocked(
     blocked: usize,
     available: u16,
 ) -> Option<String> {
-    let candidates = [
-        (tasks > 0).then(|| text::lx_task_count_label(tasks)),
-        (subagents > 0).then(|| text::lx_subagent_count_label(subagents)),
-        (externals > 0).then(|| text::lx_external_count_label(externals)),
-        (blocked > 0).then(|| text::lx_subagent_blocked_label(blocked)),
-    ];
-    let mut out = String::new();
-    let mut width = 0u16;
-    for label in candidates.into_iter().flatten() {
-        let extra = if out.is_empty() {
-            label
-        } else {
-            format!("{}{label}", text::LX_CHAT_MODEL_SEP)
-        };
-        let extra_w = u16::try_from(extra.width()).unwrap_or(u16::MAX);
-        if width.saturating_add(extra_w) <= available {
-            out.push_str(&extra);
-            width = width.saturating_add(extra_w);
-        }
+    let segments = activity_segments(tasks, subagents, externals, blocked, 0, 0, available);
+    if segments.is_empty() {
+        return None;
     }
-    (!out.is_empty()).then_some(out)
+    let mut out = String::new();
+    for (idx, seg) in segments.into_iter().enumerate() {
+        if idx > 0 {
+            out.push_str(text::LX_CHAT_MODEL_SEP);
+        }
+        out.push_str(&seg.label);
+    }
+    Some(out)
 }
 
 /// 上下文占用文字（`当前用量(百分比)`，用量用一位小数的 token 短格式）；

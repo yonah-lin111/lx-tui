@@ -94,6 +94,7 @@ fn sample_title_models() -> ModelsSnapshot {
                 variant: None,
             }),
             recent_models: Vec::new(),
+            favorite_models: Vec::new(),
             title_summary: Some(ModelSelection {
                 provider: "p".to_string(),
                 model: "title-fast".to_string(),

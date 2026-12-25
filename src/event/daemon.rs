@@ -358,6 +358,9 @@ impl DaemonBridge {
                             (mode, p.lx.sandbox_allow_all, cwd)
                         })
                         .unwrap_or_else(|| ("native".into(), false, workspace.clone()));
+                    let superseded_build_review_title = state
+                        .pane_mut_anywhere(pane)
+                        .and_then(|p| p.lx.superseded_build_review_title.take());
                     let req = StartTurnRequest {
                         prompt: draft,
                         model: Some(crate::config::ai::ModelSelection {
@@ -380,6 +383,7 @@ impl DaemonBridge {
                         },
                         attachments,
                         subagent_report_json: None,
+                        superseded_build_review_title,
                     };
                     let tx = sender.clone();
                     tokio::spawn(async move {

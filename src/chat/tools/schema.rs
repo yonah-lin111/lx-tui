@@ -116,12 +116,13 @@ static TOOLS: [ToolSpec; 24] = [
     ),
     ToolSpec::new(
         "update_plan",
-        "Replace the whole task plan for this conversation. Every call replaces the \
-         previous plan; there is no patching or matching by text. Each step has a short \
-         `step` text and a `status` of `pending`, `in_progress`, or `completed`, and at \
-         most one step may be `in_progress`. An empty `plan` array clears the plan (that \
-         does not mean every previous step is complete). The result contains the \
-         normalized plan snapshot; the plan is shown to the user as a checklist.",
+        "Replace the whole Build-mode task progress checklist for this conversation (NOT read-only \
+         Plan mode — do not confuse with `enter_plan`/`request_build`; disabled while Plan mode \
+         is active). Every call replaces the previous checklist; there is no patching or matching \
+         by text. Each step has a short `step` text and a `status` of `pending`, `in_progress`, \
+         or `completed`, and at most one step may be `in_progress`. An empty `plan` array clears \
+         the checklist (that does not mean every previous step is complete). The result contains \
+         the normalized plan snapshot; the checklist is shown to the user.",
         update_plan_parameters,
     ),
     ToolSpec::new(
@@ -186,14 +187,17 @@ static TOOLS: [ToolSpec; 24] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
-        "Enter read-only Plan mode as your VERY FIRST tool call whenever the user asks to plan, \
-         design, write design/task docs, or review/approve before implementation — BEFORE reading \
-         files, running MCP/subagent exploration, asking clarifying questions, or writing docs. \
-         You may omit `bound_docs` on the initial call and call `enter_plan(bound_docs=[...])` \
-         again later once the exact workspace-relative `.md`/`.txt` plan file paths are decided \
-         (read-only MCP tools, `inspect_command`, `ask`, and `explorer` subagents remain available \
-         in Plan mode). Fails if another writable task is running. Call `enter_plan` alone in its \
-         own step; any sibling tool calls in the same batch will be cancelled.",
+        "Enter read-only Plan mode as your VERY FIRST tool call whenever the user asks to design, \
+         write design/task docs, or review/approve an implementation plan before coding — BEFORE \
+         reading files, running MCP/subagent exploration, asking clarifying questions, or writing \
+         docs. Do NOT confuse this with `update_plan` (the Build-mode task progress checklist) and \
+         do NOT call `enter_plan` when the user only wants a step checklist or to test \
+         `update_plan`. You may omit `bound_docs` on the initial call and call \
+         `enter_plan(bound_docs=[...])` again later once the exact workspace-relative `.md`/`.txt` \
+         plan file paths are decided (read-only MCP tools, `inspect_command`, `ask`, and \
+         `explorer` subagents remain available in Plan mode). Fails if another writable task is \
+         running. Call `enter_plan` alone in its own step; any sibling tool calls in the same \
+         batch will be cancelled.",
         enter_plan_parameters,
     ),
     ToolSpec::new(
@@ -206,7 +210,7 @@ static TOOLS: [ToolSpec; 24] = [
     ),
 ];
 
-/// 全部可用工具规格（固定二十三项：21 项原生工具 + `hybrid_agent` + `ask_async`）。
+/// 全部可用工具规格（固定二十四项：22 项原生工具 + `hybrid_agent` + `ask_async`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
