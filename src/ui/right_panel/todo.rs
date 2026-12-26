@@ -731,12 +731,10 @@ pub(crate) fn edit_row_width(panel: Rect) -> usize {
     usize::from(list.right().saturating_sub(text_x))
 }
 
-/// 编辑行续行剩余宽度（从 `P(n)` 左边缘起，测试与诊断用）。
+/// 编辑行续行剩余宽度（与首行统一从 `P(n)` 后正文起始列起，测试与诊断用）。
 #[cfg(test)]
 pub(crate) fn edit_cont_row_width(panel: Rect) -> usize {
-    let list = list_rect(panel);
-    let cont_x = row_priority_x(list);
-    usize::from(list.right().saturating_sub(cont_x))
+    edit_row_width(panel)
 }
 
 #[cfg(test)]

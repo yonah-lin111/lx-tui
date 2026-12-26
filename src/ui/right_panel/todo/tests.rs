@@ -544,8 +544,8 @@ fn edit_row_reuses_multiline_view_scrolling() {
     assert_eq!(y, list.y + 1, "两行文本：光标落在第二行");
     assert_eq!(
         x,
-        row_priority_x(list) + 3,
-        "续行光标列 = P(n) 左边缘 + 末行剩余字符宽度"
+        row_text_x(list) + 3,
+        "续行光标列 = P(n) 后首行正文左缘 + 末行剩余字符宽度"
     );
     assert!(x < list.right(), "光标 {x} 不得越过列表右缘");
 }
@@ -555,20 +555,20 @@ fn text_width(list: Rect) -> usize {
     usize::from(list.right().saturating_sub(row_text_x(list)))
 }
 
-/// 列表续行正文可用显示列数（从 `P(n)` 左边缘起）。
+/// 列表续行正文可用显示列数（与首行统一从 `P(n)` 后起）。
 fn cont_width(list: Rect) -> usize {
-    usize::from(list.right().saturating_sub(row_priority_x(list)))
+    text_width(list)
 }
 
-/// 中长文本折为 2~3 行：首行从 `row_text_x`（9 列前缀后）起，续行不缩进 `P(n)`、从 `row_priority_x`（6 列前缀后）起。
+/// 中长文本折为 2~3 行：首行与续行均从 `row_text_x`（`P(n)` 后面，9 列前缀后）起。
 #[test]
-fn long_todo_wraps_with_six_column_continuation_indent() {
+fn long_todo_wraps_with_nine_column_continuation_indent() {
     let mut state = AppState::demo();
     let area = panel(38);
     let list = list_rect(area);
     let width = text_width(list).max(1);
     let text_x = row_text_x(list);
-    let cont_x = row_priority_x(list);
+    let cont_x = row_text_x(list);
     let text = format!("{}{}", "a".repeat(width), "tail");
     state
         .todo
@@ -581,13 +581,13 @@ fn long_todo_wraps_with_six_column_continuation_indent() {
     assert_eq!(
         buffer[(cont_x, list.y + 1)].symbol(),
         "t",
-        "续行正文必须从 row_priority_x（P(n) 左边缘）起"
+        "续行正文必须从 row_text_x（P(n) 后面）起"
     );
     for x in list.x..cont_x {
         assert_eq!(
             buffer[(x, list.y + 1)].symbol(),
             " ",
-            "续行第 {x} 列必须留空（6 列缩进）"
+            "续行第 {x} 列必须留空（9 列缩进）"
         );
     }
 }
@@ -609,9 +609,9 @@ fn overlong_todo_truncates_third_line_with_ellipsis() {
     assert_eq!(layout.items[0].rendered_rows, 3, "最多 3 行");
     let (buffer, _) = render_panel(&state, area);
     assert_eq!(
-        buffer[(row_priority_x(list), list.y + 2)].symbol(),
+        buffer[(row_text_x(list), list.y + 2)].symbol(),
         "a",
-        "第 3 行从 P(n) 左边缘起"
+        "第 3 行从 P(n) 后正文列起"
     );
     assert_eq!(
         buffer[(list.right() - 1, list.y + 2)].symbol(),
@@ -714,8 +714,8 @@ fn edit_row_expands_to_three_lines_and_scrolls_with_cursor() {
     assert_eq!(y, list.y + 2, "光标在第 3 个可见行");
     assert_eq!(
         x,
-        row_priority_x(list) + 3,
-        "续行光标列 = P(n) 左边缘 + 末行剩余字符宽度"
+        row_text_x(list) + 3,
+        "续行光标列 = P(n) 后首行正文左缘 + 末行剩余字符宽度"
     );
 }
 
@@ -728,7 +728,7 @@ fn multiline_item_hits_rows_and_cursor_position() {
     let first_w = edit_row_width(area).max(1);
     let cont_w = edit_cont_row_width(area).max(1);
     let text_x = row_text_x(list);
-    let cont_x = row_priority_x(list);
+    let cont_x = row_text_x(list);
     state.todo.replace(vec![
         TodoRecord::new("a", TodoStatus::Todo, 0),
         TodoRecord::new("b", TodoStatus::Todo, 1),
@@ -1097,7 +1097,7 @@ fn multiline_edit_keeps_top_click_stable_and_clamps_drag_coordinates() {
     let first_w = edit_row_width(area).max(1);
     let cont_w = edit_cont_row_width(area).max(1);
     let text_x = row_text_x(list);
-    let cont_x = row_priority_x(list);
+    let cont_x = row_text_x(list);
     state
         .todo
         .replace(vec![TodoRecord::new("seed", TodoStatus::Todo, 0)]);
@@ -1166,4 +1166,46 @@ fn multiline_edit_keeps_top_click_stable_and_clamps_drag_coordinates() {
     let narrow = Rect::new(0, 0, 8, PANEL_HEIGHT);
     let (_, narrow_cursor) = render_panel(&state, narrow);
     assert!(narrow_cursor.is_none(), "极窄宽度无正文列时不返回越界光标");
+}
+
+/// 进行中状态仅 `[~]` 高亮黄色，正文与聚合组连接符（`└─ `）均保持默认正文色；`Done` 仍压暗。
+#[test]
+fn in_progress_highlights_only_status_box_and_keeps_body_and_connector_default() {
+    let mut state = AppState::demo();
+    let area = panel(38);
+    let list = list_rect(area);
+    let mut g0 = TodoRecord::new("head task", TodoStatus::InProgress, 0);
+    g0.group_id = Some("grp-ip".into());
+    let mut g1 = TodoRecord::new("child task", TodoStatus::InProgress, 1);
+    g1.group_id = Some("grp-ip".into());
+    let done = TodoRecord::new("done task", TodoStatus::Done, 2);
+    state.todo.replace(vec![g0, g1, done]);
+
+    let (buffer, _) = render_panel(&state, area);
+    let sx = row_status_x(list);
+    let bx = row_branch_x(list);
+    let tx = row_text_x(list);
+    let default_fg = style::text().fg.unwrap_or(ratatui::style::Color::Reset);
+    let active_fg = style::todo_status_active()
+        .fg
+        .expect("active status color");
+
+    // 组首 `[~]` 为黄色，正文为默认色。
+    for dx in 0..3u16 {
+        assert_eq!(buffer[(sx + dx, list.y)].fg, active_fg);
+    }
+    assert_eq!(buffer[(tx, list.y)].fg, default_fg);
+    assert_ne!(buffer[(tx, list.y)].fg, active_fg);
+
+    // 组子项 `└─ ` 连接符与正文均为默认色。
+    assert_eq!(buffer[(bx, list.y + 1)].symbol(), "└");
+    assert_eq!(buffer[(bx, list.y + 1)].fg, default_fg);
+    assert_eq!(buffer[(tx, list.y + 1)].fg, default_fg);
+
+    // 已完成项保持压暗。
+    assert!(
+        buffer[(tx, list.y + 2)]
+            .modifier
+            .contains(ratatui::style::Modifier::DIM)
+    );
 }
