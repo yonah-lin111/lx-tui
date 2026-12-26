@@ -263,7 +263,7 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
     let color = TodoTypeColor::Pink;
     let expected_fg = Color::Indexed(color.ansi_256());
 
-    // 窄面板：panel(22) -> inner 22, list.width = 21, first_width = 12, cont_width = 15。
+    // 窄面板：panel(22) -> inner 22, list.width = 21, text_width = 12（首行与续行统一）。
     // 19 列前缀 "super_long_feature:" 将跨 2 行："super_long_f"（12 列）+ "eature: ship"（12 列）。
     let area = panel(22);
     let list = list_rect(area);
@@ -275,7 +275,7 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
     replace(&mut state, &[(&text, TodoStatus::Todo)]);
     let (buffer, _) = render_panel(&state, area);
 
-    let row0_x = row_line_x_for(list, false, 0);
+    let row0_x = row_text_x(list);
     let row0: Vec<_> = (0..12)
         .map(|off| {
             let cell = &buffer[(row0_x + off, list.y)];
@@ -291,7 +291,7 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
         "展示态首行前缀段应全着类型色: {row0:?}"
     );
 
-    let row1_x = row_line_x_for(list, false, 1);
+    let row1_x = row_text_x(list);
     let row1: Vec<_> = (0..12)
         .map(|off| {
             let cell = &buffer[(row1_x + off, list.y + 1)];

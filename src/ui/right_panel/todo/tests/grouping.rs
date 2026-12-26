@@ -93,9 +93,7 @@ fn grouped_wrapped_item_draws_vertical_trunk_on_non_last_and_blank_on_last() {
     let area = Rect::new(0, 0, 40, 20);
     let list = list_rect(area);
     let first_w = text_width(list);
-    let cont_w = cont_width_for(list, true);
     assert_eq!(first_w, usize::from(list.width - 9));
-    assert_eq!(cont_w, usize::from(list.width - 9));
 
     let today = state.todo.today_date().to_string();
     let long_head = format!("{}tail0", "a".repeat(first_w));
@@ -483,9 +481,7 @@ fn grouped_edit_mode_aligns_connectors_badges_cursor_and_drag_coordinates() {
     let today = state.todo.today_date().to_string();
 
     let first_w = text_width(list);
-    let cont_w = cont_width_for(list, true);
     assert_eq!(first_w, usize::from(list.width - 9));
-    assert_eq!(cont_w, usize::from(list.width - 9));
 
     let head_text = format!("{}tail", "h".repeat(first_w));
     let mid_text = format!("{}tail", "m".repeat(first_w));
