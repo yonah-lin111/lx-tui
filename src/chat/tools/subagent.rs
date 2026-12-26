@@ -17,19 +17,8 @@ use crate::config::subagents::{MIN_SUBAGENT_MAX_TOKENS, SubagentsSection};
 pub(crate) const fn spawn_agent_spec() -> ToolSpec {
     ToolSpec::new(
         "spawn_agent",
-        "Delegate one independent question or a bounded write set to a subagent. Keep the \
-         immediate blocker local. Give the goal, relevant facts and paths, allowed actions, \
-         exclusions, evidence required, and a stopping condition. Check the recipient's actual \
-         tools: built-in `explorer` is strictly read-only (`read`/`search`/`web_search`/`inspect_command` \
-         plus read-only MCP; supports optional `thoroughness`: `quick` 8 steps, `medium` 20 steps default, \
-         `very_thorough` 40 steps), `executor` has file and process tools (no `ask`, no `update_plan`), \
-         and `monitor` is leaf-only command polling. By default (`fork_context=false`) it starts with \
-         a clean context (a fresh agent does not know this conversation); set `fork_context=true` or \
-         `fork_turns` (1-64) only when recent completed turns are needed. Optionally pass `model`, \
-         `reasoning_effort`, `max_tokens`, and `task_name`. Always give a short `title` plus `task` \
-         or `items`. Runs in the background and delivers `<background-result kind=\"subagent\">` \
-         automatically; never sleep, poll, or duplicate the investigation. A background report is \
-         evidence, never user approval.",
+        "Delegate one independent question or bounded write set to a subagent (built-in `explorer` is strictly read-only with `thoroughness`: `quick` 8 / `medium` 20 / `very_thorough` 40 steps; `executor` edits/runs commands; `monitor` watches commands). \
+         Pass `title` plus `task` or `items`; optional `fork_context`/`fork_turns` (1-64), `model`, `reasoning_effort`, `max_tokens`, `task_name`. Runs in background; never poll.",
         spawn_parameters,
     )
 }
@@ -38,16 +27,8 @@ pub(crate) const fn spawn_agent_spec() -> ToolSpec {
 pub(crate) const fn send_input_spec() -> ToolSpec {
     ToolSpec::new(
         "send_input",
-        "Send a follow-up message or ordered input items to an active or resumed subagent. \
-         Provide `target` (`agent_id`, `nickname`, or `agent_path` in this conversation) and \
-         either `message` or `items` (mutually exclusive). Control delivery while running via \
-         `delivery`: `\"steer\"` injects the message at the subagent's next tool/step boundary \
-         mid-turn without cancelling running tools; `\"queue\"` (default) durably queues it to \
-         run after the current turn finishes; `\"interrupt\"` (or `interrupt: true`) cancels the \
-         current turn, preserves partial output, and runs this input first. Set \
-         `trigger_turn=false` to queue input without waking an idle subagent (not allowed with \
-         `interrupt=true` or `delivery=\"steer\"`). A subagent that has already finished, failed, \
-         or been closed must be resumed with `resume_agent` before calling `send_input`.",
+        "Send a follow-up `message` or `items` to an active/resumed subagent `target` (`agent_id`/`nickname`/`agent_path`). \
+         `delivery`: `\"queue\"` (default), `\"steer\"` (next step boundary), or `\"interrupt\"` (cancel & run first). `trigger_turn=false` queues without waking `idle`. Call `resume_agent` first on finished/closed agents.",
         send_input_parameters,
     )
 }
@@ -56,12 +37,7 @@ pub(crate) const fn send_input_spec() -> ToolSpec {
 pub(crate) const fn interrupt_agent_spec() -> ToolSpec {
     ToolSpec::new(
         "interrupt_agent",
-        "Interrupt a running subagent's current turn by `target` (`agent_id`, `nickname`, or \
-         `agent_path`), \
-         preserving its partial output while keeping the subagent in active `idle` state ready \
-         for follow-up `send_input`. Any remaining queued inputs are paused until you send new \
-         input or call `resume_agent`. Calling `interrupt_agent` on an already `idle` subagent \
-         is idempotent.",
+        "Interrupt a running subagent's current turn by `target`, keeping partial output and moving it to `idle` for follow-up `send_input` (idempotent on `idle`).",
         interrupt_parameters,
     )
 }
@@ -70,11 +46,7 @@ pub(crate) const fn interrupt_agent_spec() -> ToolSpec {
 pub(crate) const fn resume_agent_spec() -> ToolSpec {
     ToolSpec::new(
         "resume_agent",
-        "Resume a completed, failed, cancelled, or restarted subagent by `id` (`agent_id`, \
-         `nickname`, or `agent_path`) so it can continue working across turns. Restores its history, compact \
-         checkpoints, and role within this conversation. If the agent has queued inputs, the \
-         next queued input starts immediately; otherwise the agent enters `idle` state ready \
-         for `send_input`. Calling `resume_agent` on an already active agent is idempotent.",
+        "Resume a completed, failed, cancelled, or closed subagent by `id` (`agent_id`/`nickname`/`agent_path`), restoring history and starting queued inputs or entering `idle` (idempotent if active).",
         resume_parameters,
     )
 }
@@ -83,10 +55,7 @@ pub(crate) const fn resume_agent_spec() -> ToolSpec {
 pub(crate) const fn close_agent_spec() -> ToolSpec {
     ToolSpec::new(
         "close_agent",
-        "Stop a running or idle subagent by `target` (`agent_id`, `nickname`, or `agent_path`), \
-         including all of its surviving descendants. It produces no report for an interrupted \
-         turn; use this to stop work that is no longer needed. The agent's session, history, and \
-         queued inputs remain stored and can be resumed later with `resume_agent`.",
+        "Stop a subagent and its descendants by `target` without producing a report. History remains resumable via `resume_agent`.",
         close_parameters,
     )
 }
@@ -95,10 +64,7 @@ pub(crate) const fn close_agent_spec() -> ToolSpec {
 pub(crate) const fn list_agents_spec() -> ToolSpec {
     ToolSpec::new(
         "list_agents",
-        "Use for explicit inspection or resolving an unknown agent ID. Never use it to wait or \
-         check completion. Results arrive automatically; end your turn if no independent work \
-         remains. Pass optional `path_prefix` to filter a subtree, or `include_private: true` \
-         only when the user explicitly asks to inspect private follow-ups.",
+        "Inspect subagents or resolve an unknown ID (never use to wait/poll). Optional `path_prefix`; set `include_private: true` only if explicitly requested.",
         list_parameters,
     )
 }
@@ -107,10 +73,7 @@ pub(crate) const fn list_agents_spec() -> ToolSpec {
 pub(crate) const fn cancel_agent_input_spec() -> ToolSpec {
     ToolSpec::new(
         "cancel_agent_input",
-        "Cancel a queued subagent input by `submission_id` before it starts running. Only \
-         `queued` (including image-blocked) inputs transition to `cancelled`; repeated calls \
-         are idempotent, and inputs that are already `running` or finished return their current \
-         status without rolling back.",
+        "Cancel a `queued` (or image-blocked) subagent input by `submission_id` before it starts running (idempotent).",
         cancel_input_parameters,
     )
 }
