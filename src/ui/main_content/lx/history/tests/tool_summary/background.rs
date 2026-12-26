@@ -82,7 +82,7 @@ fn expanded_summary_tints_body_only_and_keeps_header_and_outer_spacers_transpare
         vec![
             part(0, text_part("lead answer")),
             cmd(1, "c1", Done, Some(0)),
-            gen_tool(2, "e1", "edit"),
+            gen_tool(2, "a1", "ask"),
             part(3, text_part("final answer")),
         ],
     )]);
@@ -125,7 +125,7 @@ fn expanded_summary_tints_body_only_and_keeps_header_and_outer_spacers_transpare
         assert_row_bg_and_scrollbar(&buf, area, u16::try_from(row).expect("body row"), tinted);
     }
 
-    // 组后空行、外部 Edit 卡与正文全部保持透明。
+    // 组后空行、外部 Ask 卡与正文全部保持透明。
     for row in body_end..snap.total_rows {
         assert_row_bg_and_scrollbar(
             &buf,
@@ -135,7 +135,7 @@ fn expanded_summary_tints_body_only_and_keeps_header_and_outer_spacers_transpare
         );
     }
     assert!(lines[body_end].is_empty(), "组后必须保留透明分隔空行");
-    assert!(lines[body_end + 1].starts_with("■ Edit"));
+    assert!(lines[body_end + 1].starts_with("■ Ask"));
     assert!(lines.iter().any(|line| line == "● final answer"));
 }
 

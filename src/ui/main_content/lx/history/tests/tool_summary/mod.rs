@@ -245,7 +245,7 @@ fn standalone_thought_is_not_collapsed() {
         vec![part(0, timed_reasoning_part("solo", 1_000, 1_320))],
         vec![
             part(0, timed_reasoning_part("before", 1_000, 1_320)),
-            gen_tool(1, "e1", "edit"),
+            gen_tool(1, "a1", "ask"),
             part(2, timed_reasoning_part("after", 2_000, 2_320)),
         ],
         vec![
@@ -265,8 +265,6 @@ fn standalone_thought_is_not_collapsed() {
 fn non_collapsible_tools_stay_expanded_and_split_groups() {
     let area = Rect::new(0, 0, 80, 20);
     let breakers = [
-        ("edit", text::agent::VERB_TOOL_EDIT),
-        ("write", text::agent::VERB_TOOL_WRITE),
         ("ask", text::agent::VERB_TOOL_ASK),
         ("update_plan", text::agent::VERB_UPDATE_PLAN),
         ("spawn_agent", "Spawn"),
@@ -504,7 +502,7 @@ fn write_stdin_and_mcp_resources_and_independent_groups() {
 
     for sep in [
         part(1, text_part("Key finding:\n- divider")),
-        gen_tool(1, "e1", "edit"),
+        gen_tool(1, "a1", "ask"),
     ] {
         let mut lx_two = lx_with(vec![msg(
             "m3",

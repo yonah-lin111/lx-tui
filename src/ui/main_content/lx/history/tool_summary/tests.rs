@@ -202,10 +202,14 @@ fn is_collapsible_tool_matches_inclusion_and_exclusion_lists() {
         );
     }
 
+    for collapsible in ["edit", "apply_patch", "write"] {
+        assert!(
+            is_collapsible_tool(&call_named(collapsible)),
+            "{collapsible} should be collapsible in unified summary"
+        );
+    }
+
     for non_collapsible in [
-        "edit",
-        "apply_patch",
-        "write",
         "ask",
         "ask_async",
         "update_plan",
@@ -298,14 +302,14 @@ fn scan_group_ignores_standalone_thoughts_and_breaks_on_non_collapsible_steps() 
     let mut chat = LxChat::new();
     let compact = LxCompact::default();
 
-    // 独立思考（后无工具 / 后接 edit / 后接 Text）
+    // 独立思考（后无工具 / 后接 ask / 后接 Text）
     chat.messages = vec![make_message(
         "m1",
         "assistant",
         "complete",
         vec![
             thought_done(300),
-            tool_step("e1", "edit", ToolStatus::Completed),
+            tool_step("a1", "ask", ToolStatus::Completed),
             thought_done(300),
             text_step(),
             thought_done(300),
@@ -316,10 +320,8 @@ fn scan_group_ignores_standalone_thoughts_and_breaks_on_non_collapsible_steps() 
         assert_eq!(scan_group(source, 0, &chat.messages[0], idx), None);
     }
 
-    // 在 edit / write / ask / update_plan / spawn_agent / Text 处断开
+    // 在 ask / update_plan / spawn_agent / Text 处断开
     for breaker in [
-        tool_step("b1", "edit", ToolStatus::Completed),
-        tool_step("b2", "write", ToolStatus::Completed),
         tool_step("b3", "ask", ToolStatus::Completed),
         tool_step("b4", "update_plan", ToolStatus::Completed),
         tool_step("b5", "spawn_agent", ToolStatus::Completed),
@@ -1001,48 +1003,40 @@ fn summary_prefix_and_header_animate_running_chevron_with_constant_two_cols() {
 
     // 1. 纯前缀状态机：运行且 animating 时按 STEP_BREATH_TICKS 交替亮/暗且恒占 2 列。
     for frame in [0, ticks - 1, ticks * 2] {
-        let col_bright = summary_prefix(false, false, true, frame, true);
+        let col_bright = summary_prefix(false, true, frame, true);
         assert_eq!(col_bright, ("» ", style::chat_step_mark_running_body()));
         assert_eq!(col_bright.0.width(), 2);
 
-        let exp_bright = summary_prefix(false, true, true, frame, true);
+        let exp_bright = summary_prefix(true, true, frame, true);
         assert_eq!(exp_bright, ("« ", style::chat_step_mark_running_body()));
         assert_eq!(exp_bright.0.width(), 2);
     }
     for frame in [ticks, ticks * 2 - 1] {
-        let col_dim = summary_prefix(false, false, true, frame, true);
+        let col_dim = summary_prefix(false, true, frame, true);
         assert_eq!(col_dim, ("» ", style::muted()));
         assert_eq!(col_dim.0.width(), 2);
 
-        let exp_dim = summary_prefix(false, true, true, frame, true);
+        let exp_dim = summary_prefix(true, true, frame, true);
         assert_eq!(exp_dim, ("« ", style::muted()));
         assert_eq!(exp_dim.0.width(), 2);
     }
 
-    // 动画冻结或完成后立即停在静态压暗 `» ` / `« `（写工具折叠态为 `± `，展开态为 `« `）。
+    // 动画冻结或完成后立即停在静态压暗 `» ` / `« `。
     for frame in [0, ticks] {
         assert_eq!(
-            summary_prefix(false, false, true, frame, false),
+            summary_prefix(false, true, frame, false),
             ("» ", style::muted())
         );
         assert_eq!(
-            summary_prefix(false, true, true, frame, false),
+            summary_prefix(true, true, frame, false),
             ("« ", style::muted())
         );
         assert_eq!(
-            summary_prefix(false, false, false, frame, true),
+            summary_prefix(false, false, frame, true),
             ("» ", style::muted())
         );
         assert_eq!(
-            summary_prefix(false, true, false, frame, true),
-            ("« ", style::muted())
-        );
-        assert_eq!(
-            summary_prefix(true, false, false, frame, false),
-            ("± ", style::muted())
-        );
-        assert_eq!(
-            summary_prefix(true, true, false, frame, false),
+            summary_prefix(true, false, frame, true),
             ("« ", style::muted())
         );
     }
@@ -1473,4 +1467,71 @@ fn skill_reads_count_separately_from_normal_reads_and_show_loading_skill() {
         false,
     );
     assert_eq!(running_segs[1].text, "Loading skill…");
+}
+
+#[test]
+fn unified_summary_mixes_read_and_write_tools_with_diff_counts() {
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+
+    let mut edit_call = call_named("edit");
+    edit_call.call_id = "e1".into();
+    edit_call.status = ToolStatus::Completed;
+    edit_call.summary = Some(Box::new(ToolSummary {
+        added: Some(10),
+        removed: Some(3),
+        counts_known: true,
+        ..ToolSummary::default()
+    }));
+
+    let mut write_call = call_named("write");
+    write_call.call_id = "w1".into();
+    write_call.status = ToolStatus::Completed;
+    write_call.summary = Some(Box::new(ToolSummary {
+        added: Some(5),
+        removed: Some(1),
+        counts_known: true,
+        ..ToolSummary::default()
+    }));
+
+    chat.messages = vec![make_message(
+        "m_mix",
+        "assistant",
+        "complete",
+        vec![
+            tool_step("r1", "read", ToolStatus::Completed),
+            AssistantStepView::Tool {
+                position: 1,
+                call: edit_call,
+            },
+            AssistantStepView::Tool {
+                position: 2,
+                call: write_call,
+            },
+        ],
+    )];
+
+    let source = HistorySource::from_chat(&chat, &compact);
+    assert_eq!(
+        scan_group(source, 0, &chat.messages[0], 0),
+        Some(SummaryGroup {
+            start: 0,
+            end: 3,
+            anchor_step: 0,
+            anchor_call_id: "r1".into(),
+            expanded: false,
+        })
+    );
+    let segs = build_segments(source, 0, 0, 3, false, false);
+    assert_eq!(
+        segs,
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new("1 read, 1 edit, 1 write", style::muted()),
+            Segment::new(" ", style::muted()),
+            Segment::new("+15", style::agent_added()),
+            Segment::new(" ", style::muted()),
+            Segment::new("-4", style::agent_removed()),
+        ]
+    );
 }

@@ -91,7 +91,7 @@ pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
 /// 组内统计快照（对齐 `opencode-v2` `activity_summary`：仅对已完成项单调计数，避免标题宽度频繁跳动）。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SummaryStats {
-    is_write_group: bool,
+    has_writes: bool,
     thought_done: usize,
     skill_done: usize,
     read_done: usize,
@@ -154,8 +154,8 @@ fn collect_stats(
                 }
             }
             AssistantStepView::Tool { call, .. } => {
-                if crate::app::state::lx::chat::is_write_collapsible_tool_name(&call.name) {
-                    stats.is_write_group = true;
+                if crate::app::state::lx::chat::is_write_tool_name(&call.name) {
+                    stats.has_writes = true;
                 }
                 stats.hook_count += message
                     .visible_tool_hooks(&call.call_id)
@@ -267,11 +267,10 @@ fn collect_stats(
 }
 
 /// 计算大折叠左侧箭头前缀与样式：
-/// - 折叠态字形为 `» `（普通活动组）或 `± `（写操作组），展开态恒为 `« `；
+/// - 折叠态恒为 `» `，展开态恒为 `« `；
 /// - 静态 / 完成 / 动画冻结：压暗 `style::muted()`；
 /// - 运行中且动画推进中：复用 `STEP_BREATH_TICKS` 节拍，仅在亮粗与压暗间颜色闪烁。
 fn summary_prefix(
-    is_write_group: bool,
     expanded: bool,
     running: bool,
     loading_frame: usize,
@@ -279,8 +278,6 @@ fn summary_prefix(
 ) -> (&'static str, Style) {
     let glyph = if expanded {
         text::agent::SUMMARY_EXPANDED_PREFIX
-    } else if is_write_group {
-        text::agent::WRITE_SUMMARY_COLLAPSED_PREFIX
     } else {
         text::agent::SUMMARY_COLLAPSED_PREFIX
     };
@@ -399,14 +396,13 @@ fn build_parts(
     let stats = collect_stats(source, message_index, first_step, count);
     let body = compose_summary_body(&stats)?;
     let (prefix, prefix_style) = summary_prefix(
-        stats.is_write_group,
         expanded,
         stats.any_running,
         source.chat.loading_frame,
         animated && source.animating,
     );
     let mut tail = Vec::new();
-    if stats.is_write_group
+    if stats.has_writes
         && (stats.added_lines > 0 || stats.removed_lines > 0 || stats.counts_unknown)
     {
         if stats.added_lines > 0 || stats.removed_lines > 0 {

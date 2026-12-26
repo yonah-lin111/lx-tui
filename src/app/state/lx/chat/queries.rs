@@ -9,17 +9,14 @@ use super::{AssistantStepView, ChatMessageView, LxChat, RequestState, ToolCallVi
 /// 摘要组在 [`LxChat::detail_expanded`] 中的槽位前缀。
 pub const SUMMARY_SLOT_PREFIX: &str = "summary:";
 
-/// 判断工具名称是否纳入单行折叠摘要组。
+/// 判断工具名称是否纳入单行折叠摘要组（统一大折叠）。
 ///
-/// 排除直接面向用户审阅或交互的步骤（代码编辑、提问、计划、子 agent 控制）；
-/// 探索、命令执行、MCP 及未知工具一律纳入。
+/// 排除直接面向用户交互、计划控制或子 agent 编排的步骤；
+/// 探索、文件读写/编辑（`edit` / `apply_patch` / `write`）、命令执行、MCP 及未知工具一律纳入。
 pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
     !matches!(
         name,
-        "edit"
-            | "apply_patch"
-            | "write"
-            | "ask"
+        "ask"
             | "ask_async"
             | "update_plan"
             | "enter_plan"
@@ -45,22 +42,14 @@ pub fn summary_slot(anchor_call_id: &str) -> String {
     format!("{SUMMARY_SLOT_PREFIX}{anchor_call_id}")
 }
 
-/// 判断工具名称是否纳入独立写工具大折叠摘要组（仅限 `edit` / `apply_patch` / `write`）。
-pub fn is_write_collapsible_tool_name(name: &str) -> bool {
+/// 判断工具名称是否属于写文件操作（仅用于在统一大折叠摘要头累计 `+A -R` 统计与缓存指纹）。
+pub fn is_write_tool_name(name: &str) -> bool {
     matches!(name, "edit" | "apply_patch" | "write")
-}
-
-/// 大折叠摘要组的类型：普通过程步骤（读/搜/命令/MCP）与独立写工具变更（`edit` / `write` / `apply_patch`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SummaryGroupKind {
-    Activity,
-    Write,
 }
 
 /// 一段可折叠的工具摘要组区间（对应 `message.steps[start..end]`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummaryGroupSpan {
-    pub kind: SummaryGroupKind,
     pub start: usize,
     pub end: usize,
     pub anchor_step: usize,
@@ -196,54 +185,22 @@ impl LxChat {
             && !message.has_anomalous_tool_hooks(&call.call_id)
     }
 
-    fn is_write_collapsible_tool(&self, message: &ChatMessageView, call: &ToolCallView) -> bool {
-        is_write_collapsible_tool_name(&call.name)
-            && !message.has_anomalous_tool_hooks(&call.call_id)
-    }
-
-    fn summary_tool_kind(
-        &self,
-        message: &ChatMessageView,
-        call: &ToolCallView,
-    ) -> Option<SummaryGroupKind> {
-        if self.is_summary_collapsible_tool(message, call) {
-            Some(SummaryGroupKind::Activity)
-        } else if self.is_write_collapsible_tool(message, call) {
-            Some(SummaryGroupKind::Write)
-        } else {
-            None
-        }
-    }
-
     fn find_summary_anchor_step(
         &self,
-        message_index: usize,
         message: &ChatMessageView,
         anchor_key: &str,
     ) -> Option<usize> {
         if message.role == "user" {
             return None;
         }
-        let idx = message.steps.iter().position(|step| {
+        message.steps.iter().position(|step| {
             matches!(
                 step,
                 AssistantStepView::Tool { call, .. }
-                    if self.summary_tool_kind(message, call).is_some()
+                    if self.is_summary_collapsible_tool(message, call)
                         && summary_anchor_key(call) == anchor_key
             )
-        })?;
-        let AssistantStepView::Tool { call, .. } = &message.steps[idx] else {
-            return None;
-        };
-        if self.summary_tool_kind(message, call) == Some(SummaryGroupKind::Write) {
-            self.scan_summary_group_in(message_index, message, idx)
-                .filter(|span| {
-                    span.kind == SummaryGroupKind::Write && span.anchor_call_id == anchor_key
-                })
-                .map(|_| idx)
-        } else {
-            Some(idx)
-        }
+        })
     }
 
     /// 工具折叠摘要组当前是否处于展开态（按消息 ID 与组锚点键定位）。
@@ -255,9 +212,8 @@ impl LxChat {
     pub fn has_summary_anchor(&self, message_id: &str, anchor_key: &str) -> bool {
         self.messages
             .iter()
-            .enumerate()
-            .find(|(_, m)| m.id == message_id)
-            .and_then(|(idx, m)| self.find_summary_anchor_step(idx, m, anchor_key))
+            .find(|m| m.id == message_id)
+            .and_then(|m| self.find_summary_anchor_step(m, anchor_key))
             .is_some()
     }
 
@@ -274,10 +230,11 @@ impl LxChat {
         let steps = &message.steps;
         let first_step = steps.get(start)?;
 
-        let (first_tool_index, group_kind) = match first_step {
-            AssistantStepView::Tool { call, .. } => {
-                let kind = self.summary_tool_kind(message, call)?;
-                (start, kind)
+        let first_tool_index = match first_step {
+            AssistantStepView::Tool { call, .. }
+                if self.is_summary_collapsible_tool(message, call) =>
+            {
+                start
             }
             step if matches!(
                 step,
@@ -301,9 +258,10 @@ impl LxChat {
                     }
                 }
                 match steps.get(probe) {
-                    Some(AssistantStepView::Tool { call, .. }) => {
-                        let kind = self.summary_tool_kind(message, call)?;
-                        (probe, kind)
+                    Some(AssistantStepView::Tool { call, .. })
+                        if self.is_summary_collapsible_tool(message, call) =>
+                    {
+                        probe
                     }
                     _ => return None,
                 }
@@ -326,18 +284,16 @@ impl LxChat {
             return None;
         }
 
-        let mut tool_count = 1usize;
         let mut last_absorbed_end = first_tool_index + 1;
         let mut cursor = last_absorbed_end;
-        // 挂起中的短独白只有后续再命中同类可折叠工具时才并入组内，确保最后一个可折叠工具之后
-        // 的简短正文（例如 1 行最终回答或 ask/edit 前过渡说明）绝不被误吞。
+        // 挂起中的短独白只有后续再命中可折叠工具时才并入组内，确保最后一个可折叠工具之后
+        // 的简短正文（例如 1 行最终回答或 ask 前过渡说明）绝不被误吞。
         let mut has_pending_commentary = false;
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
-                    if self.summary_tool_kind(message, call) == Some(group_kind) =>
+                    if self.is_summary_collapsible_tool(message, call) =>
                 {
-                    tool_count += 1;
                     last_absorbed_end = cursor + 1;
                     has_pending_commentary = false;
                     cursor += 1;
@@ -372,13 +328,7 @@ impl LxChat {
             }
         }
 
-        // 写工具独立大折叠至少包含 2 个连续写工具才合并；单个写工具保持独立 diff 卡片展示。
-        if group_kind == SummaryGroupKind::Write && tool_count < 2 {
-            return None;
-        }
-
         Some(SummaryGroupSpan {
-            kind: group_kind,
             start,
             end: last_absorbed_end,
             anchor_step: first_tool_index,
@@ -399,18 +349,9 @@ impl LxChat {
             return false;
         };
         let Some(anchor_step) =
-            self.find_summary_anchor_step(message_index, &self.messages[message_index], anchor_key)
+            self.find_summary_anchor_step(&self.messages[message_index], anchor_key)
         else {
             return false;
-        };
-        let group_kind = match &self.messages[message_index].steps[anchor_step] {
-            AssistantStepView::Tool { call, .. } => {
-                let Some(kind) = self.summary_tool_kind(&self.messages[message_index], call) else {
-                    return false;
-                };
-                kind
-            }
-            _ => return false,
         };
         let slot = summary_slot(anchor_key);
         let now_expanded = self.toggle_detail(message_id, &slot);
@@ -442,7 +383,7 @@ impl LxChat {
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
-                    if self.summary_tool_kind(message, call) == Some(group_kind) =>
+                    if self.is_summary_collapsible_tool(message, call) =>
                 {
                     last_absorbed_end = cursor + 1;
                     has_pending_commentary = false;
@@ -475,7 +416,7 @@ impl LxChat {
             .iter()
             .filter_map(|step| match step {
                 AssistantStepView::Tool { call, .. }
-                    if self.summary_tool_kind(message, call) == Some(group_kind) =>
+                    if self.is_summary_collapsible_tool(message, call) =>
                 {
                     let other_slot = summary_slot(&summary_anchor_key(call));
                     (other_slot != slot).then_some(other_slot)
