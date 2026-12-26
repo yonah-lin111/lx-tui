@@ -176,7 +176,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         return;
     }
 
-    // 整体块按最宽行在容器内水平居中，块内保持左对齐，确保单条居中且多行折行/聚合组树形连线垂直对齐；
+    // 整体块按最宽行在容器内水平居中，块内保持左对齐，确保所有条目 `"• "` 与续行正文垂直对齐；
     // 基于全部行算宽可避免上下滚动时正文左右抖动。
     let block_x = todo_block_start_x(paint_area, &layout.rows);
     let start = scroll.min(layout.rows.len().saturating_sub(visible_rows));
@@ -196,7 +196,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         let BoundTodoRow::Item {
             text: row_text,
             status,
-            branch,
+            prefix,
             item_index,
             prefix_offset,
             ..
@@ -204,16 +204,10 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         else {
             continue;
         };
-        if !branch.is_empty() {
-            // 连接符只吃状态色：选区永不覆盖 `├─ / └─ / │`。
-            paint_text_in(
-                buf,
-                block_x,
-                y,
-                branch,
-                style::todo_group_connector(*status),
-                paint_area.right(),
-            );
+        let body_style = text_style(*status);
+        if !prefix.trim().is_empty() {
+            // 圆点前缀跟随正文色（Done 压暗）：选区与复制永不覆盖 `"• "`。
+            paint_text_in(buf, block_x, y, prefix, body_style, paint_area.right());
         }
         let text_x = block_x.saturating_add(visual.text_offset());
         let selected = selection.and_then(|selection| selection.row_range(start + offset));
@@ -235,7 +229,7 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
             text_x,
             y,
             row_text,
-            text_style(*status),
+            body_style,
             selected,
             paint_area.right(),
             type_prefix,
@@ -602,10 +596,9 @@ fn status_style(status: TodoStatus) -> Style {
 }
 
 fn text_style(status: TodoStatus) -> Style {
-    // 与右侧 Todo 面板及 Plan 步骤统一：未完成默认、进行中黄色、已完成灰色。
+    // 未完成与进行中正文保持默认色（仅分割线 `[~]` 高亮黄色），已完成压暗。
     match status {
-        TodoStatus::Todo => style::text(),
-        TodoStatus::InProgress => style::todo_status_active(),
+        TodoStatus::Todo | TodoStatus::InProgress => style::text(),
         TodoStatus::Done => style::todo_status_done(),
     }
 }
