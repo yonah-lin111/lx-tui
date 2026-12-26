@@ -12,7 +12,7 @@ pub fn todo_status_open() -> Style {
     text()
 }
 
-/// 进行中行状态框与文本：黄色高亮（与 plan 步骤及 Prompt Todo 统一）。
+/// 进行中行状态框（`[~]`）：黄色高亮（正文与连接符保持默认色）。
 pub fn todo_status_active() -> Style {
     Style::default().fg(Color::Yellow)
 }
@@ -37,11 +37,10 @@ pub fn todo_chooser_bound_tag() -> Style {
     todo_bound_bracket()
 }
 
-/// 聚合组树形连接符样式（`┌─ / ├─ / └─ / │`）：跟随整组状态着色，但已完成时不加删除线以免糊掉框线。
+/// 聚合组树形连接符样式（`├─ / └─ / │`）：未完成与进行中保持默认正文色，已完成压暗（不加删除线以免糊掉框线）。
 pub fn todo_group_connector(status: TodoStatus) -> Style {
     match status {
-        TodoStatus::Todo => todo_status_open(),
-        TodoStatus::InProgress => todo_status_active(),
+        TodoStatus::Todo | TodoStatus::InProgress => todo_status_open(),
         TodoStatus::Done => todo_status_done(),
     }
 }
