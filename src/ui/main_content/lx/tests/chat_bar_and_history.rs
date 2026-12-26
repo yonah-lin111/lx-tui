@@ -19,6 +19,8 @@ fn initial_page_shows_status_above_pane_bottom_border() {
         omitted_turns: None,
         blocked_subagents: 0,
         session_cost_micro_usd: 0,
+        session_cost_total_requests: 0,
+        session_cost_priced_requests: 0,
     };
     let lay = layout(inner, &lx);
     let input = lay.input.expect("input");

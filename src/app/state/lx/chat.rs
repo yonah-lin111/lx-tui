@@ -184,8 +184,12 @@ pub struct ChatStatus {
     pub omitted_turns: Option<usize>,
     /// 阻塞（队首输入校验失败）的子 agent 数（底部状态行异常提醒）。
     pub blocked_subagents: usize,
-    /// 当前会话族（主会话 + 递归 Subagent + BTW）累计费用（micro-USD，0 = 隐藏）。
+    /// 当前会话族（主会话 + 递归 Subagent + BTW）累计费用（micro-USD，0 = 隐藏或需结合覆盖率判断）。
     pub session_cost_micro_usd: u64,
+    /// 当前会话族总请求数（用于区分无数据、全部未定价 `Unpriced` 与部分定价）。
+    pub session_cost_total_requests: u64,
+    /// 当前会话族已定价请求数（`< total_requests` 时底栏展示 `(partial · x/y priced)`）。
+    pub session_cost_priced_requests: u64,
 }
 
 /// 当前流式请求正在退避重试的实时状态（收到有效内容或流结束时自动清空）。
@@ -359,6 +363,10 @@ pub struct LxChat {
     pub pending_lazy_load: bool,
     /// 当前会话族（主会话 + 递归 Subagent + BTW）累计总费用（USD）；底部状态栏右侧投影源。
     pub session_cost_usd: f64,
+    /// 当前会话族累计请求总数（定价覆盖率分母）。
+    pub session_cost_total_requests: u64,
+    /// 当前会话族已定价请求数（定价覆盖率分子）。
+    pub session_cost_priced_requests: u64,
 }
 
 pub use crate::ui::style::SESSION_TITLE_PALETTE_COUNT;
@@ -479,6 +487,8 @@ impl LxChat {
             loading_session: false,
             pending_lazy_load: false,
             session_cost_usd: 0.0,
+            session_cost_total_requests: 0,
+            session_cost_priced_requests: 0,
         }
     }
 
@@ -567,7 +577,7 @@ impl LxChat {
         self.revision = 0;
         self.follow_bottom = true;
         self.input_tokens_reset();
-        self.set_session_cost_usd(0.0);
+        self.set_session_cost_coverage(crate::db::chat::SessionFamilyCostCoverage::default());
         self.thinking_toggled.clear();
         self.turn_started_at_ms = None;
         self.turn_elapsed_ms = None;

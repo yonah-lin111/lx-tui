@@ -16,6 +16,34 @@ pub fn usd_to_micro_usd(usd: f64) -> u64 {
 }
 
 impl LxChat {
+    /// 设置当前会话族累计费用与定价覆盖率，并立即投影到状态行。
+    pub fn set_session_cost_coverage(
+        &mut self,
+        coverage: crate::db::chat::SessionFamilyCostCoverage,
+    ) -> bool {
+        let clamped = if coverage.total_cost_usd.is_finite() && coverage.total_cost_usd > 0.0 {
+            coverage.total_cost_usd
+        } else {
+            0.0
+        };
+        let micro = usd_to_micro_usd(clamped);
+        let total = coverage.total_requests;
+        let priced = coverage.priced_requests.min(total);
+        self.session_cost_usd = clamped;
+        self.session_cost_total_requests = total;
+        self.session_cost_priced_requests = priced;
+        if self.status.session_cost_micro_usd == micro
+            && self.status.session_cost_total_requests == total
+            && self.status.session_cost_priced_requests == priced
+        {
+            return false;
+        }
+        self.status.session_cost_micro_usd = micro;
+        self.status.session_cost_total_requests = total;
+        self.status.session_cost_priced_requests = priced;
+        true
+    }
+
     /// 设置当前会话族累计费用（USD）并立即投影到状态行。
     pub fn set_session_cost_usd(&mut self, usd: f64) -> bool {
         let clamped = if usd.is_finite() && usd > 0.0 {
@@ -36,6 +64,12 @@ impl LxChat {
     pub fn add_session_cost_usd(&mut self, delta: f64) -> bool {
         if !delta.is_finite() || delta <= 0.0 {
             return false;
+        }
+        if self.session_cost_total_requests > 0 {
+            self.session_cost_total_requests = self.session_cost_total_requests.saturating_add(1);
+            self.session_cost_priced_requests = self.session_cost_priced_requests.saturating_add(1);
+            self.status.session_cost_total_requests = self.session_cost_total_requests;
+            self.status.session_cost_priced_requests = self.session_cost_priced_requests;
         }
         self.set_session_cost_usd(self.session_cost_usd + delta)
     }
@@ -85,6 +119,8 @@ impl LxChat {
             omitted_turns: self.omitted_turns_notice.take(),
             blocked_subagents: self.status.blocked_subagents,
             session_cost_micro_usd: usd_to_micro_usd(self.session_cost_usd),
+            session_cost_total_requests: self.session_cost_total_requests,
+            session_cost_priced_requests: self.session_cost_priced_requests,
         };
     }
 

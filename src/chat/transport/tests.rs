@@ -181,3 +181,59 @@ fn extract_reported_cost_supports_usage_cost_zero_and_copilot_nano_aiu() {
         other => panic!("expected Usage delta, got {other:?}"),
     }
 }
+
+#[test]
+fn extract_reported_cost_handles_opencode_allowance_locations_and_bounds() {
+    // 1. usage.cost > 0 优先于 opencode.allowance
+    let cost_wins = serde_json::json!({
+        "usage": { "cost": 0.02, "opencode": { "allowance": 0.005 } }
+    });
+    assert_eq!(
+        super::extract_reported_cost_nano_usd(&cost_wins, cost_wins.get("usage")),
+        Some(20_000_000)
+    );
+
+    // 2. root.opencode.allowance 在 usage.cost == 0 时生效
+    let root_allowance = serde_json::json!({
+        "usage": { "cost": 0.0 },
+        "opencode": { "allowance": 0.0042 }
+    });
+    assert_eq!(
+        super::extract_reported_cost_nano_usd(&root_allowance, root_allowance.get("usage")),
+        Some(4_200_000)
+    );
+
+    // 3. Responses API 帧的 response.opencode.allowance
+    let responses_allowance = serde_json::json!({
+        "type": "response.completed",
+        "response": {
+            "usage": { "input_tokens": 100, "output_tokens": 10, "cost": 0.0 },
+            "opencode": { "allowance": 0.0031 }
+        }
+    });
+    let resp_usage = responses_allowance.pointer("/response/usage");
+    assert_eq!(
+        super::extract_reported_cost_nano_usd(&responses_allowance, resp_usage),
+        Some(3_100_000)
+    );
+
+    // 4. usage.cost 缺失但 opencode.allowance 显式为 0.0 时保留 Some(0)（而非 None）
+    let zero_allowance = serde_json::json!({
+        "usage": { "prompt_tokens": 100 },
+        "opencode": { "allowance": 0.0 }
+    });
+    assert_eq!(
+        super::extract_reported_cost_nano_usd(&zero_allowance, zero_allowance.get("usage")),
+        Some(0)
+    );
+
+    // 5. 负数 allowance 被忽略
+    let negative_allowance = serde_json::json!({
+        "usage": { "prompt_tokens": 100 },
+        "opencode": { "allowance": -1.5 }
+    });
+    assert_eq!(
+        super::extract_reported_cost_nano_usd(&negative_allowance, negative_allowance.get("usage")),
+        None
+    );
+}

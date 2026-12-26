@@ -624,27 +624,9 @@ pub async fn refresh_connected_provider_models_with_status(
             }
         }
     }
-    // 后台全量刷新时顺带为 ai.json 自定义供应商补齐缺失计费（只补 None，绝不覆盖用户手工设置的单价）。
-    if provider_id.is_none() {
-        for (pid, provider) in &mut custom.providers {
-            let catalog_for_provider = default_models_for_preset(pid);
-            for model in provider.models.values_mut() {
-                if model.pricing.is_some() {
-                    continue;
-                }
-                let matched = catalog_for_provider
-                    .get(&model.id)
-                    .and_then(|m| m.pricing.clone())
-                    .or_else(|| {
-                        super::presets::catalog_model_pricing(pid, &model.id)
-                            .and_then(|p| p.to_json_value())
-                    });
-                if let Some(pricing) = matched {
-                    model.pricing = Some(pricing);
-                    custom_changed = true;
-                }
-            }
-        }
+    // 后台全量刷新时顺带为 ai.json 自定义供应商补齐缺失计费（只补有效单价缺失项，跳过本地与 OAuth，绝不覆盖用户手工设置的单价）。
+    if provider_id.is_none() && backfill_missing_custom_pricing(&mut custom) {
+        custom_changed = true;
     }
     if custom_changed {
         super::save_ai(ai_path, &custom).map_err(|error| error.to_string())?;
@@ -760,6 +742,47 @@ fn collect_refresh_targets(
             Ok(targets)
         }
     }
+}
+
+/// 为 `ai.json` 中非本地、非 OAuth 的自定义供应商补齐缺失的有效模型定价。
+///
+/// 严格遵守本地推理（`lmstudio` / 回环 `base_url`）与 OAuth 订阅（ChatGPT OAuth / `lxAuthSource == "oauth"`）的 `$0` 护栏，
+/// 且绝不覆盖已存在有效定价的模型（空对象 `pricing: {}` 视为缺失并回填）。
+pub(crate) fn backfill_missing_custom_pricing(custom: &mut super::AiSettings) -> bool {
+    let mut changed = false;
+    for (pid, provider) in &mut custom.providers {
+        let base_url = Some(provider.options.base_url.as_str());
+        let is_oauth = provider
+            .extra
+            .get("lxAuthSource")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|source| source.eq_ignore_ascii_case("oauth"));
+        if pid.eq_ignore_ascii_case("lmstudio")
+            || is_oauth
+            || super::pricing::is_local_base_url(base_url)
+            || super::pricing::is_chatgpt_oauth_base_url(base_url)
+        {
+            continue;
+        }
+        let catalog_for_provider = default_models_for_preset(pid);
+        for model in provider.models.values_mut() {
+            if model.parsed_pricing().is_some() {
+                continue;
+            }
+            let matched = catalog_for_provider
+                .get(&model.id)
+                .and_then(|m| m.pricing.clone())
+                .or_else(|| {
+                    super::presets::catalog_model_pricing(pid, &model.id)
+                        .and_then(|p| p.to_json_value())
+                });
+            if let Some(pricing) = matched {
+                model.pricing = Some(pricing);
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 #[cfg(test)]

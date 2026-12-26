@@ -28,6 +28,8 @@ fn status(
         omitted_turns: None,
         blocked_subagents: 0,
         session_cost_micro_usd: 0,
+        session_cost_total_requests: 0,
+        session_cost_priced_requests: 0,
     }
 }
 
@@ -724,5 +726,27 @@ fn activity_renders_running_external_agent_counts_in_order() {
     assert!(
         line_two.contains("1 process · 1 subagent · 2 externals"),
         "复数 externals 应仅计运行中：{line_two:?}"
+    );
+}
+
+#[test]
+fn status_renders_unpriced_and_partial_pricing_coverage_labels() {
+    let mut unpriced = status(Some("M"), Some("P"), Some(1_000), Some(200), false);
+    unpriced.session_cost_total_requests = 4;
+    unpriced.session_cost_priced_requests = 0;
+    let line_unpriced = render_bar(&lx_with_status(unpriced), 80);
+    assert!(
+        line_unpriced.contains("Unpriced"),
+        "全部缺价应展示 Unpriced：{line_unpriced:?}"
+    );
+
+    let mut partial = status(Some("M"), Some("P"), Some(1_000), Some(200), false);
+    partial.session_cost_micro_usd = 250_000;
+    partial.session_cost_total_requests = 5;
+    partial.session_cost_priced_requests = 3;
+    let line_partial = render_bar(&lx_with_status(partial), 80);
+    assert!(
+        line_partial.contains("$0.25 (partial · 3/5 priced)"),
+        "部分缺价应展示覆盖率：{line_partial:?}"
     );
 }

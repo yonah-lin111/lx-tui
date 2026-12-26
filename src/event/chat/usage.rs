@@ -36,11 +36,22 @@ pub fn apply_usage_effects(state: &mut AppState, persistence: &Persistence) -> b
         match persistence.commit_usage_card(&req.workspace, &commit) {
             Ok(card) => {
                 changed |= update::apply_usage_card(state, &req.session_id, &card);
-                changed |= update::set_session_cost_usd_for_session(
-                    state,
-                    &req.session_id,
-                    card.snapshot.total.total_cost_usd.unwrap_or(0.0),
-                );
+                if let Some(coverage) = persistence
+                    .database()
+                    .and_then(|db| db.session_family_cost_coverage(&req.session_id).ok())
+                {
+                    changed |= update::set_session_cost_coverage_for_session(
+                        state,
+                        &req.session_id,
+                        coverage,
+                    );
+                } else {
+                    changed |= update::set_session_cost_usd_for_session(
+                        state,
+                        &req.session_id,
+                        card.snapshot.total.total_cost_usd.unwrap_or(0.0),
+                    );
+                }
             }
             Err(error) => {
                 tracing::warn!(%error, session = %req.session_id, "usage snapshot commit failed");

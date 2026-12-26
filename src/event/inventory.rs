@@ -100,11 +100,11 @@ pub(crate) fn drain_settings_events(
                     }
                 }
                 for sid in refreshed_sessions {
-                    if let Some(cost) = persistence
+                    if let Some(coverage) = persistence
                         .database()
-                        .and_then(|db| db.session_family_cost_usd(&sid).ok())
+                        .and_then(|db| db.session_family_cost_coverage(&sid).ok())
                     {
-                        update::set_session_cost_usd_for_session(state, &sid, cost);
+                        update::set_session_cost_coverage_for_session(state, &sid, coverage);
                     }
                 }
             }

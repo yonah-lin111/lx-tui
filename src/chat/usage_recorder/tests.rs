@@ -501,4 +501,41 @@ fn opencode_go_uses_allowance_when_cost_is_zero_and_falls_back_to_catalog_pricin
         Some(ModelPricing::zero()),
     );
     approx_eq(insert_free.rates.total_cost_usd, 0.0);
+
+    // 4. 自定义 provider 指向 opencode.ai/zen/go 同样被识别为 Go 目标；
+    // 但若模型不在 opencode-go 精确目录中（例如新上线免费模型只命中跨供应商兜底价），不允许回退为付费。
+    assert!(is_opencode_go_target(
+        "provider-custom",
+        Some("https://opencode.ai/zen/go/v1")
+    ));
+    assert!(!is_opencode_go_target(
+        "provider-custom",
+        Some("https://opencode.ai/zen/v1")
+    ));
+    assert!(has_exact_opencode_go_positive_pricing(
+        None,
+        "opencode-go",
+        "deepseek-v4.1-flash"
+    ));
+    assert!(!has_exact_opencode_go_positive_pricing(
+        None,
+        "opencode-go",
+        "hypothetical-new-free-model-999"
+    ));
+    let insert_uncatalogued_free = build_usage_log_insert_inner(
+        &log,
+        &req,
+        &deltas_zero,
+        &StopReason::Complete,
+        1_000,
+        Some(ModelPricing {
+            input: Some(1.0),
+            output: Some(2.0),
+            cache_read: Some(0.1),
+            cache_write: None,
+            tiers: Vec::new(),
+        }),
+        false,
+    );
+    approx_eq(insert_uncatalogued_free.rates.total_cost_usd, 0.0);
 }

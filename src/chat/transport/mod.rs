@@ -305,9 +305,9 @@ pub(crate) fn json_i64(value: &Value, key: &str) -> Option<i64> {
 ///
 /// 优先级：
 /// 1. `usage.cost > 0`（OpenRouter / LiteLLM / OpenCode Zen 等网关实报正数 USD）；
-/// 2. `usage.opencode.allowance > 0` 或 `root.opencode.allowance > 0`（OpenCode Go 订阅在 `cost: 0`
-///    时通过 `opencode.allowance` 报告实际消耗的订阅额度 USD，含实时高峰倍率）；
-/// 3. `usage.cost == 0`（显式免费或无 allowance 的零计费）；
+/// 2. `usage.opencode.allowance > 0`、`root.opencode.allowance > 0` 或 `root.response.opencode.allowance > 0`
+///    （OpenCode Go 订阅在 `cost: 0` 时通过 `opencode.allowance` 报告实际消耗的订阅额度 USD，含实时高峰倍率）；
+/// 3. `usage.cost == 0` 或 `opencode.allowance == 0`（显式免费或无正向 allowance 的零计费）；
 /// 4. `copilot_usage.total_nano_aiu`（GitHub Copilot 实报 nano-AIU；
 ///    `1 AIU = $0.01 = 1e7 nano-USD`，换算：`nano_usd = (total_nano_aiu / 100.0).round()`）。
 pub(crate) fn extract_reported_cost_nano_usd(root: &Value, usage: Option<&Value>) -> Option<u64> {
@@ -321,13 +321,14 @@ pub(crate) fn extract_reported_cost_nano_usd(root: &Value, usage: Option<&Value>
     let opencode_allowance = usage
         .and_then(|u| u.get("opencode"))
         .or_else(|| root.get("opencode"))
+        .or_else(|| root.get("response").and_then(|r| r.get("opencode")))
         .and_then(|oc| oc.get("allowance"))
         .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0);
-    if let Some(allowance_usd) = opencode_allowance {
+        .filter(|v| v.is_finite() && *v >= 0.0);
+    if let Some(allowance_usd) = opencode_allowance.filter(|v| *v > 0.0) {
         return Some((allowance_usd * 1_000_000_000.0).round() as u64);
     }
-    if reported_cost.is_some() {
+    if reported_cost.is_some() || opencode_allowance.is_some() {
         return Some(0);
     }
     let copilot_nano_aiu = root

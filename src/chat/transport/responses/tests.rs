@@ -985,14 +985,25 @@ fn responses_parses_cache_write_tokens_and_four_provider_fixtures_close_exactly(
     assert_eq!(a_usage.cache_write, Some(500));
     assert_eq!(a_usage.output, Some(400));
 
-    // 统一同价复算（pF=3, pR=0.15, pW=4, pO=15 USD/M）：
+    // 统一同价复算（通过生产计价函数 UsageRates::compute_with_reported：pF=3, pR=0.15, pW=4, pO=15 USD/M）：
+    let pricing = crate::config::ai::ModelPricing {
+        input: Some(3.0),
+        output: Some(15.0),
+        cache_read: Some(0.15),
+        cache_write: Some(4.0),
+        tiers: Vec::new(),
+    };
     let price = |u: &crate::db::chat::Usage| -> f64 {
-        let i = u.input.unwrap_or(0);
-        let r = u.cache_read.unwrap_or(0);
-        let w = u.cache_write.unwrap_or(0);
-        let f = (i - r - w).max(0);
-        let o = u.output.unwrap_or(0);
-        (3.0 * f as f64 + 0.15 * r as f64 + 4.0 * w as f64 + 15.0 * o as f64) / 1_000_000.0
+        crate::db::usage::UsageRates::compute_with_reported(
+            u.input.unwrap_or(0),
+            u.output.unwrap_or(0),
+            u.cache_read.unwrap_or(0),
+            u.cache_write.unwrap_or(0),
+            Some(&pricing),
+            u.reported_cost_nano_usd,
+        )
+        .total_cost_usd
+        .expect("priced fixture")
     };
     assert!((price(&g_usage) - 0.0135).abs() < 1e-12);
     assert!((price(&o1_usage) - 0.0135).abs() < 1e-12);

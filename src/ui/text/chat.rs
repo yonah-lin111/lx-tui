@@ -259,7 +259,6 @@ pub fn session_cost_label(micro_usd: u64) -> Option<String> {
 }
 
 /// 带定价覆盖率的会话费用文案：明确区分无数据、全部未定价（`Unpriced`）、部分定价与全量定价。
-#[allow(dead_code)]
 pub fn session_cost_coverage_label(
     micro_usd: u64,
     total_requests: u64,

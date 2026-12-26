@@ -44,6 +44,8 @@ fn sample_status() -> ChatStatus {
         omitted_turns: None,
         blocked_subagents: 0,
         session_cost_micro_usd: 0,
+        session_cost_total_requests: 0,
+        session_cost_priced_requests: 0,
     }
 }
 

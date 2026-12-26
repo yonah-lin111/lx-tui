@@ -492,6 +492,104 @@ fn materialize_opencode_go_overlays_live_catalog_pricing_over_stale_connect_snap
 }
 
 #[test]
+fn backfill_missing_custom_pricing_respects_local_and_oauth_guardrails_and_fills_empty_object() {
+    use crate::config::ai::catalog_refresh::backfill_missing_custom_pricing;
+    use crate::config::ai::{
+        AiSettings, ModelConfig, ProviderConfig, ProviderOptions, ProviderTransport,
+    };
+
+    let make_model = |id: &str, pricing: Option<serde_json::Value>| ModelConfig {
+        id: id.into(),
+        name: id.into(),
+        transport: None,
+        limit: None,
+        modalities: None,
+        pricing,
+        variant: None,
+        variants: BTreeMap::new(),
+        extra: Default::default(),
+    };
+
+    let mut custom = AiSettings::default();
+    // 1. 本地端点：禁止回填云端单价（保本地 $0 护栏）
+    custom.providers.insert(
+        "local-ollama".into(),
+        ProviderConfig {
+            id: "local-ollama".into(),
+            name: "Local Ollama".into(),
+            kind: ProviderTransport::OpenaiCompatible,
+            options: ProviderOptions {
+                base_url: "http://127.0.0.1:11434/v1".into(),
+                api_key: None,
+            },
+            models: BTreeMap::from([(
+                "deepseek-v4.1-flash".into(),
+                make_model("deepseek-v4.1-flash", None),
+            )]),
+            extra: Default::default(),
+        },
+    );
+    // 2. OAuth 供应商：禁止回填云端单价
+    let mut oauth_extra = serde_json::Map::new();
+    oauth_extra.insert("lxAuthSource".into(), serde_json::json!("oauth"));
+    custom.providers.insert(
+        "custom-oauth".into(),
+        ProviderConfig {
+            id: "custom-oauth".into(),
+            name: "OAuth Proxy".into(),
+            kind: ProviderTransport::OpenaiCompatible,
+            options: ProviderOptions {
+                base_url: "https://api.example.com/v1".into(),
+                api_key: None,
+            },
+            models: BTreeMap::from([(
+                "deepseek-v4.1-flash".into(),
+                make_model("deepseek-v4.1-flash", None),
+            )]),
+            extra: oauth_extra,
+        },
+    );
+    // 3. 普通云端自定义供应商，pricing 为空对象 `{}`：应被识别为缺失并回填
+    custom.providers.insert(
+        "cloud-relay".into(),
+        ProviderConfig {
+            id: "cloud-relay".into(),
+            name: "Cloud Relay".into(),
+            kind: ProviderTransport::OpenaiCompatible,
+            options: ProviderOptions {
+                base_url: "https://relay.example.com/v1".into(),
+                api_key: Some("k".into()),
+            },
+            models: BTreeMap::from([(
+                "deepseek-v4.1-flash".into(),
+                make_model("deepseek-v4.1-flash", Some(serde_json::json!({}))),
+            )]),
+            extra: Default::default(),
+        },
+    );
+
+    assert!(backfill_missing_custom_pricing(&mut custom));
+    assert!(
+        custom.providers["local-ollama"].models["deepseek-v4.1-flash"]
+            .parsed_pricing()
+            .is_none(),
+        "local base_url must keep pricing None"
+    );
+    assert!(
+        custom.providers["custom-oauth"].models["deepseek-v4.1-flash"]
+            .parsed_pricing()
+            .is_none(),
+        "oauth provider must keep pricing None"
+    );
+    assert!(
+        custom.providers["cloud-relay"].models["deepseek-v4.1-flash"]
+            .parsed_pricing()
+            .is_some_and(|p| p.has_positive()),
+        "cloud custom provider with empty pricing object should be backfilled"
+    );
+}
+
+#[test]
 fn load_runtime_reads_connect_without_ai_file() {
     let dir = temp_dir("runtime-no-ai");
     let ai_path = dir.join("ai.json");
