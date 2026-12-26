@@ -1,6 +1,6 @@
 # Todo 进行中配色、缩进对齐与 Prompt 绑定 Todo 圆点列表实施任务清单
 
-> - **状态**：全部完成（待确认合并）
+> - **状态**：已合并至 `dev`（工作区与分支已清理）
 > - **归属目录**：`docs/feature/todo-inprogress-style-indent-and-prompt-bullet/`
 > - **关联文档**：`design.md`、`review.md`
 > - **实施约束**：

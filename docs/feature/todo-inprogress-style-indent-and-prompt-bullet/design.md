@@ -1,6 +1,6 @@
 # Todo 进行中配色、缩进对齐与 Prompt 绑定 Todo 圆点列表格式设计
 
-> - **状态**：已实施 & Review 修订中
+> - **状态**：已合并至 `dev`
 > - **归属目录**：`docs/feature/todo-inprogress-style-indent-and-prompt-bullet/`
 > - **关联文档**：`docs/feature/todo-inprogress-style-indent-and-prompt-bullet/task.md`、`docs/feature/todo-inprogress-style-indent-and-prompt-bullet/review.md`
 > - **涉及模块**：
