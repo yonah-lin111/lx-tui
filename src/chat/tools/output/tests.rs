@@ -635,10 +635,13 @@ fn shell_verification_summary_distinguishes_zero_tests_compile_errors_failures_a
         .expect("zero matched tests must warn");
     assert!(zero_summary.contains("No tests matched"));
 
-    // 多 suite 中只要有一个 suite 跑过测试，就不误报 No tests matched。
+    // 多 suite 中只要有一个 suite 跑过测试，就不误报 No tests matched，并给出总通过汇总。
     let mixed_out = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored\n\
                      running 3 tests\ntest result: ok. 3 passed; 0 failed; 0 ignored\n";
-    assert!(summarize_shell_verification("exited", Some(0), mixed_out).is_none());
+    let mixed_summary =
+        summarize_shell_verification("exited", Some(0), mixed_out).expect("multi-suite rollup");
+    assert!(!mixed_summary.contains("No tests matched"));
+    assert!(mixed_summary.contains("2 test suites passed (3 passed, 0 failed)"));
 
     // sh_12 场景：编译/配置结构体缺字段（exit 101）。
     let compile_out = "error[E0063]: missing field `base_url` in initializer of `ProviderConfig`\n  --> src/config/tests.rs:42:5\n";

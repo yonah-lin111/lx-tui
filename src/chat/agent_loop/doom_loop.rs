@@ -25,6 +25,10 @@ pub(super) const CYCLE_MAX_PERIOD: usize = 4;
 pub(super) const CYCLE_WARN_REPEATS: usize = 3;
 pub(super) const CYCLE_BREAK_REPEATS: usize = 4;
 
+/// 高上下文区连续单发排错/探测调用的软提醒阈值（不熔断，仅提示批量读取与减少重复校验）。
+pub(super) const HIGH_CONTEXT_MICRO_LOOP_TOKENS: u64 = 50_000;
+pub(super) const HIGH_CONTEXT_SINGLE_PROBE_THRESHOLD: usize = 6;
+
 /// 单次记录后的循环判定结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LoopAction {
@@ -39,6 +43,10 @@ pub(super) struct DoomLoopDetector {
     history: VecDeque<String>,
     /// 本轮是否已在先前的模型步向模型注入过死循环纠偏警告。
     warned: bool,
+    /// 高上下文区（>= 50k tokens）连续单发 `exec_command`/`read`/`search` 的步数。
+    high_ctx_single_probe_streak: usize,
+    /// 当前连续段内是否已发出过一次高上下文效率软提醒。
+    high_ctx_nudged: bool,
 }
 
 impl DoomLoopDetector {
@@ -46,6 +54,8 @@ impl DoomLoopDetector {
         Self {
             history: VecDeque::with_capacity(CYCLE_WINDOW),
             warned: false,
+            high_ctx_single_probe_streak: 0,
+            high_ctx_nudged: false,
         }
     }
 
@@ -53,6 +63,8 @@ impl DoomLoopDetector {
     pub(super) fn reset(&mut self) {
         self.history.clear();
         self.warned = false;
+        self.high_ctx_single_probe_streak = 0;
+        self.high_ctx_nudged = false;
     }
 
     /// 记录一次工具调用并返回警告或熔断决策；合法轮询调用直接豁免。
@@ -156,6 +168,24 @@ impl DoomLoopDetector {
             context.push_user_context(crate::chat::agent::wrap_system_update(&message));
         } else if !self.has_active_repetition() {
             self.warned = false;
+        }
+        // 高上下文区连续单发排错/探测微循环软提醒（仅提醒一次，不熔断）。
+        let is_single_probe = calls.len() == 1
+            && matches!(calls[0].name.as_str(), "exec_command" | "read" | "search");
+        if is_single_probe && context.predicted_next_tokens() >= HIGH_CONTEXT_MICRO_LOOP_TOKENS {
+            self.high_ctx_single_probe_streak = self.high_ctx_single_probe_streak.saturating_add(1);
+            if self.high_ctx_single_probe_streak == HIGH_CONTEXT_SINGLE_PROBE_THRESHOLD
+                && !self.high_ctx_nudged
+            {
+                self.high_ctx_nudged = true;
+                context.push_user_context(crate::chat::agent::wrap_system_update(
+                    "High-context efficiency note: you have executed several single-step inspect/test calls in a row above 50k tokens. \
+                     Batch related reads/edits together, run full verification once (e.g. `cargo test --quiet`), and avoid repeating already-passed checks.",
+                ));
+            }
+        } else {
+            self.high_ctx_single_probe_streak = 0;
+            self.high_ctx_nudged = false;
         }
         None
     }

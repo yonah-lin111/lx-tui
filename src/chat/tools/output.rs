@@ -350,6 +350,22 @@ pub(crate) fn summarize_shell_verification(
                     .to_string(),
             );
         }
+        // 多测试套件全部通过时给出总计数汇总，避免模型因截断输出再重复跑 `cargo test | grep`。
+        if test_result_lines.len() >= 2 {
+            let total_passed: u64 = test_result_lines
+                .iter()
+                .filter_map(|line| {
+                    let before = line.split(" passed;").next()?;
+                    before.split_whitespace().last()?.parse::<u64>().ok()
+                })
+                .sum();
+            if total_passed > 0 {
+                return Some(format!(
+                    "all {} test suites passed ({total_passed} passed, 0 failed).",
+                    test_result_lines.len()
+                ));
+            }
+        }
         return None;
     }
 
