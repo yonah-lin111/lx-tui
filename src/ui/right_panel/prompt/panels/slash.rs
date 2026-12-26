@@ -17,8 +17,8 @@ use super::panel_content_area;
 const TODO_CHOOSER_CHILD_MIDDLE: &str = "    ├─ ";
 /// `/addTodo` 选择面板聚合组末位展示子项树形前缀：4 格对齐首行 `P(n)`。
 const TODO_CHOOSER_CHILD_LAST: &str = "    └─ ";
-/// `/addTodo` 选择面板单条 Todo 第 2 行续行对齐缩进（4 格，对齐首行 `P(n)`）。
-const TODO_CHOOSER_SINGLE_CONT: &str = "    ";
+/// `/addTodo` 选择面板单条 Todo 第 2 行续行对齐缩进（7 格，对齐 `"[ ] P(n) "` 后的首行正文）。
+const TODO_CHOOSER_SINGLE_CONT: &str = "       ";
 
 /// `/addTodo` 纵向卡片第 2/3 行（单条续行或聚合组子成员）的拥有权快照。
 pub(super) struct SlashRowSubLine {
@@ -247,10 +247,9 @@ fn slash_row(
                 let badge = entry.priority.as_str();
                 let badge_style = style::todo_priority_badge(entry.priority, entry.status);
                 let prefix_style = style::todo_group_connector(entry.status);
-                // 与右侧 Todo 面板及 Plan 步骤统一：未完成默认、进行中黄色、已完成灰色。
+                // 未完成与进行中正文均保持默认色（仅 `[~]` 高亮黄色），已完成压暗。
                 let text_style = match entry.status {
-                    TodoStatus::Todo => style::text(),
-                    TodoStatus::InProgress => style::todo_status_active(),
+                    TodoStatus::Todo | TodoStatus::InProgress => style::text(),
                     TodoStatus::Done => style::todo_status_done(),
                 };
                 // 首行固定前缀宽度：`"[ ] "(4) + "P1 "(3) = 7` 列；若放得下 `bind_tag`，再预留 `1 + bind_tag.width()`。
