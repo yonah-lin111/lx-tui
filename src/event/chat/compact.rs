@@ -636,8 +636,7 @@ pub fn handle_compact_finished(
                 let done = running
                     && crate::app::update::on_compact_finished(state, pane, session_id, None);
                 if let Some(pending) = pending_build {
-                    let approved =
-                        finalize_pending_build(state, persistence, pane, pending, true);
+                    let approved = finalize_pending_build(state, persistence, pane, pending, true);
                     return done || approved;
                 }
                 return done;

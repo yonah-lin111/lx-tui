@@ -62,10 +62,7 @@ fn nodes(view: &AskDetailView) -> Vec<Node> {
                     ),
                 ],
                 vec![
-                    Segment::new(
-                        a::ask_answer_prefix(index),
-                        style::chat_ask_answer_prefix(),
-                    ),
+                    Segment::new(a::ask_answer_prefix(index), style::chat_ask_answer_prefix()),
                     Segment::new(answers, answer_style),
                 ],
             ])

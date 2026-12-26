@@ -277,12 +277,18 @@ fn plan_context_panel_and_execution_prompt_support_qa_without_formal_review() {
     let low = BuildReviewPanel::for_plan_context_with_usage(&[], Some(25));
     assert!(!low.is_empty_plan());
     assert_eq!(low.options.len(), 4);
-    assert_eq!(low.options[0].kind, BuildReviewOptionKind::BuildFromPlanContext);
+    assert_eq!(
+        low.options[0].kind,
+        BuildReviewOptionKind::BuildFromPlanContext
+    );
     assert_eq!(
         low.options[1].kind,
         BuildReviewOptionKind::CompactAndBuildFromPlanContext
     );
-    assert_eq!(low.options[2].kind, BuildReviewOptionKind::ReturnToBuildEmpty);
+    assert_eq!(
+        low.options[2].kind,
+        BuildReviewOptionKind::ReturnToBuildEmpty
+    );
     assert_eq!(low.options[3].kind, BuildReviewOptionKind::StayInPlan);
 
     let docs = vec!["docs/feature/demo/design.md".to_string()];
@@ -299,20 +305,17 @@ fn plan_context_panel_and_execution_prompt_support_qa_without_formal_review() {
         BuildReviewOptionKind::BuildFromPlanContext
     );
     assert!(high.header_meta.contains("unsubmitted"));
-    assert!(high
-        .context_lines
-        .iter()
-        .any(|(_, v)| v.contains("docs/feature/demo/design.md")));
+    assert!(
+        high.context_lines
+            .iter()
+            .any(|(_, v)| v.contains("docs/feature/demo/design.md"))
+    );
 
     let empty = BuildReviewPanel::for_empty_plan();
     assert!(empty.is_empty_plan());
     assert_eq!(empty.options.len(), 2);
 
-    let prompt = build_plan_context_execution_prompt(
-        &docs,
-        Some("Prioritize core parser"),
-        true,
-    );
+    let prompt = build_plan_context_execution_prompt(&docs, Some("Prioritize core parser"), true);
     let parsed = parse_build_approved_prompt(&prompt).expect("parses as build_approved card");
     assert!(parsed.compacted);
     assert_eq!(parsed.docs, docs);

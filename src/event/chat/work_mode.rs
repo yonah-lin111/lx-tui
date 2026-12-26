@@ -344,7 +344,15 @@ pub(super) fn finalize_direct_build_from_plan(
         return false;
     }
 
-    if !persist_work_mode(state, persistence, pane, session_id, WorkMode::Build, Some(&[]), true) {
+    if !persist_work_mode(
+        state,
+        persistence,
+        pane,
+        session_id,
+        WorkMode::Build,
+        Some(&[]),
+        true,
+    ) {
         // 无持久化 DB（例如轻量单测或离线内存态）时仍执行本地状态切换。
         let next_epoch = epoch.saturating_add(1);
         update::work_mode::sync_work_mode_across_panes(

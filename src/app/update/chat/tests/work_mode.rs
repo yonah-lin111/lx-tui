@@ -1098,13 +1098,9 @@ fn plan_context_compact_and_switch_only_options_work_cleanly() {
     }
 
     // >= 40% 时第 1 项为 CompactAndBuildFromPlanContext
-    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(
-        &mut state, pane
-    ));
+    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(&mut state, pane));
     state.effects.clear();
-    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(
-        &mut state, pane
-    ));
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.work_mode,
         WorkMode::Plan,
@@ -1121,9 +1117,7 @@ fn plan_context_compact_and_switch_only_options_work_cleanly() {
     )));
 
     // 选第 3 项 Switch to Build only：不发新轮、保留草稿并切回 Build
-    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(
-        &mut state, pane
-    ));
+    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(&mut state, pane));
     if let Some(SlashPanel::BuildReview(panel)) = state
         .pane_mut_anywhere(pane)
         .expect("pane")
@@ -1134,14 +1128,14 @@ fn plan_context_compact_and_switch_only_options_work_cleanly() {
         panel.window.active = 2;
     }
     state.effects.clear();
-    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(
-        &mut state, pane
-    ));
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(target.lx.work_mode, WorkMode::Build);
     assert_eq!(target.lx.input, "focus tests");
-    assert!(!state
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::BeginChatTurn { .. })));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::BeginChatTurn { .. }))
+    );
 }

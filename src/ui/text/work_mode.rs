@@ -14,8 +14,7 @@ pub const LX_WORK_MODE_SWITCHED_BUILD_FROM_PLAN: &str =
     "Switched to Build mode — implementing Plan discussion";
 pub const LX_WORK_MODE_COMPACT_APPROVED_BUILD: &str =
     "Compacted & approved — switched to Build mode";
-pub const LX_WORK_MODE_COMPACT_SWITCHED_BUILD: &str =
-    "Compacted & switched to Build mode";
+pub const LX_WORK_MODE_COMPACT_SWITCHED_BUILD: &str = "Compacted & switched to Build mode";
 pub const LX_WORK_MODE_COMPACT_FAILED_STAY_PLAN: &str = "Compaction failed — staying in Plan mode";
 pub const LX_WORK_MODE_REVIEW_STALE: &str =
     "Build review is stale or documents changed; please request review again";

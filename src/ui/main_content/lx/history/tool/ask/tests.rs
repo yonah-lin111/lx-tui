@@ -84,9 +84,18 @@ fn answers_are_tree_nodes() {
         panic!("missing ask detail");
     };
     let rendered = tree::layout(&[Section::fixed(nodes(view))], 60).rows;
-    assert_eq!(rendered[0].segments[0].style, style::chat_ask_question_prefix());
-    assert_eq!(rendered[0].segments[1].style, style::chat_ask_question_text());
-    assert_eq!(rendered[1].segments[0].style, style::chat_ask_answer_prefix());
+    assert_eq!(
+        rendered[0].segments[0].style,
+        style::chat_ask_question_prefix()
+    );
+    assert_eq!(
+        rendered[0].segments[1].style,
+        style::chat_ask_question_text()
+    );
+    assert_eq!(
+        rendered[1].segments[0].style,
+        style::chat_ask_answer_prefix()
+    );
     assert_eq!(rendered[1].segments[1].style, style::chat_ask_answer_text());
 }
 
@@ -177,12 +186,7 @@ fn qa_colors_use_wheat_gold_question_and_slate_answer_hierarchy() {
     // Row 1: `Q1: Which layout?` -> Q1: 深麦黄加粗，题干柔麦黄
     assert_eq!(grid.cell(5, 1).ch, 'Q');
     assert_eq!(grid.cell(5, 1).style, style::chat_ask_question_prefix());
-    assert!(
-        grid.cell(5, 1)
-            .style
-            .add_modifier
-            .contains(Modifier::BOLD)
-    );
+    assert!(grid.cell(5, 1).style.add_modifier.contains(Modifier::BOLD));
     assert_eq!(grid.cell(9, 1).ch, 'W');
     assert_eq!(grid.cell(9, 1).style, style::chat_ask_question_text());
     assert_ne!(grid.cell(5, 1).style.fg, grid.cell(9, 1).style.fg);
@@ -190,12 +194,7 @@ fn qa_colors_use_wheat_gold_question_and_slate_answer_hierarchy() {
     // Row 2: `A1: Split` -> A1: 深岩灰加粗，回答亮冷岩板灰
     assert_eq!(grid.cell(5, 2).ch, 'A');
     assert_eq!(grid.cell(5, 2).style, style::chat_ask_answer_prefix());
-    assert!(
-        grid.cell(5, 2)
-            .style
-            .add_modifier
-            .contains(Modifier::BOLD)
-    );
+    assert!(grid.cell(5, 2).style.add_modifier.contains(Modifier::BOLD));
     assert_eq!(grid.cell(9, 2).ch, 'S');
     assert_eq!(grid.cell(9, 2).style, style::chat_ask_answer_text());
     assert_ne!(grid.cell(5, 2).style.fg, grid.cell(9, 2).style.fg);
