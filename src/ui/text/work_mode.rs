@@ -10,8 +10,12 @@ pub const LX_WORK_MODE_ALREADY_PLAN: &str = "Already in Plan mode";
 pub const LX_WORK_MODE_ALREADY_BUILD: &str = "Already in Build mode";
 pub const LX_WORK_MODE_RETURNED_BUILD_EMPTY: &str = "Returned to Build mode";
 pub const LX_WORK_MODE_APPROVED_BUILD: &str = "Approved — switched to Build mode";
+pub const LX_WORK_MODE_SWITCHED_BUILD_FROM_PLAN: &str =
+    "Switched to Build mode — implementing Plan discussion";
 pub const LX_WORK_MODE_COMPACT_APPROVED_BUILD: &str =
     "Compacted & approved — switched to Build mode";
+pub const LX_WORK_MODE_COMPACT_SWITCHED_BUILD: &str =
+    "Compacted & switched to Build mode";
 pub const LX_WORK_MODE_COMPACT_FAILED_STAY_PLAN: &str = "Compaction failed — staying in Plan mode";
 pub const LX_WORK_MODE_REVIEW_STALE: &str =
     "Build review is stale or documents changed; please request review again";
@@ -20,6 +24,7 @@ pub const LX_WORK_MODE_REVIEW_MISSING_DOCS: &str =
     "Bound plan documents have not been submitted for review yet";
 
 pub const LX_WORK_MODE_BUSY_MAIN: &str = "Cannot enter Plan mode while a turn is running";
+pub const LX_WORK_MODE_BUSY_BUILD: &str = "Cannot start Build while a turn or compact is running";
 pub const LX_WORK_MODE_BUSY_SHELL: &str = "Cannot enter Plan mode while a command is still running";
 pub const LX_WORK_MODE_BUSY_SUBAGENT: &str =
     "Cannot enter Plan mode while writable subagents are running";
@@ -30,22 +35,30 @@ pub const LX_WORK_MODE_BUSY_QUEUE: &str =
 pub const LX_WORK_MODE_BUSY_COMPACT: &str = "Cannot enter Plan mode while compaction is running";
 
 pub const LX_BUILD_REVIEW_HEADER: &str = "Build Approval";
+pub const LX_BUILD_REVIEW_PLAN_CONTEXT_HEADER: &str = "Switch to Build";
 pub const LX_BUILD_REVIEW_EMPTY_HEADER: &str = "Exit Empty Plan";
 pub const LX_BUILD_REVIEW_APPROVE: &str = "Approve and build";
 pub const LX_BUILD_REVIEW_APPROVE_DESC: &str =
     "Keep current context and implement the reviewed plan";
+pub const LX_BUILD_REVIEW_DIRECT_BUILD: &str = "Build with current context";
+pub const LX_BUILD_REVIEW_DIRECT_BUILD_DESC: &str =
+    "Keep Plan Q&A context and start implementing in Build mode";
 pub const LX_BUILD_REVIEW_COMPACT_PREFIX: &str = "Compact context";
 pub const LX_BUILD_REVIEW_COMPACT_SUFFIX: &str = "and build";
 pub const LX_BUILD_REVIEW_COMPACT_DESC: &str =
     "Summarize plan conversation, then implement the reviewed plan";
+pub const LX_BUILD_REVIEW_DIRECT_COMPACT_DESC: &str =
+    "Summarize Plan Q&A context, then switch to Build and implement";
 pub const LX_BUILD_REVIEW_STAY: &str = "Stay in plan";
 pub const LX_BUILD_REVIEW_STAY_DESC: &str =
     "Close panel and keep planning; send a message to continue";
-pub const LX_BUILD_REVIEW_EMPTY_RETURN: &str = "Return to build without starting work";
+pub const LX_BUILD_REVIEW_EMPTY_RETURN: &str = "Switch to Build only";
 pub const LX_BUILD_REVIEW_EMPTY_RETURN_DESC: &str =
     "Switch back to Build mode without sending a new turn";
 pub const LX_BUILD_REVIEW_CTX_PLAN: &str = "plan";
 pub const LX_BUILD_REVIEW_CTX_DOCS: &str = "docs";
 pub const LX_BUILD_REVIEW_CTX_SUMMARY: &str = "summary";
+pub const LX_BUILD_REVIEW_UNSUBMITTED_DOCS_NOTE: &str =
+    "unsubmitted bound docs will be referenced in Build";
 /// Plan 批准切 Build 的系统卡片标题（渲染为 `◆ Build approved · ...`）。
 pub const LX_BUILD_APPROVED_NOTICE_TITLE: &str = "Build approved";

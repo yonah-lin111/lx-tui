@@ -82,7 +82,33 @@ pub fn try_submit_work_mode_command(state: &mut AppState, pane: PaneId) -> bool 
 }
 
 /// 执行 `/plan [task]`：空闲切换 Plan 并落库，可选附带立即发送的任务；忙时拒绝且保留草稿。
+/// 快捷键 `Shift+Tab` 切换 Plan / Build：
+/// - `WorkMode::Build` -> 直接切入 Plan（保留输入框草稿，忙时警告）；
+/// - `WorkMode::Plan` -> 打开 Build 选择面板（保留输入框草稿供后续附言透传）。
+pub fn toggle_work_mode_shortcut(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(mode) = state
+        .pane_anywhere(pane)
+        .filter(|t| matches!(t.lx.entry, LxEntry::Native | LxEntry::Hybrid))
+        .map(|t| t.lx.work_mode)
+    else {
+        return false;
+    };
+    match mode {
+        WorkMode::Build => apply_plan_command_inner(state, pane, None, true),
+        WorkMode::Plan => open_build_panel_for_plan(state, pane),
+    }
+}
+
 pub fn apply_plan_command(state: &mut AppState, pane: PaneId, task: Option<&str>) -> bool {
+    apply_plan_command_inner(state, pane, task, false)
+}
+
+fn apply_plan_command_inner(
+    state: &mut AppState,
+    pane: PaneId,
+    task: Option<&str>,
+    preserve_input: bool,
+) -> bool {
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
@@ -146,7 +172,9 @@ pub fn apply_plan_command(state: &mut AppState, pane: PaneId, task: Option<&str>
     } else if task.is_none() {
         if let Some(t) = state.pane_mut_anywhere(pane) {
             t.lx.slash = None;
-            t.lx.clear();
+            if !preserve_input {
+                t.lx.clear();
+            }
         }
         crate::app::update::show_lx_toast(
             state,
@@ -168,7 +196,7 @@ pub fn apply_plan_command(state: &mut AppState, pane: PaneId, task: Option<&str>
         }
         return super::try_send(state, pane);
     }
-    if let Some(t) = state.pane_mut_anywhere(pane) {
+    if !preserve_input && let Some(t) = state.pane_mut_anywhere(pane) {
         t.lx.clear();
     }
     true
@@ -214,8 +242,6 @@ pub fn apply_build_command_with_note(
         return true;
     }
 
-    let pending = target.lx.pending_build_review.clone();
-    let has_bound_docs = !target.lx.plan_bound_docs.is_empty();
     if let Some(t) = state.pane_mut_anywhere(pane) {
         if let Some(text) = note {
             t.lx.replace_input(text);
@@ -223,32 +249,34 @@ pub fn apply_build_command_with_note(
             t.lx.clear();
         }
     }
+    open_build_panel_for_plan(state, pane)
+}
+
+/// 在 Plan 模式下按当前会话内容打开对应 Build 选择面板（保留输入框草稿）：
+/// - 存在 `pending_build_review` -> 4 项正式提案审批面板；
+/// - 无正式提案但存在对话消息或已绑定文档（如多轮 Q&A / 追问清除了旧提案）-> 4 项 Plan 上下文切 Build 面板；
+/// - 真正空 Plan（0 消息且无绑定文档）-> 2 项退出空 Plan 面板。
+fn open_build_panel_for_plan(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_anywhere(pane) else {
+        return false;
+    };
+    let pending = target.lx.pending_build_review.clone();
     if let Some(req) = pending {
         open_build_review_panel(state, pane, req);
         return true;
     }
-    if !has_bound_docs {
-        // 空白 Plan（无提案且从未绑定文档）：允许显式确认退出空 Plan，不自动发新轮。
-        if let Some(t) = state.pane_mut_anywhere(pane) {
-            t.lx.slash = Some(SlashPanel::BuildReview(Box::new(
-                BuildReviewPanel::for_empty_plan(),
-            )));
-        }
-        return true;
-    }
+    let has_context = !target.lx.chat.messages.is_empty() || !target.lx.plan_bound_docs.is_empty();
+    let bound_docs = target.lx.plan_bound_docs.clone();
+    let used_percent = target.lx.chat.context_used_percent();
     if let Some(t) = state.pane_mut_anywhere(pane) {
-        t.lx.slash = None;
+        let panel = if has_context {
+            BuildReviewPanel::for_plan_context_with_usage(&bound_docs, used_percent)
+        } else {
+            BuildReviewPanel::for_empty_plan()
+        };
+        t.lx.slash = Some(SlashPanel::BuildReview(Box::new(panel)));
     }
-    crate::app::update::show_lx_toast(
-        state,
-        pane,
-        Toast::new(
-            ToastKind::Warning,
-            txt::LX_WORK_MODE_REVIEW_MISSING_DOCS,
-            Some(pane),
-            Instant::now(),
-        ),
-    );
+    crate::app::update::mark_pane_layout_dirty(state, pane);
     true
 }
 
@@ -268,14 +296,22 @@ pub fn open_build_review_panel(state: &mut AppState, pane: PaneId, req: BuildRev
 
 /// 确认独立 Build Approval 面板当前高亮选项。
 pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
-    let (panel, session_id) = {
+    let (panel, session_id, work_mode_epoch, bound_docs, custom_message) = {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;
         };
         let Some(SlashPanel::BuildReview(panel)) = target.lx.slash.as_ref() else {
             return false;
         };
-        (panel.clone(), target.lx.chat.session_id.clone())
+        let draft = target.lx.input.trim();
+        let custom_message = (!draft.is_empty()).then(|| draft.to_string());
+        (
+            panel.clone(),
+            target.lx.chat.session_id.clone(),
+            target.lx.work_mode_epoch,
+            target.lx.plan_bound_docs.clone(),
+            custom_message,
+        )
     };
     let Some(opt_kind) = panel.active_option().map(|opt| opt.kind.clone()) else {
         return true;
@@ -285,7 +321,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
     }
     match opt_kind {
         BuildReviewOptionKind::StayInPlan => {
-            // 仅关闭面板，保持 Plan 与待审提案（可随时 `/build` 重开，或直接发消息自动作废旧提案继续规划）。
+            // 仅关闭面板，保持 Plan、草稿与待审提案（可随时 `/build` 或 `Shift+Tab` 重开）。
             if let Some(req) = panel.request.as_ref()
                 && let Some(t) = state.pane_mut_anywhere(pane)
             {
@@ -302,6 +338,8 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
                 t.lx.plan_bound_docs.clear();
                 t.lx.pending_build_review = None;
+                t.lx.dismissed_build_review_id = None;
+                t.lx.superseded_build_review_title = None;
                 t.lx.work_mode_epoch
             };
             if let Some(sid) = session_id {
@@ -340,6 +378,14 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 return true;
             };
             let operation_id = crate::db::new_external_id("approve-build");
+            let decision = if let Some(message) = custom_message {
+                if let Some(t) = state.pane_mut_anywhere(pane) {
+                    t.lx.clear();
+                }
+                BuildReviewDecision::ApproveAndBuildWithMessage { message }
+            } else {
+                BuildReviewDecision::ApproveAndBuild
+            };
             state.effects.push(Effect::ResolveBuildReview {
                 pane,
                 session_id: req.session_id.clone(),
@@ -347,7 +393,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 epoch: req.epoch,
                 content_version: req.content_version.clone(),
                 operation_id,
-                decision: BuildReviewDecision::ApproveAndBuild,
+                decision,
             });
             true
         }
@@ -375,6 +421,10 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 return true;
             }
             let operation_id = crate::db::new_external_id("approve-build");
+            let decision = match custom_message {
+                Some(message) => BuildReviewDecision::CompactAndBuildWithMessage { message },
+                None => BuildReviewDecision::CompactAndBuild,
+            };
             state.effects.push(Effect::ResolveBuildReview {
                 pane,
                 session_id: req.session_id.clone(),
@@ -382,7 +432,117 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 epoch: req.epoch,
                 content_version: req.content_version.clone(),
                 operation_id,
-                decision: BuildReviewDecision::CompactAndBuild,
+                decision,
+            });
+            true
+        }
+        BuildReviewOptionKind::BuildFromPlanContext => {
+            let busy = state.pane_anywhere(pane).is_some_and(|t| {
+                t.lx.chat.request.is_busy()
+                    || t.lx.compact.is_running()
+                    || !t.lx.pending_actions.is_empty()
+            });
+            if busy {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        txt::LX_WORK_MODE_BUSY_BUILD,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            }
+            let next_epoch = {
+                let Some(t) = state.pane_mut_anywhere(pane) else {
+                    return false;
+                };
+                t.lx.work_mode = WorkMode::Build;
+                t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
+                t.lx.plan_bound_docs.clear();
+                t.lx.pending_build_review = None;
+                t.lx.dismissed_build_review_id = None;
+                t.lx.superseded_build_review_title = None;
+                t.lx.work_mode_epoch
+            };
+            if let Some(sid) = session_id {
+                sync_work_mode_across_panes(
+                    state,
+                    &sid,
+                    ModeSnapshot {
+                        mode: WorkMode::Build,
+                        epoch: next_epoch,
+                    },
+                    Some(Vec::new()),
+                    None,
+                );
+                state.effects.push(Effect::PersistWorkMode {
+                    pane,
+                    session_id: sid,
+                    mode: WorkMode::Build,
+                    bound_docs: Some(Vec::new()),
+                    record_switch: true,
+                });
+            }
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Default,
+                    txt::LX_WORK_MODE_SWITCHED_BUILD_FROM_PLAN,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            let prompt = crate::chat::work_mode::build_plan_context_execution_prompt(
+                &bound_docs,
+                custom_message.as_deref(),
+                false,
+            );
+            if let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.clear();
+                t.lx.import_full_text(&prompt);
+            }
+            let dispatched = super::try_send_synthetic(state, pane);
+            if !dispatched && let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.clear();
+                if let Some(draft) = custom_message {
+                    t.lx.import_full_text(&draft);
+                }
+            }
+            true
+        }
+        BuildReviewOptionKind::CompactAndBuildFromPlanContext => {
+            let busy = state.pane_anywhere(pane).is_some_and(|t| {
+                t.lx.chat.request.is_busy()
+                    || t.lx.compact.is_running()
+                    || t.lx.chat.has_running_shell()
+                    || !t.lx.pending_actions.is_empty()
+            });
+            if busy {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        crate::ui::text::LX_COMPACT_BUSY,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            }
+            let Some(sid) = session_id else {
+                return true;
+            };
+            state.effects.push(Effect::CompactAndBuildFromPlanContext {
+                pane,
+                session_id: sid,
+                epoch: work_mode_epoch,
+                bound_docs,
+                custom_message,
             });
             true
         }

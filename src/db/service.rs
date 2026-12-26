@@ -802,6 +802,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::AnswerApproval { .. }
             | Effect::PersistWorkMode { .. }
             | Effect::ResolveBuildReview { .. }
+            | Effect::CompactAndBuildFromPlanContext { .. }
             | Effect::NotifyDaemonWorkModeSync { .. }
             | Effect::AnswerExternalApproval { .. }
             | Effect::AnswerExternalUrl { .. }

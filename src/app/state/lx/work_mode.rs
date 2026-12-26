@@ -13,6 +13,10 @@ pub enum BuildReviewOptionKind {
     ApproveAndBuild,
     /// 先执行 `/compact` 压缩当前 Plan 上下文，成功后自动批准切 Build 并按计划执行。
     CompactAndBuild,
+    /// 多轮 Plan Q&A（无正式 `request_build` 提案）：保持当前上下文直接切 Build 并实施。
+    BuildFromPlanContext,
+    /// 多轮 Plan Q&A（无正式提案）：先 `/compact` 压缩上下文，完成后自动切 Build 并实施。
+    CompactAndBuildFromPlanContext,
     StayInPlan,
     ReturnToBuildEmpty,
 }
@@ -25,19 +29,30 @@ pub struct BuildReviewOption {
     pub kind: BuildReviewOptionKind,
 }
 
-/// `CompactAndBuild` 事务化延续状态：记录等待某次 `/compact` 完成的待审 Build 审批上下文。
+/// 压缩完成后自动继续执行 Build 切换与实施的来源类型。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingBuildSource {
+    /// 来自正式 `request_build` 待审提案：压缩完成后走 Fail-Closed DB 批准并派发。
+    Reviewed {
+        request_id: String,
+        content_version: String,
+        /// 最终 `approve_build_review` 的幂等操作 ID。
+        approval_operation_id: String,
+        review_title: String,
+        review_body: ReviewBody,
+    },
+    /// 来自 Plan 多轮 Q&A / 未提交绑定文档：压缩完成后直接切 Build 并派发执行指令。
+    DirectPlanContext { bound_docs: Vec<String> },
+}
+
+/// `CompactAndBuild` 事务化延续状态：记录等待某次 `/compact` 完成的待切 Build 上下文。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingBuildAfterCompact {
     /// 关联的 `/compact` 操作 ID（用于在 `CompactFinished` 时精确匹配）。
     pub compact_operation_id: String,
     pub session_id: String,
-    pub request_id: String,
     pub epoch: u64,
-    pub content_version: String,
-    /// 最终 `approve_build_review` 的幂等操作 ID。
-    pub approval_operation_id: String,
-    pub review_title: String,
-    pub review_body: ReviewBody,
+    pub source: PendingBuildSource,
     /// 带草稿变体时冻结的用户补充指令（失败时若输入框为空自动还原）。
     pub custom_message: Option<String>,
 }
@@ -124,7 +139,7 @@ impl BuildReviewPanel {
         };
         let prefer_compact =
             used_percent.is_some_and(|p| p >= BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT);
-        let mut options = Vec::with_capacity(3);
+        let mut options = Vec::with_capacity(4);
         if prefer_compact {
             options.push(compact);
             options.push(approve);
@@ -132,6 +147,11 @@ impl BuildReviewPanel {
             options.push(approve);
             options.push(compact);
         }
+        options.push(BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_EMPTY_RETURN.to_string(),
+            preview: txt::LX_BUILD_REVIEW_EMPTY_RETURN_DESC.to_string(),
+            kind: BuildReviewOptionKind::ReturnToBuildEmpty,
+        });
         options.push(BuildReviewOption {
             label: txt::LX_BUILD_REVIEW_STAY.to_string(),
             preview: txt::LX_BUILD_REVIEW_STAY_DESC.to_string(),
@@ -144,6 +164,74 @@ impl BuildReviewPanel {
             options,
             window: PanelWindow::new(0),
         }
+    }
+
+    /// 为多轮 Plan Q&A（无正式 `request_build` 提案，或含未提交绑定文档）构造 4 项 Build 切换面板。
+    pub fn for_plan_context_with_usage(bound_docs: &[String], used_percent: Option<u8>) -> Self {
+        use crate::ui::text::work_mode as txt;
+        let mut context_lines = Vec::new();
+        let header_meta = if !bound_docs.is_empty() {
+            context_lines.push((txt::LX_BUILD_REVIEW_CTX_DOCS, bound_docs.join(", ")));
+            context_lines.push((
+                txt::LX_BUILD_REVIEW_CTX_SUMMARY,
+                txt::LX_BUILD_REVIEW_UNSUBMITTED_DOCS_NOTE.to_string(),
+            ));
+            let unit = if bound_docs.len() == 1 { "doc" } else { "docs" };
+            format!("{} {unit} · unsubmitted", bound_docs.len())
+        } else if let Some(pct) = used_percent {
+            format!("context {pct}%")
+        } else {
+            String::new()
+        };
+        let build_now = BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_DIRECT_BUILD.to_string(),
+            preview: txt::LX_BUILD_REVIEW_DIRECT_BUILD_DESC.to_string(),
+            kind: BuildReviewOptionKind::BuildFromPlanContext,
+        };
+        let compact = BuildReviewOption {
+            label: compact_option_label(used_percent),
+            preview: txt::LX_BUILD_REVIEW_DIRECT_COMPACT_DESC.to_string(),
+            kind: BuildReviewOptionKind::CompactAndBuildFromPlanContext,
+        };
+        let prefer_compact =
+            used_percent.is_some_and(|p| p >= BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT);
+        let mut options = Vec::with_capacity(4);
+        if prefer_compact {
+            options.push(compact);
+            options.push(build_now);
+        } else {
+            options.push(build_now);
+            options.push(compact);
+        }
+        options.push(BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_EMPTY_RETURN.to_string(),
+            preview: txt::LX_BUILD_REVIEW_EMPTY_RETURN_DESC.to_string(),
+            kind: BuildReviewOptionKind::ReturnToBuildEmpty,
+        });
+        options.push(BuildReviewOption {
+            label: txt::LX_BUILD_REVIEW_STAY.to_string(),
+            preview: txt::LX_BUILD_REVIEW_STAY_DESC.to_string(),
+            kind: BuildReviewOptionKind::StayInPlan,
+        });
+        Self {
+            request: None,
+            header_meta,
+            context_lines,
+            options,
+            window: PanelWindow::new(0),
+        }
+    }
+
+    /// 面板是否属于「真正空 Plan」的精简 2 项模式。
+    pub fn is_empty_plan(&self) -> bool {
+        self.request.is_none()
+            && !self.options.iter().any(|opt| {
+                matches!(
+                    opt.kind,
+                    BuildReviewOptionKind::BuildFromPlanContext
+                        | BuildReviewOptionKind::CompactAndBuildFromPlanContext
+                )
+            })
     }
 
     /// 为空白 Plan（无提案且无绑定文档）构造两项退出确认面板。

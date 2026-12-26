@@ -617,6 +617,7 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::AnswerApproval { .. }
                 | Effect::PersistWorkMode { .. }
                 | Effect::ResolveBuildReview { .. }
+                | Effect::CompactAndBuildFromPlanContext { .. }
                 | Effect::AnswerExternalApproval { .. }
                 | Effect::AnswerExternalUrl { .. }
                 | Effect::CancelExternalAsk { .. }
@@ -644,7 +645,9 @@ pub fn pump_work_mode_effects(state: &mut AppState, persistence: &Persistence) -
     for effect in std::mem::take(&mut state.effects) {
         if matches!(
             effect,
-            Effect::PersistWorkMode { .. } | Effect::ResolveBuildReview { .. }
+            Effect::PersistWorkMode { .. }
+                | Effect::ResolveBuildReview { .. }
+                | Effect::CompactAndBuildFromPlanContext { .. }
         ) {
             work_mode_effects.push(effect);
         } else {
@@ -691,6 +694,22 @@ pub fn pump_work_mode_effects(state: &mut AppState, persistence: &Persistence) -
                     &content_version,
                     &operation_id,
                     decision,
+                );
+            }
+            Effect::CompactAndBuildFromPlanContext {
+                pane,
+                session_id,
+                epoch,
+                bound_docs,
+                custom_message,
+            } => {
+                changed |= work_mode::start_compact_and_build_from_plan_context(
+                    state,
+                    pane,
+                    &session_id,
+                    epoch,
+                    bound_docs,
+                    custom_message,
                 );
             }
             _ => {}
@@ -852,6 +871,22 @@ pub fn pump_chat_streams(
                     &content_version,
                     &operation_id,
                     decision,
+                );
+            }
+            Effect::CompactAndBuildFromPlanContext {
+                pane,
+                session_id,
+                epoch,
+                bound_docs,
+                custom_message,
+            } => {
+                changed |= work_mode::start_compact_and_build_from_plan_context(
+                    state,
+                    pane,
+                    &session_id,
+                    epoch,
+                    bound_docs,
+                    custom_message,
                 );
             }
             Effect::AnswerExternalApproval {

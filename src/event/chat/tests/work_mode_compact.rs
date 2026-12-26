@@ -629,3 +629,110 @@ fn build_approved_message_is_treated_as_synthetic_report_turn() {
         ))
     );
 }
+
+#[test]
+fn compact_and_build_from_plan_context_commits_and_restores_on_failure() {
+    // 1) 成功路径：无正式 request_build 提案 -> 先在 Plan 跑 compact -> Committed 后自动切 Build 并派发 <build_approved compacted="true">
+    let (fixture, mut state, persistence, pane, session_id, _req, _design_path) =
+        setup_plan_session_with_doc("direct-qa-compact-commit");
+    {
+        let t = state.pane_mut_anywhere(pane).expect("pane");
+        t.lx.pending_build_review = None;
+        t.lx.replace_input("remember edge cases");
+    }
+    let epoch = state.pane_anywhere(pane).expect("pane").lx.work_mode_epoch;
+    let bound_docs = vec!["docs/feature/demo/design.md".to_string()];
+    assert!(
+        crate::event::chat::work_mode::start_compact_and_build_from_plan_context(
+            &mut state,
+            pane,
+            &session_id,
+            epoch,
+            bound_docs.clone(),
+            Some("remember edge cases".into()),
+        )
+    );
+    let compact_op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .compact
+        .running
+        .clone()
+        .expect("compact running");
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.work_mode,
+        WorkMode::Plan
+    );
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.input.is_empty(),
+        "冻结草稿后清空输入框"
+    );
+
+    state.effects.clear();
+    assert!(crate::event::chat::compact::handle_compact_finished(
+        &mut state,
+        &persistence,
+        pane,
+        &session_id,
+        fixture.workspace(),
+        &compact_op_id,
+        CompactOutcome::Committed,
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.work_mode, WorkMode::Build);
+    assert!(target.lx.pending_build_after_compact.is_none());
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::BeginChatTurn { draft, .. }
+            if draft.contains("<build_approved compacted=\"true\">")
+                && draft.contains("docs/feature/demo/design.md")
+                && draft.contains("remember edge cases")
+    )));
+
+    // 2) 失败路径：CompactOutcome::Failed 时留在 Plan 并还原冻结草稿
+    let (fixture2, mut state2, persistence2, pane2, session_id2, _req2, _design_path2) =
+        setup_plan_session_with_doc("direct-qa-compact-fail");
+    {
+        let t = state2.pane_mut_anywhere(pane2).expect("pane2");
+        t.lx.pending_build_review = None;
+        t.lx.replace_input("keep this note");
+    }
+    let epoch2 = state2
+        .pane_anywhere(pane2)
+        .expect("pane2")
+        .lx
+        .work_mode_epoch;
+    assert!(
+        crate::event::chat::work_mode::start_compact_and_build_from_plan_context(
+            &mut state2,
+            pane2,
+            &session_id2,
+            epoch2,
+            bound_docs,
+            Some("keep this note".into()),
+        )
+    );
+    let compact_op_id2 = state2
+        .pane_anywhere(pane2)
+        .expect("pane2")
+        .lx
+        .compact
+        .running
+        .clone()
+        .expect("compact running 2");
+    assert!(crate::event::chat::compact::handle_compact_finished(
+        &mut state2,
+        &persistence2,
+        pane2,
+        &session_id2,
+        fixture2.workspace(),
+        &compact_op_id2,
+        CompactOutcome::Failed {
+            message: "compact error".into(),
+        },
+    ));
+    let target2 = state2.pane_anywhere(pane2).expect("pane2");
+    assert_eq!(target2.lx.work_mode, WorkMode::Plan);
+    assert_eq!(target2.lx.input, "keep this note");
+}

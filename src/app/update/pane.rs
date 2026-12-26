@@ -460,6 +460,13 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 }
                 return;
             }
+            // Build 选择面板打开时，再按 `Shift+Tab` 直接确认当前高亮项（类似 Claude Code 审批交互）。
+            LxInput::PrevStep
+                if matches!(slash, super::super::state::SlashPanel::BuildReview(_)) =>
+            {
+                super::chat::work_mode::apply_build_review_enter(state, pane_id);
+                return;
+            }
             // `/cd` 与 `/move` 面板严格单行：拦截 Shift+Enter / Ctrl+Enter，避免向过滤框插入换行。
             LxInput::Newline | LxInput::EnterFolder
                 if matches!(
@@ -712,8 +719,21 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         {
             super::chat::toggle_ai_web_prompt_injection(state, pane_id);
         }
-        LxInput::PrevStep if list_edit::can_edit_list(lx) => {
-            list_edit::apply_main_list_edit(state, pane_id, false);
+        // Native / Hybrid lx 主输入框下 Shift+Tab（`PrevStep`）专用于 Plan <-> Build 模式切换
+        // （移除主输入框列表反缩进）：Build 下直切 Plan，Plan 下打开 Build 选择面板。
+        LxInput::PrevStep
+            if matches!(
+                lx.entry,
+                super::super::state::LxEntry::Native | super::super::state::LxEntry::Hybrid
+            ) && !lx.shell_mode()
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && lx.panel.is_none()
+                && lx.paste_panel().is_none()
+                && lx.text_paste_panel().is_none() =>
+        {
+            super::chat::work_mode::toggle_work_mode_shortcut(state, pane_id);
         }
         LxInput::Tab => {
             if home_nav_ready(lx, panel_open) {

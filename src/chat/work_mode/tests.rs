@@ -242,10 +242,10 @@ fn build_review_panel_dynamically_orders_compact_option_by_context_usage() {
         "Compact context (39% used) and build"
     );
 
-    // >= 40%：Compact 动态置顶第 1（默认高亮），Approve 排第 2，StayInPlan 排第 3。
+    // >= 40%：Compact 动态置顶第 1（默认高亮），Approve 排第 2，Switch to Build only 排第 3，StayInPlan 排第 4。
     let panel_threshold =
         BuildReviewPanel::for_review_with_usage(req, Some(BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT));
-    assert_eq!(panel_threshold.options.len(), 3);
+    assert_eq!(panel_threshold.options.len(), 4);
     assert_eq!(
         panel_threshold.options[0].kind,
         BuildReviewOptionKind::CompactAndBuild
@@ -256,12 +256,67 @@ fn build_review_panel_dynamically_orders_compact_option_by_context_usage() {
     );
     assert_eq!(
         panel_threshold.options[2].kind,
+        BuildReviewOptionKind::ReturnToBuildEmpty
+    );
+    assert_eq!(
+        panel_threshold.options[3].kind,
         BuildReviewOptionKind::StayInPlan
     );
     assert_eq!(
         panel_threshold.options[0].label,
         "Compact context (40% used) and build"
     );
+}
+
+#[test]
+fn plan_context_panel_and_execution_prompt_support_qa_without_formal_review() {
+    use crate::app::state::lx::work_mode::{
+        BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT, BuildReviewOptionKind, BuildReviewPanel,
+    };
+
+    let low = BuildReviewPanel::for_plan_context_with_usage(&[], Some(25));
+    assert!(!low.is_empty_plan());
+    assert_eq!(low.options.len(), 4);
+    assert_eq!(low.options[0].kind, BuildReviewOptionKind::BuildFromPlanContext);
+    assert_eq!(
+        low.options[1].kind,
+        BuildReviewOptionKind::CompactAndBuildFromPlanContext
+    );
+    assert_eq!(low.options[2].kind, BuildReviewOptionKind::ReturnToBuildEmpty);
+    assert_eq!(low.options[3].kind, BuildReviewOptionKind::StayInPlan);
+
+    let docs = vec!["docs/feature/demo/design.md".to_string()];
+    let high = BuildReviewPanel::for_plan_context_with_usage(
+        &docs,
+        Some(BUILD_REVIEW_COMPACT_RECOMMEND_PERCENT),
+    );
+    assert_eq!(
+        high.options[0].kind,
+        BuildReviewOptionKind::CompactAndBuildFromPlanContext
+    );
+    assert_eq!(
+        high.options[1].kind,
+        BuildReviewOptionKind::BuildFromPlanContext
+    );
+    assert!(high.header_meta.contains("unsubmitted"));
+    assert!(high
+        .context_lines
+        .iter()
+        .any(|(_, v)| v.contains("docs/feature/demo/design.md")));
+
+    let empty = BuildReviewPanel::for_empty_plan();
+    assert!(empty.is_empty_plan());
+    assert_eq!(empty.options.len(), 2);
+
+    let prompt = build_plan_context_execution_prompt(
+        &docs,
+        Some("Prioritize core parser"),
+        true,
+    );
+    let parsed = parse_build_approved_prompt(&prompt).expect("parses as build_approved card");
+    assert!(parsed.compacted);
+    assert_eq!(parsed.docs, docs);
+    assert_eq!(parsed.user_note.as_deref(), Some("Prioritize core parser"));
 }
 
 #[test]
@@ -275,4 +330,6 @@ fn render_plan_review_superseded_context_wraps_system_tag() {
     let plan_ctx = render_plan_mode_context(&[]);
     assert!(plan_ctx.contains("update_plan"));
     assert!(plan_ctx.contains("disabled in Plan mode"));
+    assert!(plan_ctx.contains("Q&A discussion converges"));
+    assert!(plan_ctx.contains("proactively call `request_build`"));
 }

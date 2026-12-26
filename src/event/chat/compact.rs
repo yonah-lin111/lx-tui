@@ -636,19 +636,8 @@ pub fn handle_compact_finished(
                 let done = running
                     && crate::app::update::on_compact_finished(state, pane, session_id, None);
                 if let Some(pending) = pending_build {
-                    let approved = super::work_mode::finalize_approve_and_build(
-                        state,
-                        persistence,
-                        pane,
-                        &pending.session_id,
-                        &pending.request_id,
-                        pending.epoch,
-                        &pending.content_version,
-                        &pending.approval_operation_id,
-                        Some((pending.review_title, pending.review_body)),
-                        pending.custom_message,
-                        true,
-                    );
+                    let approved =
+                        finalize_pending_build(state, persistence, pane, pending, true);
                     return done || approved;
                 }
                 return done;
@@ -688,35 +677,11 @@ pub fn handle_compact_finished(
     if let Some(pending) = pending_build {
         match outcome_for_build {
             CompactOutcome::Committed => {
-                changed |= super::work_mode::finalize_approve_and_build(
-                    state,
-                    persistence,
-                    pane,
-                    &pending.session_id,
-                    &pending.request_id,
-                    pending.epoch,
-                    &pending.content_version,
-                    &pending.approval_operation_id,
-                    Some((pending.review_title, pending.review_body)),
-                    pending.custom_message,
-                    true,
-                );
+                changed |= finalize_pending_build(state, persistence, pane, pending, true);
             }
             CompactOutcome::Empty => {
-                // 极短 Plan 会话无增量可压：无损降级为直接批准切 Build。
-                changed |= super::work_mode::finalize_approve_and_build(
-                    state,
-                    persistence,
-                    pane,
-                    &pending.session_id,
-                    &pending.request_id,
-                    pending.epoch,
-                    &pending.content_version,
-                    &pending.approval_operation_id,
-                    Some((pending.review_title, pending.review_body)),
-                    pending.custom_message,
-                    false,
-                );
+                // 极短 Plan 会话无增量可压：无损降级为直接切 Build。
+                changed |= finalize_pending_build(state, persistence, pane, pending, false);
             }
             CompactOutcome::Failed { .. } => {
                 // 压缩失败：保持 Plan 模式与待审单不丢；若输入框仍空则还原冻结草稿并弹窗格内警告。
@@ -741,6 +706,48 @@ pub fn handle_compact_finished(
         }
     }
     changed
+}
+
+fn finalize_pending_build(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    pending: crate::app::state::lx::work_mode::PendingBuildAfterCompact,
+    from_compact: bool,
+) -> bool {
+    match pending.source {
+        crate::app::state::lx::work_mode::PendingBuildSource::Reviewed {
+            request_id,
+            content_version,
+            approval_operation_id,
+            review_title,
+            review_body,
+        } => super::work_mode::finalize_approve_and_build(
+            state,
+            persistence,
+            pane,
+            &pending.session_id,
+            &request_id,
+            pending.epoch,
+            &content_version,
+            &approval_operation_id,
+            Some((review_title, review_body)),
+            pending.custom_message,
+            from_compact,
+        ),
+        crate::app::state::lx::work_mode::PendingBuildSource::DirectPlanContext { bound_docs } => {
+            super::work_mode::finalize_direct_build_from_plan(
+                state,
+                persistence,
+                pane,
+                &pending.session_id,
+                pending.epoch,
+                &bound_docs,
+                pending.custom_message,
+                from_compact,
+            )
+        }
+    }
 }
 
 /// compact 撤销回执：成功回填检查点与 revision，失败保留原状并提示。
