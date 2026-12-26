@@ -316,6 +316,9 @@ fn text_pos(
     };
     let block_x = todo_block_start_x(*paint, &layout.rows);
     let text_x = block_x.saturating_add(row.text_offset());
+    if text_x >= paint.right() {
+        return None;
+    }
     let col = column.saturating_sub(text_x);
     Some(TodoTextPos::new(index, snap_col(text, col)))
 }

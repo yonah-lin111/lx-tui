@@ -481,3 +481,37 @@ fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
         );
     }
 }
+
+#[test]
+fn text_cell_at_returns_none_when_narrow_area_has_no_body_columns() {
+    let resolved = item_resolved("narrow", "hello", TodoStatus::Todo, TodoPriority::P1);
+    for width in [1u16, 2u16] {
+        let divider = Rect::new(1, 3, width, 1);
+        let area = Rect::new(1, 4, width, 1);
+        let layout = bound_todo_layout(&resolved, area.width);
+        for col in area.x..area.right() {
+            assert_eq!(
+                text_cell_at(divider, area, &layout, 0, 1, col, area.y),
+                None,
+                "width={width} 时正文无可见列，点击圆点前缀不得命中不可见字符"
+            );
+            assert_eq!(
+                text_cell_at_clamped(divider, area, &layout, 0, 1, col, area.y),
+                None
+            );
+            assert_eq!(
+                unit_range_at(
+                    divider,
+                    area,
+                    &layout,
+                    0,
+                    1,
+                    col,
+                    area.y,
+                    SelectionUnit::Character
+                ),
+                None
+            );
+        }
+    }
+}
