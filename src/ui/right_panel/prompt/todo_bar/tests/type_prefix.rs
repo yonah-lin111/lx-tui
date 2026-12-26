@@ -63,7 +63,8 @@ fn prompt_todo_bar_colors_builtin_prefix_by_type() {
 
     let paint = paint_area(divider, area, layout.rows.len(), 1);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    let cells = prefix_cells(&buf, Rect::new(block_x, paint.y, 4, 1), 4);
+    let text_x = block_x + layout.rows[0].text_offset();
+    let cells = prefix_cells(&buf, Rect::new(text_x, paint.y, 4, 1), 4);
     assert_eq!(
         cells.iter().map(|(ch, _, _)| *ch).collect::<String>(),
         "add:"
@@ -74,7 +75,7 @@ fn prompt_todo_bar_colors_builtin_prefix_by_type() {
             .all(|(_, fg, _)| *fg == Color::Indexed(TodoTypeColor::Emerald.ansi_256())),
         "前缀使用 add 的 emerald 色：{cells:?}"
     );
-    let space = &buf[(block_x + 4, paint.y)];
+    let space = &buf[(text_x + 4, paint.y)];
     assert_ne!(
         space.fg,
         Color::Indexed(TodoTypeColor::Emerald.ansi_256()),
@@ -111,8 +112,9 @@ fn prompt_todo_bar_colors_custom_prefix_and_keeps_selection_highlight() {
 
     let paint = paint_area(divider, area, layout.rows.len(), 1);
     let block_x = todo_block_start_x(paint, &layout.rows);
+    let text_x = block_x + layout.rows[0].text_offset();
     let yellow = Color::Indexed(TodoTypeColor::Yellow.ansi_256());
-    let selected = &buf[(block_x, paint.y)];
+    let selected = &buf[(text_x, paint.y)];
     assert_eq!(
         selected.fg,
         style::selection().fg.expect("selection fg"),
@@ -124,7 +126,7 @@ fn prompt_todo_bar_colors_custom_prefix_and_keeps_selection_highlight() {
         "选区底色必须保留"
     );
     assert!(!selected.modifier.contains(Modifier::REVERSED));
-    let unselected = &buf[(block_x + 2, paint.y)];
+    let unselected = &buf[(text_x + 2, paint.y)];
     assert_eq!(unselected.fg, yellow, "未选中的前缀字符保留类型色");
     assert!(!unselected.modifier.contains(Modifier::REVERSED));
 }
@@ -154,8 +156,9 @@ fn prompt_todo_bar_skips_prefix_coloring_on_soft_wrap_continuation() {
 
     let paint = paint_area(divider, area, layout.rows.len(), layout.rows.len());
     let block_x = todo_block_start_x(paint, &layout.rows);
+    let text_x = block_x + layout.rows[0].text_offset();
     let yellow = Color::Indexed(TodoTypeColor::Yellow.ansi_256());
-    assert_eq!(buf[(block_x, paint.y)].fg, yellow, "首行前缀着色");
+    assert_eq!(buf[(text_x, paint.y)].fg, yellow, "首行前缀着色");
     let continuation_y = paint.y.saturating_add(1);
     let continuation = (block_x..paint.right())
         .filter_map(|x| buf.cell((x, continuation_y)))
@@ -165,9 +168,9 @@ fn prompt_todo_bar_skips_prefix_coloring_on_soft_wrap_continuation() {
 
 #[test]
 fn prompt_todo_bar_colors_long_custom_prefix_across_soft_wrap() {
-    let panel = Rect::new(0, 0, 18, 10);
-    let divider = Rect::new(1, 5, 16, 1);
-    let area = Rect::new(1, 6, 16, 3);
+    let panel = Rect::new(0, 0, 20, 10);
+    let divider = Rect::new(1, 5, 18, 1);
+    let area = Rect::new(1, 6, 18, 3);
     let long_type = "abcdefghijklmnopqrstuvwx";
     let types = custom_types(&[(long_type, TodoTypeColor::Purple)]);
     let resolved = item_resolved(&format!("{long_type}: body"), TodoStatus::Todo);
@@ -188,10 +191,11 @@ fn prompt_todo_bar_colors_long_custom_prefix_across_soft_wrap() {
     );
     let paint = paint_area(divider, area, layout.rows.len(), layout.rows.len());
     let block_x = todo_block_start_x(paint, &layout.rows);
+    let text_x = block_x + layout.rows[0].text_offset();
     let purple = Color::Indexed(TodoTypeColor::Purple.ansi_256());
 
     // 首行 15 列全部属于 `<type>:` 前缀，应连续着色。
-    let row0_cells = prefix_cells(&buf, Rect::new(block_x, paint.y, 15, 1), 15);
+    let row0_cells = prefix_cells(&buf, Rect::new(text_x, paint.y, 15, 1), 15);
     assert_eq!(
         row0_cells.iter().map(|(ch, _, _)| *ch).collect::<String>(),
         "abcdefghijklmno"
@@ -203,7 +207,7 @@ fn prompt_todo_bar_colors_long_custom_prefix_across_soft_wrap() {
 
     // 续行前 10 列 (`pqrstuvwx:`) 仍属前缀并延续类型色，其后 ` body` 恢复正文色。
     let row1_y = paint.y + 1;
-    let row1_prefix = prefix_cells(&buf, Rect::new(block_x, row1_y, 10, 1), 10);
+    let row1_prefix = prefix_cells(&buf, Rect::new(text_x, row1_y, 10, 1), 10);
     assert_eq!(
         row1_prefix.iter().map(|(ch, _, _)| *ch).collect::<String>(),
         "pqrstuvwx:"
@@ -213,11 +217,11 @@ fn prompt_todo_bar_colors_long_custom_prefix_across_soft_wrap() {
         "跨软折行续行的前缀尾段必须继续着类型色: {row1_prefix:?}"
     );
     assert_ne!(
-        buf[(block_x + 10, row1_y)].fg,
+        buf[(text_x + 10, row1_y)].fg,
         purple,
         "冒号后的空格与正文不得着前缀色"
     );
-    assert_ne!(buf[(block_x + 11, row1_y)].fg, purple);
+    assert_ne!(buf[(text_x + 11, row1_y)].fg, purple);
 }
 
 #[test]
@@ -243,11 +247,12 @@ fn prompt_todo_bar_does_not_color_prefix_on_newline_second_line() {
     );
     let paint = paint_area(divider, area, layout.rows.len(), layout.rows.len());
     let block_x = todo_block_start_x(paint, &layout.rows);
+    let text_x = block_x + layout.rows[0].text_offset();
     let fix_color = Color::Indexed(TodoTypeColor::Orange.ansi_256());
     let bug_color = Color::Indexed(TodoTypeColor::Red.ansi_256());
 
     // 首行 `fix:` 着色。
-    let row0 = prefix_cells(&buf, Rect::new(block_x, paint.y, 4, 1), 4);
+    let row0 = prefix_cells(&buf, Rect::new(text_x, paint.y, 4, 1), 4);
     assert_eq!(
         row0.iter().map(|(ch, _, _)| *ch).collect::<String>(),
         "fix:"
@@ -256,7 +261,7 @@ fn prompt_todo_bar_does_not_color_prefix_on_newline_second_line() {
 
     // `\n` 之后的第二逻辑行 `bug: line2` 不得误染 `bug` 类型色。
     let row1_y = paint.y + 1;
-    let row1 = prefix_cells(&buf, Rect::new(block_x, row1_y, 4, 1), 4);
+    let row1 = prefix_cells(&buf, Rect::new(text_x, row1_y, 4, 1), 4);
     assert_eq!(
         row1.iter().map(|(ch, _, _)| *ch).collect::<String>(),
         "bug:"
@@ -269,9 +274,9 @@ fn prompt_todo_bar_does_not_color_prefix_on_newline_second_line() {
 
 #[test]
 fn prompt_todo_bar_colors_type_prefixes_in_grouped_items_after_branches() {
-    let panel = Rect::new(0, 0, 26, 12);
-    let divider = Rect::new(1, 5, 24, 1);
-    let area = Rect::new(1, 6, 24, 4);
+    let panel = Rect::new(0, 0, 25, 12);
+    let divider = Rect::new(1, 5, 23, 1);
+    let area = Rect::new(1, 6, 23, 4);
     let mut g1 = TodoRecord::new_on(
         "2026-11-18",
         "bug: head",
@@ -325,9 +330,9 @@ fn prompt_todo_bar_colors_type_prefixes_in_grouped_items_after_branches() {
     let fix_color = Color::Indexed(TodoTypeColor::Orange.ansi_256());
     let add_color = Color::Indexed(TodoTypeColor::Emerald.ansi_256());
 
-    // 首条：`bug:` 从 block_x 开始着红色。
+    // 首条：`• bug:`，`bug:` 从 block_x + 2 开始着红色。
     let r0_x = block_x + layout.rows[0].text_offset();
-    assert_eq!(r0_x, block_x);
+    assert_eq!(r0_x, block_x + PROMPT_TODO_BULLET_WIDTH);
     let r0_prefix = prefix_cells(&buf, Rect::new(r0_x, paint.y, 4, 1), 4);
     assert_eq!(
         r0_prefix.iter().map(|(ch, _, _)| *ch).collect::<String>(),

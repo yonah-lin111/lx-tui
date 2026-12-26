@@ -14,7 +14,7 @@ fn rows_layout(rows: Vec<(&str, bool)>) -> BoundTodoLayout {
                 text: text.into(),
                 status: TodoStatus::Todo,
                 grouped: false,
-                branch: "",
+                prefix: "• ",
                 hard_break,
                 item_index: 0,
                 prefix_offset: None,
@@ -88,18 +88,18 @@ fn hard_break_and_group_members_join_with_newline() {
 
     let mut group = rows_layout(vec![("step one", true), ("step two", true)]);
     if let Some(BoundTodoRow::Item {
-        grouped, branch, ..
+        grouped, prefix, ..
     }) = group.rows.first_mut()
     {
         *grouped = true;
-        *branch = "";
+        *prefix = "• ";
     }
     if let Some(BoundTodoRow::Item {
-        grouped, branch, ..
+        grouped, prefix, ..
     }) = group.rows.get_mut(1)
     {
         *grouped = true;
-        *branch = "└─ ";
+        *prefix = "• ";
     }
     let picked = selection((0, 0), (1, 7));
     assert_eq!(
@@ -340,7 +340,7 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
                 text: "alpha ".into(),
                 status: TodoStatus::Todo,
                 grouped: true,
-                branch: "",
+                prefix: "• ",
                 hard_break: true,
                 item_index: 0,
                 prefix_offset: Some(0),
@@ -349,7 +349,7 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
                 text: "beta".into(),
                 status: TodoStatus::Todo,
                 grouped: true,
-                branch: "│  ",
+                prefix: "  ",
                 hard_break: false,
                 item_index: 0,
                 prefix_offset: Some(6),
@@ -358,7 +358,7 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
                 text: "中文".into(),
                 status: TodoStatus::Todo,
                 grouped: true,
-                branch: "├─ ",
+                prefix: "• ",
                 hard_break: true,
                 item_index: 1,
                 prefix_offset: Some(0),
@@ -367,7 +367,7 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
                 text: "a".into(),
                 status: TodoStatus::Done,
                 grouped: true,
-                branch: "└─ ",
+                prefix: "• ",
                 hard_break: true,
                 item_index: 2,
                 prefix_offset: Some(0),

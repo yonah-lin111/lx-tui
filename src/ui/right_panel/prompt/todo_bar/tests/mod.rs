@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 use crate::app::prompt::geometry::{
-    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH, bound_todo_layout,
+    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_BULLET_WIDTH, bound_todo_layout,
 };
 use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos};
 use crate::app::state::todo::ResolvedTodoBinding;
@@ -328,19 +328,25 @@ fn renders_group_tree_with_flush_right_collapse_and_jump_buttons() {
     assert!(btn_cell.modifier.contains(ratatui::style::Modifier::BOLD));
     assert!(!btn_cell.modifier.contains(ratatui::style::Modifier::DIM));
 
-    // 正文区按整栏内宽 38 列整体水平居中：最宽行 "└─ Second step" 宽 3 + 11 = 14，offset = (38 - 14) / 2 = 12。
+    // 正文区按整栏内宽 38 列整体水平居中：最宽行 "• Second step" 宽 2 + 11 = 13，offset = (38 - 13) / 2 = 12。
     let paint = paint_area(divider, area, layout.rows.len(), 3);
     let block_x = todo_block_start_x(paint, &layout.rows);
     assert_eq!(block_x, area.x + 12);
     let row0 = line_string(&buf, paint, area.y);
     let row1 = line_string(&buf, paint, area.y + 1);
-    assert!(row0.starts_with(&format!("{:12}First step", "")), "{row0}");
+    assert!(row0.starts_with(&format!("{:12}• First step", "")), "{row0}");
     assert!(
-        row1.starts_with(&format!("{:12}└─ Second step", "")),
+        row1.starts_with(&format!("{:12}• Second step", "")),
         "{row1}"
     );
-    let conn_style = style::todo_group_connector(TodoStatus::InProgress);
-    assert_eq!(Some(buf[(block_x, area.y + 1)].fg), conn_style.fg);
+    let expected_fg = style::text().fg.unwrap_or(Color::Reset);
+    assert_eq!(buf[(block_x, area.y + 1)].fg, expected_fg);
+    assert_eq!(buf[(block_x + 2, area.y + 1)].fg, expected_fg);
+    // 仅分割线上的 `[~]` 保持黄色高亮。
+    let tilde_x = (divider.x..divider.right())
+        .find(|&x| buf[(x, divider.y)].symbol() == "~")
+        .expect("divider in-progress tilde");
+    assert_eq!(buf[(tilde_x, divider.y)].fg, Color::Yellow);
 }
 
 #[test]
@@ -547,10 +553,10 @@ fn centers_single_item_horizontally() {
         None,
     );
 
-    // "Write tests" 宽 11，offset = (37 - 11) / 2 = 13。
-    assert_eq!(todo_block_start_x(area, &layout.rows), area.x + 13);
+    // "• Write tests" 宽 2 + 11 = 13，offset = (37 - 13) / 2 = 12。
+    assert_eq!(todo_block_start_x(area, &layout.rows), area.x + 12);
     let row0 = line_string(&buf, area, area.y);
-    assert_eq!(row0, format!("{:13}Write tests{:13}", "", ""));
+    assert_eq!(row0, format!("{:12}• Write tests{:12}", "", ""));
 }
 
 #[test]
@@ -578,13 +584,13 @@ fn centers_multiline_wrapped_block_by_widest_row() {
         None,
     );
 
-    // 最宽行 "alpha beta gamma" 宽 16，offset = (30 - 16) / 2 = 7；
-    // 次行 "ok" 与首行保持同一左沿（offset 7），而非按单行自身居中到 offset 14。
-    assert_eq!(todo_block_start_x(area, &layout.rows), area.x + 7);
+    // 最宽行 "• alpha beta gamma" 宽 2 + 16 = 18，offset = (30 - 18) / 2 = 6；
+    // 次行 "  ok" 与首行保持同一左沿（offset 6），正文对齐首行正文（offset 8）。
+    assert_eq!(todo_block_start_x(area, &layout.rows), area.x + 6);
     let row0 = line_string(&buf, area, area.y);
     let row1 = line_string(&buf, area, area.y + 1);
-    assert_eq!(row0, format!("{:7}alpha beta gamma{:7}", "", ""));
-    assert_eq!(row1, format!("{:7}ok{:21}", "", ""));
+    assert_eq!(row0, format!("{:6}• alpha beta gamma{:6}", "", ""));
+    assert_eq!(row1, format!("{:6}  ok{:20}", "", ""));
 
     // 软折行场景同样按最宽视觉行对齐整块左沿。
     let wrap_panel = Rect::new(0, 0, 18, 8);
@@ -615,11 +621,11 @@ fn centers_multiline_wrapped_block_by_widest_row() {
     );
     assert_eq!(
         line_string(&wrap_buf, wrap_area, wrap_area.y),
-        "123456789012345 "
+        "• 1234567890123 "
     );
     assert_eq!(
         line_string(&wrap_buf, wrap_area, wrap_area.y + 1),
-        "tail            "
+        "  45tail        "
     );
 }
 
@@ -663,16 +669,18 @@ fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
         None,
     );
 
-    // 整栏内宽 38 列：最宽行 "├─ Middle step longer" 宽 3 + 18 = 21，offset = (38 - 21) / 2 = 8。
+    // 整栏内宽 38 列：最宽行 "• Middle step longer" 宽 2 + 18 = 20，offset = (38 - 20) / 2 = 9。
     let paint = paint_area(divider, area, layout.rows.len(), 4);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    assert_eq!(block_x, area.x + 8);
-    assert_eq!(buf[(block_x, area.y)].symbol(), "S");
-    assert_eq!(buf[(block_x, area.y + 1)].symbol(), "│");
-    assert_eq!(buf[(block_x, area.y + 2)].symbol(), "├");
-    assert_eq!(buf[(block_x + 3, area.y + 2)].symbol(), "M");
-    assert_eq!(buf[(block_x, area.y + 3)].symbol(), "└");
-    assert_eq!(buf[(block_x + 3, area.y + 3)].symbol(), "D");
+    assert_eq!(block_x, area.x + 9);
+    assert_eq!(buf[(block_x, area.y)].symbol(), "•");
+    assert_eq!(buf[(block_x + 2, area.y)].symbol(), "S");
+    assert_eq!(buf[(block_x, area.y + 1)].symbol(), " ");
+    assert_eq!(buf[(block_x + 2, area.y + 1)].symbol(), "c");
+    assert_eq!(buf[(block_x, area.y + 2)].symbol(), "•");
+    assert_eq!(buf[(block_x + 2, area.y + 2)].symbol(), "M");
+    assert_eq!(buf[(block_x, area.y + 3)].symbol(), "•");
+    assert_eq!(buf[(block_x + 2, area.y + 3)].symbol(), "D");
 
     for (idx, first) in ["S", "c", "M", "D"].iter().enumerate() {
         let y = area.y + u16::try_from(idx).unwrap_or(0);
@@ -682,37 +690,41 @@ fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
         );
     }
 
-    // InProgress 项连接符与正文均为黄色高亮；Done 末项连接符与正文均为压暗灰色（不带删除线）。
-    let active_text = &buf[(block_x + 3, area.y + 2)];
-    assert_eq!(active_text.fg, Color::Yellow);
-    let done_conn = &buf[(block_x, area.y + 3)];
-    assert!(done_conn.modifier.contains(Modifier::DIM));
-    assert!(!done_conn.modifier.contains(Modifier::CROSSED_OUT));
-    let done_text = &buf[(block_x + 3, area.y + 3)];
+    // InProgress 项圆点与正文均保持默认色（不再整行黄色）；Done 末项圆点与正文均为压暗灰色（不带删除线）。
+    let default_fg = style::text().fg.unwrap_or(Color::Reset);
+    let active_bullet = &buf[(block_x, area.y + 2)];
+    assert_eq!(active_bullet.fg, default_fg);
+    let active_text = &buf[(block_x + 2, area.y + 2)];
+    assert_eq!(active_text.fg, default_fg);
+    assert_ne!(active_text.fg, Color::Yellow);
+    let done_bullet = &buf[(block_x, area.y + 3)];
+    assert!(done_bullet.modifier.contains(Modifier::DIM));
+    assert!(!done_bullet.modifier.contains(Modifier::CROSSED_OUT));
+    let done_text = &buf[(block_x + 2, area.y + 3)];
     assert!(done_text.modifier.contains(Modifier::DIM));
     assert!(!done_text.modifier.contains(Modifier::CROSSED_OUT));
 
     assert_eq!(
         line_string(&buf, paint, area.y),
-        format!("{:8}Step one{:22}", "", "")
+        format!("{:9}• Step one{:19}", "", "")
     );
     assert_eq!(
         line_string(&buf, paint, area.y + 1),
-        format!("{:8}│  cont{:23}", "", "")
+        format!("{:9}  cont{:23}", "", "")
     );
     assert_eq!(
         line_string(&buf, paint, area.y + 2),
-        format!("{:8}├─ Middle step longer{:9}", "", "")
+        format!("{:9}• Middle step longer{:9}", "", "")
     );
     assert_eq!(
         line_string(&buf, paint, area.y + 3),
-        format!("{:8}└─ Done{:23}", "", "")
+        format!("{:9}• Done{:23}", "", "")
     );
 }
 
 #[test]
 fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
-    // 1. 窄宽度聚合组（area 宽 4）：首行宽 3 拆出 "中"/"文"，续行 "│  " 占 3 列后只剩 1 列，不在末列写出半个中文字符。
+    // 1. 窄宽度聚合组（area 宽 4）：首行与续行扣除 `"• "` / `"  "` (2 列) 后余 2 列，可完整绘出单双宽汉字。
     let panel = Rect::new(0, 0, 6, 10);
     let divider = Rect::new(1, 4, 4, 1);
     let area = Rect::new(1, 5, 4, 3);
@@ -732,30 +744,29 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         false,
         None,
     );
-    assert_eq!(buf[(area.x, area.y)].symbol(), "中");
-    assert_eq!(buf[(area.x + 1, area.y)].diff_option, CellDiffOption::Skip);
-    assert_eq!(buf[(area.x + 2, area.y)].symbol(), " ");
-    assert_eq!(buf[(area.x + 3, area.y)].symbol(), " ");
-    assert_eq!(buf[(area.x, area.y + 1)].symbol(), "│");
-    assert_eq!(buf[(area.x + 3, area.y + 1)].symbol(), " ");
-    assert_ne!(
+    assert_eq!(buf[(area.x, area.y)].symbol(), "•");
+    assert_eq!(buf[(area.x + 2, area.y)].symbol(), "中");
+    assert_eq!(buf[(area.x + 3, area.y)].diff_option, CellDiffOption::Skip);
+    assert_eq!(buf[(area.x, area.y + 1)].symbol(), " ");
+    assert_eq!(buf[(area.x + 2, area.y + 1)].symbol(), "文");
+    assert_eq!(
         buf[(area.x + 3, area.y + 1)].diff_option,
         CellDiffOption::Skip
     );
-    assert_eq!(buf[(area.x, area.y + 2)].symbol(), "└");
-    assert_eq!(buf[(area.x + 3, area.y + 2)].symbol(), "a");
+    assert_eq!(buf[(area.x, area.y + 2)].symbol(), "•");
+    assert_eq!(buf[(area.x + 2, area.y + 2)].symbol(), "a");
 
-    // 2. 单条右边界 CJK 裁剪："a中文" 在宽 3 内容区仅绘制 "a中"（带 Skip），"文" 被安全截掉。
-    let single_panel = Rect::new(0, 0, 5, 6);
-    let single_divider = Rect::new(1, 3, 3, 1);
-    let single_area = Rect::new(1, 4, 3, 1);
+    // 2. 单条右边界 CJK 裁剪："• a中文" 在宽 5 内容区仅绘制 "• a中"（带 Skip），"文" 被安全截掉。
+    let single_panel = Rect::new(0, 0, 7, 6);
+    let single_divider = Rect::new(1, 3, 5, 1);
+    let single_area = Rect::new(1, 4, 5, 1);
     let single_resolved = item_resolved("sc", "a中文", TodoStatus::Todo, TodoPriority::P1);
     let single_layout = BoundTodoLayout {
         rows: vec![BoundTodoRow::Item {
             text: "a中文".into(),
             status: TodoStatus::Todo,
             grouped: false,
-            branch: "",
+            prefix: "• ",
             hard_break: true,
             item_index: 0,
             prefix_offset: Some(0),
@@ -776,24 +787,25 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         false,
         None,
     );
-    assert_eq!(single_buf[(single_area.x, single_area.y)].symbol(), "a");
+    assert_eq!(single_buf[(single_area.x, single_area.y)].symbol(), "•");
+    assert_eq!(single_buf[(single_area.x + 2, single_area.y)].symbol(), "a");
     assert_eq!(
-        single_buf[(single_area.x + 1, single_area.y)].symbol(),
+        single_buf[(single_area.x + 3, single_area.y)].symbol(),
         "中"
     );
     assert_eq!(
-        single_buf[(single_area.x + 2, single_area.y)].diff_option,
+        single_buf[(single_area.x + 4, single_area.y)].diff_option,
         CellDiffOption::Skip
     );
 
-    // 3. 极窄 1 列宽容纳不下双宽字符时整字跳过，不写入半格字也不越界。
-    let tiny_area = Rect::new(1, 4, 1, 1);
+    // 3. 极窄 3 列宽（`"• "` 占 2 列后仅余 1 列）容纳不下双宽字符时整字跳过，不写入半格字也不越界。
+    let tiny_area = Rect::new(1, 4, 3, 1);
     let tiny_layout = BoundTodoLayout {
         rows: vec![BoundTodoRow::Item {
             text: "中".into(),
             status: TodoStatus::Todo,
             grouped: false,
-            branch: "",
+            prefix: "• ",
             hard_break: true,
             item_index: 0,
             prefix_offset: Some(0),
@@ -804,8 +816,8 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         tiny_area.x
     );
     let tiny_buf = render_with(
-        Rect::new(0, 0, 3, 6),
-        Rect::new(1, 3, 1, 1),
+        Rect::new(0, 0, 5, 6),
+        Rect::new(1, 3, 3, 1),
         Some(tiny_area),
         &single_resolved,
         &tiny_layout,
@@ -814,7 +826,8 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         false,
         None,
     );
-    assert_eq!(tiny_buf[(tiny_area.x, tiny_area.y)].symbol(), " ");
+    assert_eq!(tiny_buf[(tiny_area.x, tiny_area.y)].symbol(), "•");
+    assert_eq!(tiny_buf[(tiny_area.x + 2, tiny_area.y)].symbol(), " ");
 }
 
 #[test]
@@ -841,8 +854,8 @@ fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
     let layout = bound_todo_layout(&resolved, area.width);
     assert_eq!(layout.rows.len(), 4);
 
-    // 整份 layout.rows 最宽行 "Very long first group item" 宽 26，offset = (37 - 26) / 2 = 5。
-    let expected_block_x = area.x + 5;
+    // 整份 layout.rows 最宽行 "• Very long first group item" 宽 2 + 26 = 28，offset = (37 - 28) / 2 = 4。
+    let expected_block_x = area.x + 4;
     assert_eq!(todo_block_start_x(area, &layout.rows), expected_block_x);
 
     let top_buf = render_with(
@@ -856,10 +869,11 @@ fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
         false,
         None,
     );
-    assert_eq!(top_buf[(expected_block_x, area.y)].symbol(), "V");
-    assert_eq!(top_buf[(expected_block_x, area.y + 1)].symbol(), "├");
+    assert_eq!(top_buf[(expected_block_x, area.y)].symbol(), "•");
+    assert_eq!(top_buf[(expected_block_x + 2, area.y)].symbol(), "V");
+    assert_eq!(top_buf[(expected_block_x, area.y + 1)].symbol(), "•");
 
-    // 滚动到仅含极短条目 ("a", "b") 的底部切片时，起始列仍保持 area.x + 5 不左右抖动。
+    // 滚动到仅含极短条目 ("a", "b") 的底部切片时，起始列仍保持 area.x + 4 不左右抖动。
     let bottom_buf = render_with(
         panel,
         divider,
@@ -871,15 +885,15 @@ fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
         false,
         None,
     );
-    assert_eq!(bottom_buf[(expected_block_x, area.y)].symbol(), "├");
-    assert_eq!(bottom_buf[(expected_block_x, area.y + 1)].symbol(), "└");
+    assert_eq!(bottom_buf[(expected_block_x, area.y)].symbol(), "•");
+    assert_eq!(bottom_buf[(expected_block_x, area.y + 1)].symbol(), "•");
     assert_eq!(
         line_string(&bottom_buf, area, area.y),
-        format!("{:5}├─ a{:28}", "", "")
+        format!("{:4}• a{:30}", "", "")
     );
     assert_eq!(
         line_string(&bottom_buf, area, area.y + 1),
-        format!("{:5}└─ b{:28}", "", "")
+        format!("{:4}• b{:30}", "", "")
     );
 }
 
@@ -927,7 +941,7 @@ fn group_divider_and_tree_rows_align_across_wraps() {
 
     let paint = paint_area(divider, area, layout.rows.len(), 6);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    for (idx, expected) in ["h1", "│  h2", "├─ m1", "│  m2", "└─ l1", "   l2"]
+    for (idx, expected) in ["• h1", "  h2", "• m1", "  m2", "• l1", "  l2"]
         .iter()
         .enumerate()
     {
@@ -938,7 +952,7 @@ fn group_divider_and_tree_rows_align_across_wraps() {
     for (x, y) in [
         (block_x, area.y),
         (block_x, area.y + 2),
-        (block_x + 3, area.y + 4),
+        (block_x + 2, area.y + 4),
     ] {
         assert_ne!(buf[(x, y)].bg, Color::Red);
     }
@@ -963,10 +977,11 @@ fn single_item_centers_horizontally_within_container_width() {
         None,
     );
 
-    // `global` 宽 6 列，容器内宽 38 列 -> 左右各 16 列留白（起始列 = divider.x + 16 = 17）。
-    let expected_x = divider.x + (divider.width - 6) / 2;
-    assert_eq!(buf[(expected_x, area.y)].symbol(), "g");
-    assert_eq!(buf[(expected_x + 5, area.y)].symbol(), "l");
+    // `• global` 宽 8 列，容器内宽 38 列 -> 左右各 15 列留白（起始列 = divider.x + 15 = 16）。
+    let expected_x = divider.x + (divider.width - 8) / 2;
+    assert_eq!(buf[(expected_x, area.y)].symbol(), "•");
+    assert_eq!(buf[(expected_x + 2, area.y)].symbol(), "g");
+    assert_eq!(buf[(expected_x + 7, area.y)].symbol(), "l");
     assert_eq!(buf[(expected_x - 1, area.y)].symbol(), " ");
-    assert_eq!(buf[(expected_x + 6, area.y)].symbol(), " ");
+    assert_eq!(buf[(expected_x + 8, area.y)].symbol(), " ");
 }
