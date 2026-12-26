@@ -112,9 +112,9 @@ fn selection_highlights_only_text_cells_and_skips_tree_connectors() {
     let text_x0 = block_x + layout.rows[0].text_offset();
     let text_x1 = block_x + layout.rows[1].text_offset();
     let text_x2 = block_x + layout.rows[2].text_offset();
-    assert_eq!(text_x0, block_x);
-    assert_eq!(text_x1, block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH);
-    assert_eq!(text_x2, block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH);
+    assert_eq!(text_x0, block_x + PROMPT_TODO_BULLET_WIDTH);
+    assert_eq!(text_x1, block_x + PROMPT_TODO_BULLET_WIDTH);
+    assert_eq!(text_x2, block_x + PROMPT_TODO_BULLET_WIDTH);
 
     // 续行连接符（`│  `）永远不吃选区底色。
     for x in block_x..text_x1 {
@@ -192,7 +192,7 @@ fn selection_scrolls_with_layout_rows() {
     let paint = paint_area(divider, area, layout.rows.len(), 2);
     let block_x = todo_block_start_x(paint, &layout.rows);
     let text_x = block_x + layout.rows[1].text_offset();
-    assert_eq!(text_x, block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH);
+    assert_eq!(text_x, block_x + PROMPT_TODO_BULLET_WIDTH);
     // 滚动后首屏显示 rows[1]（被选中）与 rows[2]（被选中），连接符均不吃选区底色。
     for y in [area.y, area.y + 1] {
         for x in block_x..text_x {
@@ -233,21 +233,28 @@ fn selection_on_cjk_wide_char_keeps_skip_cell_intact() {
 
     let paint = paint_area(divider, area, layout.rows.len(), 1);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    let first = &buf[(block_x, area.y)];
+    let text_x = block_x + layout.rows[0].text_offset();
+    assert_eq!(buf[(block_x, area.y)].symbol(), "•");
+    assert_ne!(
+        buf[(block_x, area.y)].bg,
+        Color::Indexed(240),
+        "圆点前缀不得吃选区底色"
+    );
+    let first = &buf[(text_x, area.y)];
     assert_eq!(first.symbol(), "修");
     assert_eq!(
         first.bg,
         Color::Indexed(240),
         "选中单元格铺选区底色（前景由选区样式接管）"
     );
-    let trailing = &buf[(block_x + 1, area.y)];
+    let trailing = &buf[(text_x + 1, area.y)];
     assert_eq!(
         trailing.diff_option,
         CellDiffOption::Skip,
         "宽字符续格必须保持 Skip"
     );
     // 第三个字符 `中` 未被选中（选区止于 `复` 之后的列）。
-    assert_ne!(buf[(block_x + 4, area.y)].bg, Color::Indexed(240));
+    assert_ne!(buf[(text_x + 4, area.y)].bg, Color::Indexed(240));
 }
 
 #[test]
@@ -260,8 +267,8 @@ fn text_cell_at_excludes_connector_columns_and_clamps() {
     let block_x = todo_block_start_x(paint, &layout.rows);
     let text_x0 = block_x + layout.rows[0].text_offset();
     let text_x1 = block_x + layout.rows[1].text_offset();
-    assert_eq!(text_x0, block_x);
-    assert_eq!(text_x1, block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH);
+    assert_eq!(text_x0, block_x + PROMPT_TODO_BULLET_WIDTH);
+    assert_eq!(text_x1, block_x + PROMPT_TODO_BULLET_WIDTH);
 
     assert_eq!(
         text_cell_at(divider, area, &layout, 0, 3, text_x0, area.y),
@@ -355,7 +362,7 @@ fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
             None
         );
     }
-    for col in [block_x, block_x + 2] {
+    for col in [block_x, block_x + 1] {
         assert_eq!(
             unit_range_at(
                 divider,
@@ -418,7 +425,7 @@ fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
             &layout,
             0,
             2,
-            block_x + 2,
+            block_x + 1,
             area.y + 1,
             SelectionUnit::Line
         ),
@@ -472,5 +479,40 @@ fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
             unit_range_at_clamped(divider, area, &missing, 0, 2, text_x0, area.y, unit),
             None
         );
+    }
+}
+
+#[test]
+fn text_cell_at_returns_none_when_narrow_area_has_no_body_columns() {
+    use crate::ui::right_panel::prompt::todo_bar::SelectionUnit;
+    let resolved = item_resolved("narrow", "hello", TodoStatus::Todo, TodoPriority::P1);
+    for width in [1u16, 2u16] {
+        let divider = Rect::new(1, 3, width, 1);
+        let area = Rect::new(1, 4, width, 1);
+        let layout = bound_todo_layout(&resolved, area.width);
+        for col in area.x..area.right() {
+            assert_eq!(
+                text_cell_at(divider, area, &layout, 0, 1, col, area.y),
+                None,
+                "width={width} 时正文无可见列，点击圆点前缀不得命中不可见字符"
+            );
+            assert_eq!(
+                text_cell_at_clamped(divider, area, &layout, 0, 1, col, area.y),
+                None
+            );
+            assert_eq!(
+                unit_range_at(
+                    divider,
+                    area,
+                    &layout,
+                    0,
+                    1,
+                    col,
+                    area.y,
+                    SelectionUnit::Character
+                ),
+                None
+            );
+        }
     }
 }

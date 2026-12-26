@@ -68,6 +68,14 @@ fn bound_single_status_brackets_are_amber_and_middle_keeps_status_color() {
             status_fg(status),
             "{status:?} 中间字形保持原状态色"
         );
+        if status == TodoStatus::InProgress {
+            let body = &buffer[(row_text_x(list), list.y)];
+            assert_eq!(
+                body.fg,
+                style::text().fg.unwrap_or(Color::Reset),
+                "已绑定进行中条目的正文必须保持默认色"
+            );
+        }
     }
 }
 

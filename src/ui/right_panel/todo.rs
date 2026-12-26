@@ -85,8 +85,6 @@ const TOOLBAR_WITH_NEW_MIN_WIDTH: u16 = LIST_WIDTH + BUTTON_GAP + NEW_WIDTH;
 pub(super) const MARKER_WIDTH: u16 = 1;
 /// 状态框宽度（列）：`[ ]` / `[~]` / `[x]` 均为 3。
 pub(super) const STATUS_WIDTH: u16 = 3;
-/// 聚合组树形连接符槽宽（列）：`"├─ "` / `"└─ "` / `"│  "` / `"   "` 均为 3。
-pub(super) const GROUP_BRANCH_WIDTH: u16 = 3;
 /// 优先级徽标宽度（列）：`P0` / `P1` / `P2` / `P3` 均为 2。
 pub(super) const PRIORITY_WIDTH: u16 = 2;
 /// 单个待办条目最多占用的视觉行数；超出时在末行用 `…` 截断。
@@ -276,41 +274,16 @@ pub(super) fn row_branch_x(list: Rect) -> u16 {
     row_priority_x(list)
 }
 
-/// 条目首行正文起始 X 坐标（`list.x + 9`，所有单条、组首、组子项与幽灵子项统一对齐）。
+/// 条目首行及续行正文起始 X 坐标（`list.x + 9`，位于 `P(n)` 后面，单条与聚合组统一对齐）。
 pub(super) fn row_text_x(list: Rect) -> u16 {
     row_priority_x(list)
         .saturating_add(PRIORITY_WIDTH)
         .saturating_add(1)
 }
 
-/// 某行折行续行（`offset > 0`）起始 X 坐标：
-/// - 单条：`list.x + 6`（与 `P(n)` 左对齐）；
-/// - 聚合组（首条与子项统一）：`list.x + 9`（紧跟列 6..9 的 `│  ` / `"   "`）。
-pub(super) fn row_cont_x_for(list: Rect, grouped: bool) -> u16 {
-    if grouped {
-        row_branch_x(list).saturating_add(GROUP_BRANCH_WIDTH)
-    } else {
-        row_priority_x(list)
-    }
-}
-
-/// 条目第 `offset` 个可见行的正文起始 X 坐标。
-pub(super) fn row_line_x_for(list: Rect, grouped: bool, offset: usize) -> u16 {
-    if offset == 0 {
-        row_text_x(list)
-    } else {
-        row_cont_x_for(list, grouped)
-    }
-}
-
-/// 条目首行正文可用显示列数（至少 1）。
+/// 条目正文可用显示列数（首行与续行统一，至少 1）。
 pub(super) fn text_width(list: Rect) -> usize {
     usize::from(list.right().saturating_sub(row_text_x(list))).max(1)
-}
-
-/// 条目折行续行正文可用显示列数（至少 1）。
-pub(super) fn cont_width_for(list: Rect, grouped: bool) -> usize {
-    usize::from(list.right().saturating_sub(row_cont_x_for(list, grouped))).max(1)
 }
 
 /// 可见列表项的纯几何：渲染、`row_at`、`status_at`、`priority_at` 与 `edit_input_char_at` 共用。
@@ -357,27 +330,10 @@ pub fn viewport_metrics(
     let total = state.todo.display_len();
     let first_width = text_width(list);
     let heights = (0..total)
-        .map(|display| {
-            let grouped = item::display_group_role(state, display, ghost, total).is_grouped();
-            item::item_rows(
-                state,
-                display,
-                ghost,
-                first_width,
-                cont_width_for(list, grouped),
-            )
-        })
+        .map(|display| item::item_rows(state, display, ghost, first_width, first_width))
         .collect();
-    let edit_grouped = state
-        .todo
-        .editing()
-        .and_then(|edit| match &edit.target {
-            None => Some(edit.at),
-            Some(id) => state.todo.items().iter().position(|item| item.id == *id),
-        })
-        .is_some_and(|display| item::display_group_role(state, display, ghost, total).is_grouped());
     let edit_text_width = first_width;
-    let edit_cont_width = cont_width_for(list, edit_grouped);
+    let edit_cont_width = first_width;
     let edit_scroll_row = state
         .todo
         .editing()
@@ -435,13 +391,7 @@ fn layout_visible_items(panel: Rect, state: &AppState) -> VisibleList {
             break;
         }
         let role = item::display_group_role(state, display, ghost, total);
-        let height = item::item_rows(
-            state,
-            display,
-            ghost,
-            first_width,
-            cont_width_for(list, role.is_grouped()),
-        );
+        let height = item::item_rows(state, display, ghost, first_width, first_width);
         let rendered_rows = height.min(list.bottom().saturating_sub(y));
         items.push(VisibleItem {
             display,
@@ -542,17 +492,17 @@ pub fn edit_input_char_at(panel: Rect, state: &AppState, column: u16, row: u16) 
     if row < item.y || row >= item.y.saturating_add(item.rendered_rows) {
         return None;
     }
-    let grouped = item.role.is_grouped();
     let visual_row_offset = usize::from(row - item.y);
-    let line_x = row_line_x_for(layout.list, grouped, visual_row_offset);
+    let line_x = row_text_x(layout.list);
     if column < line_x || column >= layout.list.right() {
         return None;
     }
+    let width = text_width(layout.list);
     Some(widgets::input::multiline_char_index_at_scrolled_indented(
         edit.input.text(),
         edit.input.cursor(),
-        text_width(layout.list),
-        cont_width_for(layout.list, grouped),
+        width,
+        width,
         MAX_TODO_ITEM_ROWS,
         edit.scroll_row,
         visual_row_offset,
@@ -563,7 +513,7 @@ pub fn edit_input_char_at(panel: Rect, state: &AppState, column: u16, row: u16) 
 /// 拖拽选区时将鼠标坐标钳制到正在编辑的 Todo 文本区边界并换算为全文字符索引。
 ///
 /// 行号钳制到该编辑项的可见行范围 `[item.y, item.y + item.rendered_rows - 1]`，
-/// 列号落入该行左侧缩进区（单条 9/6 列、聚合组 9/9 列）时钳为 `0`（行首），越过列表右缘时钳为 `u16::MAX`（行尾）。
+/// 列号落入该行左侧缩进区（单条与聚合组统一 9 列）时钳为 `0`（行首），越过列表右缘时钳为 `u16::MAX`（行尾）。
 pub fn edit_input_drag_char_at(
     panel: Rect,
     state: &AppState,
@@ -577,7 +527,6 @@ pub fn edit_input_drag_char_at(
     };
     let layout = layout_visible_items(panel, state);
     let item = layout.items.iter().find(|item| item.display == display)?;
-    let grouped = item.role.is_grouped();
     let text_x = row_text_x(layout.list);
     if item.rendered_rows == 0 || layout.list.right() <= text_x {
         return None;
@@ -587,19 +536,19 @@ pub fn edit_input_drag_char_at(
         item.y.saturating_add(item.rendered_rows.saturating_sub(1)),
     );
     let visual_row_offset = usize::from(clamped_row - item.y);
-    let line_x = row_line_x_for(layout.list, grouped, visual_row_offset);
-    let rel_col = if column < line_x {
+    let rel_col = if column < text_x {
         0
     } else if column >= layout.list.right() {
         u16::MAX
     } else {
-        column - line_x
+        column - text_x
     };
+    let width = text_width(layout.list);
     Some(widgets::input::multiline_char_index_at_scrolled_indented(
         edit.input.text(),
         edit.input.cursor(),
-        text_width(layout.list),
-        cont_width_for(layout.list, grouped),
+        width,
+        width,
         MAX_TODO_ITEM_ROWS,
         edit.scroll_row,
         visual_row_offset,
@@ -755,12 +704,10 @@ pub(crate) fn edit_row_width(panel: Rect) -> usize {
     usize::from(list.right().saturating_sub(text_x))
 }
 
-/// 编辑行续行剩余宽度（从 `P(n)` 左边缘起，测试与诊断用）。
+/// 编辑行续行剩余宽度（与首行统一从 `P(n)` 后正文起始列起，测试与诊断用）。
 #[cfg(test)]
 pub(crate) fn edit_cont_row_width(panel: Rect) -> usize {
-    let list = list_rect(panel);
-    let cont_x = row_priority_x(list);
-    usize::from(list.right().saturating_sub(cont_x))
+    edit_row_width(panel)
 }
 
 #[cfg(test)]

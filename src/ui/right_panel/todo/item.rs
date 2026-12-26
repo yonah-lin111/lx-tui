@@ -10,9 +10,9 @@ use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 use crate::ui::{style, text, widgets};
 
 use super::{
-    MAX_TODO_ITEM_ROWS, VisibleItem, cont_width_for, display_record, layout_visible_items,
-    list_index, row_branch_x, row_line_x_for, row_priority_x, row_status_x, row_text_x, text_width,
-    write_cell, write_string_in,
+    MAX_TODO_ITEM_ROWS, VisibleItem, display_record, layout_visible_items, list_index,
+    row_branch_x, row_priority_x, row_status_x, row_text_x, text_width, write_cell,
+    write_string_in,
 };
 
 /// 显示层条目（含正在组内新建的幽灵行槽位）在列表中的聚合角色。
@@ -30,11 +30,6 @@ pub(super) enum DisplayGroupRole {
 }
 
 impl DisplayGroupRole {
-    /// 是否属于聚合组子项（`count >= 2`）。
-    pub(super) fn is_grouped(self) -> bool {
-        matches!(self, Self::Member { .. })
-    }
-
     /// 是否承载整组唯一的状态框 `[ ]` 与组级优先级徽标：单条恒为真；聚合组固定锚定在首条（`offset == 0`）。
     pub(super) fn is_status_anchor(self) -> bool {
         match self {
@@ -278,11 +273,10 @@ fn status_style(status: TodoStatus) -> Style {
     }
 }
 
-/// 行文本样式。
+/// 行文本样式：未完成与进行中保持默认正文色（仅 `[~]` 状态框高亮黄色），已完成压暗。
 fn text_style(status: TodoStatus) -> Style {
     match status {
-        TodoStatus::Todo => style::text(),
-        TodoStatus::InProgress => style::todo_status_active(),
+        TodoStatus::Todo | TodoStatus::InProgress => style::text(),
         TodoStatus::Done => style::todo_status_done(),
     }
 }
@@ -304,11 +298,9 @@ pub(super) fn render_rows(panel: Rect, buf: &mut Buffer, state: &AppState) -> Op
         return render_empty(list, buf);
     }
     let mut cursor = None;
-    let first_width = text_width(list);
+    let width = text_width(list);
     for item in &layout.items {
-        let grouped = item.role.is_grouped();
-        let cont_width = cont_width_for(list, grouped);
-        let Some(row) = row_view(state, *item, pending_new, first_width, cont_width) else {
+        let Some(row) = row_view(state, *item, pending_new, width, width) else {
             continue;
         };
         cursor = cursor.or(render_item(buf, list, *item, &row, state.todo.types()));
@@ -508,33 +500,32 @@ fn render_item(
             row.status,
         );
     }
-    let grouped = row.role.is_grouped();
     match row.edit {
-        Some(edit) => render_edit_item(buf, list, item, edit, grouped, types),
+        Some(edit) => render_edit_item(buf, list, item, edit, types),
         None => {
             let cell_style = if row.drag_source_dimmed {
                 style::muted()
             } else {
                 text_style(row.status)
             };
-            render_wrapped_text(buf, list, item, row, grouped, cell_style);
+            render_wrapped_text(buf, list, item, row, cell_style);
             None
         }
     }
 }
 
-/// 逐行绘制折行正文：单条首行 9/续行 6，聚合组（首条与子项）统一首行 9/续行 9。
+/// 逐行绘制折行正文：单条与聚合组（首条与子项）统一首行 9/续行 9（位于 `P(n)` 后面）。
 ///
-/// 命中 `<type>:` 时按累计字符偏移跨软折行连续着色（已完成压暗 + 删除线、拖拽源压暗），
+/// 命中 `<type>:` 时按累计字符偏移跨软折行连续着色（已完成压暗不加删除线、拖拽源压暗），
 /// 其余部分沿用行正文样式；选中底色保留（只覆盖前景与修饰符）。
 fn render_wrapped_text(
     buf: &mut Buffer,
     list: Rect,
     item: VisibleItem,
     row: &RowView<'_>,
-    grouped: bool,
     cell_style: Style,
 ) {
+    let line_x = row_text_x(list);
     let mut consumed = 0usize;
     for (offset, line) in row
         .lines
@@ -545,7 +536,6 @@ fn render_wrapped_text(
         let y = item
             .y
             .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
-        let line_x = row_line_x_for(list, grouped, offset);
         let remaining = row
             .type_prefix
             .map(|(color, len)| (color, len.saturating_sub(consumed)));
@@ -635,7 +625,7 @@ fn render_empty(list: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
     None
 }
 
-/// 绘制行内编辑：1~3 行软折行（单条 9/6、聚合组 9/9），并返回硬件光标坐标。
+/// 绘制行内编辑：1~3 行软折行（单条与聚合组统一首行 9/续行 9），并返回硬件光标坐标。
 ///
 /// 与行内多行输入共用 `widgets::input::multiline_view_scrolled_indented` 的视口与光标算法。
 fn render_edit_item(
@@ -643,7 +633,6 @@ fn render_edit_item(
     list: Rect,
     item: VisibleItem,
     edit: &TodoEdit,
-    grouped: bool,
     types: &TodoTypesConfig,
 ) -> Option<(u16, u16)> {
     let text_x = row_text_x(list);
@@ -662,9 +651,8 @@ fn render_edit_item(
         );
         return Some((text_x.min(list.right().saturating_sub(1)), item.y));
     }
-    let first_width = text_width(list);
-    let cont_width = cont_width_for(list, grouped);
-    let view = edit_view(edit, first_width, cont_width);
+    let width = text_width(list);
+    let view = edit_view(edit, width, width);
     let prefix = types.match_prefix(text);
     for (offset, line) in view
         .visible_lines
@@ -677,7 +665,7 @@ fn render_edit_item(
             .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
         let spans =
             widgets::input::build_styled_spans(line.text, line.start_char, edit.input.selection());
-        let mut cur_x = row_line_x_for(list, grouped, offset);
+        let mut cur_x = text_x;
         // 跨软折行连续前缀着色：按全文字符偏移只染未被选区覆盖的字符，保留选中字符的反显高亮。
         let mut char_cursor = line.start_char;
         for span in spans {
@@ -726,8 +714,7 @@ fn render_edit_item(
             char_cursor = char_cursor.saturating_add(span_chars);
         }
     }
-    let cursor_line_x = row_line_x_for(list, grouped, usize::from(view.cursor_row_offset));
-    let cursor_x = cursor_line_x
+    let cursor_x = text_x
         .saturating_add(view.cursor_col)
         .min(list.right().saturating_sub(1));
     let cursor_y = item

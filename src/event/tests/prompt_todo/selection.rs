@@ -82,7 +82,7 @@ fn drag_across_group_tree_excludes_connectors_from_copied_text() {
 
     // 从首条左侧留白拖到末行正文，以及在子项 `└─ ` 连接符内拖选，均不得把连接符混入复制文本。
     let (_, row1_y) = text_origin(&state, &geo, 1);
-    let child_conn_x = row2_x - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH;
+    let child_conn_x = row2_x - crate::app::prompt::geometry::PROMPT_TODO_BULLET_WIDTH;
     drag(
         &mut state,
         &geo,
@@ -112,7 +112,7 @@ fn drag_across_soft_wrapped_rows_joins_without_newline() {
     );
     let (row0_x, row0_y) = text_origin(&state, &geo, 0);
     let (row1_x, row1_y) = text_origin(&state, &geo, 1);
-    drag(&mut state, &geo, (row0_x, row0_y), (row1_x + 7, row1_y));
+    drag(&mut state, &geo, (row0_x, row0_y), (row1_x + 9, row1_y));
     assert!(state.toast.is_none());
     assert_eq!(
         todo_copied(&state, &geo).as_deref(),
