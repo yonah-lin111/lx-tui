@@ -258,6 +258,33 @@ pub fn session_cost_label(micro_usd: u64) -> Option<String> {
     Some(format!("${usd:.2}"))
 }
 
+/// 带定价覆盖率的会话费用文案：明确区分无数据、全部未定价（`Unpriced`）、部分定价与全量定价。
+pub fn session_cost_coverage_label(
+    micro_usd: u64,
+    total_requests: u64,
+    priced_requests: u64,
+) -> Option<String> {
+    if total_requests == 0 {
+        return None;
+    }
+    if priced_requests == 0 {
+        return Some("Unpriced".to_string());
+    }
+    if priced_requests < total_requests {
+        let base = if micro_usd == 0 {
+            "$0.00".to_string()
+        } else if micro_usd < 10_000 {
+            "<$0.01".to_string()
+        } else {
+            format!("${:.2}", micro_usd as f64 / 1_000_000.0)
+        };
+        return Some(format!(
+            "{base} (partial · {priced_requests}/{total_requests} priced)"
+        ));
+    }
+    session_cost_label(micro_usd)
+}
+
 /// `/usage` 命令与卡片文案（在 `ui::text` 顶层 re-export）。
 pub const LX_USAGE_COMMAND_DESC: &str = "Show current session usage & cost";
 pub const LX_USAGE_TITLE: &str = "Usage";

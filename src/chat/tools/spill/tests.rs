@@ -72,3 +72,35 @@ fn extract_spilled_path_supports_preview_and_raw_process_note() {
         Some("/tmp/lx-test/call_1.txt")
     );
 }
+
+#[test]
+fn spilled_preview_preserves_mid_output_diagnostics_and_keeps_raw_file_intact() {
+    let dir = std::env::temp_dir().join(format!("lx-spill-test-mid-diag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file_path = dir.join("call_mid_diag.txt");
+    let head_noise = "compiling crate info line\n".repeat(500);
+    // 20 条低优先级 `test result: ok.` 绝不能饿死后方真正的 `error[E...]` 与 `FAILED` 行。
+    let ok_suites: String = (1..=20)
+        .map(|i| format!("test result: ok. {i} passed; 0 failed; 0 ignored\n"))
+        .collect();
+    let mid_diag = format!(
+        "{ok_suites}error[E0425]: cannot find value `missing_field` in this scope\n\
+         test config::tests::loads_favorites ... FAILED\n\
+         thread 'config::tests::loads_favorites' panicked at src/config.rs:42:5\n"
+    );
+    let tail_noise = "trailing build log line\n".repeat(500);
+    let content = format!("{head_noise}{mid_diag}{tail_noise}");
+    assert!(content.len() > TOOL_OUTPUT_SPILL_THRESHOLD_BYTES);
+
+    let preview = spill_to_path(&file_path, &content).expect("preview");
+    assert!(preview.contains("--- Key diagnostics from omitted middle ---"));
+    assert!(preview.contains("error[E0425]: cannot find value `missing_field`"));
+    assert!(preview.contains("loads_favorites ... FAILED"));
+    assert!(preview.contains("panicked at src/config.rs:42:5"));
+    assert_eq!(
+        std::fs::read_to_string(&file_path).expect("raw file"),
+        content,
+        "spilled raw file must remain verbatim"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

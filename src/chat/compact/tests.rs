@@ -475,3 +475,95 @@ fn web_report_transcript_filters_incomplete_and_truncates_oldest_turns() {
     assert!(trimmed.transcript.contains("newest"));
     assert!(!trimmed.transcript.contains("oldest"));
 }
+
+/// W1c：已被 Micro-Compact 清理的历史工具进入手动 `/compact` 转写时，不得复活原文正文，
+/// 但保留工具名、状态、错误与落盘路径占位符。
+#[test]
+fn cleared_tool_uses_placeholder_and_does_not_resurrect_body_in_manual_compact() {
+    let spill_marker = crate::chat::tools::spill::SPILLED_OUTPUT_MARKER;
+    let secret_body = format!(
+        "SECRET_CLEARED_BODY_{}\n[{spill_marker}/tmp/lx-spill-w1c.log]",
+        "Z".repeat(2_048)
+    );
+    let mut cleared = tool(
+        "c-cleared",
+        "exec_command",
+        "completed",
+        Some(&format!(r#"{{"output":"{secret_body}"}}"#)),
+        Some(&secret_body),
+        Some("exit code 101"),
+    );
+    cleared.context_cleared_at_ms = Some(123_456);
+
+    let mut a1 = message("a1", 1, 0, "assistant", "checked build");
+    a1.tools.push(cleared);
+    let u1 = message("u1", 0, 0, "user", "run tests");
+
+    let input = incremental(&[u1, a1], None);
+    assert!(input.transcript.contains("exec_command"));
+    assert!(input.transcript.contains("exit code 101"));
+    assert!(
+        input
+            .transcript
+            .contains(crate::chat::agent_loop::micro_compact::CLEARED_PLACEHOLDER_PREFIX),
+        "expected cleared placeholder in transcript: {}",
+        input.transcript
+    );
+    assert!(input.transcript.contains("/tmp/lx-spill-w1c.log"));
+    assert!(
+        !input.transcript.contains("SECRET_CLEARED_BODY_"),
+        "cleared tool body must not resurrect in manual compact transcript"
+    );
+}
+
+#[test]
+fn manual_compact_aligns_failed_tool_fallback_and_deduplicates_error_text() {
+    // 1. 非清理态：model_output 已包含 error_text 时不重复写 error: 行。
+    let failed_with_output = tool(
+        "c-dup",
+        "edit",
+        "failed",
+        None,
+        Some("old_string not found in src/lib.rs"),
+        Some("old_string not found in src/lib.rs"),
+    );
+    // 2. 清理态 + model_output=None + failed：应与 replay.rs 一致走 failure_content 算占位符字节数。
+    let mut cleared_failed = tool(
+        "c-fail-cleared",
+        "edit",
+        "failed",
+        Some(r#"{"changes":[{"kind":"modified","path":"src/lib.rs","added":1,"removed":0}]}"#),
+        None,
+        Some("patch failed"),
+    );
+    cleared_failed.context_cleared_at_ms = Some(999);
+
+    let mut a1 = message("a1", 1, 0, "assistant", "checked");
+    a1.tools.push(failed_with_output);
+    a1.tools.push(cleared_failed.clone());
+    let u1 = message("u1", 0, 0, "user", "fix");
+
+    let input = incremental(&[u1, a1], None);
+    assert_eq!(
+        input
+            .transcript
+            .matches("old_string not found in src/lib.rs")
+            .count(),
+        1,
+        "error_text already in result must not be duplicated: {}",
+        input.transcript
+    );
+    let expected_body =
+        crate::chat::context::select_tool_replay_body(&cleared_failed).expect("replay body");
+    let expected_placeholder =
+        crate::chat::agent_loop::micro_compact::format_cleared_tool_placeholder(
+            "edit",
+            expected_body.len(),
+            None,
+        );
+    assert!(
+        input.transcript.contains(&expected_placeholder),
+        "cleared placeholder must match replay.rs byte count: expected `{expected_placeholder}` in:\n{}",
+        input.transcript
+    );
+}

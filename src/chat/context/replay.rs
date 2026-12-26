@@ -485,6 +485,26 @@ fn describe_change_json(change: &serde_json::Value) -> String {
     }
 }
 
+/// 为历史回放与手动压缩统一选择工具结果正文：
+/// 优先 `model_output`；其次对失败调用使用 `failure_content`；最后剥离 UI diff 后回退 `result_json`。
+pub(crate) fn select_tool_replay_body(tool: &ToolCallRecord) -> Option<String> {
+    let is_error = tool.status == "failed";
+    let recorded = tool.model_output.as_deref().filter(|text| !text.is_empty());
+    match (
+        recorded,
+        is_error,
+        tool.error_text.as_deref(),
+        tool.result_json.as_deref(),
+    ) {
+        (Some(text), _, _, _) => Some(text.to_string()),
+        (_, true, Some(error), result_json) if !error.is_empty() => {
+            Some(failure_content(error, result_json))
+        }
+        (_, _, _, Some(result)) if !result.is_empty() => Some(strip_ui_diff_json(result)),
+        _ => None,
+    }
+}
+
 /// 单次工具调用 → 成对的 (call, result)；不可回放时返回 None 并记 debug 日志。
 ///
 /// 只有 `completed` / `failed` 且参数为 JSON 对象、且有可判定结果内容的调用才回放；
@@ -514,29 +534,15 @@ fn replay_pair(tool: &ToolCallRecord, include_metadata: bool) -> Option<(ModelIt
     };
     // v34 起只回放当轮真实发出去的模型文本；旧行（NULL）才走原 JSON 投影。
     let recorded = tool.model_output.as_deref().filter(|text| !text.is_empty());
-    let content = match (
-        recorded,
-        is_error,
-        tool.error_text.as_deref(),
-        tool.result_json.as_deref(),
-    ) {
-        (Some(text), _, _, _) => text.to_string(),
-        // 失败：错误原因 +（结果体带已提交变更时）partial 摘要，见 [`failure_content`]。
-        (_, true, Some(error), result_json) if !error.is_empty() => {
-            failure_content(error, result_json)
-        }
-        // 成功 / 无错误文本的失败：回放落库结果体，但先剥掉只服务 UI 的差异正文。
-        (_, _, _, Some(result)) if !result.is_empty() => strip_ui_diff_json(result),
-        _ => {
-            tracing::debug!(
-                target: "lx::agent",
-                call_id = %tool.call_id,
-                name = %tool.name,
-                is_error,
-                "skip tool replay: call has no result body"
-            );
-            return None;
-        }
+    let Some(content) = select_tool_replay_body(tool) else {
+        tracing::debug!(
+            target: "lx::agent",
+            call_id = %tool.call_id,
+            name = %tool.name,
+            is_error,
+            "skip tool replay: call has no result body"
+        );
+        return None;
     };
     let call_id = tool.call_id.clone();
     // 第 2 层治理：若该旧工具调用已被 Micro-Compact 非破坏性折叠，跨轮回放必须生成与轮内内存

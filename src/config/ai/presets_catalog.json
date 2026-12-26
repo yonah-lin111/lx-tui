@@ -18482,7 +18482,7 @@
         },
         {
           "i": "deepseek-v4.1-flash",
-          "n": "DeepSeek V4.1 Flash 1017",
+          "n": "DeepSeek V4.1 Flash 1214",
           "l": [
             1000000,
             384000
@@ -18527,6 +18527,55 @@
             "i": 0.15,
             "o": 0.6,
             "r": 0.003
+          }
+        },
+        {
+          "i": "deepseek-v4.1-flash-fast",
+          "n": "DeepSeek V4.1 Flash 1214 Fast",
+          "l": [
+            1000000,
+            384000
+          ],
+          "m": [
+            [
+              "text",
+              "image"
+            ],
+            [
+              "text"
+            ]
+          ],
+          "v": {
+            "low": {
+              "reasoningEffort": "low",
+              "requestExtra": {
+                "thinking": {
+                  "type": "enabled"
+                }
+              }
+            },
+            "high": {
+              "reasoningEffort": "high",
+              "requestExtra": {
+                "thinking": {
+                  "type": "enabled"
+                }
+              }
+            },
+            "max": {
+              "reasoningEffort": "max",
+              "requestExtra": {
+                "thinking": {
+                  "type": "enabled"
+                }
+              }
+            }
+          },
+          "d": "high",
+          "p": {
+            "i": 0.3,
+            "o": 1.2,
+            "r": 0.006
           }
         },
         {

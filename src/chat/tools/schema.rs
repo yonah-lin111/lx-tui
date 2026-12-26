@@ -26,155 +26,76 @@ use crate::chat::process::{
 static TOOLS: [ToolSpec; 24] = [
     ToolSpec::new(
         "read",
-        "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
-         For text files, returns numbered lines as `{line}: {text}` with 1-based line numbers plus a \
-         `file_version` token. The session automatically tracks read and written file versions: \
-         if a file has been read in this session, subsequent edits/writes verify that it has not \
-         been modified externally since (you may optionally pass `read_version` / `read_versions`). \
-         For image files, attaches the decoded image directly to the conversation so you can inspect it visually. \
-         `offset` is a 1-based first line (omitted = start at line 1) and `limit` caps \
-         the number of returned lines. Output is capped at 2000 lines or 50 KiB per call, \
-         whichever comes first; individual lines are clipped at 2000 characters, and \
-         directory listings share the same 50 KiB cap. Truncation \
-         is explicit and reports `next_offset` when more lines are available. A whole-file read \
-         larger than 16 MiB (or image larger than 20 MiB) is rejected with `too_large`; pass \
-         explicit `offset` and `limit` to stream a slice of a large text file, or use `search` first.",
+        "Read a UTF-8 text file (`{line}: {text}` + `file_version`), view an image, or list a directory. \
+         `offset` (1-based) and `limit` slice text files; capped at 2000 lines or 50 KiB (explicit `next_offset` on truncation). \
+         Files >16 MiB (images >20 MiB) return `too_large`; use `offset`/`limit` or `search`.",
         read_parameters,
     ),
     ToolSpec::new(
         "search",
-        "Search file contents under a directory (default: the current session working directory) using a \
-         regular expression, or a literal string when `literal` is true. Reaches the same \
-         files ripgrep does by default: `.git/` and `.jj/` are always skipped, \
-         `.gitignore`/`.ignore` rules are honored (only inside a real git repository), and \
-         hidden files such as `.env` ARE searched. Returns `path:line: text` matches sorted \
-         by path and line. Truncation (limit, file cap, depth cap or timeout) is reported \
-         explicitly via `truncated`.",
+        "Search file contents (default: session working directory) by regex or literal (`literal: true`). \
+         Skips `.git/`/`.jj/`, honors `.gitignore`/`.ignore` in git repos, includes hidden files; returns sorted `path:line: text` and `truncated`.",
         search_parameters,
     ),
     ToolSpec::new(
         "glob",
-        "Fast filename/path pattern matching across a directory (default: current session working \
-         directory; absolute paths may point anywhere readable). Honors `.gitignore`/`.ignore` in \
-         git repos and always skips `.git/` and `.jj/`. Returns matching file paths sorted by \
-         modification time (newest first). Prefer `glob` over `inspect_command(find/ls)` whenever \
-         you want to locate files by name or extension.",
+        "Match file paths by glob pattern (default: session working directory). Honors `.gitignore` in git repos, skips `.git/`/`.jj/`, sorted newest first.",
         glob_parameters,
     ),
     ToolSpec::new(
         "web_search",
-        "Search the public internet for up-to-date, external, or specialized information not present in \
-         the local workspace (such as recent releases, news, documentation, API changes, prices, or \
-         facts that may have changed). Pass either a single `query` string or `queries` (1-4 distinct \
-         queries executed concurrently in one call). Prefer batching related queries in `queries` to \
-         gather evidence faster. When your final response relies on web results, cite every supported \
-         claim inline with a Markdown link `[descriptive source title](https://...)` placed right after \
-         the sentence or clause — never use bare URLs and never collect links at the end of the message.",
+        "Search the web for external/recent facts via `query` or `queries` (1-4 concurrent lookups). Cite claims inline as `[title](url)`.",
         web_search_parameters,
     ),
     edit_replace_spec(),
     ToolSpec::new(
         "write",
-        "Create a file or replace its entire UTF-8 text content. `content` is the \
-         complete new file body (an empty string clears the file); this never appends. \
-         Missing parent directories are created. Creating a new file or overwriting an \
-         empty file is always allowed; overwriting an existing non-empty file is allowed \
-         once the file has been read, written, searched, or attached (`@file`) in this \
-         session, and verifies no external changes occurred since any prior read \
-         (`read_version` is optional). For partial edits to an existing file, prefer `edit`. \
-         Returns whether the file was created and how many lines \
-         were added or removed. Target files must belong to the active session working \
-         directory/checkout (separate git worktrees such as `.worktrees/<name>` are \
-         distinct workspaces); call `change_directory` first when modifying files in \
-         another workspace.",
+        "Create or overwrite a UTF-8 file (`content` is the full body; never appends; creates parent dirs). \
+         Prefer `edit` for partial changes; overwriting an existing non-empty file requires prior read/reference in this session. \
+         Must target the active session working directory (call `change_directory` first for another worktree/repo).",
         write_parameters,
     ),
     ToolSpec::new(
         "exec_command",
-        "Run a shell command in the session working directory and return its output. The command runs \
-         inside the session sandbox; escalation requires user approval. `workdir` defaults to the current session \
-         working directory and relative paths in it resolve against that directory. `tty: true` \
-         runs the command in a dedicated pseudo terminal (fixed 120x40) so that it can be \
-         driven with `write_stdin`; the default is a plain pipe. The call returns as soon \
-         as the yield window expires: a still-running command comes back with \
-         `process_state: \"running\"` and a `session_id` that can be used by `write_stdin` \
-         in later turns. A non-zero exit code means the command ran and failed; it is \
-         reported as an error result with the real output and exit code.",
+        "Run a sandboxed shell command in `workdir` (default: session working directory). `tty: true` uses a 120x40 PTY for `write_stdin`. \
+         Running jobs return `process_state: \"running\"` and `session_id`; non-zero exit is reported as failure with real output and exit code.",
         exec_command_parameters,
     ),
     ToolSpec::new(
         "write_stdin",
-        "Write to the stdin of a process started by `exec_command`, or read its further \
-         output. `chars` defaults to an empty string, which only reads new output; a \
-         non-empty value is written verbatim and no newline is appended (include `\\n` to \
-         submit a line). The explicit `terminate: true` extension stops the process by \
-         `session_id` (it cannot be combined with non-empty `chars`) and returns its final \
-         state and remaining output. Only output not yet returned to the model is \
-         returned; `output_start`/`output_end` are byte offsets in the raw output and \
-         `dropped_bytes` reports output that was discarded before it could be read.",
+        "Send verbatim `chars` (include `\\n` to submit) to a running `exec_command` process, read new output (empty `chars`), or stop it (`terminate: true`).",
         write_stdin_parameters,
     ),
     ToolSpec::new(
         "update_plan",
-        "Replace the whole Build-mode task progress checklist for this conversation (NOT read-only \
-         Plan mode — do not confuse with `enter_plan`/`request_build`; disabled while Plan mode \
-         is active). Every call replaces the previous checklist; there is no patching or matching \
-         by text. Each step has a short `step` text and a `status` of `pending`, `in_progress`, \
-         or `completed`, and at most one step may be `in_progress`. An empty `plan` array clears \
-         the checklist (that does not mean every previous step is complete). The result contains \
-         the normalized plan snapshot; the checklist is shown to the user.",
+        "Replace the Build-mode task progress checklist (NOT read-only Plan mode / `enter_plan`; disabled in Plan mode). \
+         Each step has `step` and `status` (`pending` / `in_progress` / `completed`; max one `in_progress`). Empty `plan` clears it.",
         update_plan_parameters,
     ),
     ToolSpec::new(
         "ask",
-        "Ask the user 1-4 short questions and block the turn until they answer. Use it only \
-         when a user preference really decides the outcome and the workspace cannot answer \
-         it. Each question has 0-4 options (recommended first) plus automatic free-form \
-         input; `multi_select` allows several choices. Optional `preview` is a plain-text \
-         monospace sketch (useful for layout/design choices) without Markdown code fences \
-         (never wrap in ```): keep lines <= 78 cols, close boxes cleanly with light \
-         box-drawing chars (`┌ ┐ └ ┘ ─ │ ├ ┤ ┬ ┴ ┼`), never mix ASCII `|` with `│`, and \
-         use ASCII tokens (`[+]`, `[v]`, `[x]`, `[ ]`, `[R]`) instead of ambiguous-width \
-         symbols. The result is `{\"answers\":{\"<id>\":{\"answers\":[...]}}}`. Do not ask \
-         permission questions.",
+        "Ask the user 1-4 short questions and block until answered (use only when user preference decides the outcome; never for permissions). \
+         0-4 options (recommended first), optional `multi_select`, optional `preview`.",
         ask_parameters,
     ),
     ToolSpec::new(
         ASK_ASYNC_TOOL,
-        "Ask the user 1-4 short questions and return {\"accepted\":true} immediately without \
-         blocking the turn. Continue independent work after calling it; do not poll, do not wait \
-         for the answer in the same turn, and do not repeat the questions as plain text. Use the \
-         blocking `ask` tool when the next step truly depends on the answer; do not use this for \
-         permission requests. Each question has 0-4 options (recommended first) plus automatic \
-         free-form input; `multi_select` allows several choices. Optional `preview` rules match \
-         `ask`. Answers arrive later as a structured user message with the call_id.",
+        "Ask the user 1-4 short questions and return {\"accepted\":true} without blocking. Continue independent work; do not poll or repeat as plain text.",
         ask_async_parameters,
     ),
     ToolSpec::new(
         "curr_time",
-        "Return the current real-time UTC clock in `YYYY-MM-DD HH:MM:SS UTC` format. \
-         Takes an empty JSON object `{}`.",
+        "Return current UTC time (`YYYY-MM-DD HH:MM:SS UTC`). Takes `{}`.",
         curr_time_parameters,
     ),
     ToolSpec::new(
         "change_directory",
-        "Switch the active session working directory for subsequent file and command tools. \
-         Call this before modifying files (`write`/`edit`) in a directory outside the current \
-         working directory. After switching, relative paths in `read`, `search`, `edit`, `write`, \
-         and `exec_command` resolve against the new directory, and the active working directory \
-         (rather than the previous one) becomes the writable directory root. In `workspace-write` \
-         mode, switching outside the startup workspace, sibling worktrees, or configured writable \
-         roots may ask the user for approval.",
+        "Switch the active session working directory and writable root for subsequent file/command tools. Call before editing files in another directory or worktree.",
         change_directory_parameters,
     ),
     ToolSpec::new(
         super::inspect_command::INSPECT_COMMAND_TOOL,
-        "Run a restricted read-only inspection command without a shell inside an OS read-only \
-         sandbox (no writes, no network). Supports structured argv for `rg`, read-only `git` \
-         (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, query-only `branch`, \
-         `worktree list`), `wc`, `ls`, `stat`, `file`, `diff`, and read-only `find` (no \
-         `-exec`/`-delete`/`-ok`/`-fprint*`). Accepts relative or readable absolute paths and \
-         `cwd`. Prefer built-in `read`, `glob`, and `search` for ordinary file/directory lookup.",
+        "Run a read-only sandboxed argv command (`rg`, read-only `git`, `wc`, `ls`, `stat`, `file`, `diff`, read-only `find`) without a shell. Prefer `read`/`glob`/`search` for ordinary lookups.",
         inspect_command_parameters,
     ),
     super::subagent::spawn_agent_spec(),
@@ -187,25 +108,13 @@ static TOOLS: [ToolSpec; 24] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
-        "Enter read-only Plan mode as your VERY FIRST tool call whenever the user asks to design, \
-         write design/task docs, or review/approve an implementation plan before coding — BEFORE \
-         reading files, running MCP/subagent exploration, asking clarifying questions, or writing \
-         docs. Do NOT confuse this with `update_plan` (the Build-mode task progress checklist) and \
-         do NOT call `enter_plan` when the user only wants a step checklist or to test \
-         `update_plan`. You may omit `bound_docs` on the initial call and call \
-         `enter_plan(bound_docs=[...])` again later once the exact workspace-relative `.md`/`.txt` \
-         plan file paths are decided (read-only MCP tools, `inspect_command`, `ask`, and \
-         `explorer` subagents remain available in Plan mode). Fails if another writable task is \
-         running. Call `enter_plan` alone in its own step; any sibling tool calls in the same \
-         batch will be cancelled.",
+        "Enter read-only Plan mode as your VERY FIRST tool call when asked to design, write design/task docs, or review/approve an implementation plan before coding (NOT `update_plan`). \
+         `bound_docs` may be omitted initially and updated later. Call alone in its own step.",
         enter_plan_parameters,
     ),
     ToolSpec::new(
         crate::chat::work_mode::REQUEST_BUILD_TOOL,
-        "Only valid while in Plan mode (rejected in Build mode). Submit a completed plan proposal \
-         or verified bound plan documents for explicit user approval to switch from Plan mode to \
-         Build mode. End your turn immediately after calling this tool; only the user's explicit \
-         approval transitions the session to Build mode.",
+        "Plan mode only: submit the completed plan or bound plan docs for explicit user approval to switch to Build mode, then end your turn.",
         request_build_parameters,
     ),
 ];

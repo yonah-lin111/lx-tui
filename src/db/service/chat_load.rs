@@ -178,17 +178,17 @@ impl Persistence {
         if changed {
             state.run_stats.record_touched_session(session_id);
         }
-        let family_cost = if changed {
+        let family_coverage = if changed {
             Some(
-                self.with_db(|db| db.session_family_cost_usd(session_id))
-                    .unwrap_or(0.0),
+                self.with_db(|db| db.session_family_cost_coverage(session_id))
+                    .unwrap_or_default(),
             )
         } else {
             None
         };
         if let Some(target) = state.pane_mut_anywhere(pane) {
-            if let Some(cost) = family_cost {
-                target.lx.chat.set_session_cost_usd(cost);
+            if let Some(coverage) = family_coverage {
+                target.lx.chat.set_session_cost_coverage(coverage);
             }
             target.lx.entry = target_entry;
             if !target_entry.is_hybrid() {

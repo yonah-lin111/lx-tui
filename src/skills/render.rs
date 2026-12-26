@@ -45,8 +45,11 @@ pub fn render_catalog_with_omitted(
         return (None, 0);
     }
     let policy = render_policy(subagent);
-    let fixed = format!("{HEADER}\n{INTRO}\n{AVAILABLE}\n") + &policy;
-    let mut lines: Vec<String> = visible
+    let header_block = format!("{HEADER}\n{INTRO}\n{AVAILABLE}\n");
+    let fixed_chars = header_block.chars().count() + policy.chars().count();
+    let budget_for_entries = MAX_CATALOG_CHARS.saturating_sub(fixed_chars);
+
+    let full_lines: Vec<String> = visible
         .iter()
         .map(|entry| {
             let description = truncate_chars(&entry.description, MAX_CATALOG_DESCRIPTION_CHARS);
@@ -58,15 +61,73 @@ pub fn render_catalog_with_omitted(
             )
         })
         .collect();
-    let mut body = format!("{HEADER}\n{INTRO}\n{AVAILABLE}\n");
+    let full_total_chars: usize = full_lines.iter().map(|l| l.chars().count() + 1).sum();
+
+    let (lines, budget_note): (Vec<String>, Option<&'static str>) = if full_total_chars
+        <= budget_for_entries
+    {
+        (full_lines, None)
+    } else {
+        // 名称优先分配（对齐 Codex K2 目录预算）：先给每条 skill 保留名称与路径骨架，
+        // 剩余预算再均匀分给描述，避免长描述把后续 skill 整行挤出目录。
+        const SHORTENED_NOTE: &str = "- Note: skill descriptions were shortened for prompt budget; read `SKILL.md` to confirm relevance.\n";
+        const OMITTED_NOTE: &str = "- Note: skill descriptions were omitted for prompt budget; read `SKILL.md` to confirm relevance.\n";
+        let skeletons: Vec<String> = visible
+            .iter()
+            .map(|entry| format!("- {} (file: {})", entry.name, entry.path.display()))
+            .collect();
+        let skeleton_total: usize = skeletons.iter().map(|l| l.chars().count() + 1).sum();
+        let note_reserve = SHORTENED_NOTE
+            .chars()
+            .count()
+            .max(OMITTED_NOTE.chars().count());
+        let entry_budget = budget_for_entries.saturating_sub(note_reserve);
+        if skeleton_total <= entry_budget {
+            let remaining = entry_budget.saturating_sub(skeleton_total);
+            let per_desc = remaining / visible.len().max(1);
+            // 至少留出 18 字符才附带 ": <desc>"，避免截出无意义短残片。
+            if per_desc >= 18 {
+                let desc_cap = per_desc
+                    .saturating_sub(2)
+                    .min(MAX_CATALOG_DESCRIPTION_CHARS);
+                let shortened = visible
+                    .iter()
+                    .map(|entry| {
+                        let desc = truncate_chars(&entry.description, desc_cap);
+                        format!(
+                            "- {}: {} (file: {})",
+                            entry.name,
+                            desc,
+                            entry.path.display()
+                        )
+                    })
+                    .collect();
+                (shortened, Some(SHORTENED_NOTE))
+            } else {
+                (skeletons, Some(OMITTED_NOTE))
+            }
+        } else {
+            (skeletons, Some(OMITTED_NOTE))
+        }
+    };
+
+    let policy_chars = policy.chars().count();
+    let note_chars = budget_note.map_or(0, |note| note.chars().count());
+    let mut body = header_block;
+    let mut body_chars = body.chars().count();
     let mut included = 0usize;
-    for line in lines.drain(..) {
-        let candidate = format!("{body}{line}\n");
-        if candidate.chars().count() + fixed.chars().count() > MAX_CATALOG_CHARS {
+    for line in lines {
+        let line_chars = line.chars().count() + 1;
+        if body_chars + line_chars + note_chars + policy_chars > MAX_CATALOG_CHARS {
             break;
         }
-        body = candidate;
+        body.push_str(&line);
+        body.push('\n');
+        body_chars += line_chars;
         included += 1;
+    }
+    if let Some(note) = budget_note {
+        body.push_str(note);
     }
     let omitted = visible.len().saturating_sub(included);
     if omitted > 0 {

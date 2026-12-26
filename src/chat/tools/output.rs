@@ -295,6 +295,20 @@ fn format_process(result: &crate::chat::process::ProcessResult) -> String {
     if let Some(warning) = result.background_job_warning() {
         text.push_str(&format!("warning: {warning}\n"));
     }
+    if result.state.is_terminal() {
+        let output_incomplete = result.truncated
+            || result.dropped_bytes > 0
+            || result.output_start > 0
+            || result.output.contains("lines omitted");
+        if let Some(summary) = summarize_shell_verification(
+            result.state.as_str(),
+            result.exit_code,
+            &result.output,
+            output_incomplete,
+        ) {
+            text.push_str(&format!("verification_summary: {summary}\n"));
+        }
+    }
     if result.output.is_empty() {
         text.push_str("no output\n");
     } else {
@@ -305,6 +319,162 @@ fn format_process(result: &crate::chat::process::ProcessResult) -> String {
         }
     }
     text
+}
+
+/// 解析单行 Cargo `test result:` 统计，返回 `(is_ok, passed, failed, ignored)`。
+fn parse_test_result_line(line: &str) -> Option<(bool, u64, u64, u64)> {
+    let rest = line.strip_prefix("test result:")?.trim();
+    let is_ok = rest.starts_with("ok.");
+    let is_failed = rest.starts_with("FAILED.");
+    if !is_ok && !is_failed {
+        return None;
+    }
+    let parse_metric = |suffix: &str| -> Option<u64> {
+        let before = rest.split(suffix).next()?;
+        before.split_whitespace().last()?.parse::<u64>().ok()
+    };
+    let passed = parse_metric(" passed;")?;
+    let failed = parse_metric(" failed;")?;
+    let ignored = parse_metric(" ignored").unwrap_or(0);
+    Some((is_ok, passed, failed, ignored))
+}
+
+/// 从终态进程输出提取结构化英文验证摘要（不修改真实退出码与进程状态）。
+///
+/// 区分：超时、中断、取消/停止、未知错误、退出码 0 但含失败套件或 0 个测试命中、编译失败、测试失败与普通非零退出；
+/// `truncated = true` 时绝不把尾部截断或增量输出误判为“0 测试命中”或“全部套件通过”。
+pub(crate) fn summarize_shell_verification(
+    state: &str,
+    exit_code: Option<i32>,
+    output: &str,
+    truncated: bool,
+) -> Option<String> {
+    if state == "timed_out" {
+        return Some(
+            "timed out before completion; inspect partial output and re-run with a narrower scope or background: true."
+                .to_string(),
+        );
+    }
+    if state == "interrupted" {
+        return Some(
+            "interrupted before completion; final command/test status is unknown.".to_string(),
+        );
+    }
+    if matches!(state, "stopped" | "cancelled") {
+        return Some(
+            "stopped/cancelled before completion; final command/test status is unknown."
+                .to_string(),
+        );
+    }
+    if matches!(state, "failed" | "error") && exit_code.is_none() {
+        return Some("command failed before producing an exit code.".to_string());
+    }
+
+    let test_result_lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("test result:"))
+        .collect();
+    let parsed_suites: Vec<(bool, u64, u64, u64)> = test_result_lines
+        .iter()
+        .filter_map(|line| parse_test_result_line(line))
+        .collect();
+
+    if exit_code == Some(0) {
+        let failed_suites = parsed_suites
+            .iter()
+            .filter(|(ok, _, failed, _)| !*ok || *failed > 0)
+            .count();
+        if failed_suites > 0 {
+            let total_passed: u64 = parsed_suites.iter().map(|(_, p, _, _)| *p).sum();
+            let total_failed: u64 = parsed_suites.iter().map(|(_, _, f, _)| *f).sum();
+            return Some(format!(
+                "warning: exit code 0, but {failed_suites} test suite(s) reported failures ({total_passed} passed, {total_failed} failed)."
+            ));
+        }
+        if !truncated
+            && !parsed_suites.is_empty()
+            && parsed_suites
+                .iter()
+                .all(|(_, passed, failed, ignored)| *passed == 0 && *failed == 0 && *ignored == 0)
+        {
+            return Some(
+                "No tests matched (0 passed; 0 failed despite exit code 0). Check the test filter or target before claiming verification passed."
+                    .to_string(),
+            );
+        }
+        // 多测试套件全部通过时给出总计数汇总，避免模型因截断输出再重复跑 `cargo test | grep`。
+        if parsed_suites.len() >= 2
+            && parsed_suites
+                .iter()
+                .all(|(ok, _, failed, _)| *ok && *failed == 0)
+        {
+            let total_passed: u64 = parsed_suites.iter().map(|(_, p, _, _)| *p).sum();
+            if total_passed > 0 {
+                return if truncated {
+                    Some(format!(
+                        "observed {} passing test suites in truncated output ({total_passed} passed, 0 failed; earlier output omitted).",
+                        parsed_suites.len()
+                    ))
+                } else {
+                    Some(format!(
+                        "all {} test suites passed ({total_passed} passed, 0 failed).",
+                        parsed_suites.len()
+                    ))
+                };
+            }
+        }
+        return None;
+    }
+
+    let code = exit_code?;
+
+    // 1. 优先识别明确的编译器错误（`error[E...]` / `error: could not compile`）。
+    if let Some(compile_err) = output
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("error[E") || line.starts_with("error: could not compile"))
+    {
+        let clipped: String = compile_err.chars().take(200).collect();
+        return Some(format!("compile/command error (exit {code}): {clipped}"));
+    }
+
+    // 2. 其次识别测试失败列表（必须排在泛化 `error:` 之前，避免 Cargo 尾行 `error: test failed` 吞掉失败用例）。
+    let failed_tests: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| {
+            let rest = line.strip_prefix("test ")?;
+            let name = rest.strip_suffix(" ... FAILED")?;
+            Some(name.trim())
+        })
+        .take(6)
+        .collect();
+    if !failed_tests.is_empty() {
+        let summary_tail = test_result_lines
+            .iter()
+            .rev()
+            .find(|line| line.contains("FAILED"))
+            .copied()
+            .unwrap_or("test failure");
+        return Some(format!(
+            "test failure (exit {code}): {} ({summary_tail})",
+            failed_tests.join(", ")
+        ));
+    }
+
+    // 3. 泛化 `error:` 行（排除 Cargo 固定尾行 `error: test failed`）。
+    if let Some(err_line) = output
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("error:") && !line.starts_with("error: test failed"))
+    {
+        let clipped: String = err_line.chars().take(200).collect();
+        return Some(format!("compile/command error (exit {code}): {clipped}"));
+    }
+
+    // 4. 普通非零退出兜底，明确区分命令失败与静默成功。
+    Some(format!("command failed with exit code {code}."))
 }
 
 /// 计划结果：已提交的完整快照（模型据此确认替换生效）。

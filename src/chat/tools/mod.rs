@@ -27,6 +27,7 @@ mod lock;
 pub mod mcp_policy;
 mod mutation;
 mod output;
+pub(crate) use output::summarize_shell_verification;
 pub(crate) mod patch;
 mod path;
 mod plan_args;

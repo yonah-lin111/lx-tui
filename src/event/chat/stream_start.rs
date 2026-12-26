@@ -4,6 +4,61 @@
 
 use super::*;
 
+/// 用 DB 持久化的权威消息回填视图重建出来的历史消息元数据与 Micro-Compact 清理标记。
+///
+/// `provider_metadata_json` 与 `context_cleared_at_ms` 解耦恢复：即使视图或元数据已非空，
+/// 仍按 `(external_id, call_id)` 恢复首次清理标记，防止已清理工具正文跨轮复活。
+pub(super) fn backfill_db_history_metadata(
+    db_messages: &mut [crate::db::chat::ChatMessage],
+    stored: &[crate::db::chat::ChatMessage],
+) {
+    let mut meta_by_msg: std::collections::HashMap<&str, &crate::db::chat::ChatMessage> =
+        std::collections::HashMap::with_capacity(stored.len());
+    for row in stored {
+        meta_by_msg.insert(row.external_id.as_str(), row);
+    }
+    for msg in db_messages {
+        if let Some(row) = meta_by_msg.get(msg.external_id.as_str()) {
+            if msg.model_provider.is_none() {
+                msg.model_provider = row.model_provider.clone();
+            }
+            if msg.model_id.is_none() {
+                msg.model_id = row.model_id.clone();
+            }
+            for tool in &mut msg.tools {
+                if let Some(stored_tool) = row.tools.iter().find(|t| t.call_id == tool.call_id) {
+                    if tool.provider_metadata_json.is_none() {
+                        tool.provider_metadata_json = stored_tool.provider_metadata_json.clone();
+                    }
+                    tool.context_cleared_at_ms = stored_tool
+                        .context_cleared_at_ms
+                        .or(tool.context_cleared_at_ms);
+                }
+            }
+        }
+    }
+}
+
+/// 解析跨轮空闲时钟起点：取可见历史中最近一条非流式 assistant，仅当其为 `complete` 终态且
+/// DB 快照中有可信 `completed_at_ms` 时返回该完成时刻；绝不回退到 `created_at_ms`。
+pub(super) fn resolve_previous_turn_finished_at_ms(
+    visible_messages: &[crate::app::state::ChatMessageView],
+    stored: Option<&[crate::db::chat::ChatMessage]>,
+) -> Option<i64> {
+    let last_terminal = visible_messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant" && m.status != "streaming")?;
+    if last_terminal.status != "complete" {
+        return None;
+    }
+    let stored = stored?;
+    stored
+        .iter()
+        .find(|row| row.external_id == last_terminal.id && row.status == "complete")
+        .and_then(|row| row.completed_at_ms)
+}
+
 /// 启动一轮：装配上下文、冻结模型与工作区并 spawn agent turn。
 pub(super) fn start_stream(
     state: &mut AppState,
@@ -90,6 +145,7 @@ pub(super) fn start_stream(
         draft_text_for_hook,
         synthetic_report_for_hook,
         config_root_for_hook,
+        prev_turn_finished_at_ms,
     ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
@@ -295,38 +351,30 @@ pub(super) fn start_stream(
         }
         let mut db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
         let hook_db_ws = config_root.as_deref().or(workspace_root.as_deref());
-        // 用 DB 真相回填每条历史消息的 `model_provider`/`model_id` 与工具 `provider_metadata_json`
-        // （`ChatMessageView` 仅存 UI 展示标签，不含原始 provider/model ID，回填后 `replay::is_same_model`
-        // 才能在 TUI 主聊、`/resume`、`/fork` 后准确识别同模型并保留思考与 `thoughtSignature`）。
-        if let Some(ws) = hook_db_ws
-            && let Some(db) = persistence.database()
-            && let Ok(Some(stored)) = db.load_chat_session(ws, &key.session)
-        {
-            let mut meta_by_msg: std::collections::HashMap<&str, &crate::db::chat::ChatMessage> =
-                std::collections::HashMap::with_capacity(stored.len());
-            for row in &stored {
-                meta_by_msg.insert(row.external_id.as_str(), row);
-            }
-            for msg in &mut db_messages {
-                if let Some(row) = meta_by_msg.get(msg.external_id.as_str()) {
-                    if msg.model_provider.is_none() {
-                        msg.model_provider = row.model_provider.clone();
-                    }
-                    if msg.model_id.is_none() {
-                        msg.model_id = row.model_id.clone();
-                    }
-                    for tool in &mut msg.tools {
-                        if tool.provider_metadata_json.is_none()
-                            && let Some(stored_tool) =
-                                row.tools.iter().find(|t| t.call_id == tool.call_id)
-                        {
-                            tool.provider_metadata_json =
-                                stored_tool.provider_metadata_json.clone();
-                        }
-                    }
+        // 用 DB 真相回填每条历史消息的 `model_provider`/`model_id`、工具 `provider_metadata_json`
+        // 与 `context_cleared_at_ms`（同时复用该快照提取上一轮 `completed_at_ms` 作为空闲时钟起点）。
+        let stored_messages = hook_db_ws
+            .and_then(|ws| persistence.database().map(|db| (ws, db)))
+            .and_then(|(ws, db)| match db.load_chat_session(ws, &key.session) {
+                Ok(loaded) => loaded,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "lx::agent",
+                        session = %key.session,
+                        reason = "replay_state_unknown",
+                        %error,
+                        "failed to load stored chat session for replay metadata backfill"
+                    );
+                    None
                 }
-            }
+            });
+        if let Some(stored) = stored_messages.as_deref() {
+            backfill_db_history_metadata(&mut db_messages, stored);
         }
+        let prev_turn_finished_at_ms = resolve_previous_turn_finished_at_ms(
+            &pane.lx.chat.messages,
+            stored_messages.as_deref(),
+        );
         let hook_contexts = hook_db_ws
             .and_then(|ws| persistence.load_hook_contexts(ws, &key.session).ok())
             .unwrap_or_default();
@@ -427,6 +475,7 @@ pub(super) fn start_stream(
             draft_text,
             synthetic_report,
             config_root,
+            prev_turn_finished_at_ms,
         )
     };
     state
@@ -485,14 +534,6 @@ pub(super) fn start_stream(
         .with_output_reserve(frozen.output_limit)
         .with_idle_cache_ttl_ms(idle_ttl_ms);
     if let Some(pane) = state.pane_anywhere(key.pane) {
-        let prev_turn_ts = pane
-            .lx
-            .chat
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "assistant" && m.status != "streaming")
-            .and_then(|m| pane.lx.chat.message_time(&m.id));
         prepared.context = prepared
             .context
             .with_work_mode(
@@ -501,7 +542,7 @@ pub(super) fn start_stream(
                 pane.lx.plan_bound_docs.clone(),
             )
             .with_plan_mode_config(std::sync::Arc::new(state.plan_mode_config.clone()))
-            .with_previous_turn_finished_at_ms(prev_turn_ts);
+            .with_previous_turn_finished_at_ms(prev_turn_finished_at_ms);
     }
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。

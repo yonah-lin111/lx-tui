@@ -875,3 +875,138 @@ fn native_responses_text_with_think_tags_never_splits_into_reasoning() {
     );
     assert_eq!(text, "Literal `<think>` and <thinking> stay text.");
 }
+
+/// W5a：Responses 协议解析 `input_tokens_details.cache_write_tokens` 及四端同价夹具（G / O1 / O2 / A）。
+#[test]
+fn responses_parses_cache_write_tokens_and_four_provider_fixtures_close_exactly() {
+    use crate::chat::transport::StreamDecoder;
+
+    // 1. O2 (OpenAI Responses): input=12000, cached=10000, cache_write=500, output=400 -> $0.014000
+    let mut o2_dec = Decoder::default();
+    let o2_deltas = decode_all(
+        &mut o2_dec,
+        &[
+            r#"{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":12000,"output_tokens":400,"input_tokens_details":{"cached_tokens":10000,"cache_write_tokens":500}}}}"#,
+        ],
+    );
+    let o2_usage = o2_deltas
+        .iter()
+        .find_map(|d| match d {
+            ChatDelta::Usage(u) => Some(*u),
+            _ => None,
+        })
+        .expect("O2 usage");
+    assert_eq!(o2_usage.input, Some(12_000));
+    assert_eq!(o2_usage.cache_read, Some(10_000));
+    assert_eq!(o2_usage.cache_write, Some(500));
+    assert_eq!(o2_usage.output, Some(400));
+
+    // 2. G (Google): prompt=12000, cached=10000, candidates=300, thoughts=100 -> $0.013500
+    let mut g_dec = crate::chat::transport::google::Decoder::default();
+    let g_deltas = g_dec
+        .decode_frame(
+            r#"{"candidates":[{"content":{"parts":[{"text":"ok"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12000,"cachedContentTokenCount":10000,"candidatesTokenCount":300,"thoughtsTokenCount":100}}"#,
+        )
+        .expect("google frame");
+    let g_usage = g_deltas
+        .iter()
+        .find_map(|d| match d {
+            ChatDelta::Usage(u) => Some(*u),
+            _ => None,
+        })
+        .expect("G usage");
+    assert_eq!(g_usage.input, Some(12_000));
+    assert_eq!(g_usage.cache_read, Some(10_000));
+    assert_eq!(g_usage.cache_write, None);
+    assert_eq!(g_usage.output, Some(400));
+
+    // 3. O1 (OpenAI Chat): prompt=12000, cached=10000, completion=400, reasoning=100 -> $0.013500
+    let mut o1_dec = crate::chat::transport::openai::Decoder::default();
+    let o1_deltas = o1_dec
+        .decode_frame(
+            r#"{"choices":[],"usage":{"prompt_tokens":12000,"completion_tokens":400,"prompt_tokens_details":{"cached_tokens":10000},"completion_tokens_details":{"reasoning_tokens":100}}}"#,
+        )
+        .expect("openai chat frame");
+    let o1_usage = o1_deltas
+        .iter()
+        .find_map(|d| match d {
+            ChatDelta::Usage(u) => Some(*u),
+            _ => None,
+        })
+        .expect("O1 usage");
+    assert_eq!(o1_usage.input, Some(12_000));
+    assert_eq!(o1_usage.cache_read, Some(10_000));
+    assert_eq!(o1_usage.output, Some(400));
+
+    // 4. A (Anthropic): input=1500, cache_read=10000, cache_creation=500, output=400 -> I=12000, $0.014000
+    let mut a_dec = crate::chat::transport::anthropic::Decoder::default();
+    let mut a_deltas = a_dec
+        .decode_frame(
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":1500,"cache_read_input_tokens":10000,"cache_creation_input_tokens":500,"output_tokens":0}}}"#,
+        )
+        .expect("anthropic start");
+    a_deltas.extend(
+        a_dec
+            .decode_frame(
+                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":400}}"#,
+            )
+            .expect("anthropic delta"),
+    );
+    let mut a_input = None;
+    let mut a_read = None;
+    let mut a_write = None;
+    let mut a_out = None;
+    for d in &a_deltas {
+        if let ChatDelta::Usage(u) = d {
+            if u.input.is_some() {
+                a_input = u.input;
+            }
+            if u.cache_read.is_some() {
+                a_read = u.cache_read;
+            }
+            if u.cache_write.is_some() {
+                a_write = u.cache_write;
+            }
+            if u.output.is_some() {
+                a_out = u.output;
+            }
+        }
+    }
+    let a_usage = crate::db::chat::Usage {
+        input: a_input,
+        output: a_out,
+        cache_read: a_read,
+        cache_write: a_write,
+        reasoning: None,
+        reported_cost_nano_usd: None,
+    };
+    assert_eq!(a_usage.input, Some(12_000));
+    assert_eq!(a_usage.cache_read, Some(10_000));
+    assert_eq!(a_usage.cache_write, Some(500));
+    assert_eq!(a_usage.output, Some(400));
+
+    // 统一同价复算（通过生产计价函数 UsageRates::compute_with_reported：pF=3, pR=0.15, pW=4, pO=15 USD/M）：
+    let pricing = crate::config::ai::ModelPricing {
+        input: Some(3.0),
+        output: Some(15.0),
+        cache_read: Some(0.15),
+        cache_write: Some(4.0),
+        tiers: Vec::new(),
+    };
+    let price = |u: &crate::db::chat::Usage| -> f64 {
+        crate::db::usage::UsageRates::compute_with_reported(
+            u.input.unwrap_or(0),
+            u.output.unwrap_or(0),
+            u.cache_read.unwrap_or(0),
+            u.cache_write.unwrap_or(0),
+            Some(&pricing),
+            u.reported_cost_nano_usd,
+        )
+        .total_cost_usd
+        .expect("priced fixture")
+    };
+    assert!((price(&g_usage) - 0.0135).abs() < 1e-12);
+    assert!((price(&o1_usage) - 0.0135).abs() < 1e-12);
+    assert!((price(&o2_usage) - 0.0140).abs() < 1e-12);
+    assert!((price(&a_usage) - 0.0140).abs() < 1e-12);
+}

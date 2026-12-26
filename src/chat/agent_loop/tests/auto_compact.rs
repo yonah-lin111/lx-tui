@@ -497,3 +497,128 @@ async fn auto_compact_pauses_after_three_consecutive_ineffective_compactions() {
         "4th call under soft threshold must be skipped after thrashing breaker trips"
     );
 }
+
+/// W3c：已有 8k 字符前序摘要 + 118k 字符新历史且末尾带唯一失败测试名时，
+/// 不得在单块内静默截断块尾而推进检查点；末尾唯一事实必须进入后续摘要块。
+#[tokio::test]
+async fn auto_compact_preserves_tail_fact_when_prior_summary_reduces_chunk_budget() {
+    let mut ctx = main_context(20_000, None);
+    ctx.compact_summary = Some("S".repeat(8_000));
+    // 构造 6 项各 ~19.5k 字符（总计 ~117k），最后一项附唯一未解决测试名。
+    let unique_tail_fact = "UNIQUE_UNRESOLVED_TEST_SH32_WORK_MODE_ASSERT";
+    let mut items = Vec::new();
+    for i in 0..5 {
+        items.push(ModelItem::AssistantText(format!(
+            "block-{i}: {}",
+            "x".repeat(19_500)
+        )));
+    }
+    items.push(ModelItem::AssistantText(format!(
+        "final block: {} {unique_tail_fact}",
+        "y".repeat(19_000)
+    )));
+    *ctx.items_mut() = items;
+
+    let mut host = RecordingHost::default();
+    let (_tx, cancel) = watch::channel(false);
+    let captured_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+    let captured_ref = Arc::clone(&captured_prompts);
+
+    let capture_stream = move |req: ChatRequest, _cancel: watch::Receiver<bool>| {
+        let captured_ref = Arc::clone(&captured_ref);
+        async move {
+            let prompt_text = req
+                .items
+                .iter()
+                .filter_map(|it| match it {
+                    ModelItem::UserText(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            captured_ref.lock().expect("lock").push(prompt_text);
+            StreamOutcome {
+                deltas: vec![ChatDelta::Part(PartDelta {
+                    kind: PartKind::Text,
+                    text: "compact summary".into(),
+                    metadata: None,
+                })],
+                stop: StopReason::Complete,
+                metrics: Default::default(),
+            }
+        }
+    };
+
+    auto_compact::maybe_auto_compact(&mut ctx, &mut host, &capture_stream, &cancel)
+        .await
+        .expect("auto compact ok");
+
+    let prompts = captured_prompts.lock().expect("lock");
+    assert!(
+        prompts.len() >= 2,
+        "8k prior summary + 117k items must spill overflow unit into a second chunk, got {} chunks",
+        prompts.len()
+    );
+    assert!(
+        prompts.iter().any(|p| p.contains(unique_tail_fact)),
+        "tail unique failure fact must never be silently truncated across chunk boundaries"
+    );
+    assert!(
+        prompts
+            .iter()
+            .all(|p| !p.contains("older turn(s) were omitted")),
+        "multi-chunk rolling compact must not falsely report other chunks as omitted turns"
+    );
+}
+
+#[test]
+fn pack_next_compact_chunk_keeps_tool_call_and_result_paired_and_bounds_oversized_unit() {
+    use crate::chat::agent_loop::auto_compact::pack_next_compact_chunk;
+    let items = vec![
+        ModelItem::AssistantText("a".repeat(200)),
+        ModelItem::AssistantToolCall {
+            call_id: "c1".into(),
+            name: "read".into(),
+            input: serde_json::json!({"path": "src/lib.rs"}),
+            provider_metadata_json: None,
+        },
+        ModelItem::ToolResult {
+            call_id: "c1".into(),
+            content: "b".repeat(220),
+            images: Vec::new(),
+            is_error: false,
+        },
+    ];
+    // 预算能装下第 0 项（~215 chars），加上 call(~70) 还放得下，但加上 result(~240) 会超预算：
+    // 必须整对顺延到下一块，绝不把 AssistantToolCall 留在第一块、ToolResult 拆到第二块。
+    let (chunk1, count1, next1) = pack_next_compact_chunk(&items, 0, 320).expect("chunk 1");
+    assert_eq!(count1, 1);
+    assert_eq!(next1, 1);
+    assert!(
+        !chunk1.contains("### Tool call"),
+        "call must not split from result"
+    );
+
+    let (chunk2, count2, next2) = pack_next_compact_chunk(&items, next1, 500).expect("chunk 2");
+    assert_eq!(count2, 2);
+    assert_eq!(next2, 3);
+    assert!(chunk2.contains("### Tool call `read`"));
+    assert!(chunk2.contains("### Tool result (c1"));
+
+    // 单项超限时严格不超过预算，且保留头尾与省略计数。
+    let huge = vec![ModelItem::UserText(format!(
+        "HEAD_FACT {} TAIL_CONSTRAINT",
+        "x".repeat(600)
+    ))];
+    let (bounded, cnt, nxt) = pack_next_compact_chunk(&huge, 0, 220).expect("bounded");
+    assert_eq!(cnt, 1);
+    assert_eq!(nxt, 1);
+    assert!(
+        bounded.chars().count() <= 220,
+        "len={}",
+        bounded.chars().count()
+    );
+    assert!(bounded.contains("HEAD_FACT"), "{bounded}");
+    assert!(bounded.contains("TAIL_CONSTRAINT"), "{bounded}");
+    assert!(bounded.contains("chars omitted"), "{bounded}");
+}

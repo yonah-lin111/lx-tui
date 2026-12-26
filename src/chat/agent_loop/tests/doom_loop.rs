@@ -213,3 +213,79 @@ async fn run_agent_turn_warns_at_three_then_allows_recovery_or_breaks_at_five() 
     assert_eq!(break_script.request_count(), IDENTICAL_BREAK_THRESHOLD);
     assert_eq!(IDENTICAL_WARN_THRESHOLD, 3);
 }
+
+#[test]
+fn high_context_single_probe_streak_injects_soft_efficiency_nudge_once_without_breaking() {
+    use crate::chat::agent_loop::doom_loop::{
+        HIGH_CONTEXT_MICRO_LOOP_TOKENS, HIGH_CONTEXT_SINGLE_PROBE_THRESHOLD,
+    };
+    let fixture = Fixture::new("high-ctx-nudge");
+    let mut ctx = context(fixture.path());
+    // 构造 >50k tokens 的上下文（>200k 字符）。
+    ctx.items_mut()
+        .push(ModelItem::AssistantText("x".repeat(220_000)));
+    assert!(ctx.predicted_next_tokens() >= HIGH_CONTEXT_MICRO_LOOP_TOKENS);
+
+    let mut detector = DoomLoopDetector::new();
+    let initial_len = ctx.items().len();
+    for i in 0..HIGH_CONTEXT_SINGLE_PROBE_THRESHOLD {
+        let call = ReadyToolCall {
+            call_id: format!("c-{i}"),
+            name: "exec_command".into(),
+            arguments_json: format!(r#"{{"cmd":"echo step {i}"}}"#),
+            ordinal: 0,
+            provider_metadata_json: None,
+        };
+        assert_eq!(detector.observe_step(&[call], &mut ctx), None);
+    }
+    assert_eq!(
+        ctx.items().len(),
+        initial_len + 1,
+        "must inject exactly one soft efficiency nudge at threshold"
+    );
+    let last_text = match ctx.items().last() {
+        Some(ModelItem::UserText(t)) => t.as_str(),
+        other => panic!("expected UserText nudge, got {other:?}"),
+    };
+    assert!(last_text.contains("High-context efficiency note"));
+
+    // 再继续单发不会重复注入第二条，也不会熔断。
+    let extra = ReadyToolCall {
+        call_id: "c-extra".into(),
+        name: "read".into(),
+        arguments_json: r#"{"path":"z.rs"}"#.into(),
+        ordinal: 0,
+        provider_metadata_json: None,
+    };
+    assert_eq!(detector.observe_step(&[extra], &mut ctx), None);
+    assert_eq!(ctx.items().len(), initial_len + 1);
+}
+
+#[test]
+fn high_context_nudge_counts_glob_and_uses_readonly_wording_for_subagent() {
+    let fixture = Fixture::new("high-ctx-subagent-glob");
+    let mut ctx = context(fixture.path());
+    ctx.request.purpose =
+        crate::chat::events::RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer);
+    ctx.items_mut()
+        .push(ModelItem::AssistantText("x".repeat(220_000)));
+    let mut detector = DoomLoopDetector::new();
+    let initial_len = ctx.items().len();
+    for i in 0..6 {
+        let call = ReadyToolCall {
+            call_id: format!("g-{i}"),
+            name: "glob".into(),
+            arguments_json: format!(r#"{{"pattern":"src/mod_{i}/*.rs"}}"#),
+            ordinal: 0,
+            provider_metadata_json: None,
+        };
+        assert_eq!(detector.observe_step(&[call], &mut ctx), None);
+    }
+    assert_eq!(ctx.items().len(), initial_len + 1);
+    let last_text = match ctx.items().last() {
+        Some(ModelItem::UserText(t)) => t.as_str(),
+        other => panic!("expected UserText nudge, got {other:?}"),
+    };
+    assert!(last_text.contains("`read`/`search`/`glob`"));
+    assert!(!last_text.contains("cargo test"));
+}

@@ -123,9 +123,7 @@ pub(super) fn layout(
     // 也不会出现字段被判放不下、模型名却仍被它占位压窄的错位。
     let ctx_w = field_width(context_text(status));
     let variant_w = field_width(variant_text(status));
-    let cost_w = field_width(crate::ui::text::chat::session_cost_label(
-        status.session_cost_micro_usd,
-    ));
+    let cost_w = field_width(status_cost_text(status));
     let model_only = model_width(status, content_budget);
     // 候选组合优先级：最先丢最右侧费用（保上下文与思考等级），其次丢上下文，再其次丢思考等级，最后仅模型。
     let candidates = [
@@ -394,7 +392,7 @@ pub(crate) fn render_with_openclaw(
             .saturating_add(u16::try_from(context.width()).unwrap_or(u16::MAX));
     }
     if lay.cost.width > 0
-        && let Some(cost) = crate::ui::text::chat::session_cost_label(status.session_cost_micro_usd)
+        && let Some(cost) = status_cost_text(status)
     {
         put(buf, lay.cost.x, y, &cost, style::muted(), lay.cost.right());
     }
@@ -529,6 +527,20 @@ fn activity_text_with_blocked(
         out.push_str(&seg.label);
     }
     Some(out)
+}
+
+/// 底栏费用展示文本：有请求覆盖率数据时走 `session_cost_coverage_label`（区分 `Unpriced` / `(partial)`），
+/// 否则按纯金额展示兼容直构状态。
+fn status_cost_text(status: &ChatStatus) -> Option<String> {
+    if status.session_cost_total_requests > 0 {
+        crate::ui::text::chat::session_cost_coverage_label(
+            status.session_cost_micro_usd,
+            status.session_cost_total_requests,
+            status.session_cost_priced_requests,
+        )
+    } else {
+        crate::ui::text::chat::session_cost_label(status.session_cost_micro_usd)
+    }
 }
 
 /// 上下文占用文字（`当前用量(百分比)`，用量用一位小数的 token 短格式）；

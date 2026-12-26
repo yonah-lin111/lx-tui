@@ -162,6 +162,11 @@ fn explorer_and_executor_prompts_include_english_mcp_first_guidance() {
     assert!(norm_explorer.contains("`mcp__*`"));
     assert!(norm_explorer.contains("`## MCP servers`"));
     assert!(norm_explorer.contains("never repeat identical `read` calls"));
+    assert!(norm_explorer.contains("Batch independent `read`/`search`/`glob` calls"));
+    assert!(norm_explorer.contains("`Findings`"));
+    assert!(norm_explorer.contains("`Evidence`"));
+    assert!(norm_explorer.contains("`Open questions`"));
+    assert!(norm_explorer.contains("`Stop reason`"));
     assert!(norm_explorer.contains("only call MCP tools that read data"));
 
     let norm_executor = EXECUTOR_PROMPT

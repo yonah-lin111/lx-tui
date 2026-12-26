@@ -309,30 +309,39 @@ fn render_user_shell(message: &ChatMessage) -> String {
     )
 }
 
-/// 工具调用渲染：名称、参数与结果（优先 `model_output`，回退剥离 UI diff 后的 `result_json` 并按上限截断）。
+/// 工具调用渲染：名称、参数与结果（与 `context::replay` 共享正文回退与清理占位符口径，并避免重复输出错误）。
 fn render_tool(tool: &crate::db::chat::ToolCallRecord) -> String {
     let mut text = String::new();
     text.push_str(&format!(
         "### Tool `{}` ({})\nargs: {}\n",
         tool.name, tool.status, tool.arguments_json
     ));
-    if let Some(error) = tool.error_text.as_deref().filter(|text| !text.is_empty()) {
-        text.push_str(&format!("error: {error}\n"));
-    }
-    let body = tool
-        .model_output
+    let body = crate::chat::context::select_tool_replay_body(tool);
+    let bounded = body
         .as_deref()
-        .filter(|text| !text.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            tool.result_json
-                .as_deref()
-                .filter(|text| !text.is_empty())
-                .map(crate::chat::context::strip_ui_diff_json)
-        });
-    if let Some(result) = body {
-        let bounded = crate::chat::context::truncate_result_for_replay(&result);
-        text.push_str(&format!("result: {bounded}\n"));
+        .map(crate::chat::context::truncate_result_for_replay);
+    let cleared = tool.context_cleared_at_ms.is_some();
+    if let Some(error) = tool.error_text.as_deref().filter(|text| !text.is_empty()) {
+        let already_in_result =
+            !cleared && bounded.as_deref().is_some_and(|res| res.contains(error));
+        if !already_in_result {
+            text.push_str(&format!("error: {error}\n"));
+        }
+    }
+    if let Some(bounded) = bounded {
+        if cleared {
+            let spilled_path =
+                crate::chat::agent_loop::micro_compact::extract_spilled_path(&bounded);
+            let placeholder =
+                crate::chat::agent_loop::micro_compact::format_cleared_tool_placeholder(
+                    &tool.name,
+                    bounded.len(),
+                    spilled_path,
+                );
+            text.push_str(&format!("result: {placeholder}\n"));
+        } else {
+            text.push_str(&format!("result: {bounded}\n"));
+        }
     }
     text
 }

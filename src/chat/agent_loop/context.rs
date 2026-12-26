@@ -243,6 +243,16 @@ impl ModelContext {
         }
     }
 
+    /// 返回绑定的 Prompt Cache 会话 ID（若存在 `lx:<session_id>` cache key）。
+    pub(crate) fn cache_session_id(&self) -> Option<&str> {
+        self.request
+            .cache
+            .cache_key
+            .as_deref()
+            .and_then(|key| key.strip_prefix("lx:"))
+            .filter(|id| !id.is_empty())
+    }
+
     /// 绑定会话级 Prompt Cache 参数（cache key 与显式断点开关）。
     pub fn with_prompt_cache(mut self, session_id: &str) -> Self {
         self.request = self.request.with_prompt_cache(session_id);
@@ -475,12 +485,14 @@ impl ModelContext {
         // 主会话 Plan 模式保持 `tools` 数组与 Build 模式字节级恒定（由 admission 硬拦截），
         // 仅 Explorer 与 /btw 在 schema 层面按只读过滤。
         let read_only_only = is_btw || is_explorer;
-        let existing: std::collections::HashSet<String> = self
+        let prev_tool_names: Vec<String> = self
             .request
             .tools
             .iter()
             .map(|decl| decl.name.clone())
             .collect();
+        let prev_prompt_len = self.request.system_prompt.as_ref().map(String::len);
+        let existing: std::collections::HashSet<String> = prev_tool_names.iter().cloned().collect();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
         if snapshot.is_deferred_mode() {
             // 若冷启动合并后跨越延迟阈值，移除此前可能直出的非 always_load MCP 工具，改走 mcp_search + mcp_call。
@@ -552,6 +564,23 @@ impl ModelContext {
                     self.request.system_prompt = Some(prompt);
                 }
             }
+        }
+        let tools_mutated = self.request.tools.len() != prev_tool_names.len()
+            || self
+                .request
+                .tools
+                .iter()
+                .zip(prev_tool_names.iter())
+                .any(|(decl, prev)| decl.name != *prev);
+        let prompt_mutated =
+            self.request.system_prompt.as_ref().map(String::len) != prev_prompt_len;
+        if (tools_mutated || prompt_mutated)
+            && let Some(sid) = self.cache_session_id()
+        {
+            crate::chat::cache_diag::record_expected_rebuild(
+                sid,
+                crate::chat::cache_diag::ExpectedRebuildReason::McpSnapshotUpdate,
+            );
         }
     }
 

@@ -179,13 +179,24 @@ pub(crate) fn collect_pending(
             if let Some(ms) = item.duration_ms {
                 meta.push(("duration".to_string(), format_duration_attr(ms)));
             }
+            let output_truncated =
+                item.output.len() >= 48 * 1024 || item.output.contains("lines omitted");
+            let model_body = match crate::chat::tools::summarize_shell_verification(
+                &item.state,
+                item.exit_code,
+                &item.output,
+                output_truncated,
+            ) {
+                Some(summary) => format!("[verification_summary: {summary}]\n{}", item.output),
+                None => item.output.clone(),
+            };
             entries.push(BackgroundResultEntry {
                 kind: BackgroundResultKind::Shell,
                 id: format!("sh_{}", item.process_id),
                 state: item.state.clone(),
                 description: item.command.clone(),
                 meta,
-                body: item.output.clone(),
+                body: model_body,
             });
             let card_title = match item.exit_code {
                 Some(code) => format!("{} (exit {code})", item.command),

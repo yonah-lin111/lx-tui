@@ -240,7 +240,7 @@ pub async fn run_stream_with_log(
         log,
         &request_id,
     );
-    crate::chat::cache_diag::observe_request(log, &request);
+    let cache_ctx = crate::chat::cache_diag::observe_request(log, &request);
     tracing::info!(
         target: "lx::agent::request",
         request_id = %request_id,
@@ -397,6 +397,7 @@ pub async fn run_stream_with_log(
         &stop,
         metrics.request_ms,
     );
+    crate::chat::cache_diag::observe_response_usage(cache_ctx, &deltas, step_cost);
     if let Some(cost) = step_cost.filter(|c| c.is_finite() && *c > 0.0) {
         on_delta(&[ChatDelta::StepCost(cost)]);
     }

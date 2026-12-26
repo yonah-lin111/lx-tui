@@ -624,8 +624,8 @@ pub async fn refresh_connected_provider_models_with_status(
         }
     }
     // 网络探测期间 ai.json 可能已被 /model 等入口改写（如 recentModels / defaultModel）：
-    // 重新加载最新磁盘快照后再仅合并更新的 provider.models，避免旧快照覆盖写回。
-    if !refreshed_custom_models.is_empty() {
+    // 重新加载最新磁盘快照后再合并更新的 provider.models，并顺带为非本地/非 OAuth 自定义供应商补齐缺失计费。
+    if !refreshed_custom_models.is_empty() || provider_id.is_none() {
         let mut latest = super::connect::load_custom_for_runtime(ai_path)
             .map_err(|error| error.to_string())?
             .unwrap_or_default();
@@ -636,6 +636,9 @@ pub async fn refresh_connected_provider_models_with_status(
                 provider.models = models;
                 custom_changed = true;
             }
+        }
+        if provider_id.is_none() && backfill_missing_custom_pricing(&mut latest) {
+            custom_changed = true;
         }
         if custom_changed {
             super::save_ai(ai_path, &latest).map_err(|error| error.to_string())?;
@@ -752,6 +755,47 @@ fn collect_refresh_targets(
             Ok(targets)
         }
     }
+}
+
+/// 为 `ai.json` 中非本地、非 OAuth 的自定义供应商补齐缺失的有效模型定价。
+///
+/// 严格遵守本地推理（`lmstudio` / 回环 `base_url`）与 OAuth 订阅（ChatGPT OAuth / `lxAuthSource == "oauth"`）的 `$0` 护栏，
+/// 且绝不覆盖已存在有效定价的模型（空对象 `pricing: {}` 视为缺失并回填）。
+pub(crate) fn backfill_missing_custom_pricing(custom: &mut super::AiSettings) -> bool {
+    let mut changed = false;
+    for (pid, provider) in &mut custom.providers {
+        let base_url = Some(provider.options.base_url.as_str());
+        let is_oauth = provider
+            .extra
+            .get("lxAuthSource")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|source| source.eq_ignore_ascii_case("oauth"));
+        if pid.eq_ignore_ascii_case("lmstudio")
+            || is_oauth
+            || super::pricing::is_local_base_url(base_url)
+            || super::pricing::is_chatgpt_oauth_base_url(base_url)
+        {
+            continue;
+        }
+        let catalog_for_provider = default_models_for_preset(pid);
+        for model in provider.models.values_mut() {
+            if model.parsed_pricing().is_some() {
+                continue;
+            }
+            let matched = catalog_for_provider
+                .get(&model.id)
+                .and_then(|m| m.pricing.clone())
+                .or_else(|| {
+                    super::presets::catalog_model_pricing(pid, &model.id)
+                        .and_then(|p| p.to_json_value())
+                });
+            if let Some(pricing) = matched {
+                model.pricing = Some(pricing);
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 #[cfg(test)]

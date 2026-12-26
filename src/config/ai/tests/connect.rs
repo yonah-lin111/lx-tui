@@ -423,6 +423,172 @@ fn runtime_load_drops_default_when_connection_is_disabled() {
     );
 }
 
+/// 回归：`connect.json` 存有旧版 `opencode-go` 模型快照（例如无计费或旧名 `1017`）时，
+/// 物化必须以最新云端/内置目录为权威更新计费与展示名，同时保留额外发现的模型。
+#[test]
+fn materialize_opencode_go_overlays_live_catalog_pricing_over_stale_connect_snapshot() {
+    let spec = find_preset("opencode-go").expect("opencode-go preset");
+    let mut record = ConnectedPresetRecord::new("opencode-go");
+    record.api_key = Some("go-test-key".into());
+    record.models = Some(BTreeMap::from([
+        (
+            "deepseek-v4.1-flash".to_string(),
+            ModelConfig {
+                id: "deepseek-v4.1-flash".to_string(),
+                name: "DeepSeek V4.1 Flash 1017".to_string(),
+                transport: None,
+                limit: None,
+                modalities: None,
+                variants: BTreeMap::new(),
+                variant: None,
+                pricing: None,
+                extra: serde_json::Map::new(),
+            },
+        ),
+        (
+            "custom-extra-model".to_string(),
+            ModelConfig {
+                id: "custom-extra-model".to_string(),
+                name: "Custom Extra".to_string(),
+                transport: None,
+                limit: None,
+                modalities: None,
+                variants: BTreeMap::new(),
+                variant: None,
+                pricing: None,
+                extra: serde_json::Map::new(),
+            },
+        ),
+    ]));
+
+    let (provider, enabled) =
+        materialize_preset_provider_with_env(spec, Some(&record), |_| None).expect("materialized");
+    assert!(enabled);
+
+    let flash = provider
+        .models
+        .get("deepseek-v4.1-flash")
+        .expect("deepseek-v4.1-flash");
+    assert_eq!(flash.name, "DeepSeek V4.1 Flash 1214");
+    let flash_pricing = flash.parsed_pricing().expect("live pricing overlaid");
+    assert_eq!(flash_pricing.input, Some(0.15));
+    assert_eq!(flash_pricing.cache_read, Some(0.003));
+    assert_eq!(flash_pricing.output, Some(0.6));
+
+    let fast = provider
+        .models
+        .get("deepseek-v4.1-flash-fast")
+        .expect("deepseek-v4.1-flash-fast");
+    assert_eq!(fast.name, "DeepSeek V4.1 Flash 1214 Fast");
+    let fast_pricing = fast.parsed_pricing().expect("fast pricing");
+    assert_eq!(fast_pricing.input, Some(0.3));
+    assert_eq!(fast_pricing.cache_read, Some(0.006));
+    assert_eq!(fast_pricing.output, Some(1.2));
+
+    assert!(
+        provider.models.contains_key("custom-extra-model"),
+        "extra discovered model in connect.json must be preserved"
+    );
+}
+
+#[test]
+fn backfill_missing_custom_pricing_respects_local_and_oauth_guardrails_and_fills_empty_object() {
+    use crate::config::ai::catalog_refresh::backfill_missing_custom_pricing;
+    use crate::config::ai::{
+        AiSettings, ModelConfig, ProviderConfig, ProviderOptions, ProviderTransport,
+    };
+
+    let make_model = |id: &str, pricing: Option<serde_json::Value>| ModelConfig {
+        id: id.into(),
+        name: id.into(),
+        transport: None,
+        limit: None,
+        modalities: None,
+        pricing,
+        variant: None,
+        variants: BTreeMap::new(),
+        extra: Default::default(),
+    };
+
+    let mut custom = AiSettings::default();
+    // 1. 本地端点：禁止回填云端单价（保本地 $0 护栏）
+    custom.providers.insert(
+        "local-ollama".into(),
+        ProviderConfig {
+            id: "local-ollama".into(),
+            name: "Local Ollama".into(),
+            kind: ProviderTransport::OpenaiCompatible,
+            options: ProviderOptions {
+                base_url: "http://127.0.0.1:11434/v1".into(),
+                api_key: None,
+            },
+            models: BTreeMap::from([(
+                "deepseek-v4.1-flash".into(),
+                make_model("deepseek-v4.1-flash", None),
+            )]),
+            extra: Default::default(),
+        },
+    );
+    // 2. OAuth 供应商：禁止回填云端单价
+    let mut oauth_extra = serde_json::Map::new();
+    oauth_extra.insert("lxAuthSource".into(), serde_json::json!("oauth"));
+    custom.providers.insert(
+        "custom-oauth".into(),
+        ProviderConfig {
+            id: "custom-oauth".into(),
+            name: "OAuth Proxy".into(),
+            kind: ProviderTransport::OpenaiCompatible,
+            options: ProviderOptions {
+                base_url: "https://api.example.com/v1".into(),
+                api_key: None,
+            },
+            models: BTreeMap::from([(
+                "deepseek-v4.1-flash".into(),
+                make_model("deepseek-v4.1-flash", None),
+            )]),
+            extra: oauth_extra,
+        },
+    );
+    // 3. 普通云端自定义供应商，pricing 为空对象 `{}`：应被识别为缺失并回填
+    custom.providers.insert(
+        "cloud-relay".into(),
+        ProviderConfig {
+            id: "cloud-relay".into(),
+            name: "Cloud Relay".into(),
+            kind: ProviderTransport::OpenaiCompatible,
+            options: ProviderOptions {
+                base_url: "https://relay.example.com/v1".into(),
+                api_key: Some("k".into()),
+            },
+            models: BTreeMap::from([(
+                "deepseek-v4.1-flash".into(),
+                make_model("deepseek-v4.1-flash", Some(serde_json::json!({}))),
+            )]),
+            extra: Default::default(),
+        },
+    );
+
+    assert!(backfill_missing_custom_pricing(&mut custom));
+    assert!(
+        custom.providers["local-ollama"].models["deepseek-v4.1-flash"]
+            .parsed_pricing()
+            .is_none(),
+        "local base_url must keep pricing None"
+    );
+    assert!(
+        custom.providers["custom-oauth"].models["deepseek-v4.1-flash"]
+            .parsed_pricing()
+            .is_none(),
+        "oauth provider must keep pricing None"
+    );
+    assert!(
+        custom.providers["cloud-relay"].models["deepseek-v4.1-flash"]
+            .parsed_pricing()
+            .is_some_and(|p| p.has_positive()),
+        "cloud custom provider with empty pricing object should be backfilled"
+    );
+}
+
 #[test]
 fn load_runtime_reads_connect_without_ai_file() {
     let dir = temp_dir("runtime-no-ai");

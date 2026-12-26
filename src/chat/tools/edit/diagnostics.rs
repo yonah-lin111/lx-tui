@@ -159,14 +159,34 @@ pub(super) fn format_closest_mismatch(
         display_start + 1,
         display_end
     ));
+    let mut tab_lines: Vec<String> = Vec::new();
+    let mut cr_lines: Vec<String> = Vec::new();
     for (idx, line) in lines
         .iter()
         .enumerate()
         .take(display_end)
         .skip(display_start)
     {
+        if line.contains('\t') {
+            tab_lines.push((idx + 1).to_string());
+        }
+        if line.contains('\r') {
+            cr_lines.push((idx + 1).to_string());
+        }
         let clipped = clip_chars(line, MAX_CLOSEST_LINE_CHARS);
         out.push(format!("  {}: {clipped}", idx + 1));
+    }
+    if !tab_lines.is_empty() {
+        out.push(format!(
+            "Note: line(s) {} contain literal TAB (\\t); match the exact TAB character or check escapes.",
+            tab_lines.join(", ")
+        ));
+    }
+    if !cr_lines.is_empty() {
+        out.push(format!(
+            "Note: line(s) {} contain literal CR (\\r); match the exact carriage return or check escapes.",
+            cr_lines.join(", ")
+        ));
     }
     Some(out.join("\n"))
 }

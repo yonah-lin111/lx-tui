@@ -352,8 +352,9 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     let prev_turn_ts = messages
         .iter()
         .rev()
-        .find(|m| m.role == "assistant")
-        .map(|m| m.created_at_ms);
+        .find(|m| m.role == "assistant" && m.status != "streaming")
+        .filter(|m| m.status == "complete")
+        .and_then(|m| m.completed_at_ms);
     let idle_ttl_ms =
         crate::chat::agent_loop::micro_compact::idle_cache_ttl_ms(&model.transport, false);
     let context = ModelContext::new(request, effective_cwd.clone())

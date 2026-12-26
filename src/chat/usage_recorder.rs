@@ -116,6 +116,59 @@ pub fn resolve_status(stop: &StopReason) -> (UsageStatus, Option<String>) {
     }
 }
 
+/// 判断请求是否指向 OpenCode Go 订阅端点（内置 `opencode-go` 或 `opencode.ai/zen/go` 路径）。
+pub(crate) fn is_opencode_go_target(provider_id: &str, base_url: Option<&str>) -> bool {
+    if provider_id.trim().eq_ignore_ascii_case("opencode-go") {
+        return true;
+    }
+    let Some(raw) = base_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return false;
+    };
+    let host_ok = url.host_str().is_some_and(|host| {
+        host.eq_ignore_ascii_case("opencode.ai")
+            || host.to_ascii_lowercase().ends_with(".opencode.ai")
+    });
+    host_ok && url.path().to_ascii_lowercase().contains("/zen/go")
+}
+
+/// 判断 `opencode-go` 对该模型是否具备**精确**正数单价（显式 provider 配置或 `opencode-go` 自身目录），
+/// 避免将未收录的免费新模型因跨供应商兜底而误计为付费。
+pub(crate) fn has_exact_opencode_go_positive_pricing(
+    settings: Option<&crate::config::ai::AiSettings>,
+    provider_id: &str,
+    model_id: &str,
+) -> bool {
+    let model_id = model_id.trim();
+    if model_id.is_empty() {
+        return false;
+    }
+    if let Some(provider) = settings.and_then(|s| {
+        s.providers.get(provider_id.trim()).or_else(|| {
+            s.providers
+                .values()
+                .find(|p| p.id.eq_ignore_ascii_case(provider_id.trim()))
+        })
+    }) && let Some(explicit) = provider
+        .models
+        .get(model_id)
+        .and_then(crate::config::ai::ModelConfig::parsed_pricing)
+        .or_else(|| {
+            provider
+                .models
+                .values()
+                .find(|m| m.id == model_id)
+                .and_then(crate::config::ai::ModelConfig::parsed_pricing)
+        })
+    {
+        return explicit.has_positive();
+    }
+    crate::config::ai::presets::catalog_model_pricing_exact("opencode-go", model_id)
+        .is_some_and(|p| p.has_positive())
+}
+
 /// 构造待写入 `usage_log` 的单条记录载荷（纯函数，不触碰磁盘或数据库）。
 pub fn build_usage_log_insert(
     log: &StreamLog,
@@ -125,6 +178,28 @@ pub fn build_usage_log_insert(
     duration_ms: i64,
     pricing: Option<ModelPricing>,
 ) -> UsageLogInsert {
+    let allow_go_zero_fallback = is_opencode_go_target(&request.model.provider, None)
+        && pricing.as_ref().is_some_and(ModelPricing::has_positive);
+    build_usage_log_insert_inner(
+        log,
+        request,
+        deltas,
+        stop,
+        duration_ms,
+        pricing,
+        allow_go_zero_fallback,
+    )
+}
+
+pub(crate) fn build_usage_log_insert_inner(
+    log: &StreamLog,
+    request: &ChatRequest,
+    deltas: &[ChatDelta],
+    stop: &StopReason,
+    duration_ms: i64,
+    pricing: Option<ModelPricing>,
+    allow_opencode_go_zero_fallback: bool,
+) -> UsageLogInsert {
     let usage = extract_step_usage(deltas);
     let tokens = UsageTokens {
         input: usage.input.unwrap_or(0).max(0),
@@ -132,13 +207,23 @@ pub fn build_usage_log_insert(
         cache_read: usage.cache_read.unwrap_or(0).max(0),
         cache_write: usage.cache_write.unwrap_or(0).max(0),
     };
+    // OpenCode Go 订阅端点在未附带 `opencode.allowance` 时可能只报 `cost: 0`（表示订阅包月免额外扣款）；
+    // 仅当存在 opencode-go 自身精确正数单价时才回退估算，避免跨供应商兜底把免费新模型误计为付费。
+    let effective_reported = if allow_opencode_go_zero_fallback
+        && usage.reported_cost_nano_usd == Some(0)
+        && pricing.as_ref().is_some_and(ModelPricing::has_positive)
+    {
+        None
+    } else {
+        usage.reported_cost_nano_usd
+    };
     let rates = UsageRates::compute_with_reported(
         tokens.input,
         tokens.output,
         tokens.cache_read,
         tokens.cache_write,
         pricing.as_ref(),
-        usage.reported_cost_nano_usd,
+        effective_reported,
     );
     let (status, error_message) = resolve_status(stop);
     let session_id = log
@@ -194,12 +279,12 @@ pub fn record_stream_to_db(
     db.record_usage_log(&entry)
 }
 
-/// 从运行时配置（`ai.json` + `connect.json`）与内置目录解析供应商可读名称与模型单价。
+/// 从运行时配置（`ai.json` + `connect.json`）与内置目录解析供应商可读名称、模型单价与是否允许 OpenCode Go 零价目录回退。
 #[cfg(not(test))]
 fn resolve_runtime_provider_and_pricing(
     request: &ChatRequest,
     base_url: Option<&str>,
-) -> (String, Option<ModelPricing>) {
+) -> (String, Option<ModelPricing>, bool) {
     let provider_id = request.model.provider.as_str();
     let model_id = request.model.model.as_str();
     let runtime_settings = crate::config::ai::ai_config_path().ok().and_then(|path| {
@@ -231,7 +316,9 @@ fn resolve_runtime_provider_and_pricing(
                 false,
             )
         });
-    (provider_name, pricing)
+    let allow_go_zero_fallback = is_opencode_go_target(provider_id, base_url)
+        && has_exact_opencode_go_positive_pricing(runtime_settings.as_ref(), provider_id, model_id);
+    (provider_name, pricing, allow_go_zero_fallback)
 }
 
 /// 在 `run_stream_with_log` 结束时采集并持久化单次模型请求统计，返回同步计算出的本次美元费用（若已计费）。
@@ -265,7 +352,21 @@ pub fn record_stream_finish(
             base_url,
             false,
         );
-        let entry = build_usage_log_insert(log, request, deltas, stop, duration_ms, pricing);
+        let allow_go_zero_fallback = is_opencode_go_target(&request.model.provider, base_url)
+            && has_exact_opencode_go_positive_pricing(
+                None,
+                &request.model.provider,
+                &request.model.model,
+            );
+        let entry = build_usage_log_insert_inner(
+            log,
+            request,
+            deltas,
+            stop,
+            duration_ms,
+            pricing,
+            allow_go_zero_fallback,
+        );
         let total_cost = entry.rates.total_cost_usd;
         if let Some(db_path) = target_path
             && let Err(error) =
@@ -285,8 +386,17 @@ pub fn record_stream_finish(
         if log.kind == "unknown" {
             return None;
         }
-        let (provider_name, pricing) = resolve_runtime_provider_and_pricing(request, base_url);
-        let mut entry = build_usage_log_insert(log, request, deltas, stop, duration_ms, pricing);
+        let (provider_name, pricing, allow_go_zero_fallback) =
+            resolve_runtime_provider_and_pricing(request, base_url);
+        let mut entry = build_usage_log_insert_inner(
+            log,
+            request,
+            deltas,
+            stop,
+            duration_ms,
+            pricing,
+            allow_go_zero_fallback,
+        );
         entry.provider = provider_name;
         let total_cost = entry.rates.total_cost_usd;
         std::thread::spawn(move || {

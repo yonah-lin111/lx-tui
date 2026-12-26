@@ -649,14 +649,18 @@ pub fn handle_rewind_finished(
                             }
                         }
                     }
-                    if let Some(cost) = persistence
+                    if let Some(coverage) = persistence
                         .database()
-                        .and_then(|db| db.session_family_cost_usd(session_id).ok())
+                        .and_then(|db| db.session_family_cost_coverage(session_id).ok())
                     {
-                        crate::app::update::set_session_cost_usd_for_session(
-                            state, session_id, cost,
+                        crate::app::update::set_session_cost_coverage_for_session(
+                            state, session_id, coverage,
                         );
                     }
+                    crate::chat::cache_diag::record_expected_rebuild(
+                        session_id,
+                        crate::chat::cache_diag::ExpectedRebuildReason::Rewind,
+                    );
                     if deleted {
                         reconcile_async_asks_after_rewind(
                             state, pane, session_id, &user_text, &view,

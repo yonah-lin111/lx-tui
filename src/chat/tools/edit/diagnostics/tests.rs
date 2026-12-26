@@ -105,3 +105,28 @@ fn multi_match_preview_formats_up_to_five_hits() {
     assert!(!preview.contains("line 10:"), "{preview}");
     assert!(preview.contains("… (1 more matches)"), "{preview}");
 }
+
+#[test]
+fn closest_mismatch_flags_lines_containing_literal_tab() {
+    let lines = vec![
+        "fn demo() {".to_string(),
+        "    let s = \"a\\r\\n\ttab\";".to_string(),
+        "    println!(\"{s}\");".to_string(),
+        "}".to_string(),
+    ];
+    let expected = vec![
+        "fn demo() {".to_string(),
+        "    let s = \"a\\r\\n\\ttab\";".to_string(),
+        "    println!(\"{s}\");".to_string(),
+    ];
+    let msg = format_closest_mismatch(&lines, &expected, Path::new("tests/mini_taskq.rs"))
+        .expect("closest match");
+    assert!(
+        msg.contains("Note: line(s) 2 contain literal TAB (\\t);"),
+        "{msg}"
+    );
+    assert!(
+        !msg.contains("literal CR"),
+        "TAB-only line should not claim literal CR: {msg}"
+    );
+}
