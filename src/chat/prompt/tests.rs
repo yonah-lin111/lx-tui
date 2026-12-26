@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-32");
+    assert_eq!(PROMPT_VERSION, "lx-33");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -118,10 +118,12 @@ fn prompt_is_lx_specific_and_tool_scoped() {
 #[test]
 fn prompt_enforces_phase_driven_commentary_and_self_contained_final() {
     for needle in [
-        "send at most 1 brief sentence on direction",
-        "Do not narrate routine reads, searches, code-graph lookups, edits, or checks",
-        "keep reasoning in the thinking channel",
-        "only for a new phase, concrete discovery, tradeoff/blocker, or plan change",
+        "send <= 1 brief sentence on direction",
+        "Never narrate tools or inner monologue",
+        "keep that in thinking",
+        "At phase shifts",
+        "emit concise substantive bullets/heading",
+        "do not collapse into one giant fold",
         "Make the final message self-contained",
     ] {
         assert!(
