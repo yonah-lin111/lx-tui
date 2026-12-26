@@ -134,6 +134,15 @@ fn distinguishes_model_switch_late_tools_and_expected_rebuild_categories() {
         classify_observation(true, Some(&diff), reason, Some(10_000), None, false),
         CacheObservationCategory::UnknownUsage
     );
+    // has_usage=true 但缺失 cache_read 观测字段时，同样归类为 UnknownUsage（绝不误判为 ReuseOrAppend）。
+    assert_eq!(
+        classify_observation(true, None, None, Some(10_000), None, true),
+        CacheObservationCategory::UnknownUsage
+    );
+    assert_eq!(
+        classify_observation(true, None, None, None, Some(10_000), true),
+        CacheObservationCategory::UnknownUsage
+    );
 }
 
 #[test]

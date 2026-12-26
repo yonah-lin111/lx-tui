@@ -152,4 +152,9 @@ fn payback_estimate_matches_formula_and_guards_unknown_or_zero_inputs() {
     assert!(estimate_payback_requests(10_000, Some(100_000), None, Some(0.15)).is_none());
     assert!(estimate_payback_requests(10_000, Some(100_000), Some(3.0), Some(0.0)).is_none());
     assert!(estimate_payback_requests(10_000, Some(100_000), Some(0.15), Some(0.15)).is_none());
+    assert!(estimate_payback_requests(10_000, Some(100_000), Some(f64::NAN), Some(0.15)).is_none());
+    assert!(
+        estimate_payback_requests(1, Some(u64::MAX), Some(f64::MAX), Some(f64::MIN_POSITIVE))
+            .is_none()
+    );
 }

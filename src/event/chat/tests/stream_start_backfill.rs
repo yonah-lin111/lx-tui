@@ -226,7 +226,15 @@ fn resolve_previous_turn_finished_at_ms_uses_completed_at_and_rejects_untrusted_
         view_msg("a2", 3, 1, "assistant", "cancelled"),
     ];
     assert_eq!(
-        resolve_previous_turn_finished_at_ms(&visible_cancelled, Some(&[stored_a1])),
+        resolve_previous_turn_finished_at_ms(&visible_cancelled, Some(&[stored_a1.clone()])),
+        None
+    );
+
+    // DB 行自身非 complete 终态时（即使内存视图误标为 complete）不得采用该时间戳。
+    let mut db_failed = stored_a1.clone();
+    db_failed.status = "failed".into();
+    assert_eq!(
+        resolve_previous_turn_finished_at_ms(&visible, Some(&[db_failed])),
         None
     );
 

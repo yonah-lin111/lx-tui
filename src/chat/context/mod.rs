@@ -30,6 +30,7 @@ use crate::db::chat::{ChatMessage, ModelSnapshot};
 
 mod limits;
 mod replay;
+pub(crate) use replay::select_tool_replay_body;
 mod switches;
 pub mod turn_env;
 mod user_shell;

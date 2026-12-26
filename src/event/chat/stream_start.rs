@@ -55,7 +55,7 @@ pub(super) fn resolve_previous_turn_finished_at_ms(
     let stored = stored?;
     stored
         .iter()
-        .find(|row| row.external_id == last_terminal.id)
+        .find(|row| row.external_id == last_terminal.id && row.status == "complete")
         .and_then(|row| row.completed_at_ms)
 }
 
@@ -334,7 +334,19 @@ pub(super) fn start_stream(
         // 与 `context_cleared_at_ms`（同时复用该快照提取上一轮 `completed_at_ms` 作为空闲时钟起点）。
         let stored_messages = hook_db_ws
             .and_then(|ws| persistence.database().map(|db| (ws, db)))
-            .and_then(|(ws, db)| db.load_chat_session(ws, &key.session).ok().flatten());
+            .and_then(|(ws, db)| match db.load_chat_session(ws, &key.session) {
+                Ok(loaded) => loaded,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "lx::agent",
+                        session = %key.session,
+                        reason = "replay_state_unknown",
+                        %error,
+                        "failed to load stored chat session for replay metadata backfill"
+                    );
+                    None
+                }
+            });
         if let Some(stored) = stored_messages.as_deref() {
             backfill_db_history_metadata(&mut db_messages, stored);
         }

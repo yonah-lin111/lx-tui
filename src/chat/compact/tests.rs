@@ -515,3 +515,55 @@ fn cleared_tool_uses_placeholder_and_does_not_resurrect_body_in_manual_compact()
         "cleared tool body must not resurrect in manual compact transcript"
     );
 }
+
+#[test]
+fn manual_compact_aligns_failed_tool_fallback_and_deduplicates_error_text() {
+    // 1. 非清理态：model_output 已包含 error_text 时不重复写 error: 行。
+    let failed_with_output = tool(
+        "c-dup",
+        "edit",
+        "failed",
+        None,
+        Some("old_string not found in src/lib.rs"),
+        Some("old_string not found in src/lib.rs"),
+    );
+    // 2. 清理态 + model_output=None + failed：应与 replay.rs 一致走 failure_content 算占位符字节数。
+    let mut cleared_failed = tool(
+        "c-fail-cleared",
+        "edit",
+        "failed",
+        Some(r#"{"changes":[{"kind":"modified","path":"src/lib.rs","added":1,"removed":0}]}"#),
+        None,
+        Some("patch failed"),
+    );
+    cleared_failed.context_cleared_at_ms = Some(999);
+
+    let mut a1 = message("a1", 1, 0, "assistant", "checked");
+    a1.tools.push(failed_with_output);
+    a1.tools.push(cleared_failed.clone());
+    let u1 = message("u1", 0, 0, "user", "fix");
+
+    let input = incremental(&[u1, a1], None);
+    assert_eq!(
+        input
+            .transcript
+            .matches("old_string not found in src/lib.rs")
+            .count(),
+        1,
+        "error_text already in result must not be duplicated: {}",
+        input.transcript
+    );
+    let expected_body =
+        crate::chat::context::select_tool_replay_body(&cleared_failed).expect("replay body");
+    let expected_placeholder =
+        crate::chat::agent_loop::micro_compact::format_cleared_tool_placeholder(
+            "edit",
+            expected_body.len(),
+            None,
+        );
+    assert!(
+        input.transcript.contains(&expected_placeholder),
+        "cleared placeholder must match replay.rs byte count: expected `{expected_placeholder}` in:\n{}",
+        input.transcript
+    );
+}

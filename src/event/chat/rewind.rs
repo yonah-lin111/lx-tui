@@ -656,6 +656,10 @@ pub fn handle_rewind_finished(
                             state, session_id, coverage,
                         );
                     }
+                    crate::chat::cache_diag::record_expected_rebuild(
+                        session_id,
+                        crate::chat::cache_diag::ExpectedRebuildReason::Rewind,
+                    );
                     if deleted {
                         reconcile_async_asks_after_rewind(
                             state, pane, session_id, &user_text, &view,

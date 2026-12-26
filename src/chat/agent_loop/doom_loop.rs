@@ -163,25 +163,34 @@ impl DoomLoopDetector {
             context.push_user_context(crate::chat::agent::wrap_system_update(&message));
             return None;
         }
+        let had_warning = pending_warning.is_some();
         if let Some(message) = pending_warning {
             self.warned = true;
             context.push_user_context(crate::chat::agent::wrap_system_update(&message));
         } else if !self.has_active_repetition() {
             self.warned = false;
         }
-        // 高上下文区连续单发排错/探测微循环软提醒（仅提醒一次，不熔断）。
+        // 高上下文区连续单发排错/探测微循环软提醒（仅提醒一次，不熔断，且不与死循环告警同歩双发）。
         let is_single_probe = calls.len() == 1
-            && matches!(calls[0].name.as_str(), "exec_command" | "read" | "search");
+            && matches!(
+                calls[0].name.as_str(),
+                "exec_command" | "read" | "search" | "glob"
+            );
         if is_single_probe && context.predicted_next_tokens() >= HIGH_CONTEXT_MICRO_LOOP_TOKENS {
             self.high_ctx_single_probe_streak = self.high_ctx_single_probe_streak.saturating_add(1);
-            if self.high_ctx_single_probe_streak == HIGH_CONTEXT_SINGLE_PROBE_THRESHOLD
+            if !had_warning
+                && self.high_ctx_single_probe_streak == HIGH_CONTEXT_SINGLE_PROBE_THRESHOLD
                 && !self.high_ctx_nudged
             {
                 self.high_ctx_nudged = true;
-                context.push_user_context(crate::chat::agent::wrap_system_update(
+                let nudge = if context.is_subagent() {
+                    "High-context efficiency note: you have executed several single-step inspect calls in a row above 50k tokens. \
+                     Batch related `read`/`search`/`glob` calls in one turn and summarize findings once evidence is sufficient."
+                } else {
                     "High-context efficiency note: you have executed several single-step inspect/test calls in a row above 50k tokens. \
-                     Batch related reads/edits together, run full verification once (e.g. `cargo test --quiet`), and avoid repeating already-passed checks.",
-                ));
+                     Batch related reads or edits in one turn, run targeted/full verification once after edits, and avoid repeating already-passed checks."
+                };
+                context.push_user_context(crate::chat::agent::wrap_system_update(nudge));
             }
         } else {
             self.high_ctx_single_probe_streak = 0;

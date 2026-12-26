@@ -373,13 +373,14 @@ where
             transcript.push_str(&format!("### Chunk {}\n", chunk_idx + 1));
         }
         transcript.push_str(&chunk_body);
-        let omitted_items = total_items.saturating_sub(chunk_items);
+        let start_seq = i64::try_from(cursor).unwrap_or(i64::MAX);
+        let end_seq = i64::try_from(next_cursor.saturating_sub(1)).unwrap_or(i64::MAX);
         let request = crate::chat::compact::summary_request_from_transcript(
             &transcript,
-            0,
-            i64::try_from(total_items).unwrap_or(i64::MAX),
+            start_seq,
+            end_seq,
             chunk_items,
-            omitted_items,
+            0,
             &context.request.model,
             context.request.variant_params.clone(),
         );
@@ -447,6 +448,12 @@ where
             // 防抖前后统一使用 `estimated_tokens()` 同一口径，避免 `measured_anchor` 与 `chars/4` 混比误判。
             let before_est = context.estimated_tokens();
             context.apply_auto_compact(summary);
+            if let Some(sid) = context.cache_session_id() {
+                crate::chat::cache_diag::record_expected_rebuild(
+                    sid,
+                    crate::chat::cache_diag::ExpectedRebuildReason::AutoCompact,
+                );
+            }
             let after_est = context.estimated_tokens();
             if before_est > 0 && after_est.saturating_mul(10) >= before_est.saturating_mul(9) {
                 context.consecutive_ineffective_compacts =
@@ -518,10 +525,65 @@ fn handle_compact_failure(
     Ok(())
 }
 
+/// 定位从 `start` 起的一个原子历史单元结束下标：
+/// 若 `items[start]` 是 `AssistantToolCall`，则把连续的 `AssistantToolCall` 及其紧随对应的 `ToolResult`
+/// 打包为一个原子单元，避免把工具调用和回执拆到不同摘要块。
+fn atomic_compact_unit_end(items: &[ModelItem], start: usize) -> usize {
+    if !matches!(items.get(start), Some(ModelItem::AssistantToolCall { .. })) {
+        return (start + 1).min(items.len());
+    }
+    let mut end = start;
+    let mut call_ids = std::collections::HashSet::new();
+    while let Some(ModelItem::AssistantToolCall { call_id, .. }) = items.get(end) {
+        call_ids.insert(call_id.as_str());
+        end += 1;
+    }
+    while let Some(ModelItem::ToolResult { call_id, .. }) = items.get(end) {
+        if !call_ids.contains(call_id.as_str()) {
+            break;
+        }
+        end += 1;
+    }
+    end
+}
+
+/// 在严格不超 `budget` 字符的前提下对超限原子单元做头+尾有界投影，保留省略字符数与落盘路径提示。
+fn truncate_oversized_unit(rendered: &str, budget: usize) -> String {
+    let total_chars = rendered.chars().count();
+    if total_chars <= budget {
+        return rendered.to_string();
+    }
+    let spilled_note = crate::chat::agent_loop::micro_compact::extract_spilled_path(rendered)
+        .map(|path| format!("; full output on disk: {path}"))
+        .unwrap_or_default();
+    let placeholder_overhead = 72 + spilled_note.chars().count();
+    if budget <= placeholder_overhead + 8 {
+        return rendered.chars().take(budget).collect();
+    }
+    let keep = budget.saturating_sub(placeholder_overhead);
+    let head_keep = (keep * 2) / 3;
+    let tail_keep = keep.saturating_sub(head_keep);
+    let omitted = total_chars.saturating_sub(head_keep + tail_keep);
+    let head: String = rendered.chars().take(head_keep).collect();
+    let tail: String = rendered
+        .chars()
+        .skip(total_chars.saturating_sub(tail_keep))
+        .collect();
+    let marker =
+        format!("\n... [{omitted} chars omitted to fit summary chunk budget{spilled_note}] ...\n");
+    let combined = format!("{head}{marker}{tail}");
+    if combined.chars().count() <= budget {
+        combined
+    } else {
+        combined.chars().take(budget).collect()
+    }
+}
+
 /// 按给定字符预算从 `start` 起装填完整历史单元，返回 `(body, item_count, next_index)`。
 ///
-/// 放不下的完整项保留在 `next_index` 顺延给下一块，绝不静默截断块尾；
-/// 仅单项本身超过 `max_chunk_chars` 时生成显式有界投影并推进 1 项。
+/// 保持 `AssistantToolCall` 与其匹配 `ToolResult` 原子成组不跨块；
+/// 放不下的完整单元保留在 `next_index` 顺延给下一块，绝不静默截断块尾；
+/// 仅单个原子单元本身超过 `max_chunk_chars` 时生成严格不超预算的头+尾有界投影并推进该单元。
 pub(crate) fn pack_next_compact_chunk(
     items: &[ModelItem],
     start: usize,
@@ -535,21 +597,23 @@ pub(crate) fn pack_next_compact_chunk(
     let mut cur_chars = 0usize;
     let mut idx = start;
     while idx < items.len() {
-        let rendered = render_item_for_compact(&items[idx]);
+        let unit_end = atomic_compact_unit_end(items, idx);
+        let mut rendered = String::new();
+        for item in &items[idx..unit_end] {
+            rendered.push_str(&render_item_for_compact(item));
+        }
         let chars = rendered.chars().count();
         if idx > start && cur_chars.saturating_add(chars) > budget {
             break;
         }
         if chars > budget {
-            let clipped: String = rendered.chars().take(budget).collect();
-            cur.push_str(&clipped);
-            cur.push_str("\n[single item truncated to fit summary chunk budget]\n\n");
-            idx += 1;
+            cur.push_str(&truncate_oversized_unit(&rendered, budget));
+            idx = unit_end;
             break;
         }
         cur.push_str(&rendered);
         cur_chars = cur_chars.saturating_add(chars);
-        idx += 1;
+        idx = unit_end;
     }
     Some((cur, idx.saturating_sub(start), idx))
 }

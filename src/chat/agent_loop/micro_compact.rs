@@ -188,7 +188,6 @@ pub fn soft_threshold_tokens(context_limit: Option<u64>) -> u64 {
 
 /// Micro-Compact 清理回本观测摘要（只读指标；不改变硬容量保护决策）。
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[allow(dead_code)]
 pub struct MicroCompactPaybackEstimate {
     pub candidate_count: usize,
     pub earliest_mutated_index: usize,
@@ -199,9 +198,8 @@ pub struct MicroCompactPaybackEstimate {
 
 /// 计算一次清理的简单回本步数：`D * (pF - pR) / (S * pR)`。
 ///
-/// 仅在 `S > 0`、`D` 已知且费率合法（`pR > 0`, `pF > pR`）时返回确定值；
-/// 任何缺价、零除或非正溢价均返回 `None`，绝不猜测或强行相除。
-#[allow(dead_code)]
+/// 仅在 `S > 0`、`D` 已知、费率合法（`pR > 0`, `pF > pR`）且商为有限数时返回确定值；
+/// 任何缺价、零除、非正溢价或上下溢均返回 `None`，绝不猜测或返回 `INFINITY`。
 pub fn estimate_payback_requests(
     saved_tokens: u64,
     at_risk_cached_tokens: Option<u64>,
@@ -217,7 +215,8 @@ pub fn estimate_payback_requests(
     if !p_f.is_finite() || !p_r.is_finite() || p_r <= 0.0 || p_f <= p_r {
         return None;
     }
-    Some((d as f64) * (p_f - p_r) / ((saved_tokens as f64) * p_r))
+    let steps = (d as f64) * (p_f - p_r) / ((saved_tokens as f64) * p_r);
+    steps.is_finite().then_some(steps)
 }
 
 /// 在采样前按缓存感知策略尝试执行零 LLM 成本 Micro-Compact。
@@ -292,12 +291,40 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
     }
     // 前缀已精简，保守从实测锚点扣减估算回收量（不直接清零，避免高密度中文/代码场景退回 chars/4 低估）。
     context.deduct_measured_anchor_tokens(saved_tokens);
+    let session_id = context.cache_session_id().map(str::to_string);
+    if let Some(sid) = session_id.as_deref() {
+        crate::chat::cache_diag::record_expected_rebuild(
+            sid,
+            crate::chat::cache_diag::ExpectedRebuildReason::MicroCompact,
+        );
+    }
+    let at_risk_cached_tokens = session_id
+        .as_deref()
+        .and_then(crate::chat::cache_diag::last_cache_read_tokens);
+    let catalog_pricing = crate::config::ai::presets::catalog_model_pricing(
+        &context.request.model.provider,
+        &context.request.model.model,
+    );
+    let estimate = MicroCompactPaybackEstimate {
+        candidate_count: call_ids.len(),
+        earliest_mutated_index: earliest_mutated_index.unwrap_or(0),
+        saved_tokens,
+        at_risk_cached_tokens,
+        break_even_requests: estimate_payback_requests(
+            saved_tokens,
+            at_risk_cached_tokens,
+            catalog_pricing.as_ref().and_then(|p| p.input),
+            catalog_pricing.as_ref().and_then(|p| p.cache_read),
+        ),
+    };
     tracing::info!(
         target: "lx::agent",
-        cleared_tools = call_ids.len(),
-        earliest_mutated_index = ?earliest_mutated_index,
-        saved_tokens,
+        cleared_tools = estimate.candidate_count,
+        earliest_mutated_index = estimate.earliest_mutated_index,
+        saved_tokens = estimate.saved_tokens,
         saved_bytes = total_saved_bytes,
+        at_risk_cached_tokens = ?estimate.at_risk_cached_tokens,
+        break_even_requests = ?estimate.break_even_requests,
         idle_expired,
         under_pressure,
         force_pressure_check,

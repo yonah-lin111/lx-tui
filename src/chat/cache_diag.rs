@@ -44,6 +44,29 @@ pub enum CacheObservationCategory {
     ReuseOrAppend,
 }
 
+impl CacheObservationCategory {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UnknownUsage => "unknown_usage",
+            Self::NewBaseline => "new_baseline",
+            Self::ExpectedRebuild => "expected_rebuild",
+            Self::PrefixChange => "prefix_change",
+            Self::UnexplainedDrop => "unexplained_drop",
+            Self::ReuseOrAppend => "reuse_or_append",
+        }
+    }
+}
+
+/// 请求发出前的缓存指纹观察快照，供响应结束后结合真实 usage 归类。
+#[derive(Debug, Clone)]
+pub(crate) struct RequestCacheContext {
+    session: String,
+    kind: &'static str,
+    has_prev_baseline: bool,
+    diff: Option<PrefixDiff>,
+    expected_rebuild: Option<ExpectedRebuildReason>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CacheFingerprint {
     model_config_hash: u64,
@@ -89,6 +112,7 @@ struct Tracker {
     seq: u64,
     sessions: HashMap<String, (u64, CacheFingerprint)>,
     pending_rebuilds: HashMap<String, ExpectedRebuildReason>,
+    last_cache_read: HashMap<String, u64>,
 }
 
 /// 单会话最近一次前缀指纹（有界 LRU）。
@@ -208,7 +232,7 @@ fn compute_fingerprint(request: &ChatRequest) -> CacheFingerprint {
             .iter()
             .map(|turn| {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                5u8.hash(&mut hasher);
+                7u8.hash(&mut hasher);
                 turn.role.hash(&mut hasher);
                 turn.text.hash(&mut hasher);
                 turn.reasoning_metadata.hash(&mut hasher);
@@ -241,8 +265,7 @@ fn diff_fingerprints(prev: &CacheFingerprint, cur: &CacheFingerprint) -> PrefixD
     }
 }
 
-/// 按互斥优先级归类一次缓存观测（用于离线评测与日志诊断）。
-#[allow(dead_code)]
+/// 按互斥优先级归类一次缓存观测（用于生产观测与离线评测）。
 pub(crate) fn classify_observation(
     has_prev_baseline: bool,
     diff: Option<&PrefixDiff>,
@@ -264,9 +287,10 @@ pub(crate) fn classify_observation(
             CacheObservationCategory::PrefixChange
         };
     }
-    if let (Some(prev_r), Some(cur_r)) = (prev_cache_read, cur_cache_read)
-        && cur_r < prev_r
-    {
+    let (Some(prev_r), Some(cur_r)) = (prev_cache_read, cur_cache_read) else {
+        return CacheObservationCategory::UnknownUsage;
+    };
+    if cur_r < prev_r {
         return CacheObservationCategory::UnexplainedDrop;
     }
     CacheObservationCategory::ReuseOrAppend
@@ -299,6 +323,7 @@ fn note_fingerprint(
     {
         tracker.sessions.remove(&oldest_key);
         tracker.pending_rebuilds.remove(&oldest_key);
+        tracker.last_cache_read.remove(&oldest_key);
     }
     tracker
         .sessions
@@ -307,27 +332,38 @@ fn note_fingerprint(
         .filter(|(diff, _)| diff.any_changed())
 }
 
-/// 请求发送前的只读诊断：静态前缀或历史项变化时记录告警（日志不含提示正文）。
-pub fn observe_request(log: &crate::chat::client::StreamLog, request: &ChatRequest) {
+/// 查询当前会话上一次观测到的缓存读取 token 数（供 Micro-Compact 诊断估算）。
+pub(crate) fn last_cache_read_tokens(session: &str) -> Option<u64> {
+    let tracker = PREFIXES.get_or_init(|| Mutex::new(Tracker::default()));
+    let guard = tracker.lock().ok()?;
+    guard.last_cache_read.get(session).copied()
+}
+
+/// 请求发送前的只读诊断：静态前缀或历史项变化时记录告警（日志不含提示正文），
+/// 并返回供响应结束阶段结合真实 usage 归类的只读快照。
+pub(crate) fn observe_request(
+    log: &crate::chat::client::StreamLog,
+    request: &ChatRequest,
+) -> Option<RequestCacheContext> {
     if matches!(
         request.purpose,
         RequestPurpose::CompactSummary
             | RequestPurpose::Report
             | RequestPurpose::SubagentFinalSummary
     ) {
-        return;
+        return None;
     }
-    let Some(session) = log.session_id.as_deref() else {
-        return;
-    };
+    let session = log.session_id.as_deref()?;
     let fingerprint = compute_fingerprint(request);
     let tracker = PREFIXES.get_or_init(|| Mutex::new(Tracker::default()));
     let Ok(mut guard) = tracker.lock() else {
-        return;
+        return None;
     };
+    let had_prev_baseline = guard.sessions.contains_key(session);
     let tools_len = fingerprint.tools_len;
     let system_bytes = fingerprint.system_bytes;
-    if let Some((diff, expected_rebuild)) = note_fingerprint(&mut guard, session, fingerprint) {
+    let diff_and_reason = note_fingerprint(&mut guard, session, fingerprint);
+    if let Some((diff, expected_rebuild)) = &diff_and_reason {
         if diff.model_changed {
             tracing::info!(
                 target: "lx::cache",
@@ -370,6 +406,94 @@ pub fn observe_request(log: &crate::chat::client::StreamLog, request: &ChatReque
                 "prompt cache prefix changed"
             );
         }
+    }
+    let (diff, expected_rebuild) = match diff_and_reason {
+        Some((diff, expected)) => (Some(diff), expected),
+        None => (None, None),
+    };
+    Some(RequestCacheContext {
+        session: session.to_string(),
+        kind: log.kind,
+        has_prev_baseline: had_prev_baseline,
+        diff,
+        expected_rebuild,
+    })
+}
+
+/// 响应结束后结合真实 usage 与请求前指纹差异归类并记录结构化缓存观测指标。
+pub(crate) fn observe_response_usage(
+    ctx: Option<RequestCacheContext>,
+    deltas: &[crate::chat::events::ChatDelta],
+    step_cost_usd: Option<f64>,
+) {
+    let Some(ctx) = ctx else {
+        return;
+    };
+    let usage = crate::chat::usage_recorder::extract_step_usage(deltas);
+    let has_usage = usage.input.is_some()
+        || usage.output.is_some()
+        || usage.cache_read.is_some()
+        || usage.cache_write.is_some();
+    let cur_cache_read = usage.cache_read.and_then(|v| u64::try_from(v).ok());
+    let fresh_input = usage.input.map(|i| {
+        i.saturating_sub(usage.cache_read.unwrap_or(0))
+            .saturating_sub(usage.cache_write.unwrap_or(0))
+            .max(0)
+    });
+
+    let tracker = PREFIXES.get_or_init(|| Mutex::new(Tracker::default()));
+    let Ok(mut guard) = tracker.lock() else {
+        return;
+    };
+    let prev_cache_read = guard.last_cache_read.get(&ctx.session).copied();
+    let category = classify_observation(
+        ctx.has_prev_baseline,
+        ctx.diff.as_ref(),
+        ctx.expected_rebuild,
+        prev_cache_read,
+        cur_cache_read,
+        has_usage,
+    );
+    if let Some(cur_r) = cur_cache_read {
+        guard.last_cache_read.insert(ctx.session.clone(), cur_r);
+    } else if matches!(category, CacheObservationCategory::NewBaseline) {
+        guard.last_cache_read.remove(&ctx.session);
+    }
+    let delta_cache_read = match (prev_cache_read, cur_cache_read) {
+        (Some(prev), Some(cur)) => Some(cur as i64 - prev as i64),
+        _ => None,
+    };
+    if matches!(
+        category,
+        CacheObservationCategory::UnexplainedDrop | CacheObservationCategory::PrefixChange
+    ) {
+        tracing::warn!(
+            target: "lx::cache",
+            session = %ctx.session,
+            kind = ctx.kind,
+            category = category.as_str(),
+            reason = ctx.expected_rebuild.map(ExpectedRebuildReason::as_str),
+            prev_cache_read = ?prev_cache_read,
+            cur_cache_read = ?cur_cache_read,
+            delta_cache_read = ?delta_cache_read,
+            fresh_input = ?fresh_input,
+            step_cost_usd = ?step_cost_usd,
+            "prompt cache response observation"
+        );
+    } else {
+        tracing::debug!(
+            target: "lx::cache",
+            session = %ctx.session,
+            kind = ctx.kind,
+            category = category.as_str(),
+            reason = ctx.expected_rebuild.map(ExpectedRebuildReason::as_str),
+            prev_cache_read = ?prev_cache_read,
+            cur_cache_read = ?cur_cache_read,
+            delta_cache_read = ?delta_cache_read,
+            fresh_input = ?fresh_input,
+            step_cost_usd = ?step_cost_usd,
+            "prompt cache response observation"
+        );
     }
 }
 

@@ -563,4 +563,62 @@ async fn auto_compact_preserves_tail_fact_when_prior_summary_reduces_chunk_budge
         prompts.iter().any(|p| p.contains(unique_tail_fact)),
         "tail unique failure fact must never be silently truncated across chunk boundaries"
     );
+    assert!(
+        prompts
+            .iter()
+            .all(|p| !p.contains("older turn(s) were omitted")),
+        "multi-chunk rolling compact must not falsely report other chunks as omitted turns"
+    );
+}
+
+#[test]
+fn pack_next_compact_chunk_keeps_tool_call_and_result_paired_and_bounds_oversized_unit() {
+    use crate::chat::agent_loop::auto_compact::pack_next_compact_chunk;
+    let items = vec![
+        ModelItem::AssistantText("a".repeat(200)),
+        ModelItem::AssistantToolCall {
+            call_id: "c1".into(),
+            name: "read".into(),
+            input: serde_json::json!({"path": "src/lib.rs"}),
+            provider_metadata_json: None,
+        },
+        ModelItem::ToolResult {
+            call_id: "c1".into(),
+            content: "b".repeat(220),
+            images: Vec::new(),
+            is_error: false,
+        },
+    ];
+    // 预算能装下第 0 项（~215 chars），加上 call(~70) 还放得下，但加上 result(~240) 会超预算：
+    // 必须整对顺延到下一块，绝不把 AssistantToolCall 留在第一块、ToolResult 拆到第二块。
+    let (chunk1, count1, next1) = pack_next_compact_chunk(&items, 0, 320).expect("chunk 1");
+    assert_eq!(count1, 1);
+    assert_eq!(next1, 1);
+    assert!(
+        !chunk1.contains("### Tool call"),
+        "call must not split from result"
+    );
+
+    let (chunk2, count2, next2) = pack_next_compact_chunk(&items, next1, 500).expect("chunk 2");
+    assert_eq!(count2, 2);
+    assert_eq!(next2, 3);
+    assert!(chunk2.contains("### Tool call `read`"));
+    assert!(chunk2.contains("### Tool result (c1"));
+
+    // 单项超限时严格不超过预算，且保留头尾与省略计数。
+    let huge = vec![ModelItem::UserText(format!(
+        "HEAD_FACT {} TAIL_CONSTRAINT",
+        "x".repeat(600)
+    ))];
+    let (bounded, cnt, nxt) = pack_next_compact_chunk(&huge, 0, 220).expect("bounded");
+    assert_eq!(cnt, 1);
+    assert_eq!(nxt, 1);
+    assert!(
+        bounded.chars().count() <= 220,
+        "len={}",
+        bounded.chars().count()
+    );
+    assert!(bounded.contains("HEAD_FACT"), "{bounded}");
+    assert!(bounded.contains("TAIL_CONSTRAINT"), "{bounded}");
+    assert!(bounded.contains("chars omitted"), "{bounded}");
 }
