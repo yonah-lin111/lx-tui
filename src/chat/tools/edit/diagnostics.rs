@@ -159,14 +159,24 @@ pub(super) fn format_closest_mismatch(
         display_start + 1,
         display_end
     ));
+    let mut control_char_lines: Vec<String> = Vec::new();
     for (idx, line) in lines
         .iter()
         .enumerate()
         .take(display_end)
         .skip(display_start)
     {
+        if line.contains('\t') || line.contains('\r') {
+            control_char_lines.push((idx + 1).to_string());
+        }
         let clipped = clip_chars(line, MAX_CLOSEST_LINE_CHARS);
         out.push(format!("  {}: {clipped}", idx + 1));
+    }
+    if !control_char_lines.is_empty() {
+        out.push(format!(
+            "Note: line(s) {} contain literal TAB (\\t) or CR (\\r); match the exact control characters or check escapes.",
+            control_char_lines.join(", ")
+        ));
     }
     Some(out.join("\n"))
 }

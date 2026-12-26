@@ -71,7 +71,7 @@ fn parse_edit_ops(args: &Args) -> ToolResult<(Vec<EditOp>, bool)> {
         let old_string = args.required_text("old_string")?;
         if old_string.is_empty() {
             return Err(ToolFailure::invalid(
-                "old_string must not be empty; use write to create or overwrite a file",
+                "old_string must not be empty; include 2-3 surrounding anchor lines from the target location in old_string instead of rewriting the whole file",
             ));
         }
         let new_string = args.required_text("new_string")?;
@@ -132,7 +132,7 @@ fn parse_edit_ops(args: &Args) -> ToolResult<(Vec<EditOp>, bool)> {
         };
         if old_string.is_empty() {
             return Err(ToolFailure::invalid(format!(
-                "{label}.old_string must not be empty; use write to create or overwrite a file"
+                "{label}.old_string must not be empty; include 2-3 surrounding anchor lines from the target location in old_string instead of rewriting the whole file"
             )));
         }
         let new_string = match obj.get("new_string") {
@@ -312,6 +312,11 @@ fn run_locked(
                     "\nHint: new_string is already present in {} (around line {applied_line}); this edit may already have been applied.",
                     path::display(target)
                 ));
+                if is_batch && ops.len() > 1 {
+                    message.push_str(
+                        " The entire edits[] batch was rolled back; drop this already-applied item and retry only the remaining edits.",
+                    );
+                }
             }
             if let Some(closest) = format_closest_mismatch(&current_lines, &expected_lines, target)
             {
