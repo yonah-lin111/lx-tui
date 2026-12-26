@@ -13,7 +13,6 @@ fn rows_layout(rows: Vec<(&str, bool)>) -> BoundTodoLayout {
             .map(|(text, hard_break)| BoundTodoRow::Item {
                 text: text.into(),
                 status: TodoStatus::Todo,
-                grouped: false,
                 prefix: "• ",
                 hard_break,
                 item_index: 0,
@@ -86,21 +85,7 @@ fn hard_break_and_group_members_join_with_newline() {
         Some("first line\nsecond line")
     );
 
-    let mut group = rows_layout(vec![("step one", true), ("step two", true)]);
-    if let Some(BoundTodoRow::Item {
-        grouped, prefix, ..
-    }) = group.rows.first_mut()
-    {
-        *grouped = true;
-        *prefix = "• ";
-    }
-    if let Some(BoundTodoRow::Item {
-        grouped, prefix, ..
-    }) = group.rows.get_mut(1)
-    {
-        *grouped = true;
-        *prefix = "• ";
-    }
+    let group = rows_layout(vec![("step one", true), ("step two", true)]);
     let picked = selection((0, 0), (1, 7));
     assert_eq!(
         selection_text(&group, &picked).as_deref(),
@@ -339,7 +324,6 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
             BoundTodoRow::Item {
                 text: "alpha ".into(),
                 status: TodoStatus::Todo,
-                grouped: true,
                 prefix: "• ",
                 hard_break: true,
                 item_index: 0,
@@ -348,7 +332,6 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
             BoundTodoRow::Item {
                 text: "beta".into(),
                 status: TodoStatus::Todo,
-                grouped: true,
                 prefix: "  ",
                 hard_break: false,
                 item_index: 0,
@@ -357,7 +340,6 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
             BoundTodoRow::Item {
                 text: "中文".into(),
                 status: TodoStatus::Todo,
-                grouped: true,
                 prefix: "• ",
                 hard_break: true,
                 item_index: 1,
@@ -366,7 +348,6 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
             BoundTodoRow::Item {
                 text: "a".into(),
                 status: TodoStatus::Done,
-                grouped: true,
                 prefix: "• ",
                 hard_break: true,
                 item_index: 2,

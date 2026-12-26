@@ -182,7 +182,6 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
         BoundTodoRow::Item {
             text,
             status: TodoStatus::InProgress,
-            grouped: true,
             prefix: "• ",
             hard_break: true,
             item_index: 0,
@@ -195,7 +194,6 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
         BoundTodoRow::Item {
             text,
             status: TodoStatus::InProgress,
-            grouped: true,
             prefix: "• ",
             hard_break: true,
             item_index: 1,
@@ -208,7 +206,6 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
         BoundTodoRow::Item {
             text,
             status: TodoStatus::InProgress,
-            grouped: true,
             prefix: "• ",
             hard_break: true,
             item_index: 2,
@@ -238,7 +235,6 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
         &single_layout.rows[0],
         BoundTodoRow::Item {
             text,
-            grouped: false,
             prefix: "• ",
             item_index: 0,
             prefix_offset: Some(0),

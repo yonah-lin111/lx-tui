@@ -768,7 +768,6 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         rows: vec![BoundTodoRow::Item {
             text: "a中文".into(),
             status: TodoStatus::Todo,
-            grouped: false,
             prefix: "• ",
             hard_break: true,
             item_index: 0,
@@ -807,7 +806,6 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         rows: vec![BoundTodoRow::Item {
             text: "中".into(),
             status: TodoStatus::Todo,
-            grouped: false,
             prefix: "• ",
             hard_break: true,
             item_index: 0,

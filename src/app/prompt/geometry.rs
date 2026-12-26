@@ -69,7 +69,6 @@ pub enum BoundTodoRow {
     Item {
         text: String,
         status: TodoStatus,
-        grouped: bool,
         /// 位于块左缘 `block_x` 的 2 列前缀（首行 `"• "`，续行 `"  "`）。
         prefix: &'static str,
         /// 该视觉行是否以硬换行开始（条目首行或源文本 `\n` 之后）；false 表示同一条目的软折行续行。
@@ -110,11 +109,11 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
             rows.push(BoundTodoRow::Missing);
         }
         ResolvedTodoBinding::Item { record, .. } => {
-            push_todo_item_rows(&mut rows, record, false, 0, text_w);
+            push_todo_item_rows(&mut rows, record, 0, text_w);
         }
         ResolvedTodoBinding::Group { records, .. } => {
             for (member_idx, record) in records.iter().enumerate() {
-                push_todo_item_rows(&mut rows, record, true, member_idx, text_w);
+                push_todo_item_rows(&mut rows, record, member_idx, text_w);
             }
         }
     }
@@ -124,7 +123,6 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
 fn push_todo_item_rows(
     rows: &mut Vec<BoundTodoRow>,
     record: &crate::db::todo::TodoRecord,
-    grouped: bool,
     item_index: usize,
     text_w: usize,
 ) {
@@ -138,7 +136,6 @@ fn push_todo_item_rows(
         rows.push(BoundTodoRow::Item {
             text,
             status: record.status,
-            grouped,
             prefix,
             hard_break,
             item_index,
