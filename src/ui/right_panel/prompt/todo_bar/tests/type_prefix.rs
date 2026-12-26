@@ -362,5 +362,5 @@ fn prompt_todo_bar_colors_type_prefixes_in_grouped_items_after_branches() {
     );
     assert!(r3_prefix.iter().all(|(_, fg, m)| *fg == add_color
         && m.contains(Modifier::DIM)
-        && !m.contains(Modifier::CROSSED_OUT)));
+        && m.contains(Modifier::CROSSED_OUT)));
 }

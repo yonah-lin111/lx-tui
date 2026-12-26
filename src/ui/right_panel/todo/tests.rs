@@ -409,7 +409,7 @@ fn selected_row_uses_selection_style_without_inheriting_border_accent() {
 }
 
 #[test]
-fn done_row_is_muted_without_strikethrough() {
+fn done_row_strikes_text_while_keeping_checkbox_unstruck() {
     let mut state = AppState::demo();
     let area = panel(38);
     state
@@ -418,12 +418,25 @@ fn done_row_is_muted_without_strikethrough() {
 
     let (buffer, _) = render_panel(&state, area);
     let list = list_rect(area);
+    // `[x]` 状态框压暗但不带删除线（第 0 列是焦点标记，第 1 列是空格，第 2..5 列为 `[x]`）。
+    let status_x = list.x.saturating_add(2);
+    for offset in 0..3u16 {
+        let cell = &buffer[(status_x.saturating_add(offset), list.y)];
+        assert!(
+            cell.modifier.contains(Modifier::DIM),
+            "已完成状态框应弱化: {cell:?}"
+        );
+        assert!(
+            !cell.modifier.contains(Modifier::CROSSED_OUT),
+            "已完成状态框 `[x]` 不应带删除线: {cell:?}"
+        );
+    }
     let text_x = row_text_x(list);
     for offset in 0..u16::try_from("finished".len()).unwrap_or(u16::MAX) {
         let cell = &buffer[(text_x.saturating_add(offset), list.y)];
         assert!(
-            !cell.modifier.contains(Modifier::CROSSED_OUT),
-            "已完成行正文不应带删除线: {cell:?}"
+            cell.modifier.contains(Modifier::CROSSED_OUT),
+            "已完成行正文应带删除线: {cell:?}"
         );
         assert!(
             cell.modifier.contains(Modifier::DIM),

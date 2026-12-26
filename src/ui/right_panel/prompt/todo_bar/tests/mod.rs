@@ -693,7 +693,7 @@ fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
         );
     }
 
-    // InProgress 项圆点与正文均保持默认色（不再整行黄色）；Done 末项圆点与正文均为压暗灰色（不带删除线）。
+    // InProgress 项圆点与正文均保持默认色（不再整行黄色）；Done 末项圆点压暗不加删除线，正文压暗并带删除线。
     let default_fg = style::text().fg.unwrap_or(Color::Reset);
     let active_bullet = &buf[(block_x, area.y + 2)];
     assert_eq!(active_bullet.fg, default_fg);
@@ -705,7 +705,7 @@ fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
     assert!(!done_bullet.modifier.contains(Modifier::CROSSED_OUT));
     let done_text = &buf[(block_x + 2, area.y + 3)];
     assert!(done_text.modifier.contains(Modifier::DIM));
-    assert!(!done_text.modifier.contains(Modifier::CROSSED_OUT));
+    assert!(done_text.modifier.contains(Modifier::CROSSED_OUT));
 
     assert_eq!(
         line_string(&buf, paint, area.y),

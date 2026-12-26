@@ -273,11 +273,11 @@ fn status_style(status: TodoStatus) -> Style {
     }
 }
 
-/// 行文本样式：未完成与进行中保持默认正文色（仅 `[~]` 状态框高亮黄色），已完成压暗。
+/// 行文本样式：未完成与进行中保持默认正文色（仅 `[~]` 状态框高亮黄色），已完成压暗并加删除线。
 fn text_style(status: TodoStatus) -> Style {
     match status {
         TodoStatus::Todo | TodoStatus::InProgress => style::text(),
-        TodoStatus::Done => style::todo_status_done(),
+        TodoStatus::Done => style::todo_text_done(),
     }
 }
 

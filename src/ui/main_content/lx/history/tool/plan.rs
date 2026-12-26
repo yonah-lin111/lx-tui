@@ -195,11 +195,11 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     for (step, status) in &view.steps {
         let marker = text::agent::plan_marker(*status);
-        // 与右侧 Todo 与 Prompt Todo 条目样式统一：`[ ]` 默认正文色、`[~]` 黄色、`[x]` 灰色（无删除线）。
+        // 与右侧 Todo 与 Prompt Todo 条目样式统一：`[ ]` 默认正文色、`[~]` 黄色、`[x]` 灰色无删除线，已完成正文压暗加删除线。
         let (marker_style, step_style) = match status {
             PlanStepView::Pending => (style::todo_status_open(), style::text()),
             PlanStepView::InProgress => (style::todo_status_active(), style::todo_status_active()),
-            PlanStepView::Completed => (style::todo_status_done(), style::todo_status_done()),
+            PlanStepView::Completed => (style::todo_status_done(), style::todo_text_done()),
         };
         let cleaned = single_line(step, EXPLANATION_SAMPLE_CHARS);
         if !can_hang {
@@ -218,7 +218,7 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
                 ]);
             } else {
                 lines.push(vec![
-                    Segment::new(hang_pad.clone(), step_style),
+                    Segment::new(hang_pad.clone(), style::text()),
                     Segment::new(chunk, step_style),
                 ]);
             }
