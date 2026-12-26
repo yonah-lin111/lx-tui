@@ -71,7 +71,7 @@ fn parse_edit_ops(args: &Args) -> ToolResult<(Vec<EditOp>, bool)> {
         let old_string = args.required_text("old_string")?;
         if old_string.is_empty() {
             return Err(ToolFailure::invalid(
-                "old_string must not be empty; include 2-3 surrounding anchor lines from the target location in old_string instead of rewriting the whole file",
+                "old_string must not be empty; include 2-3 surrounding anchor lines from the target location in old_string, or use write for an empty/new file",
             ));
         }
         let new_string = args.required_text("new_string")?;
@@ -132,7 +132,7 @@ fn parse_edit_ops(args: &Args) -> ToolResult<(Vec<EditOp>, bool)> {
         };
         if old_string.is_empty() {
             return Err(ToolFailure::invalid(format!(
-                "{label}.old_string must not be empty; include 2-3 surrounding anchor lines from the target location in old_string instead of rewriting the whole file"
+                "{label}.old_string must not be empty; include 2-3 surrounding anchor lines from the target location in old_string, or use write for an empty/new file"
             )));
         }
         let new_string = match obj.get("new_string") {
@@ -260,8 +260,13 @@ fn run_locked(
     };
 
     let before_bytes = before_image.bytes.clone();
+    let has_stray_cr = before_bytes
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'\r' && before_bytes.get(i + 1) != Some(&b'\n'));
     let source = SourceText::parse(&before_bytes)?;
-    let mut lf_working = build_lf_view(&source);
+    let lf_original = build_lf_view(&source);
+    let mut lf_working = lf_original.clone();
     let mut skipped_noops: Vec<usize> = Vec::new();
     let batch_multi = is_batch && ops.len() > 1;
 
@@ -307,16 +312,21 @@ fn run_locked(
                     "\nHint: old_string appears to include line-number prefixes (e.g. \"12: \") from read output. Strip the line-number prefixes and pass verbatim file text.",
                 );
             }
-            if let Some(applied_line) = detect_already_applied(&lf_working, &lf_new) {
+            if let Some(applied_line) = detect_already_applied(&lf_original, &lf_new) {
                 message.push_str(&format!(
                     "\nHint: new_string is already present in {} (around line {applied_line}); this edit may already have been applied.",
                     path::display(target)
                 ));
-                if is_batch && ops.len() > 1 {
+                if batch_multi {
                     message.push_str(
                         " The entire edits[] batch was rolled back; drop this already-applied item and retry only the remaining edits.",
                     );
                 }
+            }
+            if has_stray_cr {
+                message.push_str(
+                    "\nNote: target file contains standalone CR (\\r) line breaks; verify line endings before retrying.",
+                );
             }
             if let Some(closest) = format_closest_mismatch(&current_lines, &expected_lines, target)
             {

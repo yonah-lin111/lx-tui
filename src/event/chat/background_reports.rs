@@ -179,10 +179,13 @@ pub(crate) fn collect_pending(
             if let Some(ms) = item.duration_ms {
                 meta.push(("duration".to_string(), format_duration_attr(ms)));
             }
+            let output_truncated =
+                item.output.len() >= 48 * 1024 || item.output.contains("lines omitted");
             let model_body = match crate::chat::tools::summarize_shell_verification(
                 &item.state,
                 item.exit_code,
                 &item.output,
+                output_truncated,
             ) {
                 Some(summary) => format!("[verification_summary: {summary}]\n{}", item.output),
                 None => item.output.clone(),

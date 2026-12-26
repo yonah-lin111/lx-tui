@@ -629,45 +629,67 @@ fn web_search_text_summary_and_json() {
 
 #[test]
 fn shell_verification_summary_distinguishes_zero_tests_compile_errors_failures_and_timeout() {
-    // P9/P17：exit 0 但全部 suite 为 0 passed; 0 failed -> 明确标注 No tests matched。
+    // P9/P17：exit 0 但全部 suite 为 0 passed; 0 failed; 0 ignored -> 明确标注 No tests matched。
     let zero_out = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8800 filtered out\n";
-    let zero_summary = summarize_shell_verification("exited", Some(0), zero_out)
+    let zero_summary = summarize_shell_verification("exited", Some(0), zero_out, false)
         .expect("zero matched tests must warn");
     assert!(zero_summary.contains("No tests matched"));
 
-    // 多 suite 中只要有一个 suite 跑过测试，就不误报 No tests matched，并给出总通过汇总。
+    // 截断输出末尾仅剩 0 passed; 0 failed 时不得误报 No tests matched。
+    assert!(summarize_shell_verification("exited", Some(0), zero_out, true).is_none());
+
+    // 全部用例被 ignored 时也不误报 No tests matched。
+    let ignored_out = "running 5 tests\ntest result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out\n";
+    assert!(summarize_shell_verification("exited", Some(0), ignored_out, false).is_none());
+
+    // 多 suite 中只要有一个 suite 跑过测试且全部 ok/0 failed，给出总通过汇总。
     let mixed_out = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored\n\
                      running 3 tests\ntest result: ok. 3 passed; 0 failed; 0 ignored\n";
-    let mixed_summary =
-        summarize_shell_verification("exited", Some(0), mixed_out).expect("multi-suite rollup");
+    let mixed_summary = summarize_shell_verification("exited", Some(0), mixed_out, false)
+        .expect("multi-suite rollup");
     assert!(!mixed_summary.contains("No tests matched"));
-    assert!(mixed_summary.contains("2 test suites passed (3 passed, 0 failed)"));
+    assert!(mixed_summary.contains("all 2 test suites passed (3 passed, 0 failed)"));
+
+    // P1-1 回归：exit 0（如 `cargo test || true`）但含 FAILED 套件时绝不谎报 0 failed。
+    let masked_fail_out = "test result: FAILED. 2 passed; 1 failed; 0 ignored\n\
+                           test result: ok. 3 passed; 0 failed; 0 ignored\n";
+    let masked_summary = summarize_shell_verification("exited", Some(0), masked_fail_out, false)
+        .expect("masked failure must warn");
+    assert!(masked_summary.contains("1 failed"));
+    assert!(!masked_summary.contains("0 failed"));
 
     // sh_12 场景：编译/配置结构体缺字段（exit 101）。
     let compile_out = "error[E0063]: missing field `base_url` in initializer of `ProviderConfig`\n  --> src/config/tests.rs:42:5\n";
-    let compile_summary = summarize_shell_verification("exited", Some(101), compile_out)
+    let compile_summary = summarize_shell_verification("exited", Some(101), compile_out, false)
         .expect("compile error summary");
     assert!(compile_summary.contains("exit 101"));
     assert!(compile_summary.contains("error[E0063]"));
 
-    // sh_32 场景：两个失败测试，必须同时列出失败测试名与 test result 摘要。
+    // sh_32 场景（含真实 Cargo 尾行 `error: test failed`）：绝不能被 `error:` 抢先吞掉失败测试列表！
     let fail_out = "running 4 tests\n\
                     test work_mode::tests::build_review_keeps_plan ... FAILED\n\
                     test work_mode::tests::plan_blocks_write ... FAILED\n\
-                    test result: FAILED. 2 passed; 2 failed; 0 ignored\n";
-    let fail_summary =
-        summarize_shell_verification("exited", Some(101), fail_out).expect("test failure summary");
+                    test result: FAILED. 2 passed; 2 failed; 0 ignored\n\
+                    error: test failed, to rerun pass `--lib`\n";
+    let fail_summary = summarize_shell_verification("exited", Some(101), fail_out, false)
+        .expect("test failure summary");
     assert!(fail_summary.contains("exit 101"));
     assert!(fail_summary.contains("work_mode::tests::build_review_keeps_plan"));
     assert!(fail_summary.contains("work_mode::tests::plan_blocks_write"));
     assert!(fail_summary.contains("2 passed; 2 failed"));
 
-    // 超时与中断各自给出明确英文摘要。
+    // 普通非零退出、取消/停止、超时与中断各自给出明确英文摘要。
+    let plain_nonzero = summarize_shell_verification("exited", Some(1), "no match\n", false)
+        .expect("plain non-zero summary");
+    assert!(plain_nonzero.contains("exit code 1"));
+    let cancelled_summary =
+        summarize_shell_verification("cancelled", None, "", false).expect("cancelled summary");
+    assert!(cancelled_summary.contains("stopped/cancelled"));
     let timeout_summary =
-        summarize_shell_verification("timed_out", None, "").expect("timeout summary");
+        summarize_shell_verification("timed_out", None, "", false).expect("timeout summary");
     assert!(timeout_summary.contains("timed out"));
     let interrupted_summary =
-        summarize_shell_verification("interrupted", None, "").expect("interrupted summary");
+        summarize_shell_verification("interrupted", None, "", false).expect("interrupted summary");
     assert!(interrupted_summary.contains("interrupted"));
 }
 

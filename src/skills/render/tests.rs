@@ -79,6 +79,10 @@ fn name_first_budget_keeps_all_skill_names_before_dropping_entries() {
             "missing skill-{index:02} in catalog"
         );
     }
+    assert!(
+        text.contains("read `SKILL.md` to confirm relevance."),
+        "shortened/omitted description mode must notify model: {text}"
+    );
     assert!(text.chars().count() <= MAX_CATALOG_CHARS);
 }
 

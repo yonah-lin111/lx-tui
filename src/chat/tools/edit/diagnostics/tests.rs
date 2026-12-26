@@ -122,7 +122,11 @@ fn closest_mismatch_flags_lines_containing_literal_tab() {
     let msg = format_closest_mismatch(&lines, &expected, Path::new("tests/mini_taskq.rs"))
         .expect("closest match");
     assert!(
-        msg.contains("Note: line(s) 2 contain literal TAB (\\t) or CR (\\r)"),
+        msg.contains("Note: line(s) 2 contain literal TAB (\\t);"),
         "{msg}"
+    );
+    assert!(
+        !msg.contains("literal CR"),
+        "TAB-only line should not claim literal CR: {msg}"
     );
 }

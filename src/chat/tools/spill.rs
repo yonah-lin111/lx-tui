@@ -194,19 +194,36 @@ pub fn format_spilled_preview(path: &Path, content: &str) -> String {
     )
 }
 
-/// 从被省略的中段输出中提取高信号错误/失败诊断行（受行数与 UTF-8 字节上限约束）。
+/// 从被省略的中段输出中提取高信号错误/失败诊断行（分级优先保留错误与失败，去重相邻重复行，受行数与 UTF-8 字节上限约束）。
 fn extract_middle_diagnostics(middle: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut kept = 0usize;
+    let mut high_priority: Vec<&str> = Vec::new();
+    let mut low_priority: Vec<&str> = Vec::new();
     for line in middle.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || !is_diagnostic_line(trimmed) {
+        if trimmed.is_empty() {
             continue;
         }
-        if kept >= SPILL_DIAGNOSTIC_MAX_LINES {
-            break;
+        if is_high_priority_diagnostic_line(trimmed) {
+            if high_priority.last().copied() != Some(trimmed) {
+                high_priority.push(trimmed);
+            }
+        } else if is_low_priority_diagnostic_line(trimmed)
+            && low_priority.last().copied() != Some(trimmed)
+        {
+            low_priority.push(trimmed);
         }
-        let clipped = take_head_utf8(trimmed, 240);
+    }
+    let mut out = String::new();
+    for trimmed in high_priority
+        .into_iter()
+        .chain(low_priority)
+        .take(SPILL_DIAGNOSTIC_MAX_LINES)
+    {
+        let clipped = if trimmed.len() > 240 {
+            format!("{}…", take_head_utf8(trimmed, 237))
+        } else {
+            trimmed.to_string()
+        };
         let needed = clipped.len() + usize::from(!out.is_empty());
         if out.len() + needed > SPILL_DIAGNOSTIC_BYTES {
             break;
@@ -214,20 +231,22 @@ fn extract_middle_diagnostics(middle: &str) -> Option<String> {
         if !out.is_empty() {
             out.push('\n');
         }
-        out.push_str(clipped);
-        kept += 1;
+        out.push_str(&clipped);
     }
     if out.is_empty() { None } else { Some(out) }
 }
 
-fn is_diagnostic_line(line: &str) -> bool {
+fn is_high_priority_diagnostic_line(line: &str) -> bool {
     line.contains("error[E")
         || line.starts_with("error:")
         || line.contains("FAILED")
         || line.contains("panicked at")
-        || line.starts_with("test result:")
         || line.starts_with("thread '")
         || line.contains("assertion ")
+}
+
+fn is_low_priority_diagnostic_line(line: &str) -> bool {
+    line.starts_with("test result:")
 }
 
 fn take_head_utf8(text: &str, max_bytes: usize) -> &str {

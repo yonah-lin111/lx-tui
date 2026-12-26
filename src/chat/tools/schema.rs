@@ -51,7 +51,8 @@ static TOOLS: [ToolSpec; 24] = [
     ToolSpec::new(
         "write",
         "Create or overwrite a UTF-8 file (`content` is the full body; never appends; creates parent dirs). \
-         Prefer `edit` for partial changes. Must target the active session working directory (call `change_directory` first for another worktree/repo).",
+         Prefer `edit` for partial changes; overwriting an existing non-empty file requires prior read/reference in this session. \
+         Must target the active session working directory (call `change_directory` first for another worktree/repo).",
         write_parameters,
     ),
     ToolSpec::new(
