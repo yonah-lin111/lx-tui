@@ -60,7 +60,7 @@ pub fn busy_plan_entry_blocker(state: &AppState, pane: PaneId) -> Option<&'stati
     None
 }
 
-/// 拦截直接敲入的 `/plan [task]` 或 `/build`（在排队/steer 之前执行，确保忙时拒绝而不被误发）。
+/// 拦截直接敲入的 `/plan [task]` 或 `/build [note]`（首行首词触发，支持多行正文；在排队/steer 之前执行，确保忙时拒绝而不被误发）。
 pub fn try_submit_work_mode_command(state: &mut AppState, pane: PaneId) -> bool {
     let raw = {
         let Some(target) = state.pane_anywhere(pane) else {
@@ -70,18 +70,13 @@ pub fn try_submit_work_mode_command(state: &mut AppState, pane: PaneId) -> bool 
         {
             return false;
         }
-        target.lx.input.trim().to_string()
+        target.lx.input.clone()
     };
-    if raw == "/plan" {
-        return apply_plan_command(state, pane, None);
+    if let Some(task) = crate::app::state::lx::slash::parse_plan_command(&raw) {
+        return apply_plan_command(state, pane, task);
     }
-    if let Some(rest) = raw.strip_prefix("/plan ") {
-        let task = rest.trim();
-        let opt = (!task.is_empty()).then_some(task);
-        return apply_plan_command(state, pane, opt);
-    }
-    if raw == "/build" {
-        return apply_build_command(state, pane);
+    if let Some(note) = crate::app::state::lx::slash::parse_build_command(&raw) {
+        return apply_build_command_with_note(state, pane, note);
     }
     false
 }
@@ -179,8 +174,18 @@ pub fn apply_plan_command(state: &mut AppState, pane: PaneId, task: Option<&str>
     true
 }
 
-/// 执行 `/build`：复用独立审批面板，绝不直接改枚举放行。
+/// 执行裸 `/build`：复用独立审批面板，绝不直接改枚举放行。
 pub fn apply_build_command(state: &mut AppState, pane: PaneId) -> bool {
+    apply_build_command_with_note(state, pane, None)
+}
+
+/// 执行 `/build [note]`：若携带单行或多行附言，剥离 `/build` 命令头并将附言保留在输入框中，
+/// 供审批面板确认时自动作为 `custom_message` 透传（取消或仅切回 Build 时同样不丢稿）。
+pub fn apply_build_command_with_note(
+    state: &mut AppState,
+    pane: PaneId,
+    note: Option<&str>,
+) -> bool {
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
@@ -190,7 +195,11 @@ pub fn apply_build_command(state: &mut AppState, pane: PaneId) -> bool {
     if target.lx.work_mode == WorkMode::Build {
         if let Some(t) = state.pane_mut_anywhere(pane) {
             t.lx.slash = None;
-            t.lx.clear();
+            if let Some(text) = note {
+                t.lx.replace_input(text);
+            } else {
+                t.lx.clear();
+            }
         }
         crate::app::update::show_lx_toast(
             state,
@@ -208,7 +217,11 @@ pub fn apply_build_command(state: &mut AppState, pane: PaneId) -> bool {
     let pending = target.lx.pending_build_review.clone();
     let has_bound_docs = !target.lx.plan_bound_docs.is_empty();
     if let Some(t) = state.pane_mut_anywhere(pane) {
-        t.lx.clear();
+        if let Some(text) = note {
+            t.lx.replace_input(text);
+        } else {
+            t.lx.clear();
+        }
     }
     if let Some(req) = pending {
         open_build_review_panel(state, pane, req);

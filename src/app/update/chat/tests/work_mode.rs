@@ -896,3 +896,55 @@ fn build_review_stay_in_plan_then_send_does_not_reopen_panel() {
         "仅在模型重新调用 request_build 时才应再弹出 Build Approval 面板"
     );
 }
+
+#[test]
+fn multiline_plan_and_build_commands_submit_and_preserve_notes() {
+    let mut state = ready_state("work-mode-multiline-slash");
+    let pane = focus_pane(&state);
+
+    // 1. `/plan\n多行任务` 在 Build 下切入 Plan 并发送多行正文
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("/plan\nfirst line\nsecond line");
+    assert!(crate::app::update::try_send(&mut state, pane));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.work_mode,
+        WorkMode::Plan
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::BeginChatTurn { draft, .. } if draft == "first line\nsecond line"
+    )));
+
+    // 2. `line 1\n/plan` 与 `line 1\n/build` 按普通消息发送，不拦截为命令
+    state.effects.clear();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("line 1\n/build");
+    assert!(!crate::app::update::chat::work_mode::try_submit_work_mode_command(&mut state, pane));
+
+    // 3. `/build\n多行附言` 在 Plan 下打开面板并剥离 `/build`、保留多行附言作草稿
+    let req = BuildReviewRequest {
+        request_id: "rev-ml-1".into(),
+        session_id: "sess-ml-1".into(),
+        epoch: 1,
+        title: "Multiline build note".into(),
+        body: ReviewBody::Proposal {
+            text: "Plan".into(),
+        },
+        content_version: "verml1234567".into(),
+    };
+    {
+        let t = state.pane_mut_anywhere(pane).expect("pane");
+        t.lx.pending_build_review = Some(req);
+        t.lx.replace_input("/build\nfocus core\nadd tests");
+    }
+    assert!(crate::app::update::chat::work_mode::try_submit_work_mode_command(&mut state, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(matches!(target.lx.slash, Some(SlashPanel::BuildReview(_))));
+    assert_eq!(target.lx.input, "focus core\nadd tests");
+}
