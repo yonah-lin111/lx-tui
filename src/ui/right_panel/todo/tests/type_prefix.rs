@@ -75,6 +75,14 @@ fn row_prefix_uses_type_color_for_every_status() {
             .all(|(_, fg, _)| *fg == Color::Indexed(TodoTypeColor::Red.ansi_256())),
         "进行中的前缀仍使用类型色（不被状态强调色覆盖）: {active:?}"
     );
+    // 进行中条目的 `<type>:` 之后正文保持默认色（不再整行黄色）。
+    let active_body = &buffer[(row_text_x(list) + 5, list.y + 1)];
+    assert_eq!(active_body.symbol(), "a");
+    assert_eq!(
+        active_body.fg,
+        crate::ui::style::text().fg.unwrap_or(Color::Reset),
+        "进行中条目前缀后的正文应保持默认色: {active_body:?}"
+    );
 
     let done = colored_prefix(&buffer, list, list.y + 2, 4);
     assert!(

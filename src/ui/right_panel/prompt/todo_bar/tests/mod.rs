@@ -985,4 +985,28 @@ fn single_item_centers_horizontally_within_container_width() {
     assert_eq!(buf[(expected_x + 7, area.y)].symbol(), "l");
     assert_eq!(buf[(expected_x - 1, area.y)].symbol(), " ");
     assert_eq!(buf[(expected_x + 8, area.y)].symbol(), " ");
+
+    // 单条进行中绑定 Todo：仅分割线 `[~]` 黄色，正文与 `•` 均保持默认色。
+    let ip_resolved = item_resolved("g-2", "active", TodoStatus::InProgress, TodoPriority::P1);
+    let ip_layout = bound_todo_layout(&ip_resolved, area.width);
+    let ip_buf = render_with(
+        panel,
+        divider,
+        Some(area),
+        &ip_resolved,
+        &ip_layout,
+        0,
+        1,
+        false,
+        None,
+    );
+    let tilde_x = (divider.x..divider.right())
+        .find(|&x| ip_buf[(x, divider.y)].symbol() == "~")
+        .expect("divider in-progress tilde");
+    assert_eq!(ip_buf[(tilde_x, divider.y)].fg, Color::Yellow);
+    let default_fg = style::text().fg.unwrap_or(Color::Reset);
+    assert_eq!(ip_buf[(expected_x, area.y)].symbol(), "•");
+    assert_eq!(ip_buf[(expected_x, area.y)].fg, default_fg);
+    assert_eq!(ip_buf[(expected_x + 2, area.y)].symbol(), "a");
+    assert_eq!(ip_buf[(expected_x + 2, area.y)].fg, default_fg);
 }

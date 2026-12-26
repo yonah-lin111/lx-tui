@@ -10,8 +10,9 @@ use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 use crate::ui::{style, text, widgets};
 
 use super::{
-    MAX_TODO_ITEM_ROWS, VisibleItem, display_record, layout_visible_items, list_index, row_branch_x,
-    row_priority_x, row_status_x, row_text_x, text_width, write_cell, write_string_in,
+    MAX_TODO_ITEM_ROWS, VisibleItem, display_record, layout_visible_items, list_index,
+    row_branch_x, row_priority_x, row_status_x, row_text_x, text_width, write_cell,
+    write_string_in,
 };
 
 /// 显示层条目（含正在组内新建的幽灵行槽位）在列表中的聚合角色。
@@ -29,11 +30,6 @@ pub(super) enum DisplayGroupRole {
 }
 
 impl DisplayGroupRole {
-    /// 是否属于聚合组子项（`count >= 2`）。
-    pub(super) fn is_grouped(self) -> bool {
-        matches!(self, Self::Member { .. })
-    }
-
     /// 是否承载整组唯一的状态框 `[ ]` 与组级优先级徽标：单条恒为真；聚合组固定锚定在首条（`offset == 0`）。
     pub(super) fn is_status_anchor(self) -> bool {
         match self {

@@ -436,6 +436,38 @@ fn dragging_source_row_suppresses_hover_selection_background() {
         "被悬停的目标合并行应铺选中高亮底色: {row1_cell:?}"
     );
 
+    // 进行中条目作为拖拽源时，[~] 状态框与正文同样全部置灰。
+    let ip0 = TodoRecord::new_on(
+        &today,
+        "active src",
+        TodoStatus::InProgress,
+        TodoPriority::P1,
+        0,
+    );
+    let ip0_id = ip0.id.clone();
+    let ip1 = TodoRecord::new_on(&today, "target", TodoStatus::Todo, TodoPriority::P2, 1);
+    state.todo.replace(vec![ip0, ip1]);
+    state.todo_drag = Some(crate::app::state::TodoDrag {
+        source_id: ip0_id,
+        from_display: 0,
+        pressed_at: std::time::Instant::now(),
+        dragging: true,
+        target_index: Some(1),
+    });
+    let (ip_buf, _) = render_panel(&state, area);
+    assert!(
+        ip_buf[(row_status_x(list) + 1, list.y)]
+            .modifier
+            .contains(Modifier::DIM),
+        "拖拽中的进行中条目 [~] 应置灰"
+    );
+    assert!(
+        ip_buf[(list.x + 9, list.y)]
+            .modifier
+            .contains(Modifier::DIM),
+        "拖拽中的进行中条目正文应置灰"
+    );
+
     // 状态锚点处于行内编辑态或组内新建幽灵行时，status_at 依然准确命中该锚点行。
     state.todo_drag = None;
     state.todo_hover = None;

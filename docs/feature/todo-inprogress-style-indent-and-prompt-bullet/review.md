@@ -1,6 +1,6 @@
 # 代码审查报告（Review）：Todo 进行中配色、P(n) 后缩进对齐与 Prompt 圆点列表格式
 
-> - **状态**：待修复（按 P0 → P3 顺序执行）
+> - **状态**：已全部修复并待最终验证
 > - **审查范围**：`dev..HEAD`（分支 `feat/todo-inprogress-style-indent-and-prompt-bullet`，工作区 `.worktrees/todo-inprogress-style-indent-and-prompt-bullet`）
 > - **审查方式**：3 路并行只读 `explorer`（Todo 列表与样式、Prompt Todo 栏与 `/addTodo`、文档与规范一致性）交叉核验
 > - **关联文档**：`design.md`、`task.md`

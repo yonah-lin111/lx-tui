@@ -972,12 +972,23 @@ fn todo_chooser_active_on_bound_other_preserves_selection_bg_and_aligns_with_cur
     let sel_fg = style::overlay_selection().fg.expect("selection fg");
     let sel_bg = style::overlay_selection().bg.expect("selection bg");
 
-    // active != current：第 0 项（BoundCurrent，2 行）保留左侧蓝色 ❯ 且无高亮底色。
+    // active != current：第 0 项（BoundCurrent + InProgress，2 行）保留左侧蓝色 ❯ 且无高亮底色；
+    // `[` `]` 为 Amber、`~` 为黄色，正文与子项连接符 `└` 保持默认色。
     let y0 = layout.content.y;
     let marker_x = find_col(y0, text::CURRENT_ITEM_MARKER);
     assert_eq!(buf[(marker_x, y0)].fg, accent_fg);
     assert_ne!(buf[(marker_x, y0)].bg, sel_bg);
     let bracket0_x = find_col(y0, "[~]");
+    let default_fg = style::text().fg.unwrap_or(Color::Reset);
+    assert_eq!(buf[(bracket0_x, y0)].fg, amber);
+    assert_eq!(buf[(bracket0_x + 1, y0)].fg, Color::Yellow);
+    assert_eq!(buf[(bracket0_x + 2, y0)].fg, amber);
+    let head0_x = find_col(y0, "current head");
+    assert_eq!(buf[(head0_x, y0)].fg, default_fg);
+    let conn0_x = find_col(y0 + 1, "└");
+    assert_eq!(buf[(conn0_x, y0 + 1)].fg, default_fg);
+    let tail0_x = find_col(y0 + 1, "current tail");
+    assert_eq!(buf[(tail0_x, y0 + 1)].fg, default_fg);
 
     // 第 1 项（BoundOther + active，2 行）：无 ❯，橙色 `[ ]` 与橙色 `[bound]` 保留选中底色，且列位置与第 0 项对齐。
     let y1 = layout.content.y + 2;
