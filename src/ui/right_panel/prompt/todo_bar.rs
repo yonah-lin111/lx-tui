@@ -1,5 +1,5 @@
 //! Prompt 编辑区底部固定 Todo 栏渲染与几何命中：分割线（`todo · [ ] · P(n)`）、
-//! `[✕]─[↗]─[▼]`/`[✕]─[↗]─[▲]` 解绑/跳转/折叠按钮、内容块水平居中单条/聚合组树形条目、正文拖选高亮与滚动条。
+//! `[✕]─[↗]─[▼]`/`[✕]─[↗]─[▲]` 解绑/跳转/折叠按钮、内容块水平居中圆点列表条目（`• ` / `"  "`）、正文拖选高亮与滚动条。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -108,7 +108,7 @@ fn binding_meta(resolved: &ResolvedTodoBinding) -> Option<(TodoStatus, TodoPrior
 }
 
 /// 绘制 `├todo · [ ] · P(n)──[✕]─[↗]─[▼]┤`（折叠态 `[✕]─[↗]─[▲]`，失效绑定为 `[✕]─[▼]`/`[✕]─[▲]`）分割线、
-/// 绑定 Todo 内容（单条、聚合组树形或失效占位）与正文拖选高亮。
+/// 绑定 Todo 内容（单条/聚合组统一圆点列表或失效占位）与正文拖选高亮。
 pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
     let TodoBarRender {
         panel,
@@ -253,7 +253,7 @@ pub fn paint_area(divider: Rect, area: Rect, total_rows: usize, visible_rows: us
 
 /// 屏幕坐标 → Todo 正文 `(layout 行, 文本列)`；不在可见正文行内时为 None。
 ///
-/// 列只统计正文文本：落在树形连接符/缩进或行尾留白时按最近文本边界吸附，
+/// 列只统计正文文本：落在圆点前缀/缩进或行尾留白时按最近文本边界吸附，
 /// 宽字符续格吸附到字符首列，保证选区端点永远落在完整字符上。
 pub fn text_cell_at(
     divider: Rect,
@@ -303,7 +303,7 @@ pub fn text_cell_at_clamped(
     text_pos(&paint, layout, index, column)
 }
 
-/// 把屏幕列换算成指定正文行的文本列（左侧连接符吸附到 0，右侧越界吸附到行尾）。
+/// 把屏幕列换算成指定正文行的文本列（左侧圆点前缀/缩进吸附到 0，右侧越界吸附到行尾）。
 fn text_pos(
     paint: &Rect,
     layout: &BoundTodoLayout,
@@ -323,7 +323,7 @@ fn text_pos(
     Some(TodoTextPos::new(index, snap_col(text, col)))
 }
 
-/// 屏幕坐标 → 按选区粒度计算 Todo 正文区起止位置；落在连接符、空白边距或失效占位时返回 None。
+/// 屏幕坐标 → 按选区粒度计算 Todo 正文区起止位置；落在圆点前缀/缩进、空白边距或失效占位时返回 None。
 #[allow(clippy::too_many_arguments)]
 pub fn unit_range_at(
     divider: Rect,
@@ -401,7 +401,7 @@ fn paint_divider_button(buf: &mut Buffer, area: Rect, label: &str) {
 
 /// 绘制 Todo 正文行：只对 `selected`（文本区字符起始列闭区间）内的字符套选区底色；
 /// 首行命中 `<type>:` 时未被选中的前缀字符改用类型色。
-/// 宽字符续格照常标记 `Skip`，连接符与缩进不在本函数范围内。
+/// 宽字符续格照常标记 `Skip`，圆点前缀与缩进不在本函数范围内。
 #[allow(clippy::too_many_arguments)]
 fn paint_body_row(
     buf: &mut Buffer,
@@ -459,7 +459,7 @@ fn paint_body_row(
 /// 计算 Todo 内容块在 `area` 内的整体水平居中起始列。
 ///
 /// 按整份 `layout.rows` 的最大视觉行宽计算（而非仅可见切片），确保上下滚动时整块不左右抖动；
-/// 聚合组通过 `row.text_offset()` 将树形连接符计入整块宽度，保证树形连线垂直对齐。
+/// 通过 `row.text_offset()` 将 `"• "` / `"  "` 前缀计入整块宽度，保证圆点与正文垂直对齐。
 pub fn todo_block_start_x(area: Rect, rows: &[BoundTodoRow]) -> u16 {
     let max_width = rows
         .iter()

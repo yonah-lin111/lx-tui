@@ -1141,11 +1141,11 @@ fn multiline_edit_keeps_top_click_stable_and_clamps_drag_coordinates() {
         Some(first_w + cont_w),
         "拖出列表右缘延伸到满宽行行尾（覆盖末字符）"
     );
-    // 拖拽进入续行左侧 6 列缩进区钳为该续行行首（first_w + cont_w），落在 cont_x 处命中该续行第 0 列：
+    // 拖拽进入续行左侧 9 列缩进区钳为该续行行首（first_w + cont_w），落在 cont_x 处命中该续行第 0 列：
     assert_eq!(
         edit_input_drag_char_at(area, &state, cont_x - 1, list.y + 1),
         Some(first_w + cont_w),
-        "拖入续行左侧 6 列缩进区钳为续行行首"
+        "拖入续行左侧 9 列缩进区钳为续行行首"
     );
     assert_eq!(
         edit_input_drag_char_at(area, &state, cont_x + 2, list.y + 1),
