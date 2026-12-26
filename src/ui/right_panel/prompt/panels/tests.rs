@@ -293,13 +293,19 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
         &command_items[0],
         CommandItem::TreeRow {
             status: "[~]",
+            status_style,
             badge: "P1",
             line1: "short task",
             bind_tag,
             sub1: None,
             sub2: None,
+            prefix_style,
+            text_style,
             ..
         } if *bind_tag == text::TODO_CHOOSER_TAG_CURRENT
+            && *status_style == crate::ui::style::todo_status_active()
+            && *text_style == crate::ui::style::text()
+            && *prefix_style == crate::ui::style::todo_status_open()
     ));
     assert!(matches!(
         &command_items[1],
@@ -308,7 +314,7 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
             badge: "P0",
             line1,
             sub1: Some(TreeSubLine {
-                prefix: "    ",
+                prefix: "       ",
                 text,
                 suffix: "",
                 ..
@@ -529,8 +535,8 @@ fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
     editor.insert_str("/addTodo");
     assert!(editor.slash_confirm());
 
-    // area.width = 40 → content_avail = 35 → first_w = 35 - 7 = 28，cont_w = 35 - 4 = 31，恰好 2 行满宽 = 59 列。
-    let exact_two_lines = format!("{}{}", "a".repeat(28), "b".repeat(31));
+    // area.width = 40 → content_avail = 35 → first_w = 35 - 7 = 28，cont_w = 35 - 7 = 28，恰好 2 行满宽 = 56 列。
+    let exact_two_lines = format!("{}{}", "a".repeat(28), "b".repeat(28));
     editor.set_todo_chooser_entries(vec![SlashItem::todo_entry(TodoChooserEntry {
         binding: PromptTodoBinding::Item("t10".into()),
         status: TodoStatus::Todo,
@@ -562,8 +568,8 @@ fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
         panic!("expected single 2-line TodoTree row, got {items:?}");
     };
     assert_eq!(*line1, "a".repeat(28));
-    assert_eq!(*line2, "b".repeat(31), "满两行文本不得被误截断追加省略号");
-    assert_eq!(*prefix, "    ");
+    assert_eq!(*line2, "b".repeat(28), "满两行文本不得被误截断追加省略号");
+    assert_eq!(*prefix, "       ");
 }
 
 #[test]
