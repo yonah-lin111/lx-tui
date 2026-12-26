@@ -25,10 +25,14 @@ pub const PROMPT_BLOCK_GUTTER_LEFT: u16 = 1;
 
 /// 底部固定 Todo 栏单条目最多占用的视觉行数（与右侧 Todo 面板一致）。
 pub const PROMPT_TODO_MAX_ITEM_ROWS: usize = 3;
-/// 底部固定 Todo 栏正文（单条）与树形连接符（聚合组）起始列偏移（相对内容区左缘 `area.x`）。
+/// 底部固定 Todo 栏内容块左缘最小边距（相对内容区左缘 `area.x`）。
 pub const PROMPT_TODO_TEXT_OFFSET: u16 = 1;
-/// 底部固定 Todo 栏树形连线槽宽（`"├─ "` / `"└─ "` / `"│  "` / `"   "`）。
-pub const PROMPT_TODO_GROUP_BRANCH_WIDTH: u16 = 3;
+/// 底部固定 Todo 栏列表前缀槽宽（首行 `"• "`、续行 `"  "`，固定 2 列）。
+pub const PROMPT_TODO_BULLET_WIDTH: u16 = 2;
+/// 底部固定 Todo 栏条目首行圆点前缀。
+pub const PROMPT_TODO_BULLET_FIRST: &str = "• ";
+/// 底部固定 Todo 栏条目续行缩进（2 空格，对齐首行正文）。
+pub const PROMPT_TODO_BULLET_CONT: &str = "  ";
 
 /// 主视图、可选 `recent` 抽屉与可选底部固定 Todo 栏的上下分割几何。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,8 +61,8 @@ pub struct PromptBodySplit {
 
 /// 底部固定 Todo 栏的单行视觉布局（app 算高度、ui 渲染与命中唯一真源）。
 ///
-/// 分割线始终保留摘要 `├todo · [ ] · P(n)───[▼]┤`；单条正文保持无前缀居中，
-/// 合并组首条首行无连线（续行补 `│  ` / `   `），子项携带 `├─ ` / `└─ `（续行 `│  ` / `   `）构成纯树形结构。
+/// 分割线始终保留摘要 `├todo · [ ] · P(n)───[▼]┤`；单条与聚合组统一使用圆点列表格式：
+/// 每条首行前缀 `"• "`，续行前缀 `"  "`（2 空格，与首行正文左对齐）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundTodoRow {
     Missing,
@@ -66,8 +70,8 @@ pub enum BoundTodoRow {
         text: String,
         status: TodoStatus,
         grouped: bool,
-        /// 位于块左缘 `block_x` 的 3 列树形连接符（`""` / `"├─ "` / `"└─ "` / `"│  "` / `"   "`）。
-        branch: &'static str,
+        /// 位于块左缘 `block_x` 的 2 列前缀（首行 `"• "`，续行 `"  "`）。
+        prefix: &'static str,
         /// 该视觉行是否以硬换行开始（条目首行或源文本 `\n` 之后）；false 表示同一条目的软折行续行。
         hard_break: bool,
         /// 所属绑定条目的下标（单条为 0，聚合组为 `records` 下标）。
@@ -78,17 +82,11 @@ pub enum BoundTodoRow {
 }
 
 impl BoundTodoRow {
-    /// 正文起点相对内容块左缘 `block_x` 的列偏移（覆盖 `branch`，选区与复制自动排除）。
+    /// 正文起点相对内容块左缘 `block_x` 的列偏移（覆盖 `"• "` / `"  "`，选区与复制自动排除）。
     pub fn text_offset(&self) -> u16 {
         match self {
             Self::Missing => 0,
-            Self::Item { branch, .. } => {
-                if branch.is_empty() {
-                    0
-                } else {
-                    PROMPT_TODO_GROUP_BRANCH_WIDTH
-                }
-            }
+            Self::Item { .. } => PROMPT_TODO_BULLET_WIDTH,
         }
     }
 }
@@ -99,79 +97,53 @@ pub struct BoundTodoLayout {
     pub rows: Vec<BoundTodoRow>,
 }
 
-/// 计算绑定 Todo 在给定内容区宽度下的视觉行布局（单条与聚合组正文均从左缘全宽排布）。
+/// 计算绑定 Todo 在给定内容区宽度下的视觉行布局（单条与聚合组统一使用 `"• "` / `"  "` 前缀）。
 pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> BoundTodoLayout {
     let width = usize::from(content_width);
     let mut rows = Vec::new();
+    let text_w = width
+        .saturating_sub(usize::from(PROMPT_TODO_TEXT_OFFSET))
+        .saturating_sub(usize::from(PROMPT_TODO_BULLET_WIDTH))
+        .max(1);
     match resolved {
         ResolvedTodoBinding::Missing => {
             rows.push(BoundTodoRow::Missing);
         }
         ResolvedTodoBinding::Item { record, .. } => {
-            let text_w = width
-                .saturating_sub(usize::from(PROMPT_TODO_TEXT_OFFSET))
-                .max(1);
-            for (text, hard_break, prefix_offset) in
-                wrap_todo_lines_indented(&record.text, text_w, text_w, PROMPT_TODO_MAX_ITEM_ROWS)
-            {
-                rows.push(BoundTodoRow::Item {
-                    text,
-                    status: record.status,
-                    grouped: false,
-                    branch: "",
-                    hard_break,
-                    item_index: 0,
-                    prefix_offset,
-                });
-            }
+            push_todo_item_rows(&mut rows, record, false, 0, text_w);
         }
         ResolvedTodoBinding::Group { records, .. } => {
-            let count = records.len();
-            let base_w = width.saturating_sub(usize::from(PROMPT_TODO_TEXT_OFFSET));
-            let head_first_w = base_w.max(1);
-            let indented_w = base_w
-                .saturating_sub(usize::from(PROMPT_TODO_GROUP_BRANCH_WIDTH))
-                .max(1);
             for (member_idx, record) in records.iter().enumerate() {
-                let (first_w, cont_w) = if member_idx == 0 {
-                    (head_first_w, indented_w)
-                } else {
-                    (indented_w, indented_w)
-                };
-                let lines = wrap_todo_lines_indented(
-                    &record.text,
-                    first_w,
-                    cont_w,
-                    PROMPT_TODO_MAX_ITEM_ROWS,
-                );
-                for (line_idx, (text, hard_break, prefix_offset)) in lines.into_iter().enumerate() {
-                    let branch = group_branch_glyph(member_idx, count, line_idx);
-                    rows.push(BoundTodoRow::Item {
-                        text,
-                        status: record.status,
-                        grouped: true,
-                        branch,
-                        hard_break,
-                        item_index: member_idx,
-                        prefix_offset,
-                    });
-                }
+                push_todo_item_rows(&mut rows, record, true, member_idx, text_w);
             }
         }
     }
     BoundTodoLayout { rows }
 }
 
-fn group_branch_glyph(offset: usize, count: usize, line_offset: usize) -> &'static str {
-    if line_offset > 0 {
-        return if offset + 1 < count { "│  " } else { "   " };
-    }
-    if offset == 0 {
-        ""
-    } else if offset + 1 < count {
-        "├─ "
-    } else {
-        "└─ "
+fn push_todo_item_rows(
+    rows: &mut Vec<BoundTodoRow>,
+    record: &crate::db::todo::TodoRecord,
+    grouped: bool,
+    item_index: usize,
+    text_w: usize,
+) {
+    let lines = wrap_todo_lines_indented(&record.text, text_w, text_w, PROMPT_TODO_MAX_ITEM_ROWS);
+    for (line_idx, (text, hard_break, prefix_offset)) in lines.into_iter().enumerate() {
+        let prefix = if line_idx == 0 {
+            PROMPT_TODO_BULLET_FIRST
+        } else {
+            PROMPT_TODO_BULLET_CONT
+        };
+        rows.push(BoundTodoRow::Item {
+            text,
+            status: record.status,
+            grouped,
+            prefix,
+            hard_break,
+            item_index,
+            prefix_offset,
+        });
     }
 }
 
