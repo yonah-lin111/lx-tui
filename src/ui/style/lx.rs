@@ -31,6 +31,10 @@ const CHAT_STEP_AMBER: Color = Color::Rgb(0xde, 0x8f, 0x54);
 const CHAT_TOOL_PARAM_YELLOW: Color = Color::Rgb(0xdf, 0xc1, 0x7a);
 /// 系统事件结构色：柔青蓝（`#5ca8cc`）。
 const CHAT_STEP_SYSTEM: Color = Color::Rgb(0x5c, 0xa8, 0xcc);
+/// Ask 卡片 `Qn:` 前缀：深麦黄（`#b89246`），与题干柔麦黄 `#dfc17a` 形成同色系深浅层次。
+const CHAT_ASK_QUESTION_PREFIX: Color = Color::Rgb(0xb8, 0x92, 0x46);
+/// Ask 卡片 `An:` 前缀：深岩灰（`#9aa6ba`，对齐 Crisp Slate `QUOTE`），与回答亮岩灰 `#dce2ec` 形成同色系深浅层次。
+const CHAT_ASK_ANSWER_PREFIX: Color = Color::Rgb(0x9a, 0xa6, 0xba);
 
 /// 正文块的方块：运行中（呼吸）——Crisp Slate 正文冷岩板灰 + 加粗。
 pub fn chat_step_mark_running_body() -> Style {
@@ -67,6 +71,35 @@ pub fn chat_system_event() -> Style {
 /// 用户消息与置顶行 `> ` 前缀：系统柔青蓝 `#5ca8cc` + 加粗，叠加消息底色。
 pub fn chat_user_prefix_with(bg: Style) -> Style {
     chat_system_event().patch(bg)
+}
+
+/// Ask 卡片问题前缀（`Qn: `）：深麦黄 `#b89246` + 加粗。
+pub fn chat_ask_question_prefix() -> Style {
+    Style::default()
+        .fg(CHAT_ASK_QUESTION_PREFIX)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Ask 卡片问题题干：柔麦黄 `#dfc17a`。
+pub fn chat_ask_question_text() -> Style {
+    Style::default().fg(CHAT_TOOL_PARAM_YELLOW)
+}
+
+/// Ask 卡片回答前缀（`An: `）：深岩灰 `#9aa6ba` + 加粗。
+pub fn chat_ask_answer_prefix() -> Style {
+    Style::default()
+        .fg(CHAT_ASK_ANSWER_PREFIX)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Ask 卡片回答正文：Crisp Slate 亮冷岩板灰 `#dce2ec`。
+pub fn chat_ask_answer_text() -> Style {
+    super::md_read_body()
+}
+
+/// Ask 卡片无回答占位（`(no answer)`）：压暗次要信息。
+pub fn chat_ask_no_answer() -> Style {
+    muted()
 }
 
 /// 思考块的方块：运行中（呼吸）——折叠态柔紫粉、展开柔玫瑰粉加粗。
