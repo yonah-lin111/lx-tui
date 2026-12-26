@@ -1186,9 +1186,7 @@ fn in_progress_highlights_only_status_box_and_keeps_body_and_connector_default()
     let bx = row_branch_x(list);
     let tx = row_text_x(list);
     let default_fg = style::text().fg.unwrap_or(ratatui::style::Color::Reset);
-    let active_fg = style::todo_status_active()
-        .fg
-        .expect("active status color");
+    let active_fg = style::todo_status_active().fg.expect("active status color");
 
     // 组首 `[~]` 为黄色，正文为默认色。
     for dx in 0..3u16 {

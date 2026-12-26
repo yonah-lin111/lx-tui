@@ -334,7 +334,10 @@ fn renders_group_tree_with_flush_right_collapse_and_jump_buttons() {
     assert_eq!(block_x, area.x + 12);
     let row0 = line_string(&buf, paint, area.y);
     let row1 = line_string(&buf, paint, area.y + 1);
-    assert!(row0.starts_with(&format!("{:12}• First step", "")), "{row0}");
+    assert!(
+        row0.starts_with(&format!("{:12}• First step", "")),
+        "{row0}"
+    );
     assert!(
         row1.starts_with(&format!("{:12}• Second step", "")),
         "{row1}"
