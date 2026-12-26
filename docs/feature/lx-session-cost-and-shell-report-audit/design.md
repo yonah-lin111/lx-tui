@@ -1,8 +1,8 @@
 # lx 降本设计：稳定请求前缀、按需加载证据、减少模型往返
 
-> 设计 v2 · 2026-12-25 · lx 基线 `9357dabb` · **待实施，Google 优先验证**
+> 设计 v3 · 2026-12-26 · lx 基线 `9357dabb` · **W0–W6、W6+ 工程优化及评审修复均已落地（分支 `feat/lx-session-cost-and-shell-report-audit`）**
 >
-> [现场数据](analysis.md) · [实施与回退计划](plan.md) · [开发清单](task.md) · [外部依据](#sources)
+> [现场数据](analysis.md) · [实施与回退计划](plan.md) · [开发清单](task.md) · [评审报告](review.md) · [外部依据](#sources)
 
 **要优化的是完成同一项工作的整树费用。** lx 每次请求通常比对照样本短，但每拿到一个文件、改完一处代码，都可能再次携带十几万 token 的历史。此前设计遗漏了一个关键约束：**清掉的内容必须在之后每条重建路径中保持清理状态；决定清理之前，还要算改写历史会损失多少缓存。**
 
@@ -500,3 +500,34 @@ I = F + R + W
 | P1 | [Google：GenerateContent caching](https://ai.google.dev/gemini-api/docs/generate-content/caching) | 配置与工具在历史前、隐式缓存与实际读量、模型特有条件 |
 | P2 | [OpenAI API：Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) | 亲和键适用范围、缓存读取、写入与分档，不能重复计费 |
 | P3 | [Anthropic API：Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) | 显式断点、TTL、净输入及缓存读写的计量关系 |
+
+---
+
+<a id="post-w6"></a>
+
+## 8. W6 后实测驱动增量设计与评审修复（v3 补录）
+
+在完成 W0–W6 基础改造后，结合三轮超长从零开发基准（`mini_taskq`，~3,200 行 Rust，`opencode-go/deepseek-v4.1-flash` `high` 档位）与三路只读评审（见 [review.md](review.md)），补齐了以下高 ROI 工程设计与边界修复：
+
+### 8.1 OpenCode Go 计费对齐与自定义回填护栏
+- **内置预设云端/内置目录热覆盖**（`src/config/ai/connect.rs`、`presets_catalog.json`）：物化 `opencode-go` 等内置预设时以最新目录为权威覆盖旧 `connect.json` 快照，同步 `deepseek-v4.1-flash`（`DeepSeek V4.1 Flash 1214`，`$0.15 / $0.003 / $0.60`）与 `deepseek-v4.1-flash-fast`（`$0.30 / $0.006 / $1.20`），同时保留用户额外发现的模型。
+- **自定义供应商缺失计费回填护栏**（`src/config/ai/catalog_refresh.rs`）：后台全量刷新仅对非本地、非 `lmstudio`、非 OAuth（含 `lxAuthSource == "oauth"` 与 ChatGPT OAuth）的 `ai.json` 自定义供应商补齐缺失的有效定价（含 `pricing: {}` 空对象），绝不破坏本地推理与 OAuth `$0` 护栏，也不覆盖用户手工定价。
+- **`opencode.allowance` 优先与精确目录回退**（`src/chat/transport/mod.rs`、`src/chat/usage_recorder.rs`）：在 `usage.cost == 0` 或缺失时依次提取 `usage.opencode.allowance`、`root.opencode.allowance` 与 Responses 帧 `root.response.opencode.allowance`（区分合法 `0.0` 与非法负值）；仅对 `opencode-go` 或指向 `opencode.ai/zen/go` 且具备**精确**目录/配置正数单价的模型在 `cost: 0` 无 allowance 时回退目录估算，跨供应商兜底价保留 `$0`。
+- **底栏定价覆盖率全链路接线**（`src/app/state/lx/chat.rs`、`usage.rs`、`src/db/service/chat_load.rs`、`rewind.rs`、`inventory.rs`、`src/ui/main_content/lx/status.rs`）：`ChatStatus` 携带 `session_cost_total_requests` / `session_cost_priced_requests`，加载/回退/刷新路径统一查询 `session_family_cost_coverage`，底栏经 `session_cost_coverage_label` 区分 `Unpriced`、`$x.xx (partial · p/t priced)` 与全量定价。
+
+### 8.2 高上下文微循环、静态前缀与工具错误诊断
+- **高上下文（`≥50k`）单探针效率软提醒**（`src/chat/agent_loop/doom_loop.rs`）：上下文达到 `50k` token 后，连续 6 步单发 `exec_command` / `read` / `search` / `glob` 时注入一次性 `<system-update>` 软提醒（不熔断、不与死循环告警同歩双发，并按 `context.is_subagent()` 区分只读与常规仓库无关文案）。
+- **静态前缀精简与边界保留**（`src/chat/tools/schema.rs`、`src/chat/tools/subagent.rs`）：压缩内置与 7 个常驻子代理工具冗余说明（首步前缀实测从 `17,234` 降至 `15,412` tok，**-10.6%**），同时完整保留 `write` 覆盖非空文件先读、`send_input` `trigger_turn=false` 与 `delivery="steer"` 互斥、`spawn_agent` 报告不是用户批准等关键约束。
+- **`edit` 诊断纠偏**（`src/chat/tools/edit/diagnostics.rs`、`replace.rs`）：`format_closest_mismatch` 分别标出真实 TAB（`\t`）与 CR（`\r`）行，并在 `replace.rs` 检测原始文件孤立 `\r`；空 `old_string` 引导提供 2–3 行锚点（同时保留空/新文件使用 `write` 出口）；批量 `edits[]` 失配时仅针对原始文件 `lf_original` 检测是否已生效并提示整批回滚策略（实测超长任务 `edit` 失败从 R1 的 4 次降至 R3 的 **0 次**）。
+- **Shell 验证摘要与中段诊断分级**（`src/chat/tools/output.rs`、`background_reports.rs`、`spill.rs`）：`summarize_shell_verification` 引入 `truncated` 感知、严禁 `exit 0` 含 `FAILED` 套件谎报 `0 failed`、`failed_tests` 排在泛化 `error:`（排除 `error: test failed`）之前、补全 `stopped`/`cancelled`/`error` 与普通非零退出摘要；`spill.rs` 优先保留高信号错误/失败行避免被大量 `test result: ok.` 饿死。
+
+### 8.3 缓存诊断与压缩原子性闭环
+- **`cache_diag` 生产全链路接线**（`src/chat/cache_diag.rs`、`client/mod.rs`、`micro_compact.rs`、`auto_compact.rs`、`context.rs`、`rewind.rs`）：4 处受控前缀改写点均登记 `record_expected_rebuild`，响应结束后调用 `observe_response_usage` 结合真实 `cache_read` 运行 `classify_observation`（缺 `cache_read` 统一归入 `UnknownUsage`）。
+- **自动压缩工具对原子分块与精准范围**（`src/chat/agent_loop/auto_compact.rs`）：`pack_next_compact_chunk` 将连续 `AssistantToolCall` 及紧随匹配的 `ToolResult` 打包为原子单元禁止跨块拆断，超限单项采用严格不超 `budget` 的头+尾有界投影并标明省略字符数，多块请求传递真实块序号与 `omitted_turns = 0`。
+- **手动压缩与回放正文统一**（`src/chat/context/replay.rs`、`src/chat/compact.rs`）：共享 `select_tool_replay_body` 对齐无 `model_output` 失败工具的 `failure_content` 回退与占位符字节数，并去除非清理态重复 `error:` 行。
+
+### 8.4 超长任务三轮实测演进摘要（R1 → R2 → R3）
+在相同 3,200+ 行从零开发任务（`mini_taskq`，`opencode-go/deepseek-v4.1-flash` `high` 档位，用户实跑，详见 `/Users/yonah/Desktop/lx-vs-opencode-ultralong-bench/comparison-report-round3.md`）上，质量等价（38 passed / clippy 0 errors / 0 `unwrap`）条件下：
+- 首步前缀 `17,234 → 15,412` tok（**-10.6%**）、请求数 `86 → 45`（**-47.7%**）、工具数 `104 → 55`（**-47.1%**）、`edit` 失败 `4 → 0`（**-100%**）；
+- 峰值上下文 `107.4k → 71.8k`（低于 OpenCode R3 的 `102.2k` 29.7%）、总输入 `6.37M → 2.36M`（**-63.0%**，低于 OpenCode R3 的 `2.52M` 6.4%）；
+- 输入端同价费用 `$0.0357 → $0.0186`（**-47.8%**），排除思考后总费用 `$0.0670 → $0.0423`（**-36.9%**，与 OpenCode R3 `$0.0320` 仅差 `$0.0102`）。
