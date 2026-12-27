@@ -218,7 +218,7 @@ impl ModelContext {
         self.native_main_cache_defer
             && !self.is_subagent()
             && self.cache_hit_streak >= 2
-            && !idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms)
+            && idle_elapsed_ms.is_none_or(|elapsed| elapsed < idle_ttl_ms)
     }
 
     /// 在 `push_response` 之后记录本步供应商实测用量锚点（`input + output`，不重复累加缓存读），

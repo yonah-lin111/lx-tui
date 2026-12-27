@@ -2031,22 +2031,24 @@ async fn b1_reliable_overflow_shrinks_once_from_confirmed_cursor_and_rejects_amb
     .await
     .expect("shrink fallback recovers from chunk 2 overflow");
 
-    let calls = seen.lock().expect("lock");
-    assert!(calls.len() >= 3, "第 2 块超限后缩块继续应至少 3 次调用");
-    // 第 1 块内容（CHUNK-UNIT-1）绝不在后续重试块中被重新转写。
-    assert!(calls[0].contains("CHUNK-UNIT-1"));
-    assert!(
-        calls[1..].iter().all(|p| !p.contains("CHUNK-UNIT-1")),
-        "已确认的第 1 块不得在缩块重试时重发"
-    );
-    // 重试块（calls[2]）必须携带第 1 块滚动摘要且严格短于失败的第 2 块（calls[1]）。
-    assert!(calls[2].contains("summary-after-call-1"));
-    assert!(
-        calls[2].len() < calls[1].len(),
-        "缩块重试正文必须严格缩短：{} vs {}",
-        calls[2].len(),
-        calls[1].len()
-    );
+    {
+        let calls = seen.lock().expect("lock");
+        assert!(calls.len() >= 3, "第 2 块超限后缩块继续应至少 3 次调用");
+        // 第 1 块内容（CHUNK-UNIT-1）绝不在后续重试块中被重新转写。
+        assert!(calls[0].contains("CHUNK-UNIT-1"));
+        assert!(
+            calls[1..].iter().all(|p| !p.contains("CHUNK-UNIT-1")),
+            "已确认的第 1 块不得在缩块重试时重发"
+        );
+        // 重试块（calls[2]）必须携带第 1 块滚动摘要且严格短于失败的第 2 块（calls[1]）。
+        assert!(calls[2].contains("summary-after-call-1"));
+        assert!(
+            calls[2].len() < calls[1].len(),
+            "缩块重试正文必须严格缩短：{} vs {}",
+            calls[2].len(),
+            calls[1].len()
+        );
+    }
 
     // 2. 模糊 http 400 或已产部分输出后的超限错误：绝不触发缩块重试，且不发布检查点。
     for (label, code, partial_delta) in [
@@ -2810,7 +2812,7 @@ async fn c1_conservative_chinese_anchor_deduction_no_double_tail_deduct_and_loop
     // 前 5 个中文工具每个 4000 字符、占位符约 ~100 字符 -> 最多扣 5 × (4000 / 4) = 5,000 tokens；
     // 若误用 UTF-8 字节 / 4 会扣 ~15,000，若重复扣未覆盖的 20,000 字节尾部还会再多扣 5,000！
     assert!(
-        anchor_after >= 95_000 && anchor_after <= 96_000,
+        (95_000..=96_000).contains(&anchor_after),
         "实测锚点应仅按已覆盖中文字符差/4保守扣减（~95k..96k），实际 {anchor_after}"
     );
 
@@ -2972,6 +2974,376 @@ async fn c1_conservative_chinese_anchor_deduction_no_double_tail_deduct_and_loop
         1,
         "半截流重试 continue 必须清零旧高命中计数，重入步边界后不再延期"
     );
+}
+
+/// C2 / C-04：同一合成任务上对比 5 种策略组合（旧策略 / 仅 A / A+B / A+B+分级阈值 / A+B+分级+缓存感知）
+/// 与 4 条轨迹（持续高命中、命中骤降、缓存未知、巨型工具跨 H），验证独立开关回退、
+/// 延期后仍受 B 预算约束（E≈480k 单次 vs E≈680k 分块）以及达到新 T(734,003) 的真实触发+跨轮复用。
+#[tokio::test]
+async fn c2_strategy_matrix_trajectories_independent_rollback_and_post_defer_budget_bound() {
+    let (_tx, cancel) = watch::channel(false);
+
+    // 1. 四种轨迹在 A+B+分级+缓存感知 vs 关闭缓存延期（独立回退）下的精确对照：
+    async fn run_trajectory(
+        cache_defer: bool,
+        dynamic_t: bool,
+        steps: &[(i64, Option<i64>)],
+    ) -> usize {
+        let (_tx, cancel) = watch::channel(false);
+        let mut ctx = main_context(1_048_576, Some(65_536))
+            .with_native_main_summary_budget(true)
+            .with_native_main_dynamic_thresholds(dynamic_t)
+            .with_native_main_cache_defer(cache_defer);
+        ctx.push_response("old history".into(), &[]);
+        let mut host = RecordingHost::default();
+        let calls = Arc::new(Mutex::new(0usize));
+        for &(inp, read) in steps {
+            ctx.record_measured_step(Usage {
+                input: Some(inp),
+                output: Some(0),
+                cache_read: read,
+                ..Default::default()
+            });
+            let c_ref = Arc::clone(&calls);
+            crate::chat::agent_loop::auto_compact::govern_context_before_step(
+                &mut ctx,
+                &mut host,
+                &|_req, _c| {
+                    let c_ref = Arc::clone(&c_ref);
+                    async move {
+                        *c_ref.lock().expect("lock") += 1;
+                        StreamOutcome {
+                            deltas: vec![ChatDelta::Part(PartDelta {
+                                kind: PartKind::Text,
+                                text: "compacted".into(),
+                                metadata: None,
+                            })],
+                            stop: StopReason::Complete,
+                            metrics: Default::default(),
+                        }
+                    }
+                },
+                &cancel,
+                Some(5_000),
+            )
+            .await
+            .expect("step ok");
+        }
+        *calls.lock().expect("lock")
+    }
+
+    // 轨迹 1：持续高命中停留在 [T, D)（720k -> 750k -> 780k，连续 96% 命中）
+    let sustained_high = [
+        (720_000, Some(691_200)),
+        (750_000, Some(720_000)),
+        (780_000, Some(748_800)),
+    ];
+    assert_eq!(
+        run_trajectory(true, true, &sustained_high).await,
+        0,
+        "完整 C 在 [T, D) 持续高命中应暂缓摘要"
+    );
+    assert!(
+        run_trajectory(false, true, &sustained_high).await >= 1,
+        "独立关闭缓存延期后应保留分级 T=734,003 并在 750k 触发"
+    );
+    assert!(
+        run_trajectory(false, false, &[(365_000, Some(350_000))]).await == 1,
+        "独立关闭分级阈值与缓存延期后回到旧 360k 封顶"
+    );
+
+    // 轨迹 2：命中骤降（720k@96% -> 750k@96% 暂缓 -> 770k@75% 立刻触发）
+    let sudden_drop = [
+        (720_000, Some(691_200)),
+        (750_000, Some(720_000)),
+        (770_000, Some(577_500)),
+    ];
+    assert_eq!(run_trajectory(true, true, &sudden_drop).await, 1);
+
+    // 轨迹 3：缓存字段未知（720k -> 750k 均 None -> 按普通 T 触发）
+    let unknown_cache = [(720_000, None), (750_000, None)];
+    assert_eq!(run_trajectory(true, true, &unknown_cache).await, 1);
+
+    // 轨迹 4：巨型工具结果一步跨过 H=943,718（即使前两步 99% 命中也必须立即触发）
+    let jump_past_h = [
+        (720_000, Some(712_800)),
+        (750_000, Some(742_500)),
+        (950_000, Some(940_500)),
+    ];
+    assert_eq!(run_trajectory(true, true, &jump_past_h).await, 1);
+
+    // 2. 延期后转写仍受 B=524,288 约束：E≈480k（~956k 字节）单次完成，E≈680k（~1.36M 字节）必须分块。
+    async fn run_with_payload(unit_count: usize) -> usize {
+        let mut ctx = main_context(1_048_576, Some(65_536))
+            .with_native_main_summary_budget(true)
+            .with_native_main_dynamic_thresholds(true)
+            .with_native_main_cache_defer(true);
+        let mut items = vec![ModelItem::UserText("root".into())];
+        for i in 0..unit_count {
+            items.push(ModelItem::AssistantText(format!(
+                "P-{i:02} {}",
+                "x".repeat(47_000)
+            )));
+        }
+        *ctx.items_mut() = items;
+        // 到达 D=838,860 结束延期并触发摘要。
+        ctx.record_measured_step(Usage {
+            input: Some(800_000),
+            output: Some(0),
+            cache_read: Some(792_000),
+            ..Default::default()
+        });
+        ctx.record_measured_step(Usage {
+            input: Some(838_860),
+            output: Some(0),
+            cache_read: Some(830_471),
+            ..Default::default()
+        });
+        let mut host = RecordingHost::default();
+        let (_tx, cancel) = watch::channel(false);
+        let calls = Arc::new(Mutex::new(0usize));
+        let c_ref = Arc::clone(&calls);
+        crate::chat::agent_loop::auto_compact::govern_context_before_step(
+            &mut ctx,
+            &mut host,
+            &|_req, _c| {
+                let c_ref = Arc::clone(&c_ref);
+                async move {
+                    *c_ref.lock().expect("lock") += 1;
+                    StreamOutcome {
+                        deltas: vec![ChatDelta::Part(PartDelta {
+                            kind: PartKind::Text,
+                            text: "post-defer summary".into(),
+                            metadata: None,
+                        })],
+                        stop: StopReason::Complete,
+                        metrics: Default::default(),
+                    }
+                }
+            },
+            &cancel,
+            Some(5_000),
+        )
+        .await
+        .expect("post-defer compact ok");
+        *calls.lock().expect("lock")
+    }
+    // 20 × ~47k ≈ 940k 字节 -> E ≈ 472k <= 524,288 -> 恰好 1 次请求
+    assert_eq!(
+        run_with_payload(20).await,
+        1,
+        "1M 下延期后 E≈480k 仍应单次摘要完成"
+    );
+    // 29 × ~47k ≈ 1.36M 字节 -> E ≈ 682k > 524,288 -> 必须分块（>= 2 次）
+    assert!(
+        run_with_payload(29).await >= 2,
+        "1M 下延期后 E≈680k 超出 B=524,288 必须切块"
+    );
+
+    // 3. C-04 组合验证：启用 A+B+C 在 1M 下真实达到新 T(734,003) 触发，
+    //    既在 B 内 1 次请求完成摘要，又经 A 写入正式检查点并在下一轮 DB 重载复用（不回放旧前缀）。
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("lx-c04-combo-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let db_path = root.join("lx.db");
+    let db = crate::db::Database::open(&db_path).expect("db");
+    let model = crate::db::chat::ModelSnapshot {
+        provider: "google".into(),
+        model: "gemini-4-neon".into(),
+        variant: Some("medium".into()),
+    };
+    let t0 = db
+        .begin_turn(&root, None, "COMBO_OLD_PREFIX early rule", &model)
+        .expect("t0");
+    db.finish(
+        &root,
+        &t0.assistant_message_id,
+        &[crate::db::chat::ChatPart {
+            position: 0,
+            kind: "text".into(),
+            content: format!("COMBO_OLD_PREFIX {}", "z".repeat(220_000)),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        }],
+        &crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        Usage {
+            input: Some(730_000),
+            output: Some(500),
+            ..Default::default()
+        },
+    )
+    .expect("finish t0");
+    let t1 = db
+        .begin_turn(&root, Some(&t0.session_id), "COMBO_CURRENT_USER", &model)
+        .expect("t1");
+    let stored = db
+        .load_chat_session(&root, &t0.session_id)
+        .expect("load")
+        .expect("session");
+    let asm = crate::chat::context::assemble(&crate::chat::context::AssemblyInput {
+        messages: &stored,
+        draft: "COMBO_CURRENT_USER",
+        draft_attachments: &[],
+        model: &model,
+        context_limit: Some(1_048_576),
+        output_limit: Some(65_536),
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &[],
+        hook_contexts: &[],
+        skill_blocks: &[],
+        runtime_summary: None,
+        supports_image_input: true,
+    });
+    let plan = crate::chat::context::plan_completed_prefix(
+        &crate::chat::context::CompletedPrefixPlanInput {
+            assembly: &asm,
+            stored_messages: &stored,
+            session_id: &t0.session_id,
+            active_assistant_id: &t1.assistant_message_id,
+            pane_active_checkpoint_id: None,
+            db_active_checkpoint: None,
+            expected_revision: db.session_revision(&t0.session_id).expect("rev"),
+        },
+    )
+    .expect("combo plan");
+    let mut combo_ctx = ModelContext::new(asm.request, root.clone())
+        .with_synthetic_user_indices(asm.synthetic_user_indices)
+        .with_completed_prefix_plan(Some(plan))
+        .with_subagent_depth(0, 2)
+        .with_context_limit(Some(1_048_576))
+        .with_output_reserve(Some(65_536))
+        .with_native_main_summary_budget(true)
+        .with_native_main_dynamic_thresholds(true)
+        .with_native_main_cache_defer(true);
+    // 明确达到新 T(734,003) 且无高命中延期 -> 真实触发 A+B+C 组合路径。
+    combo_ctx.record_measured_step(Usage {
+        input: Some(740_000),
+        output: Some(500),
+        cache_read: Some(0),
+        ..Default::default()
+    });
+    let mut db_host = DbAutoCompactHost {
+        db,
+        workspace: root.clone(),
+        session_id: t0.session_id.clone(),
+        in_memory_checkpoints: Vec::new(),
+        notify_calls: 0,
+    };
+    let combo_calls = Arc::new(Mutex::new(0usize));
+    let cc_ref = Arc::clone(&combo_calls);
+    crate::chat::agent_loop::auto_compact::govern_context_before_step(
+        &mut combo_ctx,
+        &mut db_host,
+        &|_req, _c| {
+            let cc = Arc::clone(&cc_ref);
+            async move {
+                *cc.lock().expect("lock") += 1;
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "COMBO_FORMAL_SUMMARY".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+        Some(5_000),
+    )
+    .await
+    .expect("combo A+B+C ok");
+    // 220k 字符在旧 120k 策略下需 2 块，在 B 下恰好 1 次请求完成且写入正式检查点。
+    assert_eq!(*combo_calls.lock().expect("lock"), 1);
+    db_host
+        .db
+        .finish(
+            &root,
+            &t1.assistant_message_id,
+            &[crate::db::chat::ChatPart {
+                position: 0,
+                kind: "text".into(),
+                content: "COMBO_TURN1_DONE".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            }],
+            &crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+            Usage::default(),
+        )
+        .expect("finish t1");
+    drop(db_host);
+
+    // 重载 DB 装配下一轮：验证只带正式摘要与第 2 轮，不再回放 COMBO_OLD_PREFIX。
+    let reopened = crate::db::Database::open(&db_path).expect("reopen");
+    let cp = reopened
+        .active_checkpoint(&root, &t0.session_id)
+        .expect("cp")
+        .expect("formal cp present");
+    let compact_ctx = crate::chat::context::CompactContext {
+        end_sequence: cp.end_sequence,
+        summary: cp.summary_text,
+        model_label: cp.model_label,
+    };
+    let reloaded_msgs = reopened
+        .load_chat_session(&root, &t0.session_id)
+        .expect("reload")
+        .expect("session");
+    let next_asm = crate::chat::context::assemble(&crate::chat::context::AssemblyInput {
+        messages: &reloaded_msgs,
+        draft: "COMBO_FOLLOW_UP",
+        draft_attachments: &[],
+        model: &model,
+        context_limit: Some(1_048_576),
+        output_limit: Some(65_536),
+        variant_params: None,
+        compact: Some(&compact_ctx),
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &[],
+        hook_contexts: &[],
+        skill_blocks: &[],
+        runtime_summary: None,
+        supports_image_input: true,
+    });
+    assert!(!request_contains_marker(
+        &next_asm.request,
+        "COMBO_OLD_PREFIX"
+    ));
+    assert!(request_contains_marker(
+        &next_asm.request,
+        "COMBO_FORMAL_SUMMARY"
+    ));
+    assert!(request_contains_marker(
+        &next_asm.request,
+        "COMBO_CURRENT_USER"
+    ));
+    assert!(request_contains_marker(
+        &next_asm.request,
+        "COMBO_TURN1_DONE"
+    ));
+    assert_eq!(count_compact_summary_blocks(&next_asm.request), 1);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

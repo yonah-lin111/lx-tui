@@ -169,7 +169,7 @@ pub(crate) fn compute_auto_compact_thresholds(
 ) -> AutoCompactThresholds {
     let Some(raw_w) = context_limit.filter(|&w| w > 0) else {
         let window = FALLBACK_CONTEXT_LIMIT_TOKENS;
-        let micro_soft = (window.saturating_mul(65) / 100).min(200_000);
+        let micro_soft = super::micro_compact::soft_threshold_tokens(None);
         let normal_compact = (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100)
             .min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
         return AutoCompactThresholds {
@@ -183,7 +183,7 @@ pub(crate) fn compute_auto_compact_thresholds(
     };
     if !dynamic_enabled {
         let window = raw_w;
-        let micro_soft = (window.saturating_mul(65) / 100).min(200_000);
+        let micro_soft = super::micro_compact::soft_threshold_tokens(Some(window));
         let normal_compact = (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100)
             .min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
         return AutoCompactThresholds {
@@ -623,7 +623,8 @@ where
     Ok(())
 }
 
-/// 主会话或子 agent 上下文达到阈值时执行一次自动压缩（默认无空闲超时信息）。
+/// 主会话或子 agent 上下文达到阈值时执行一次自动压缩（默认无空闲超时信息，供测试直接驱动）。
+#[cfg(test)]
 pub(super) async fn maybe_auto_compact<H, S, F>(
     context: &mut ModelContext,
     host: &mut H,
@@ -1417,6 +1418,7 @@ pub(crate) fn pack_next_compact_chunk_with_budget(
 /// 保持 `AssistantToolCall` 与其匹配 `ToolResult` 原子成组不跨块；
 /// 放不下的完整单元保留在 `next_index` 顺延给下一块，绝不静默截断块尾；
 /// 仅单个原子单元本身超过 `max_chunk_chars` 时生成严格不超预算的头+尾有界投影并推进该单元。
+#[cfg(test)]
 pub(crate) fn pack_next_compact_chunk(
     items: &[ModelItem],
     start: usize,

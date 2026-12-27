@@ -59,6 +59,7 @@ pub use tool_executor::{FileTools, ToolExecutor};
 mod tool_batch;
 use tool_batch::{call_allowed, cancel_unstarted};
 
+#[cfg(test)]
 use auto_compact::maybe_auto_compact;
 use context::compact_summary_prompt;
 
