@@ -221,6 +221,17 @@ fn header_segments(report: &SubagentReportView, width: u16) -> Vec<Segment> {
     if segments_cols(&header) + status_segment.cols() <= usize::from(width) {
         header.push(status_segment);
     }
+    if report.output_truncated {
+        let trunc = format!(
+            "{}{}",
+            text::LX_CHAT_TOOL_STATUS_SEP,
+            text::agent::REPORT_OUTPUT_TRUNCATED
+        );
+        let trunc_segment = Segment::new(trunc, style::agent_step_detail());
+        if segments_cols(&header) + trunc_segment.cols() <= usize::from(width) {
+            header.push(trunc_segment);
+        }
+    }
     header
 }
 

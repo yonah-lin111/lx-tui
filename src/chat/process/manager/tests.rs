@@ -488,6 +488,39 @@ async fn running_limit_returns_resource_limit_without_killing_services() {
     manager.shutdown().await;
 }
 
+#[test]
+fn tail_text_aligns_leading_partial_line_when_truncated() {
+    use super::handle::ProcessHandle;
+    use crate::chat::process::output::{MAX_MODEL_OUTPUT_BYTES, OutputSource};
+
+    let handle = ProcessHandle::new(
+        1,
+        "call-tail".into(),
+        "cargo test".into(),
+        "/tmp".into(),
+        false,
+        1_000,
+        None,
+    );
+    // 写入超过 50 KiB 的多行输出，保证尾部切片起点落在某一行中间。
+    let mut payload = String::new();
+    for i in 0..2_000 {
+        payload.push_str(&format!("referenced from: line-{i:04}-padding-content\n"));
+    }
+    assert!(payload.len() > MAX_MODEL_OUTPUT_BYTES + 4096);
+    handle.push_output(OutputSource::Stdout, payload.as_bytes());
+
+    let (tail, start, end, dropped) = handle.tail_text();
+    assert!(start > 0, "tail window should skip prefix bytes");
+    assert_eq!(end, payload.len() as u64);
+    assert_eq!(dropped, 0, "below 256 KiB ring capacity, dropped stays 0");
+    assert!(
+        tail.starts_with("referenced from: line-"),
+        "must not start with mid-line fragment like 'nced from:', got: {:?}",
+        tail.lines().next()
+    );
+}
+
 #[tokio::test]
 async fn output_events_fire_once_per_process_until_acknowledged() {
     let dir = TempDir::new("events");

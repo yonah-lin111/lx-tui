@@ -331,6 +331,7 @@ fn usage_command_preserves_multiline_draft_and_skips_legacy_report_rows() {
             changed_paths: Vec::new(),
             duration_ms: None,
             body: "legacy body".into(),
+            output_truncated: false,
             delivered_at_ms: 1,
         });
     if let Some(target) = state.pane_mut_anywhere(pane) {

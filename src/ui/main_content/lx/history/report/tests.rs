@@ -12,6 +12,7 @@ fn report(body: &str) -> SubagentReportView {
         changed_paths: Vec::new(),
         duration_ms: Some(14_200),
         body: body.into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     }
 }
@@ -200,5 +201,21 @@ fn shell_report_renders_shell_verb_and_command_line() {
         header.contains(text::agent::VERB_TOOL_SHELL_REPORT),
         "{header}"
     );
+    assert!(
+        !header.contains(text::agent::REPORT_OUTPUT_TRUNCATED),
+        "{header}"
+    );
     assert_eq!(agent_line(&report), "shell · cargo test (exit 0)");
+
+    // 截断标志为 true 时，标题行展示英文短标识 Output truncated，且不改变行数。
+    let truncated = report.clone().with_output_truncated(true);
+    assert_eq!(rows(&truncated, 80, false, 0), rows(&report, 80, false, 0));
+    let trunc_header: String = header_segments(&truncated, 80)
+        .into_iter()
+        .map(|seg| seg.text)
+        .collect();
+    assert!(
+        trunc_header.contains(text::agent::REPORT_OUTPUT_TRUNCATED),
+        "{trunc_header}"
+    );
 }

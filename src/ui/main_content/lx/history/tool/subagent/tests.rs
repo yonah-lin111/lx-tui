@@ -713,6 +713,7 @@ fn expanded_report_lists_changed_paths() {
         changed_paths: vec!["src/a.rs".into(), "src/b.rs".into()],
         duration_ms: Some(1_000),
         body: "done".into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     });
     let text = flat(&call("spawn_agent", view), 80, true);

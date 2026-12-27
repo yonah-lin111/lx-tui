@@ -95,6 +95,8 @@ pub struct SubagentReportView {
     pub duration_ms: Option<i64>,
     /// 报告正文（已按上限截断）。
     pub body: String,
+    /// 报告正文是否发生过头部/尾部输出截断（主要用于后台 Shell 汇报；旧记录缺省为 false）。
+    pub output_truncated: bool,
     /// 报告生成时刻（UTC 毫秒）。
     pub delivered_at_ms: i64,
 }
@@ -139,8 +141,15 @@ impl SubagentReportView {
             changed_paths: Vec::new(),
             duration_ms,
             body,
+            output_truncated: false,
             delivered_at_ms,
         }
+    }
+
+    /// 标记汇报输出是否经过截断。
+    pub fn with_output_truncated(mut self, truncated: bool) -> Self {
+        self.output_truncated = truncated;
+        self
     }
 
     /// 落库 JSON（`agent_subagent.report_json` 共用；消息侧批量存数组）。
@@ -164,6 +173,11 @@ impl SubagentReportView {
             && let Some(map) = obj.as_object_mut()
         {
             map.insert("nickname".to_string(), Value::String(nickname.to_string()));
+        }
+        if self.output_truncated
+            && let Some(map) = obj.as_object_mut()
+        {
+            map.insert("output_truncated".to_string(), Value::Bool(true));
         }
         obj
     }
@@ -210,6 +224,10 @@ impl SubagentReportView {
                 .unwrap_or_default(),
             duration_ms: value.get("duration_ms").and_then(Value::as_i64),
             body: value.get("body")?.as_str()?.to_string(),
+            output_truncated: value
+                .get("output_truncated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             delivered_at_ms: value
                 .get("delivered_at_ms")
                 .and_then(Value::as_i64)

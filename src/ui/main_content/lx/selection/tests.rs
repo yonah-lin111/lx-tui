@@ -382,6 +382,7 @@ fn table_selection_works_in_thinking_reports_and_subagent_detail_views() {
             changed_paths: Vec::new(),
             duration_ms: Some(500),
             body: table_md.into(),
+            output_truncated: false,
             delivered_at_ms: 1,
         }],
         attachments: Vec::new(),
@@ -538,6 +539,7 @@ fn collapsed_report_drag_and_table_hit_detection_behave_accurately() {
             changed_paths: Vec::new(),
             duration_ms: Some(100),
             body: table_md.into(),
+            output_truncated: false,
             delivered_at_ms: 1,
         });
     let mut cache = PaneCache::default();

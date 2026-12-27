@@ -45,8 +45,8 @@
 
 ### T2.1 先写回归
 
-- [ ] 用合成进程快照和极短脱敏输出构造 5 条历史等价用例，连同拒绝/取消边界一起验证 `PendingShellReport`、模型 envelope 和持久化卡片 JSON。不要依赖本机运行 Cargo 失败来制造夹具。
-- [ ] 用显式时间戳、revision 和输出偏移构造存储测试。无需休眠 120 秒。先证明 `begin_process` 错用落库时间以及迟到更高 revision 覆写结束时间。
+- [x] 用合成进程快照和极短脱敏输出构造 5 条历史等价用例，连同拒绝/取消边界一起验证 `PendingShellReport`、模型 envelope 和持久化卡片 JSON。不要依赖本机运行 Cargo 失败来制造夹具。
+- [x] 用显式时间戳、revision 和输出偏移构造存储测试。无需休眠 120 秒。先证明 `begin_process` 错用落库时间以及迟到更高 revision 覆写结束时间。
 
 | 编号 | 最小触发数据 | 验收条件 |
 | --- | --- | --- |
@@ -61,11 +61,11 @@
 
 ### T2.2 实施落点
 
-- [ ] `src/event/chat/process_events.rs:168–192`、`src/event/chat/background_reports.rs:171–223`：一次推导终态，对应说明见设计 §3。保持原认领、排队、投递顺序和失败时的原始输出。
-- [ ] `src/chat/tools/output.rs:346–478`：补失败套件和链接摘要；继续验证已有编译错误、零命中、超时、截断、多套件和普通非零返回。
-- [ ] `src/chat/process/manager/handle.rs`、`src/event/chat/tool_calls.rs`、`src/db/chat/process.rs`：真实启动与首次终态时间，验证前台、显式后台、等待超时转后台、手动转后台、退出清理。禁止整表修复历史数据。
-- [ ] `src/ui/main_content/lx/history/report.rs`：透传截断事实，英文短标识和折叠行数一致；旧汇报 JSON 可以加载，正文不丢失，保留既有压暗 Markdown。
-- [ ] 验证 5 条汇报等价夹具精确为 3 失败/2 成功，全部可按命令与退出码解释；不把真实测试或链接失败改成成功。
+- [x] `src/event/chat/process_events.rs:168–192`、`src/event/chat/background_reports.rs:171–223`：一次推导终态，对应说明见设计 §3。保持原认领、排队、投递顺序和失败时的原始输出。
+- [x] `src/chat/tools/output.rs:346–478`：补失败套件和链接摘要；继续验证已有编译错误、零命中、超时、截断、多套件和普通非零返回。
+- [x] `src/chat/process/manager/handle.rs`、`src/event/chat/tool_calls.rs`、`src/db/chat/process.rs`：真实启动与首次终态时间，验证前台、显式后台、等待超时转后台、手动转后台、退出清理。禁止整表修复历史数据。
+- [x] `src/ui/main_content/lx/history/report.rs`：透传截断事实，英文短标识和折叠行数一致；旧汇报 JSON 可以加载，正文不丢失，保留既有压暗 Markdown。
+- [x] 验证 5 条汇报等价夹具精确为 3 失败/2 成功，全部可按命令与退出码解释；不把真实测试或链接失败改成成功。
 
 ## T3 · 高上下文重复读取保护
 

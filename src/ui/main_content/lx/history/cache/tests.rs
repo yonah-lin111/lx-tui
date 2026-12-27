@@ -181,6 +181,7 @@ fn report_expansion_rebuilds_only_the_clicked_block() {
         changed_paths: Vec::new(),
         duration_ms: Some(1_000),
         body: "line one\nline two\nline three\nline four".into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     };
     let mut row = message("report-row", "user", "complete", Vec::new());
@@ -221,6 +222,7 @@ fn report_more_expansion_rebuilds_snapshot_geometry() {
         changed_paths: Vec::new(),
         duration_ms: Some(1_000),
         body,
+        output_truncated: false,
         delivered_at_ms: 1,
     });
     let answer = message("answer", "assistant", "complete", vec![text_part("tail")]);

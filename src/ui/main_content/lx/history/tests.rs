@@ -581,6 +581,7 @@ fn stats_line_returns_after_the_last_report() {
         changed_paths: Vec::new(),
         duration_ms: Some(1_000),
         body: "done".into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     }];
     let mut assistant = message("assistant", "complete", vec![text_part("总结")]);
@@ -612,6 +613,7 @@ fn report(agent_id: &str, title: &str, status: &str) -> crate::chat::agent::Suba
         changed_paths: Vec::new(),
         duration_ms: Some(1_000),
         body: "done".into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     }
 }

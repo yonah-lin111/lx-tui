@@ -86,6 +86,7 @@ fn fork_panel_excludes_subagent_report_messages() {
                 changed_paths: Vec::new(),
                 duration_ms: None,
                 body: "done".into(),
+                output_truncated: false,
                 delivered_at_ms: 1_000,
             });
         target.lx.chat.messages = vec![user_message("u1", "real message"), report_msg];

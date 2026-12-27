@@ -745,6 +745,7 @@ fn mention_report(agent_id: &str, body: &str) -> crate::chat::agent::SubagentRep
         changed_paths: Vec::new(),
         duration_ms: None,
         body: body.into(),
+        output_truncated: false,
         delivered_at_ms: 2_000,
     }
 }

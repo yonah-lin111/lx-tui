@@ -164,6 +164,7 @@ pub(crate) fn collect_pending(
             changed_paths: Vec::new(),
             duration_ms: item.duration_ms,
             body: item.body,
+            output_truncated: false,
             delivered_at_ms: now,
         });
     }
@@ -180,9 +181,16 @@ pub(crate) fn collect_pending(
                 meta.push(("duration".to_string(), format_duration_attr(ms)));
             }
             let output_truncated =
-                item.output.len() >= 48 * 1024 || item.output.contains("lines omitted");
+                item.output_truncated || item.output_start > 0 || item.dropped_bytes > 0;
+            let model_state = match item.state.as_str() {
+                "error" | "timed_out" | "interrupted" | "cancelled" | "failed" => {
+                    item.state.as_str()
+                }
+                _ if item.exit_code.is_some_and(|c| c != 0) => "failed",
+                _ => "completed",
+            };
             let model_body = match crate::chat::tools::summarize_shell_verification(
-                &item.state,
+                model_state,
                 item.exit_code,
                 &item.output,
                 output_truncated,
@@ -193,7 +201,7 @@ pub(crate) fn collect_pending(
             entries.push(BackgroundResultEntry {
                 kind: BackgroundResultKind::Shell,
                 id: format!("sh_{}", item.process_id),
-                state: item.state.clone(),
+                state: model_state.to_string(),
                 description: item.command.clone(),
                 meta,
                 body: model_body,
@@ -202,25 +210,22 @@ pub(crate) fn collect_pending(
                 Some(code) => format!("{} (exit {code})", item.command),
                 None => item.command.clone(),
             };
-            let card_status = match item.state.as_str() {
-                "error" | "timed_out" | "interrupted" => "failed",
+            let card_status = match model_state {
+                "failed" | "error" | "timed_out" | "interrupted" => "failed",
                 "cancelled" => "cancelled",
-                _ => {
-                    if item.exit_code.is_some_and(|c| c != 0) {
-                        "failed"
-                    } else {
-                        "completed"
-                    }
-                }
+                _ => "completed",
             };
-            reports.push(SubagentReportView::shell_report(
-                item.process_id,
-                card_title,
-                card_status.to_string(),
-                item.duration_ms,
-                item.output.clone(),
-                item.completed_at_ms,
-            ));
+            reports.push(
+                SubagentReportView::shell_report(
+                    item.process_id,
+                    card_title,
+                    card_status.to_string(),
+                    item.duration_ms,
+                    item.output.clone(),
+                    item.completed_at_ms,
+                )
+                .with_output_truncated(output_truncated),
+            );
         }
     }
 

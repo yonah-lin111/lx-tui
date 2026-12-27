@@ -94,6 +94,7 @@ fn lx_with_report(body: &str) -> Lx {
         changed_paths: Vec::new(),
         duration_ms: Some(1_000),
         body: body.into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     });
     lx_with(vec![message])

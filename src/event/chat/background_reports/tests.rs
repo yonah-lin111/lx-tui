@@ -114,6 +114,10 @@ fn drain_if_idle_delivers_shell_report_with_background_result_xml() {
             exit_code: Some(0),
             duration_ms: Some(1_500),
             output: "test result: ok.".into(),
+            output_start: 0,
+            output_end: 0,
+            dropped_bytes: 0,
+            output_truncated: false,
             completed_at_ms: 100,
         }],
     );
@@ -229,6 +233,10 @@ fn busy_session_injects_pending_background_report_via_steer() {
             exit_code: Some(0),
             duration_ms: Some(800),
             output: "Finished dev profile".into(),
+            output_start: 0,
+            output_end: 0,
+            dropped_bytes: 0,
+            output_truncated: false,
             completed_at_ms: 200,
         }],
     );
@@ -282,6 +290,10 @@ fn multiple_reports_batch_into_single_xml_envelope() {
                 exit_code: Some(0),
                 duration_ms: Some(100),
                 output: "one".into(),
+                output_start: 0,
+                output_end: 0,
+                dropped_bytes: 0,
+                output_truncated: false,
                 completed_at_ms: 100,
             },
             PendingShellReport {
@@ -291,6 +303,10 @@ fn multiple_reports_batch_into_single_xml_envelope() {
                 exit_code: Some(0),
                 duration_ms: Some(200),
                 output: "two".into(),
+                output_start: 0,
+                output_end: 0,
+                dropped_bytes: 0,
+                output_truncated: false,
                 completed_at_ms: 200,
             },
         ],
@@ -300,6 +316,85 @@ fn multiple_reports_batch_into_single_xml_envelope() {
     assert!(batch.envelope_xml.contains("id=\"sh_1\""));
     assert!(batch.envelope_xml.contains("id=\"sh_2\""));
     let _ = AgentRole::Explorer;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shell_report_unifies_model_and_card_failed_state_and_uses_exact_truncation_flag() {
+    let (state, mut streams, persistence, pane, session_id, dir) = setup_session();
+    let big_untruncated = "ok line\n".repeat(7_000); // > 48 KiB，但实际未截断
+    streams.pending_shell_reports.insert(
+        session_id.clone(),
+        vec![
+            PendingShellReport {
+                process_id: 9,
+                command: "rtk cargo test".into(),
+                state: "failed".into(),
+                exit_code: Some(101),
+                duration_ms: Some(334_790),
+                output: "---- ui::todo::tests::edit stdout ----\ntest result: FAILED. 71 passed; 6 failed; 0 ignored\n".into(),
+                output_start: 0,
+                output_end: 90,
+                dropped_bytes: 0,
+                output_truncated: false,
+                completed_at_ms: 100,
+            },
+            PendingShellReport {
+                process_id: 1,
+                command: "rtk cargo test --lib".into(),
+                state: "failed".into(),
+                exit_code: Some(101),
+                duration_ms: Some(161_035),
+                output: "ld: symbol(s) not found for architecture arm64\nclang: error: linker command failed with exit code 1\n".into(),
+                output_start: 851_957,
+                output_end: 903_157,
+                dropped_bytes: 641_013,
+                output_truncated: true,
+                completed_at_ms: 200,
+            },
+            PendingShellReport {
+                process_id: 14,
+                command: "echo lines omitted".into(),
+                state: "completed".into(),
+                exit_code: Some(0),
+                duration_ms: Some(150_214),
+                output: format!("{big_untruncated}lines omitted\n"),
+                output_start: 0,
+                output_end: (big_untruncated.len() + 14) as u64,
+                dropped_bytes: 0,
+                output_truncated: false,
+                completed_at_ms: 300,
+            },
+        ],
+    );
+    let batch = collect_pending(&state, &streams, &persistence, pane, &session_id).expect("batch");
+    assert_eq!(batch.reports.len(), 3);
+
+    // 模型 XML 与卡片状态统一为 failed，且包含精准诊断摘要。
+    assert!(batch.envelope_xml.contains("id=\"sh_9\" state=\"failed\""));
+    assert!(batch.envelope_xml.contains("6 failed"));
+    assert!(batch.envelope_xml.contains("id=\"sh_1\" state=\"failed\""));
+    assert!(batch.envelope_xml.contains("linker error (exit 101)"));
+    assert!(
+        batch
+            .envelope_xml
+            .contains("id=\"sh_14\" state=\"completed\"")
+    );
+
+    assert_eq!(batch.reports[0].status, "failed");
+    assert!(!batch.reports[0].output_truncated);
+    assert_eq!(batch.reports[1].status, "failed");
+    assert!(batch.reports[1].output_truncated);
+    // 超过 48 KiB 且正文含 "lines omitted"，但 output_start==0 && dropped_bytes==0 -> 不误报截断。
+    assert_eq!(batch.reports[2].status, "completed");
+    assert!(!batch.reports[2].output_truncated);
+
+    // JSON 持久化往返保留 output_truncated，旧记录缺失该字段时默认为 false。
+    let parsed = crate::chat::agent::reports_from_json(&batch.reports_json);
+    assert_eq!(parsed.len(), 3);
+    assert!(!parsed[0].output_truncated);
+    assert!(parsed[1].output_truncated);
+    assert!(!parsed[2].output_truncated);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

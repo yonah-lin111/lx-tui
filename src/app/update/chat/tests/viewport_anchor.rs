@@ -304,6 +304,7 @@ fn toggling_report_and_model_switch_while_following_pins_viewport() {
                 .map(|line| format!("report line {line}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            output_truncated: false,
             delivered_at_ms: 1,
         });
         target.lx.chat.messages.push(row);

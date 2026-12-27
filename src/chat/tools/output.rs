@@ -366,7 +366,12 @@ pub(crate) fn summarize_shell_verification(
                 .to_string(),
         );
     }
-    if matches!(state, "failed" | "error") && exit_code.is_none() {
+    if state == "failed" && exit_code.is_none() {
+        return Some(
+            "Exit status unavailable; inspect command output before assuming success.".to_string(),
+        );
+    }
+    if state == "error" && exit_code.is_none() {
         return Some("command failed before producing an exit code.".to_string());
     }
 
@@ -439,6 +444,17 @@ pub(crate) fn summarize_shell_verification(
         return Some(format!("compile/command error (exit {code}): {clipped}"));
     }
 
+    // 1b. 识别链接器错误（macOS `ld:` / `clang: error: linker command failed` / `rust-lld: error:` / `undefined reference to`）。
+    if let Some(linker_err) = output.lines().map(str::trim).find(|line| {
+        line.starts_with("ld: symbol(s) not found")
+            || line.starts_with("clang: error: linker command failed")
+            || line.starts_with("rust-lld: error:")
+            || line.contains("undefined reference to ")
+    }) {
+        let clipped: String = linker_err.chars().take(200).collect();
+        return Some(format!("linker error (exit {code}): {clipped}"));
+    }
+
     // 2. 其次识别测试失败列表（必须排在泛化 `error:` 之前，避免 Cargo 尾行 `error: test failed` 吞掉失败用例）。
     let failed_tests: Vec<&str> = output
         .lines()
@@ -461,6 +477,32 @@ pub(crate) fn summarize_shell_verification(
             "test failure (exit {code}): {} ({summary_tail})",
             failed_tests.join(", ")
         ));
+    }
+    // 2b. `rtk cargo test` 等压缩输出可能省略 `test <name> ... FAILED`，保留 `test result: FAILED.` 与 `---- <name> stdout ----`。
+    if let Some(summary_tail) = test_result_lines
+        .iter()
+        .rev()
+        .find(|line| line.contains("FAILED"))
+        .copied()
+    {
+        let stdout_failed: Vec<&str> = output
+            .lines()
+            .map(str::trim)
+            .filter_map(|line| {
+                let rest = line.strip_prefix("---- ")?;
+                let name = rest.strip_suffix(" stdout ----")?;
+                let trimmed = name.trim();
+                (!trimmed.is_empty()).then_some(trimmed)
+            })
+            .take(6)
+            .collect();
+        if !stdout_failed.is_empty() {
+            return Some(format!(
+                "test failure (exit {code}): {} ({summary_tail})",
+                stdout_failed.join(", ")
+            ));
+        }
+        return Some(format!("test failure (exit {code}): {summary_tail}"));
     }
 
     // 3. 泛化 `error:` 行（排除 Cargo 固定尾行 `error: test failed`）。

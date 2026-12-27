@@ -186,6 +186,7 @@ fn exchanges_skip_subagent_report_auto_turns() {
         changed_paths: Vec::new(),
         duration_ms: None,
         body: "done".into(),
+        output_truncated: false,
         delivered_at_ms: 0,
     });
     let messages = vec![

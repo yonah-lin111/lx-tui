@@ -285,9 +285,19 @@ impl ProcessHandle {
         let output = lock(&self.output);
         let from = output.end().saturating_sub(MAX_MODEL_OUTPUT_BYTES as u64);
         let read = output.read_from(from, MAX_MODEL_OUTPUT_BYTES, true);
+        let mut text = read.text;
+        let mut start = read.start;
+        // 尾部切片若落在行中且后续仍有完整行，丢弃首条残行（避免 `nced from:` 半词开头）。
+        if start > 0
+            && let Some(pos) = text.find('\n')
+            && pos + 1 < text.len()
+        {
+            text = text[pos + 1..].to_string();
+            start = start.saturating_add((pos + 1) as u64).min(read.end);
+        }
         // 第 2、3 项是 `tail` 在**原始字节流**中的区间：落库要写真实偏移，
         // 不能拿 `tail.len()` 冒充（文本已剥离控制序列，长度与原始流无关）。
-        (read.text, read.start, read.end, output.dropped_bytes())
+        (text, start, read.end, output.dropped_bytes())
     }
 
     pub(super) fn snapshot(&self) -> ProcessSnapshot {

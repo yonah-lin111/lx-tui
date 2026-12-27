@@ -27,6 +27,10 @@ pub(crate) struct PendingShellReport {
     pub exit_code: Option<i32>,
     pub duration_ms: Option<i64>,
     pub output: String,
+    pub output_start: u64,
+    pub output_end: u64,
+    pub dropped_bytes: u64,
+    pub output_truncated: bool,
     pub completed_at_ms: i64,
 }
 
@@ -174,13 +178,14 @@ pub fn handle_process_event(
                 .map(|end| end.saturating_sub(snapshot.started_at_ms).max(0));
             let state_label = match &snapshot.state {
                 ProcessState::Exited { code: Some(0) } => "completed",
-                ProcessState::Exited { .. } => "completed",
+                ProcessState::Exited { .. } => "failed",
                 ProcessState::TimedOut => "timed_out",
                 ProcessState::Stopped => "cancelled",
                 ProcessState::Interrupted => "interrupted",
                 ProcessState::Failed { .. } => "error",
                 _ => "completed",
             };
+            let output_truncated = snapshot.output_start > 0 || snapshot.dropped_bytes > 0;
             let report = super::PendingShellReport {
                 process_id: session_id,
                 command: snapshot.command.clone(),
@@ -188,6 +193,10 @@ pub fn handle_process_event(
                 exit_code: snapshot.exit_code,
                 duration_ms,
                 output: snapshot.tail.clone(),
+                output_start: snapshot.output_start,
+                output_end: snapshot.output_end,
+                dropped_bytes: snapshot.dropped_bytes,
+                output_truncated,
                 completed_at_ms: snapshot.ended_at_ms.unwrap_or_else(crate::db::now_ms),
             };
             streams
@@ -230,6 +239,7 @@ pub fn register_process(
         command: &snapshot.command,
         cwd: Path::new(&snapshot.cwd),
         tty: snapshot.tty,
+        started_at_ms: Some(snapshot.started_at_ms),
     };
     if let Err(error) = persistence.begin_process(workspace, &new) {
         tracing::warn!(
@@ -307,6 +317,7 @@ pub(super) fn persist_snapshot(
             stop_reason: stop_reason_of(&snapshot.state),
             snapshot: snapshot_ref.clone(),
             revision,
+            ended_at_ms: snapshot.ended_at_ms,
         };
         persistence.finish_process(workspace, &finish)
     } else {

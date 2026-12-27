@@ -686,6 +686,7 @@ fn report_envelope_escapes_and_truncates() {
         changed_paths: vec!["src/a.rs".into(), "src/b.rs".into()],
         duration_ms: Some(14_200),
         body: "a < b & c\nline2".into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     };
     let envelope = format_report_envelope(&report);
@@ -709,6 +710,7 @@ fn report_envelope_escapes_and_truncates() {
         changed_paths: Vec::new(),
         duration_ms: None,
         body: format!("\u{1b}[31m{}", "y".repeat(MAX_REPORT_BYTES + 100)),
+        output_truncated: false,
         delivered_at_ms: 0,
     };
     let envelope = format_report_envelope(&report);
@@ -729,6 +731,7 @@ fn report_view_json_roundtrips_and_rejects_garbage() {
         changed_paths: vec!["src/a.rs".into(), "src/b.rs".into()],
         duration_ms: Some(99),
         body: "done".into(),
+        output_truncated: false,
         delivered_at_ms: 42,
     };
     let text = report.to_json();
@@ -1259,6 +1262,7 @@ fn report_envelope_includes_changed_paths_only_when_present() {
         changed_paths: vec!["src/a.rs".into(), "src/b.rs".into()],
         duration_ms: Some(1),
         body: "done".into(),
+        output_truncated: false,
         delivered_at_ms: 0,
     };
     let envelope = format_report_envelope(&report);
