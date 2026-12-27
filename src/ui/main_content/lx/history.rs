@@ -275,7 +275,7 @@ pub struct HistoryLayout {
 }
 
 #[allow(unused_imports)]
-pub use sticky::{StickyRow, StickySummaryRow};
+pub use sticky::{StickyCodeRow, StickyRow, StickySummaryRow};
 mod source;
 pub(crate) use source::{HistorySource, HistorySurface, HistoryViewport};
 use sticky::sticky_candidate;
@@ -309,6 +309,8 @@ pub struct HistoryView {
     pub sticky: Option<usize>,
     /// 要钉的已展开大折叠元数据（None = 不画置顶大折叠行）。
     pub sticky_summary: Option<StickySummaryRow>,
+    /// 要钉的代码块吸附元数据（None = 不画置顶代码块行；与 `sticky_summary` 互斥）。
+    pub sticky_code: Option<StickyCodeRow>,
     /// 本帧要写回状态的新记忆（[`crate::app::state::lx::chat::StickySuppression`]）。
     pub suppressed: Option<crate::app::state::lx::chat::StickySuppression>,
 }
@@ -417,6 +419,7 @@ fn view_source_inner(
         messages: snapshot.messages.clone(),
         sticky: None,
         sticky_summary: None,
+        sticky_code: None,
         suppressed: None,
     };
     // ready 快照可能停留在旧会话/旧 rewind 版本，行区间长度与当前消息列表不一致；
@@ -475,34 +478,64 @@ fn view_source_inner(
     } else {
         full_height >= sticky::MIN_HEIGHT_DOUBLE
     };
-    if can_add_summary
-        && let Some(first_summary) =
+    if can_add_summary {
+        if let Some(first_summary) =
             sticky::summary_at(&snapshot.summary_expanded_ranges, view.scroll)
-    {
-        let next_reserved = reserved + 1;
-        let body_after_2 = Rect {
-            y: area.y.saturating_add(next_reserved),
-            height: full_height - next_reserved,
-            ..area
-        };
-        let scroll_2 = scroll_for(body_after_2.height);
-        let prompt_still_valid = chosen_prompt.is_none()
-            || sticky_candidate(source.messages, &view.messages, scroll_2).is_some();
-        let summary_still_valid = sticky::summary_at(&snapshot.summary_expanded_ranges, scroll_2)
-            .is_some_and(|second| {
-                second.message_index == first_summary.message_index
-                    && second.anchor_step == first_summary.anchor_step
-            });
-        if prompt_still_valid && summary_still_valid {
-            let summary_y = area.y.saturating_add(reserved);
-            view.body = body_after_2;
-            view.scroll = scroll_2;
-            view.sticky_summary = Some(StickySummaryRow::from_range(
-                Rect::new(area.x, summary_y, area.width, 1),
-                first_summary,
-            ));
-        } else if chosen_prompt.is_none() {
-            view.suppressed = position;
+        {
+            let next_reserved = reserved + 1;
+            let body_after_2 = Rect {
+                y: area.y.saturating_add(next_reserved),
+                height: full_height - next_reserved,
+                ..area
+            };
+            let scroll_2 = scroll_for(body_after_2.height);
+            let prompt_still_valid = chosen_prompt.is_none()
+                || sticky_candidate(source.messages, &view.messages, scroll_2).is_some();
+            let summary_still_valid = sticky::summary_at(&snapshot.summary_expanded_ranges, scroll_2)
+                .is_some_and(|second| {
+                    second.message_index == first_summary.message_index
+                        && second.anchor_step == first_summary.anchor_step
+                });
+            if prompt_still_valid && summary_still_valid {
+                let summary_y = area.y.saturating_add(reserved);
+                view.body = body_after_2;
+                view.scroll = scroll_2;
+                view.sticky_summary = Some(StickySummaryRow::from_range(
+                    Rect::new(area.x, summary_y, area.width, 1),
+                    first_summary,
+                ));
+            } else if chosen_prompt.is_none() {
+                view.suppressed = position;
+            }
+        } else if let Some(first_code) =
+            sticky::code_block_at(&snapshot.code_block_ranges, view.scroll)
+        {
+            let next_reserved = reserved + 1;
+            let body_after_2 = Rect {
+                y: area.y.saturating_add(next_reserved),
+                height: full_height - next_reserved,
+                ..area
+            };
+            let scroll_2 = scroll_for(body_after_2.height);
+            let prompt_still_valid = chosen_prompt.is_none()
+                || sticky_candidate(source.messages, &view.messages, scroll_2).is_some();
+            let code_still_valid = sticky::code_block_at(&snapshot.code_block_ranges, scroll_2)
+                .is_some_and(|second| {
+                    second.message_index == first_code.message_index
+                        && second.step_index == first_code.step_index
+                        && second.block_index == first_code.block_index
+                });
+            if prompt_still_valid && code_still_valid {
+                let code_y = area.y.saturating_add(reserved);
+                view.body = body_after_2;
+                view.scroll = scroll_2;
+                view.sticky_code = Some(StickyCodeRow::from_range(
+                    Rect::new(area.x, code_y, area.width, 1),
+                    first_code,
+                ));
+            } else if chosen_prompt.is_none() {
+                view.suppressed = position;
+            }
         }
     }
     view

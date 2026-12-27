@@ -16,7 +16,7 @@ use ratatui::style::Style;
 
 use crate::ui::style;
 
-mod code_block;
+pub(crate) mod code_block;
 pub(crate) mod diagram;
 mod hang_prefix;
 pub(crate) mod highlight;

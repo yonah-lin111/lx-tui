@@ -104,21 +104,25 @@ fn chat_hit_returns_copy_code_on_assistant_code_block_button_and_misses_outside(
         None,
         "按钮右缘之外不得命中复制"
     );
-    // 按钮左侧紧邻的 1 列间隔与语言标签 `rust` 均不应触发复制。
+    // 按钮左侧留白与最左侧语言标签 `rust` 均不应触发复制。
     assert_eq!(
         chat_hit(area, &lx, btn_x - 2, btn_y, &mut cache),
         None,
-        "按钮与语言之间的空格不应命中复制按钮"
+        "按钮左侧的填充空白不应命中复制按钮"
     );
+    let bar_x = (area.x..area.right())
+        .find(|&x| buf[(x, btn_y)].symbol() == "│")
+        .expect("left border of code block header");
+    let lang_x = bar_x + 2; // `│ ` 之后首列即语言名
     assert_eq!(
-        chat_hit(area, &lx, btn_x - 3, btn_y, &mut cache),
+        chat_hit(area, &lx, lang_x, btn_y, &mut cache),
         None,
-        "点击紧邻按钮左侧的语言名区域不应命中复制按钮"
+        "点击最左侧语言名区域不应命中复制按钮"
     );
     assert_eq!(
-        buf[(btn_x - 3, btn_y)].symbol(),
-        "t",
-        "语言名 `rust` 末字符应紧邻复制按钮左侧间隔"
+        buf[(lang_x, btn_y)].symbol(),
+        "r",
+        "语言名 `rust` 应位于最左侧内边距之后"
     );
 }
 

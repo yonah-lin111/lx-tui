@@ -845,6 +845,10 @@ pub(crate) fn apply_lx_chat_hit(
         ui::main_content::lx::LxChatHit::PromptHeader {
             surface,
             target_row,
+        }
+        | ui::main_content::lx::LxChatHit::CodeBlockHeader {
+            surface,
+            target_row,
         } => {
             update::jump_sticky_prompt(state, pane, surface, target_row);
         }

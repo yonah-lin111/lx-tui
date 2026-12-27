@@ -35,7 +35,12 @@ pub enum LxChatHit {
         anchor_call_id: String,
         header_start: usize,
     },
-    /// 点击落在置顶大折叠行的行尾空白列：不收起，但阻断穿透到下方卡片与选区。
+    /// 点击置顶代码块吸附栏的非按钮区域（跳回该代码块 `TopBorder` 起始行）。
+    CodeBlockHeader {
+        surface: StickyTargetSurface,
+        target_row: usize,
+    },
+    /// 点击落在置顶行非触发区：阻断穿透到下方卡片与选区。
     StickyBlocked,
     /// 点击「回到底部」按钮。
     JumpBottom,
@@ -360,7 +365,65 @@ fn sticky_hit_for_view(
         }
         return Some(LxChatHit::StickyBlocked);
     }
+    if let Some(code) = view.sticky_code.as_ref()
+        && code.rect.contains((column, row).into())
+    {
+        let content = history::content_rect(code.rect);
+        let gutter = u16::try_from(history::STEP_GUTTER).unwrap_or(2);
+        let code_x = content.x.saturating_add(gutter);
+        let code_w = usize::from(content.width.saturating_sub(gutter));
+        if code_w > 0 {
+            let layout = crate::ui::markdown_render::code_block::build_header_layout(
+                &code.lang,
+                code_w,
+                None,
+            );
+            let btn_start = code_x.saturating_add(layout.button_cols.0);
+            let btn_end = code_x.saturating_add(layout.button_cols.1);
+            if column >= btn_start && column < btn_end {
+                if let Some(raw) = extract_sticky_code_source(source, code)
+                    && !raw.is_empty()
+                {
+                    return Some(LxChatHit::CopyCode(raw));
+                }
+                return Some(LxChatHit::StickyBlocked);
+            }
+        }
+        let max_top = view
+            .total_rows
+            .saturating_sub(usize::from(view.body.height));
+        return Some(LxChatHit::CodeBlockHeader {
+            surface,
+            target_row: code.top_border_row.min(max_top),
+        });
+    }
     None
+}
+
+/// 按 `StickyCodeRow` 定位原消息对应正文步骤并提取未折行原始代码文本。
+fn extract_sticky_code_source(
+    source: history::HistorySource<'_>,
+    code: &history::StickyCodeRow,
+) -> Option<String> {
+    let message = source
+        .messages
+        .get(code.message_index)
+        .filter(|message| message.id == code.message_id)
+        .or_else(|| {
+            source
+                .messages
+                .iter()
+                .find(|message| message.id == code.message_id)
+        })?;
+    let Some(crate::app::state::AssistantStepView::Part { part, .. }) =
+        message.steps.get(code.step_index)
+    else {
+        return None;
+    };
+    if part.kind != crate::chat::events::PartKind::Text {
+        return None;
+    }
+    crate::ui::markdown_render::extract_code_block(&part.content, code.block_index)
 }
 
 pub fn chat_hit(

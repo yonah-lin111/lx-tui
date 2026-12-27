@@ -702,3 +702,96 @@ fn sticky_prompt_scans_tokens_before_collapsing_block_lines() {
         style::chat_user_bg().bg.expect("user bg")
     );
 }
+
+#[test]
+fn sticky_code_block_stacks_below_prompt_and_renders_aligned_header() {
+    let body = (0..12)
+        .map(|i| format!("let v{i} = {i};"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let code_md = format!("Intro line\n\n```rust\n{body}\n```\n\nOutro line");
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![
+        message("user", "complete", vec![text_part("Show me a rust snippet")]),
+        message("assistant", "complete", vec![text_part(&code_md)]),
+    ];
+    lx.chat.follow_bottom = false;
+    let area = Rect::new(0, 0, 44, 10);
+    let mut cache = PaneCache::default();
+
+    // 先在 scroll = 0 构建快照，确认未进入代码块正文时不吸附代码块。
+    lx.chat.history_scroll = 0;
+    let top_view = view(area, &lx, &mut cache);
+    assert!(top_view.sticky_code.is_none());
+
+    // 滚动到代码块正文内部（原顶边+头部+分割线均已滚出视口）。
+    lx.chat.history_scroll = 7;
+    let mid_view = view(area, &lx, &mut cache);
+    assert_eq!(mid_view.sticky, Some(0), "第 0 行应保留用户消息置顶");
+    let sticky_code = mid_view
+        .sticky_code
+        .as_ref()
+        .expect("滚入代码块正文应显示第 1 行代码块吸附栏");
+    assert_eq!(sticky_code.lang, "rust");
+    assert_eq!(sticky_code.rect, Rect::new(0, 1, 44, 1));
+    assert_eq!(mid_view.body.y, 2, "双层置顶让位 2 行");
+
+    // 渲染吸附栏并验证语言最左、复制按钮最右。
+    let mut buf = Buffer::empty(Rect::new(0, 0, 44, 2));
+    crate::ui::main_content::lx::history::sticky::render_sticky_code(&mut buf, sticky_code);
+    let rendered: String = (0..43u16).map(|x| buf[(x, 1)].symbol()).collect();
+    assert!(
+        rendered.starts_with("  │ rust ") && rendered.ends_with(" [c] │"),
+        "代码块吸附栏应对齐 STEP_GUTTER 且左语言右按钮：{rendered:?}"
+    );
+
+    // 滚回 top_border_row 后，代码块吸附栏自动消失（原头部重新可见，不重复）。
+    lx.chat.history_scroll = sticky_code.top_border_row;
+    let jumped_view = view(area, &lx, &mut cache);
+    assert!(
+        jumped_view.sticky_code.is_none(),
+        "跳回 TopBorder 起始行后代码块吸附必须消失"
+    );
+}
+
+#[test]
+fn sticky_code_block_hit_copies_on_button_and_jumps_on_label_or_blank() {
+    use crate::app::state::StickyTargetSurface;
+    use crate::ui::main_content::lx::{LxChatHit, chat_hit};
+
+    let body = (0..12)
+        .map(|i| format!("println!(\"{i}\");"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let code_md = format!("```rust\n{body}\n```\n\nfooter\nline2\nline3\nline4");
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![
+        message("user", "complete", vec![text_part("prompt")]),
+        message("assistant", "complete", vec![text_part(&code_md)]),
+    ];
+    lx.chat.follow_bottom = false;
+    lx.chat.history_scroll = 6;
+    let area = Rect::new(0, 0, 44, 10);
+    let mut cache = PaneCache::default();
+    let v = view(area, &lx, &mut cache);
+    let sticky_code = v.sticky_code.as_ref().expect("sticky code active");
+    let y = sticky_code.rect.y;
+
+    // 点击语言区域 -> 跳回代码块 TopBorder 起始行。
+    let jump_hit = chat_hit(area, &lx, 5, y, &mut cache);
+    assert_eq!(
+        jump_hit,
+        Some(LxChatHit::CodeBlockHeader {
+            surface: StickyTargetSurface::MainChat,
+            target_row: sticky_code.top_border_row,
+        })
+    );
+
+    // 点击 `[c]` 按钮区域 -> 直接复制未折行原始代码，不触发跳转。
+    let content = crate::ui::main_content::lx::history::content_rect(sticky_code.rect);
+    let code_w = usize::from(content.width.saturating_sub(2));
+    let layout = crate::ui::markdown_render::code_block::build_header_layout("rust", code_w, None);
+    let btn_x = content.x + 2 + layout.button_cols.0;
+    let copy_hit = chat_hit(area, &lx, btn_x, y, &mut cache);
+    assert_eq!(copy_hit, Some(LxChatHit::CopyCode(body)));
+}

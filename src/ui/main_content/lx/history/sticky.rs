@@ -14,7 +14,7 @@ use crate::app::state::Lx;
 use crate::ui::markdown::TokenKind;
 use crate::ui::style;
 
-use super::snapshot::ExpandedSummaryRange;
+use super::snapshot::{CodeBlockRange, ExpandedSummaryRange};
 use super::{HistorySource, HistoryView, MessageRows, USER_PREFIX, content_rect, tool_summary};
 
 /// 置顶行的最小可用视口（高度 / 宽度，对齐 codex）。
@@ -68,16 +68,45 @@ impl StickySummaryRow {
     }
 }
 
+/// 置顶代码块单行吸附描述符（位于用户消息置顶行下方或第 0 行，与 [`StickySummaryRow`] 互斥）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StickyCodeRow {
+    /// 屏幕矩形（高度恒为 1，宽度同历史整区；绘制时扣除右侧滚动条列）。
+    pub rect: Rect,
+    pub message_index: usize,
+    pub message_id: String,
+    pub step_index: usize,
+    pub block_index: usize,
+    pub lang: String,
+    /// 代码块 `TopBorder` (`┌─┐`) 起始行（点击吸附栏非复制区域跳回此行）。
+    pub top_border_row: usize,
+}
+
+impl StickyCodeRow {
+    pub(super) fn from_range(rect: Rect, range: &CodeBlockRange) -> Self {
+        Self {
+            rect,
+            message_index: range.message_index,
+            message_id: range.message_id.clone(),
+            step_index: range.step_index,
+            block_index: range.block_index,
+            lang: range.lang.clone(),
+            top_border_row: range.top_border_row,
+        }
+    }
+}
+
 /// 置顶覆盖层集合（表现层：不进 Grid，blit 之后直写 Buffer，不参与选区与复制）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct StickyHeaders {
     pub(crate) prompt: Option<StickyRow>,
     pub(crate) summary: Option<StickySummaryRow>,
+    pub(crate) code_block: Option<StickyCodeRow>,
 }
 
 impl StickyHeaders {
     pub(crate) fn is_empty(&self) -> bool {
-        self.prompt.is_none() && self.summary.is_none()
+        self.prompt.is_none() && self.summary.is_none() && self.code_block.is_none()
     }
 }
 
@@ -328,11 +357,55 @@ pub(crate) fn sticky_rect(view: &HistoryView) -> Option<StickyRow> {
     })
 }
 
-/// 从 `HistoryView` 派生双层置顶覆盖层集合（用户消息 + 展开大折叠）。
+/// 在已排序且互不重叠的 `ranges` 中定位覆盖 `scroll` 的代码块区间（`[body_start, block_end)`）。
+pub(super) fn code_block_at(
+    ranges: &[CodeBlockRange],
+    scroll: usize,
+) -> Option<&CodeBlockRange> {
+    let idx = ranges
+        .partition_point(|range| range.body_start <= scroll)
+        .checked_sub(1)?;
+    let range = ranges.get(idx)?;
+    (scroll < range.block_end).then_some(range)
+}
+
+/// 从 `HistoryView` 派生双层置顶覆盖层集合（用户消息 + 展开大折叠 / 代码块吸附）。
 pub(crate) fn sticky_headers(view: &HistoryView) -> StickyHeaders {
     StickyHeaders {
         prompt: sticky_rect(view),
         summary: view.sticky_summary.clone(),
+        code_block: view.sticky_code.clone(),
+    }
+}
+
+/// 绘制置顶代码块单行吸附栏（表现层：直写 `Buffer`、不进 `Grid`，与下方代码块左右边框逐列对齐）。
+pub(crate) fn render_sticky_code(buf: &mut Buffer, row: &StickyCodeRow) {
+    let content = content_rect(row.rect);
+    if content.width == 0 || row.rect.height == 0 {
+        return;
+    }
+    // 整行先清空底层网格字符，gutter 保持透明底，代码块区域铺低饱和置顶底色。
+    for x in content.x..content.right() {
+        if let Some(cell) = buf.cell_mut((x, row.rect.y)) {
+            cell.reset();
+            cell.set_char(' ');
+            cell.set_style(Style::default());
+        }
+    }
+    let gutter = u16::try_from(super::STEP_GUTTER).unwrap_or(2);
+    if content.width <= gutter {
+        return;
+    }
+    let code_x = content.x.saturating_add(gutter);
+    let code_w = usize::from(content.width.saturating_sub(gutter));
+    let bg = style::chat_user_bg().bg;
+    let layout = crate::ui::markdown_render::code_block::build_header_layout(&row.lang, code_w, bg);
+    let mut x = code_x;
+    for (text, span_style) in &layout.spans {
+        if x >= content.right() {
+            break;
+        }
+        x = put_buffer_line(buf, x, row.rect.y, text, *span_style, content.right());
     }
 }
 
@@ -413,6 +486,9 @@ pub(crate) fn render_sticky_overlay(buf: &mut Buffer, lx: &Lx, overlay: &StickyO
     }
     if let Some(summary) = overlay.headers.summary.as_ref() {
         render_sticky_summary(buf, summary, source);
+    }
+    if let Some(code) = overlay.headers.code_block.as_ref() {
+        render_sticky_code(buf, code);
     }
 }
 

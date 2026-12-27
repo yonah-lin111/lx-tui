@@ -146,6 +146,24 @@ pub(crate) struct ExpandedSummaryRange {
     pub(crate) body_end: usize,
 }
 
+/// 历史快照中单个带边框代码块的行区间与元信息（供顶部吸附栏与点击跳转/复制使用）。
+///
+/// 按 `top_border_row` 单调递增且互不重叠：
+/// - `top_border_row`：顶边框 `┌─┐` 所在行，点击吸附栏非按钮区域时跳回此处；
+/// - `[body_start, block_end)`：触发顶部吸附的行区间（`body_start` 为分割线下一行，
+///   `block_end` 为底边框 `└─┘` 所在行），确保原头部滚出视口后才显示吸附栏且绝不同屏重复。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CodeBlockRange {
+    pub(crate) message_index: usize,
+    pub(crate) message_id: String,
+    pub(crate) step_index: usize,
+    pub(crate) block_index: usize,
+    pub(crate) lang: String,
+    pub(crate) top_border_row: usize,
+    pub(crate) body_start: usize,
+    pub(crate) block_end: usize,
+}
+
 /// 历史几何快照（内容行空间）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct HistorySnapshot {
@@ -162,6 +180,8 @@ pub(crate) struct HistorySnapshot {
     pub(crate) cards: Vec<CardRegion>,
     /// 展开态工具折叠摘要组的完整行区间与渲染元数据（按 `body_start` 严格递增且互不重叠）。
     pub(crate) summary_expanded_ranges: Vec<ExpandedSummaryRange>,
+    /// 助手正文代码块的行区间与元信息（按 `body_start` 严格递增且互不重叠）。
+    pub(crate) code_block_ranges: Vec<CodeBlockRange>,
     /// 内容总行数（滚动上限用）。
     pub(crate) total_rows: usize,
 }
@@ -258,8 +278,75 @@ pub(crate) fn build(
             last_end = rows.end;
         }
     }
+    builder.snapshot.code_block_ranges = collect_code_block_ranges(&builder.snapshot.entries);
     builder.snapshot.total_rows = builder.rows;
     builder.snapshot
+}
+
+/// 扫描所有 `BlockPaint::Markdown` 块，收集带正文行的代码块区间供顶部吸附使用。
+fn collect_code_block_ranges(entries: &[SnapEntry]) -> Vec<CodeBlockRange> {
+    let mut ranges = Vec::new();
+    for entry in entries {
+        let Some(message_id) = entry.id.as_deref() else {
+            continue;
+        };
+        for block in &entry.blocks {
+            let BlockSource::Step {
+                message_index,
+                step_index,
+            } = block.source
+            else {
+                continue;
+            };
+            let BlockPaint::Markdown { prefix, tail, .. } = block.paint.as_ref() else {
+                continue;
+            };
+            let mut pending_top: Option<usize> = None;
+            let mut pending_header: Option<(usize, String, usize)> = None;
+            let mut pending_body_start: Option<usize> = None;
+            for (offset, line) in prefix.iter().chain(tail.iter()).enumerate() {
+                let global_row = block.start + offset;
+                match &line.code {
+                    Some(markdown_render::CodeLineKind::TopBorder) => {
+                        pending_top = Some(global_row);
+                        pending_header = None;
+                        pending_body_start = None;
+                    }
+                    Some(markdown_render::CodeLineKind::Header {
+                        block_index, lang, ..
+                    }) => {
+                        pending_header = Some((*block_index, lang.clone(), global_row));
+                        pending_body_start = Some(global_row + 1);
+                    }
+                    Some(markdown_render::CodeLineKind::Divider) => {
+                        if pending_header.is_some() {
+                            pending_body_start = Some(global_row + 1);
+                        }
+                    }
+                    Some(markdown_render::CodeLineKind::BottomBorder) => {
+                        if let (Some((block_index, lang, header_row)), Some(body_start)) =
+                            (pending_header.take(), pending_body_start.take())
+                            && body_start < global_row
+                        {
+                            ranges.push(CodeBlockRange {
+                                message_index,
+                                message_id: message_id.to_string(),
+                                step_index,
+                                block_index,
+                                lang,
+                                top_border_row: pending_top.unwrap_or(header_row),
+                                body_start,
+                                block_end: global_row,
+                            });
+                        }
+                        pending_top = None;
+                    }
+                    Some(markdown_render::CodeLineKind::Body { .. }) | None => {}
+                }
+            }
+        }
+    }
+    ranges
 }
 
 /// 工具卡片的绘制数据：行数与点击面几何**在同一次构建里**算好，随块键缓存。
