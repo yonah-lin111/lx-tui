@@ -813,6 +813,12 @@ fn turn_with_image(label: &str) -> super::super::PlannedTurn {
     super::super::PlannedTurn {
         turn_context: None,
         user_sequence: 0,
+        end_sequence: 1,
+        user_message_id: format!("u-{label}"),
+        assistant_message_id: Some(format!("a-{label}")),
+        is_user_shell: false,
+        has_unclosed_tool: false,
+        has_transcribable_content: true,
         user_text: label.into(),
         assistant_text: None,
         items: vec![ModelItem::ToolResult {

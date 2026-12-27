@@ -41,10 +41,34 @@ Include:
 
 Be concise, structured, and focused on helping the next LLM seamlessly continue the work.";
 
-/// 子 agent 运行中自动压缩的通知（UI 复用手动压缩的检查点组件）。
+/// 自动压缩的覆盖范围：区分仅在当前活跃轮内生效的临时游标，与覆盖已完结历史轮的正式检查点。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum AutoCompactScope {
+    /// 仅覆盖当前活跃轮（写入临时游标或由无计划入口自行处理）。
+    #[default]
+    InTurn,
+    /// 覆盖基准检查点之后已完结的完整历史轮，不触碰当前活跃轮。
+    CompletedPrefix {
+        /// 当前活跃流式 assistant 消息 ID（不得被纳入覆盖）。
+        assistant_id: String,
+        /// 摘要覆盖到的最后一条已封口 assistant 消息 ID（必须与 `assistant_id` 不同）。
+        end_assistant_id: String,
+        /// 基准正式检查点 ID（用于事务内并发校验）。
+        base_checkpoint_id: Option<String>,
+        /// `begin_turn` 登记后冻结的会话 revision。
+        expected_revision: i64,
+        /// 正式覆盖起始 sequence（包含）。
+        start_sequence: i64,
+        /// 正式覆盖结束 sequence（包含，对应 `end_assistant_id`）。
+        end_sequence: i64,
+        /// 唯一幂等操作 ID（`autocompact-…`）。
+        operation_id: String,
+    },
+}
+
+/// 一次成功自动压缩的持久化通知载荷（UI 复用手动压缩的检查点组件）。
 ///
-/// 只携带展示所需的事实：摘要正文与实际模型；覆盖范围由运行中的时间线推导，
-/// 不写数据库（自动压缩只服务于当前子轮，子轮结束后原始消息仍完整保留）。
+/// 只携带展示与持久化边界所需的元数据，不进入模型提示词。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutoCompactNotice {
     /// 摘要模型展示名（当前轮的 model id）。
@@ -55,6 +79,8 @@ pub struct AutoCompactNotice {
     pub estimated_tokens: u64,
     /// 生效的上下文上限（配置值或回退值）。
     pub context_limit: u64,
+    /// 本次自动压缩的覆盖范围（轮内临时 vs 已完结历史正式前缀）。
+    pub scope: AutoCompactScope,
 }
 
 /// 一个待压缩区间：消息、覆盖的 sequence 范围与渲染后的转写文本。

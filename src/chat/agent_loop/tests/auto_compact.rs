@@ -1321,3 +1321,103 @@ async fn a0_completed_prefix_auto_compact_reuses_summary_across_turns_and_reload
         "下一轮短输入不得因旧前缀再次触发自动压缩"
     );
 }
+
+#[test]
+fn a1_completed_prefix_plan_invalidation_and_apply_preserve_suffix_and_shift_indices() {
+    let req = ChatRequest {
+        turns: vec![
+            crate::chat::events::ChatTurn {
+                role: "user".into(),
+                text: "OLD_USER".into(),
+                reasoning_metadata: None,
+            },
+            crate::chat::events::ChatTurn {
+                role: "assistant".into(),
+                text: "OLD_ASST".into(),
+                reasoning_metadata: None,
+            },
+            crate::chat::events::ChatTurn {
+                role: "user".into(),
+                text: "CURRENT_USER".into(),
+                reasoning_metadata: None,
+            },
+        ],
+        items: vec![
+            ModelItem::UserText("<compact_summary>old</compact_summary>".into()),
+            ModelItem::UserText("OLD_USER".into()),
+            ModelItem::AssistantText("OLD_ASST".into()),
+            ModelItem::UserText("<turn_context>env</turn_context>".into()),
+            ModelItem::UserText("CURRENT_USER".into()),
+        ],
+        model: crate::db::chat::ModelSnapshot {
+            provider: "google".into(),
+            model: "gemini-4-neon".into(),
+            variant: Some("medium".into()),
+        },
+        variant_params: None,
+        purpose: RequestPurpose::Chat,
+        system_prompt: Some("system".into()),
+        tools: Arc::new(Vec::new()),
+        cache: PromptCacheOptions::default(),
+    };
+    let plan = crate::chat::context::CompletedPrefixPlan {
+        session_id: "sess-1".into(),
+        assistant_id: "asst-cur".into(),
+        end_assistant_id: "asst-old".into(),
+        base_checkpoint_id: Some("cp-old".into()),
+        expected_revision: 5,
+        start_sequence: 2,
+        end_sequence: 3,
+        item_cut: 3,
+        turn_cut: 2,
+        had_prior_compact_item: true,
+    };
+    let mut synth = std::collections::BTreeSet::new();
+    synth.insert(0);
+    synth.insert(3);
+
+    // 1. Hook 插入在后缀（pos >= item_cut）不失效计划；steer 切段必须失效计划。
+    let mut ctx_hook = ModelContext::new(req.clone(), std::env::temp_dir())
+        .with_synthetic_user_indices(synth.clone())
+        .with_completed_prefix_plan(Some(plan.clone()));
+    ctx_hook.insert_hook_context_before_last_user("<hook-context>ok</hook-context>".into());
+    assert!(
+        ctx_hook.completed_prefix_plan().is_some(),
+        "后缀处插入 Hook 不应失效前缀计划"
+    );
+    ctx_hook.push_steer_input(SteerInput {
+        text: "steer now".into(),
+        images: Vec::new(),
+        skill_blocks: Vec::new(),
+    });
+    assert!(
+        ctx_hook.completed_prefix_plan().is_none(),
+        "steer 切段必须立即失效旧前缀计划"
+    );
+
+    // 2. 应用正式前缀压缩：移除前缀 items/turns、平移 synthetic_user_indices、使用主会话包装且仅一份摘要。
+    let mut ctx = ModelContext::new(req, std::env::temp_dir())
+        .with_synthetic_user_indices(synth)
+        .with_completed_prefix_plan(Some(plan));
+    ctx.record_measured_step(Usage {
+        input: Some(400_000),
+        output: Some(500),
+        ..Default::default()
+    });
+    ctx.apply_completed_prefix_compact("NEW_FORMAL_SUMMARY".into(), "gemini-4-neon".into(), 3, 2);
+    assert!(ctx.completed_prefix_plan().is_none());
+    assert!(ctx.measured_anchor().is_none());
+    assert!(ctx.synthetic_user_indices.contains(&0));
+    assert_eq!(ctx.synthetic_user_indices.len(), 1);
+    let next = ctx.next_request();
+    assert_eq!(count_compact_summary_blocks(&next), 1);
+    assert!(!request_contains_marker(&next, "OLD_USER"));
+    assert!(!request_contains_marker(&next, "OLD_ASST"));
+    assert!(request_contains_marker(&next, "CURRENT_USER"));
+    assert!(request_contains_marker(&next, "NEW_FORMAL_SUMMARY"));
+    // 主会话正式包装不得使用子 agent 措辞。
+    assert!(matches!(
+        &next.items[0],
+        ModelItem::UserText(t) if t.contains("earlier conversation") && !t.contains("subagent run")
+    ));
+}

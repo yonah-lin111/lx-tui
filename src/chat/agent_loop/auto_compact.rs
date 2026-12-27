@@ -115,6 +115,8 @@ impl ModelContext {
         self.items = kept;
         self.synthetic_user_indices.clear();
         self.compact_summary = Some(summary);
+        self.compact_summary_model_label = None;
+        self.completed_prefix_plan = None;
         self.last_failed_compact_tokens = None;
         self.soft_compact_warned = false;
         self.measured_anchor = None;
@@ -137,6 +139,7 @@ impl ModelContext {
             };
             remove_item_or_pair(&mut self.items, remove_at);
             self.synthetic_user_indices.clear();
+            self.completed_prefix_plan = None;
         }
         self.measured_anchor = None;
     }
@@ -440,6 +443,7 @@ where
         summary: summary.clone(),
         estimated_tokens: predicted,
         context_limit: window,
+        scope: crate::chat::compact::AutoCompactScope::InTurn,
     };
     // 必须先持久化检查点/临时游标成功，再替换内存；持久化失败保留原未压缩历史。
     match host.notify_auto_compact(&notice).await {

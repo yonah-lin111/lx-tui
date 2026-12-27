@@ -840,6 +840,7 @@ async fn auto_compact_persists_checkpoint_and_replays_in_subsequent_turn() {
         summary: "compacted child summary".into(),
         estimated_tokens: 1000,
         context_limit: 2000,
+        scope: crate::chat::compact::AutoCompactScope::InTurn,
     };
     let (reply, rx) = tokio::sync::oneshot::channel();
     handle_subagent_auto_compact(

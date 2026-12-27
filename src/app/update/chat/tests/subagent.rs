@@ -544,6 +544,7 @@ fn auto_compact_notice_becomes_a_checkpoint_and_toggles() {
         summary: "handoff".into(),
         estimated_tokens: 190_000,
         context_limit: 200_000,
+        scope: crate::chat::compact::AutoCompactScope::InTurn,
     };
     assert!(update::on_subagent_auto_compact(
         &mut state, "sess-a", &notice

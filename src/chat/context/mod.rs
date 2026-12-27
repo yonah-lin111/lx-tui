@@ -42,7 +42,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use limits::TRUNCATED_MARKER;
 pub use limits::{MAX_TOOL_RESULT_REPLAY_BYTES, truncate_result_for_replay};
-use replay::{PlannedTurn, plan_turns, planned_tokens};
+use replay::{PlannedTurn, planned_tokens};
 pub(crate) use replay::{
     ReplayModel, assistant_items_for_model, is_blank_assistant_text,
     is_replayable_assistant_status, strip_ui_diff_json, turn_status_marker,
@@ -165,15 +165,212 @@ pub struct Assembly {
     pub turn_context: Option<String>,
     /// 选中的每个 UserContent 步骤对应的图片附件列表。
     pub item_image_attachments: Vec<(usize, Vec<ItemImageAttachment>)>,
+    /// 首个阻断完整轮正式压缩边界的回放缺口 sequence（`None` 表示前缀无缺口）。
+    pub first_gap_sequence: Option<i64>,
+    /// `items[0]` 是否为本次装配注入的旧正式 `<compact_summary>`。
+    pub has_compact_prompt: bool,
+    /// 装配阶段写入 `request.items` 的合成 `UserText` 索引（旧摘要、切换更新、`<turn_context>`、skill 块）。
+    pub synthetic_user_indices: std::collections::BTreeSet<usize>,
 }
 
-/// 一个可回放组在两条视图中的区间（`end` 不含）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ContextGroup {
-    turn_start: usize,
-    turn_end: usize,
-    item_start: usize,
-    item_end: usize,
+impl Assembly {
+    /// 只读访问本次装配产生的历史组边界（按时间正序）。
+    pub fn groups(&self) -> &[ContextGroup] {
+        &self.groups
+    }
+}
+
+/// 一个可回放组在两条视图中的区间（`end` 不含）与真实 DB 身份元数据。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextGroup {
+    pub turn_start: usize,
+    pub turn_end: usize,
+    pub item_start: usize,
+    pub item_end: usize,
+    pub user_sequence: i64,
+    pub end_sequence: i64,
+    pub user_message_id: String,
+    pub assistant_message_id: Option<String>,
+    pub is_user_shell: bool,
+    pub has_unclosed_tool: bool,
+    pub has_transcribable_content: bool,
+    /// 该组内包含的轮前 `<system-update>` / `<hook-context>` 最大 sequence（若有）。
+    pub max_pre_update_sequence: Option<i64>,
+}
+
+/// 一次性完整历史轮正式压缩候选计划（仅由 Native 主会话在装配完成后冻结，不进入模型提示词）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedPrefixPlan {
+    pub session_id: String,
+    pub assistant_id: String,
+    pub end_assistant_id: String,
+    pub base_checkpoint_id: Option<String>,
+    pub expected_revision: i64,
+    pub start_sequence: i64,
+    pub end_sequence: i64,
+    /// `items` 排他切点：`items[..item_cut]` 为已完结历史前缀（含旧正式摘要首项）。
+    pub item_cut: usize,
+    /// `turns` 排他切点：`turns[..turn_cut]` 为已完结历史轮次。
+    pub turn_cut: usize,
+    /// 旧正式摘要是否作为 `items[0]` 注入。
+    pub had_prior_compact_item: bool,
+}
+
+/// 生成 [`CompletedPrefixPlan`] 所需的冻结输入。
+pub struct CompletedPrefixPlanInput<'a> {
+    pub assembly: &'a Assembly,
+    pub stored_messages: &'a [ChatMessage],
+    pub session_id: &'a str,
+    pub active_assistant_id: &'a str,
+    pub pane_active_checkpoint_id: Option<&'a str>,
+    pub db_active_checkpoint: Option<&'a crate::db::chat::CompactCheckpoint>,
+    pub expected_revision: i64,
+}
+
+/// 根据最终装配结果与 DB 真相消息生成一次性完整历史轮正式压缩计划。
+///
+/// 任一前提无法证明（省略旧轮、存在缺口、伪序号、基准不一致、工具未闭合、无完整问答终点、
+/// 纯不可转写附件或区间内遗漏 DB 消息）时返回 `None`，保守退回轮内临时路径。
+pub fn plan_completed_prefix(input: &CompletedPrefixPlanInput<'_>) -> Option<CompletedPrefixPlan> {
+    let assembly = input.assembly;
+    if assembly.omitted_turns > 0 || assembly.groups.is_empty() {
+        return None;
+    }
+    let db_cp = input
+        .db_active_checkpoint
+        .filter(|cp| cp.is_active() && !cp.kind.is_report());
+    let db_cp_id = db_cp.map(|cp| cp.id.as_str());
+    if input.pane_active_checkpoint_id != db_cp_id {
+        return None;
+    }
+    let base_end_sequence = db_cp.map_or(i64::MIN, |cp| cp.end_sequence);
+
+    let stored_by_id: std::collections::HashMap<&str, &ChatMessage> = input
+        .stored_messages
+        .iter()
+        .map(|msg| (msg.external_id.as_str(), msg))
+        .collect();
+    let active_assistant = stored_by_id.get(input.active_assistant_id)?;
+    if active_assistant.role != "assistant" || active_assistant.status != "streaming" {
+        return None;
+    }
+
+    let mut last_valid_qa_idx: Option<usize> = None;
+    for (idx, group) in assembly.groups.iter().enumerate() {
+        if group.has_unclosed_tool {
+            break;
+        }
+        if assembly
+            .first_gap_sequence
+            .is_some_and(|gap| group.user_sequence >= gap || group.end_sequence >= gap)
+        {
+            break;
+        }
+        if group
+            .max_pre_update_sequence
+            .is_some_and(|seq| seq > group.end_sequence)
+        {
+            break;
+        }
+        if group.user_sequence <= base_end_sequence || group.end_sequence < group.user_sequence {
+            break;
+        }
+        let Some(stored_user) = stored_by_id.get(group.user_message_id.as_str()) else {
+            break;
+        };
+        // 按稳定 ID 核对真实 DB sequence，拒绝 `view_map` 退回的视图伪序号。
+        if stored_user.sequence != group.user_sequence || stored_user.sequence <= base_end_sequence
+        {
+            break;
+        }
+        if group.is_user_shell {
+            let valid_shell = stored_user.kind == "user_shell"
+                && stored_user.status != "streaming"
+                && stored_user
+                    .user_shell
+                    .as_ref()
+                    .is_some_and(|record| record.is_terminal());
+            if !valid_shell {
+                break;
+            }
+            // `user_shell` 不能独自充当问答终点；继续向后看是否有更晚的完整问答。
+            continue;
+        }
+        if stored_user.status != "complete" {
+            break;
+        }
+        let Some(end_aid) = group.assistant_message_id.as_deref() else {
+            break;
+        };
+        if end_aid == input.active_assistant_id {
+            break;
+        }
+        let Some(stored_asst) = stored_by_id.get(end_aid) else {
+            break;
+        };
+        if stored_asst.sequence != group.end_sequence
+            || stored_asst.role != "assistant"
+            || !replay::is_replayable_assistant_status(&stored_asst.status)
+            || stored_asst.sequence >= active_assistant.sequence
+            || stored_asst
+                .tools
+                .iter()
+                .any(|tool| matches!(tool.status.as_str(), "pending" | "running"))
+        {
+            break;
+        }
+        last_valid_qa_idx = Some(idx);
+    }
+
+    let end_idx = last_valid_qa_idx?;
+    let covered_groups = &assembly.groups[..=end_idx];
+    // 禁止把仅有不可转写附件/空白的历史声称为已转写。
+    if !covered_groups
+        .iter()
+        .any(|group| group.has_transcribable_content)
+    {
+        return None;
+    }
+    let end_group = &assembly.groups[end_idx];
+    let end_assistant_id = end_group.assistant_message_id.clone()?;
+    let start_sequence = assembly.groups[0].user_sequence;
+    let end_sequence = end_group.end_sequence;
+    if end_group.item_end == 0
+        || end_group.item_end > assembly.request.items.len()
+        || end_group.turn_end > assembly.request.turns.len()
+    {
+        return None;
+    }
+
+    // 核对 `(base_end_sequence, end_sequence]` 内全部 DB 消息均已纳入覆盖，不允许静默跳过任何记录。
+    let mut covered_ids = std::collections::HashSet::with_capacity(covered_groups.len() * 2);
+    for group in covered_groups {
+        covered_ids.insert(group.user_message_id.as_str());
+        if let Some(aid) = group.assistant_message_id.as_deref() {
+            covered_ids.insert(aid);
+        }
+    }
+    for msg in input.stored_messages {
+        if msg.sequence > base_end_sequence
+            && msg.sequence <= end_sequence
+            && !covered_ids.contains(msg.external_id.as_str())
+        {
+            return None;
+        }
+    }
+
+    Some(CompletedPrefixPlan {
+        session_id: input.session_id.to_string(),
+        assistant_id: input.active_assistant_id.to_string(),
+        end_assistant_id,
+        base_checkpoint_id: db_cp_id.map(str::to_string),
+        expected_revision: input.expected_revision,
+        start_sequence,
+        end_sequence,
+        item_cut: end_group.item_end,
+        turn_cut: end_group.turn_end,
+        had_prior_compact_item: assembly.has_compact_prompt,
+    })
 }
 
 /// 一轮内本地命令结果的注入上限（字节）。
@@ -208,7 +405,10 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         .filter(|message| message.sequence > start_after)
         .cloned()
         .collect();
-    let mut planned = plan_turns(&retained, Some(ReplayModel::from_snapshot(input.model)));
+    let planned_history =
+        replay::plan_turns_with_gaps(&retained, Some(ReplayModel::from_snapshot(input.model)));
+    let mut planned = planned_history.turns;
+    let first_gap_sequence = planned_history.first_gap_sequence;
     strip_old_tool_images(&mut planned);
     if !input.supports_image_input {
         strip_all_tool_images(&mut planned);
@@ -344,7 +544,10 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     // 两条视图同步装配：turns 保持旧纯文本形态，items 承载结构化步骤。
     let mut turns: Vec<ChatTurn> = Vec::with_capacity(kept.len() * 2 + 1);
     let mut items: Vec<ModelItem> = Vec::new();
+    let mut synthetic_user_indices = std::collections::BTreeSet::new();
+    let has_compact_prompt = compact_prompt.is_some();
     if let Some(compact_text) = compact_prompt {
+        synthetic_user_indices.insert(items.len());
         items.push(ModelItem::UserText(compact_text));
     }
     let mut groups = Vec::with_capacity(kept.len());
@@ -354,12 +557,16 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     for turn in kept {
         let turn_start = turns.len();
         let item_start = items.len();
+        let mut max_pre_update_sequence: Option<i64> = None;
         while switch_cursor < retained_updates.len()
             && retained_updates[switch_cursor].sequence < turn.user_sequence
         {
             let sw = retained_updates[switch_cursor];
             if !sw.injected_prompt.trim().is_empty() {
+                synthetic_user_indices.insert(items.len());
                 items.push(ModelItem::UserText(sw.render()));
+                max_pre_update_sequence =
+                    Some(max_pre_update_sequence.map_or(sw.sequence, |prev| prev.max(sw.sequence)));
             }
             switch_cursor += 1;
         }
@@ -369,6 +576,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
             .as_deref()
             .filter(|text| !text.trim().is_empty())
         {
+            synthetic_user_indices.insert(items.len());
             items.push(ModelItem::UserText(context.to_string()));
         }
         turns.push(ChatTurn {
@@ -410,13 +618,21 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
             turn_end: turns.len(),
             item_start,
             item_end: items.len(),
+            user_sequence: turn.user_sequence,
+            end_sequence: turn.end_sequence,
+            user_message_id: turn.user_message_id.clone(),
+            assistant_message_id: turn.assistant_message_id.clone(),
+            is_user_shell: turn.is_user_shell,
+            has_unclosed_tool: turn.has_unclosed_tool,
+            has_transcribable_content: turn.has_transcribable_content,
+            max_pre_update_sequence,
         });
     }
-    // 冲刷最新一轮完成之后、当前草稿之前发生的模型/权限/目录切换 `<system-update>`（必须在 draft 之前，保持当前轮图片索引不变量）。
-    // 冲刷最新一轮完成之后、当前草稿之前发生的模型/权限切换 `<system-update>` 与 `<hook-context>`（必须在 draft 之前，保持当前轮图片索引不变量）。
+    // 冲刷最新一轮完成之后、当前草稿之前发生的模型/权限/目录切换 `<system-update>` 与 `<hook-context>`（必须在 draft 之前，保持当前轮图片索引不变量）。
     while switch_cursor < retained_updates.len() {
         let sw = retained_updates[switch_cursor];
         if !sw.injected_prompt.trim().is_empty() {
+            synthetic_user_indices.insert(items.len());
             items.push(ModelItem::UserText(sw.render()));
         }
         switch_cursor += 1;
@@ -432,6 +648,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
             > budget
     });
     if let Some(context) = turn_context.as_deref() {
+        synthetic_user_indices.insert(items.len());
         items.push(ModelItem::UserText(context.to_string()));
     }
     turns.push(ChatTurn {
@@ -463,6 +680,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         });
     }
     for block in input.skill_blocks {
+        synthetic_user_indices.insert(items.len());
         items.push(ModelItem::UserText(block.clone()));
     }
     Assembly {
@@ -486,6 +704,9 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         system_prompt,
         turn_context,
         item_image_attachments,
+        first_gap_sequence,
+        has_compact_prompt,
+        synthetic_user_indices,
     }
 }
 

@@ -146,12 +146,19 @@ pub(super) fn start_stream(
         synthetic_report_for_hook,
         config_root_for_hook,
         prev_turn_finished_at_ms,
+        completed_prefix_plan,
     ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
         };
         // 上下文：从窗格内存中的完整轮次装配（DB 历史与内存一致；partial 排除）。
         // 本轮的 compact 摘要与环境快照在这里冻结：本轮所有采样复用同一份。
+        let pane_active_cp_id = pane
+            .lx
+            .compact
+            .active()
+            .map(|checkpoint| checkpoint.id.clone());
+        let pane_revision = i64::try_from(pane.lx.chat.revision).ok();
         let compact = pane
             .lx
             .compact
@@ -465,6 +472,28 @@ pub(super) fn start_stream(
             policy.send_openai_cache_key,
             policy.force_openai_cache_key,
         );
+        let completed_prefix_plan = if !is_hybrid
+            && let (Some(ws), Some(db), Some(stored), Some(expected_revision)) = (
+                hook_db_ws,
+                persistence.database(),
+                stored_messages.as_deref(),
+                pane_revision,
+            )
+            && db.session_revision(&key.session).ok() == Some(expected_revision)
+        {
+            let db_active_cp = db.active_checkpoint(ws, &key.session).ok().flatten();
+            context::plan_completed_prefix(&context::CompletedPrefixPlanInput {
+                assembly: &assembled,
+                stored_messages: stored,
+                session_id: &key.session,
+                active_assistant_id: &assistant_id,
+                pane_active_checkpoint_id: pane_active_cp_id.as_deref(),
+                db_active_checkpoint: db_active_cp.as_ref(),
+                expected_revision,
+            })
+        } else {
+            None
+        };
         (
             frozen,
             assembled,
@@ -476,6 +505,7 @@ pub(super) fn start_stream(
             synthetic_report,
             config_root,
             prev_turn_finished_at_ms,
+            completed_prefix_plan,
         )
     };
     state
@@ -505,6 +535,7 @@ pub(super) fn start_stream(
         return true;
     }
     let turn_context = assembled.turn_context;
+    let synthetic_user_indices = assembled.synthetic_user_indices;
     let mut request = assembled.request;
     if let Err(code) = timeline::hydrate_item_images(
         state,
@@ -530,6 +561,8 @@ pub(super) fn start_stream(
         crate::chat::agent_loop::micro_compact::idle_cache_ttl_ms(&frozen.transport, false);
     prepared.context = prepared
         .context
+        .with_synthetic_user_indices(synthetic_user_indices)
+        .with_completed_prefix_plan(completed_prefix_plan)
         .with_context_limit(frozen.context_limit)
         .with_output_reserve(frozen.output_limit)
         .with_idle_cache_ttl_ms(idle_ttl_ms);

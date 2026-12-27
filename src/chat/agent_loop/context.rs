@@ -32,6 +32,10 @@ pub struct ModelContext {
     pub(super) context_limit: Option<u64>,
     /// 运行时自动压缩或持久化检查点恢复的摘要；非空时注入系统提示，替代被丢掉的旧 items。
     pub(super) compact_summary: Option<String>,
+    /// 主会话正式跨轮压缩摘要的模型标签：非空时 `next_request()` 使用 `CompactContext::as_prompt` 包装。
+    pub(super) compact_summary_model_label: Option<String>,
+    /// Native 主会话一次性完整历史轮正式压缩候选计划（仅内存元数据，绝不进入模型提示词）。
+    pub(super) completed_prefix_plan: Option<crate::chat::context::CompletedPrefixPlan>,
     /// 上次自动压缩失败时的预测 Token 基线：软阈值下未显著增长（+5% 窗口）且未到硬上限前退避，防止每步死循环重试。
     pub(super) last_failed_compact_tokens: Option<u64>,
     /// 本轮是否已对软阈值压缩失败记录过一次告警（避免刷屏）。
@@ -85,6 +89,8 @@ impl ModelContext {
             cwd: cwd.into(),
             context_limit: None,
             compact_summary: None,
+            compact_summary_model_label: None,
+            completed_prefix_plan: None,
             last_failed_compact_tokens: None,
             soft_compact_warned: false,
             synthetic_user_indices: std::collections::BTreeSet::new(),
@@ -375,12 +381,81 @@ impl ModelContext {
         })
     }
 
+    /// 注入装配阶段生成的合成 `UserText` 索引（旧摘要、切换更新、`<turn_context>`、skill 块）。
+    pub fn with_synthetic_user_indices(
+        mut self,
+        indices: std::collections::BTreeSet<usize>,
+    ) -> Self {
+        self.synthetic_user_indices = indices;
+        self
+    }
+
+    /// 注入 Native 主会话的一次性完整历史轮正式压缩候选计划。
+    pub fn with_completed_prefix_plan(
+        mut self,
+        plan: Option<crate::chat::context::CompletedPrefixPlan>,
+    ) -> Self {
+        self.completed_prefix_plan = plan;
+        self
+    }
+
+    /// 读取当前仍有效的完整历史轮正式压缩候选计划。
+    pub fn completed_prefix_plan(&self) -> Option<&crate::chat::context::CompletedPrefixPlan> {
+        self.completed_prefix_plan.as_ref()
+    }
+
+    /// 主动失效当前完整历史轮正式压缩候选计划（切段、前缀结构变更或拒绝提交时调用）。
+    pub fn invalidate_completed_prefix_plan(&mut self) {
+        self.completed_prefix_plan = None;
+    }
+
+    /// 应用已提交数据库的完整历史轮正式压缩结果：只移除 `items[..item_cut]` 与 `turns[..turn_cut]`，
+    /// 平移后缀的 `synthetic_user_indices`，并用主会话 `CompactContext::as_prompt` 包装一次摘要。
+    pub(crate) fn apply_completed_prefix_compact(
+        &mut self,
+        summary: String,
+        model_label: String,
+        item_cut: usize,
+        turn_cut: usize,
+    ) {
+        let safe_item_cut = item_cut.min(self.items.len());
+        let safe_turn_cut = turn_cut.min(self.request.turns.len());
+        self.items.drain(..safe_item_cut);
+        self.request.turns.drain(..safe_turn_cut);
+        // 平移后缀的合成 user 索引，丢弃位于已压缩前缀内的旧索引。
+        let mut shifted = std::collections::BTreeSet::new();
+        for &idx in &self.synthetic_user_indices {
+            if let Some(new_idx) = idx.checked_sub(safe_item_cut)
+                && new_idx < self.items.len()
+            {
+                shifted.insert(new_idx);
+            }
+        }
+        self.synthetic_user_indices = shifted;
+        self.compact_summary = Some(summary);
+        self.compact_summary_model_label = Some(model_label);
+        self.completed_prefix_plan = None;
+        self.last_failed_compact_tokens = None;
+        self.soft_compact_warned = false;
+        self.measured_anchor = None;
+    }
+
     /// 下一次采样请求：turns/model 不变，items 为本轮累计结果。
     pub(crate) fn next_request(&self) -> ChatRequest {
         // 压缩摘要作为历史首项注入，绝不改写系统前缀：压缩前后 tools + system 保持同一段缓存。
         let mut items = Vec::with_capacity(self.items.len() + 1);
         if let Some(summary) = &self.compact_summary {
-            items.push(ModelItem::UserText(compact_summary_prompt(summary)));
+            let prompt = if let Some(model_label) = &self.compact_summary_model_label {
+                crate::chat::context::CompactContext {
+                    end_sequence: 0,
+                    summary: summary.clone(),
+                    model_label: model_label.clone(),
+                }
+                .as_prompt()
+            } else {
+                compact_summary_prompt(summary)
+            };
+            items.push(ModelItem::UserText(prompt));
         }
         items.extend(self.items.iter().cloned());
         ChatRequest {
@@ -465,6 +540,8 @@ impl ModelContext {
     /// 与 turn 起点 assembly 一致：skill 块排在当前用户消息之后；工具与模型快照
     /// 在本轮内保持冻结，usage/billing 也不重置。
     pub(super) fn push_steer_input(&mut self, input: super::SteerInput) {
+        // steer 封段并推进会话 revision，旧冻结前缀计划必须立即失效。
+        self.completed_prefix_plan = None;
         // turns：旧纯文本视图也要能看到 steer（transports 的 items 为空时才回退）。
         self.request.turns.push(crate::chat::events::ChatTurn {
             role: "user".into(),
@@ -629,6 +706,15 @@ impl ModelContext {
             })
             .unwrap_or(self.items.len());
         self.items.insert(pos, ModelItem::UserText(wrapped_text));
+        // 若插入位置落在已冻结前缀切点之前，前缀结构已改变，必须失效正式压缩计划；
+        // 落在当前轮后缀（`pos >= item_cut`）时前缀保持完整不变。
+        if self
+            .completed_prefix_plan
+            .as_ref()
+            .is_some_and(|plan| pos < plan.item_cut)
+        {
+            self.completed_prefix_plan = None;
+        }
         // 插入项在 `pos` 处导致后续所有索引右移 1 位，同步平移 `synthetic_user_indices` 并标记 `pos` 为合成消息。
         let mut shifted = std::collections::BTreeSet::new();
         for &idx in &self.synthetic_user_indices {
