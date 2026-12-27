@@ -59,9 +59,10 @@ pub use diff::{
     diff_lines,
 };
 pub use inspect_command::{
-    INSPECT_COMMAND_TOOL, InspectCommandArgs, InspectCommandResult, InspectProgram,
-    execute_inspect_command, execute_inspect_command_with_allowed, format_inspect_for_model,
-    parse_inspect_args, parse_inspect_args_in_workspace, parse_inspect_args_with_allowed,
+    INSPECT_COMMAND_TOOL, InspectArgError, InspectCommandArgs, InspectCommandResult,
+    InspectProgram, execute_inspect_command, execute_inspect_command_with_allowed,
+    format_inspect_for_model, parse_inspect_args, parse_inspect_args_in_workspace,
+    parse_inspect_args_typed, parse_inspect_args_with_allowed,
 };
 pub use mcp_policy::{
     is_mcp_tool_allowed_in_plan, is_mcp_tool_read_only, is_read_only_mcp_arguments,

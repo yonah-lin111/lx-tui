@@ -199,3 +199,103 @@ async fn inspect_command_allows_readable_abs_paths_and_handles_bsd_find_and_hint
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&other);
 }
+
+#[test]
+fn typed_parse_separates_git_shape_errors_from_policy_denials() {
+    // A1: 漏子命令 / 选项占子命令位 / 空 args -> Shape (InvalidArguments) 且带合法示例。
+    for raw in [
+        r#"{"program":"git","args":[]}"#,
+        r#"{"program":"git","args":["--stat","HEAD"]}"#,
+        r#"{"program":"git","args":["--name-only"]}"#,
+    ] {
+        let err = parse_inspect_args_typed(raw, None, None).expect_err(raw);
+        assert!(
+            matches!(err, InspectArgError::Shape(_)),
+            "expected Shape for {raw}, got {err:?}"
+        );
+        assert!(
+            err.message().contains("diff"),
+            "expected subcommand example in message: {}",
+            err.message()
+        );
+        assert_eq!(
+            err.to_tool_failure().code,
+            ToolErrorCode::InvalidArguments,
+            "shape error maps to InvalidArguments"
+        );
+    }
+
+    // A2: 非白名单子命令、危险全局选项、禁用程序 -> Policy (PermissionDenied)。
+    let mut only_ls = BTreeSet::new();
+    only_ls.insert("ls".to_string());
+    for (raw, allowed) in [
+        (
+            r#"{"program":"git","args":["config","--get","remote.origin.url"]}"#,
+            None,
+        ),
+        (
+            r#"{"program":"git","args":["-c","core.pager=sh","status"]}"#,
+            None,
+        ),
+        (r#"{"program":"sh","args":["-c","echo hi"]}"#, None),
+        (
+            r#"{"program":"git","args":["--stat","HEAD"]}"#,
+            Some(&only_ls),
+        ),
+    ] {
+        let err = parse_inspect_args_typed(raw, allowed, None).expect_err(raw);
+        assert!(
+            matches!(err, InspectArgError::Policy(_)),
+            "expected Policy for {raw}, got {err:?}"
+        );
+        assert_eq!(
+            err.to_tool_failure().code,
+            ToolErrorCode::PermissionDenied,
+            "policy error maps to PermissionDenied"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ls_repeated_program_name_emits_hint_on_nonzero_without_breaking_literal_ls_file() {
+    let dir = std::env::temp_dir().join(format!(
+        "lx-inspect-ls-hint-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("ls"), "literal file\n").expect("write literal ls");
+
+    // A3a: 重复传 program 名 `["ls", "-la"]` 失败时，保留原 argv/exit_code 并附加英文提示。
+    let res = execute_inspect_command(&dir, r#"{"program":"ls","args":["ls","-la"]}"#).await;
+    match &res {
+        ToolExecutionResult::InspectCommand(ic) => {
+            assert_eq!(ic.args, vec!["ls", "-la"]);
+            assert_ne!(ic.exit_code, 0);
+            let rendered = format_inspect_for_model(ic);
+            assert!(
+                rendered.contains("args should not repeat the program name 'ls'"),
+                "expected repeat-program hint, got:\n{rendered}"
+            );
+        }
+        other => panic!("expected InspectCommand, got {other:?}"),
+    }
+
+    // A3b: `ls -- ls` 操作名为 `ls` 的真实文件必须成功且不触发提示。
+    let ok = execute_inspect_command(&dir, r#"{"program":"ls","args":["--","ls"]}"#).await;
+    match &ok {
+        ToolExecutionResult::InspectCommand(ic) => {
+            assert_eq!(ic.exit_code, 0);
+            assert!(ic.output.contains("ls"), "output: {}", ic.output);
+            let rendered = format_inspect_for_model(ic);
+            assert!(!rendered.contains("args should not repeat"));
+        }
+        other => panic!("expected InspectCommand, got {other:?}"),
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

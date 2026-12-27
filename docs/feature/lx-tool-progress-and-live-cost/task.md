@@ -22,7 +22,7 @@
 
 ### T1.1 先写回归
 
-- [ ] 在 `chat::agent_loop` 准入测试和 `chat::tools::inspect_command` 的外部测试中，用现有测试宿主覆盖下表；不在实现文件内联测试。确认当前 `git --stat HEAD` 命中 `deny`，记录红测。
+- [x] 在 `chat::agent_loop` 准入测试和 `chat::tools::inspect_command` 的外部测试中，用现有测试宿主覆盖下表；不在实现文件内联测试。确认当前 `git --stat HEAD` 命中 `deny`，记录红测。
 
 | 用例 | 输入/前置 | 必须断言 |
 | --- | --- | --- |
@@ -34,10 +34,10 @@
 
 ### T1.2 改动与验收
 
-- [ ] `src/chat/tools/inspect_command.rs`：在现有参数校验中区分形状和策略，保持 Git 白名单、路径和受限选项规则。调用方使用有类型的结果，不比较错误文案。
-- [ ] `src/chat/agent_loop/admission.rs:164–198`：优先执行模式/配置限制，明确形状错误再返回 `InvalidArguments`；实际执行入口与准入分类一致。
-- [ ] `src/chat/tools/schema.rs:635` 和 `src/chat/work_mode.rs:599–604`：补排除程序名、Git 示例和 Plan 明确限制。核对模型提示、缓存、预算及版本要求。用户可见与模型可见新增文案均为英文。
-- [ ] 确认修复前失败用例转绿。验收看错误语义与下一步提示，不以“以后所有模型都不传错参数”作为承诺。
+- [x] `src/chat/tools/inspect_command.rs`：在现有参数校验中区分形状和策略，保持 Git 白名单、路径和受限选项规则。调用方使用有类型的结果，不比较错误文案。
+- [x] `src/chat/agent_loop/admission.rs:164–198`：优先执行模式/配置限制，明确形状错误再返回 `InvalidArguments`；实际执行入口与准入分类一致。
+- [x] `src/chat/tools/schema.rs:635` 和 `src/chat/work_mode.rs:599–604`：补排除程序名、Git 示例和 Plan 明确限制。核对模型提示、缓存、预算及版本要求。用户可见与模型可见新增文案均为英文。
+- [x] 确认修复前失败用例转绿。验收看错误语义与下一步提示，不以“以后所有模型都不传错参数”作为承诺。
 
 ## T2 · Shell 命令结果、摘要、时间和截断
 
