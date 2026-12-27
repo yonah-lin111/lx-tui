@@ -323,6 +323,7 @@ impl ModelContext {
         self.last_failed_compact_tokens = None;
         self.soft_compact_warned = false;
         self.measured_anchor = None;
+        self.clear_cache_hit_evidence();
     }
 
     /// 子 agent 自动压缩失败时的降级收缩：严格保护当前轮用户任务段，优先从最旧的历史轮次/步骤成对裁剪至预算内。
@@ -345,6 +346,7 @@ impl ModelContext {
             self.completed_prefix_plan = None;
         }
         self.measured_anchor = None;
+        self.clear_cache_hit_evidence();
     }
 }
 
@@ -492,12 +494,157 @@ fn has_compactable_prefix(items: &[ModelItem]) -> bool {
     items.iter().any(|item| !is_user_item(item))
 }
 
-/// 主会话或子 agent 上下文达到阈值时执行一次自动压缩。
+/// 采样步前的统一上下文治理入口（设计 C §7.4）：
+///
+/// 先基于本轮冻结阈值、高缓存命中证据、空闲 TTL 与输出预留计算决策，
+/// 每次检查至多选择一种清理模式（强制 / 空闲 / 普通压力），禁止先普通清理破坏缓存再强制清理。
+pub(crate) async fn govern_context_before_step<H, S, F>(
+    context: &mut ModelContext,
+    host: &mut H,
+    stream_one: &S,
+    cancel: &watch::Receiver<bool>,
+    idle_elapsed_ms: Option<u64>,
+) -> Result<(), HostError>
+where
+    H: AgentHost,
+    S: Fn(ChatRequest, watch::Receiver<bool>) -> F,
+    F: Future<Output = StreamOutcome>,
+{
+    let thresholds = context.auto_compact_thresholds();
+    let reserve = context.output_reserve_tokens.min(thresholds.window / 2);
+    let predicted = context.predicted_next_tokens();
+    let idle_ttl_ms = context.idle_cache_ttl_ms();
+    let idle_expired = idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms);
+    let no_room = predicted.saturating_add(reserve) >= thresholds.window;
+    let forced = no_room
+        || (thresholds.dynamic_enabled && predicted >= thresholds.force_at)
+        || (!thresholds.dynamic_enabled && predicted >= thresholds.window);
+    let hot_cache = context.has_hot_cache_protection(idle_elapsed_ms, idle_ttl_ms);
+    let protect = hot_cache && !idle_expired && !forced && predicted < thresholds.defer_until;
+    let due = forced || (predicted >= thresholds.normal_compact && !protect);
+
+    if due {
+        if context.cache_defer_active {
+            tracing::info!(
+                target: "lx::agent",
+                predicted,
+                window = thresholds.window,
+                threshold = thresholds.normal_compact,
+                defer_until = thresholds.defer_until,
+                force_at = thresholds.force_at,
+                cache_hit_pct = ?context.last_cache_hit_pct,
+                decision = "compact_after_defer",
+                reason = if forced {
+                    "force_or_no_room"
+                } else if idle_expired {
+                    "idle_expired"
+                } else if predicted >= thresholds.defer_until {
+                    "defer_cap_reached"
+                } else {
+                    "cache_hit_dropped"
+                },
+                "cache defer ended; entering auto-compact"
+            );
+            context.cache_defer_active = false;
+        }
+        return maybe_auto_compact_with_idle(context, host, stream_one, cancel, idle_elapsed_ms)
+            .await;
+    }
+
+    if idle_expired {
+        if context.cache_defer_active {
+            tracing::info!(
+                target: "lx::agent",
+                predicted,
+                window = thresholds.window,
+                threshold = thresholds.normal_compact,
+                defer_until = thresholds.defer_until,
+                force_at = thresholds.force_at,
+                cache_hit_pct = ?context.last_cache_hit_pct,
+                decision = "idle_micro_compact",
+                reason = "idle_expired",
+                "cache defer ended due to idle TTL"
+            );
+            context.cache_defer_active = false;
+        }
+        let _ = super::micro_compact::maybe_micro_compact(
+            host,
+            context,
+            idle_elapsed_ms,
+            idle_ttl_ms,
+            false,
+        )
+        .await;
+        return Ok(());
+    }
+
+    if !protect && predicted >= thresholds.micro_soft {
+        if context.cache_defer_active {
+            tracing::info!(
+                target: "lx::agent",
+                predicted,
+                window = thresholds.window,
+                threshold = thresholds.normal_compact,
+                defer_until = thresholds.defer_until,
+                force_at = thresholds.force_at,
+                cache_hit_pct = ?context.last_cache_hit_pct,
+                decision = "pressure_micro_compact",
+                reason = "protection_lost",
+                "cache defer ended; attempting pressure micro-compact"
+            );
+            context.cache_defer_active = false;
+        }
+        let _ = super::micro_compact::maybe_micro_compact(
+            host,
+            context,
+            idle_elapsed_ms,
+            idle_ttl_ms,
+            false,
+        )
+        .await;
+        return Ok(());
+    }
+
+    if protect && predicted >= thresholds.normal_compact && !context.cache_defer_active {
+        context.cache_defer_active = true;
+        tracing::info!(
+            target: "lx::agent",
+            predicted,
+            window = thresholds.window,
+            threshold = thresholds.normal_compact,
+            defer_until = thresholds.defer_until,
+            force_at = thresholds.force_at,
+            cache_hit_pct = ?context.last_cache_hit_pct,
+            decision = "defer",
+            reason = "hot_cache",
+            "deferring auto-compact and pressure micro-compact while cache hit remains high"
+        );
+    }
+    Ok(())
+}
+
+/// 主会话或子 agent 上下文达到阈值时执行一次自动压缩（默认无空闲超时信息）。
 pub(super) async fn maybe_auto_compact<H, S, F>(
     context: &mut ModelContext,
     host: &mut H,
     stream_one: &S,
     cancel: &watch::Receiver<bool>,
+) -> Result<(), HostError>
+where
+    H: AgentHost,
+    S: Fn(ChatRequest, watch::Receiver<bool>) -> F,
+    F: Future<Output = StreamOutcome>,
+{
+    maybe_auto_compact_with_idle(context, host, stream_one, cancel, None).await
+}
+
+/// 带空闲时间信息的自动压缩入口，共享设计 C 的高命中保护与强制线逻辑。
+pub(super) async fn maybe_auto_compact_with_idle<H, S, F>(
+    context: &mut ModelContext,
+    host: &mut H,
+    stream_one: &S,
+    cancel: &watch::Receiver<bool>,
+    idle_elapsed_ms: Option<u64>,
 ) -> Result<(), HostError>
 where
     H: AgentHost,
@@ -512,14 +659,29 @@ where
         }
         return Ok(());
     }
-    let (due, _, _) = context.auto_compact_trigger_state();
+    let thresholds = context.auto_compact_thresholds();
+    let idle_ttl_ms = context.idle_cache_ttl_ms();
+    let idle_expired = idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms);
+    let reserve = context.output_reserve_tokens.min(thresholds.window / 2);
+    let initial_predicted = context.predicted_next_tokens();
+    let initial_no_room = initial_predicted.saturating_add(reserve) >= thresholds.window;
+    let initial_forced = initial_no_room
+        || (thresholds.dynamic_enabled && initial_predicted >= thresholds.force_at)
+        || (!thresholds.dynamic_enabled && initial_predicted >= thresholds.window);
+    let initial_protect = context.has_hot_cache_protection(idle_elapsed_ms, idle_ttl_ms)
+        && !idle_expired
+        && !initial_forced
+        && initial_predicted < thresholds.defer_until;
+    let due =
+        initial_forced || (initial_predicted >= thresholds.normal_compact && !initial_protect);
     if !due {
         return Ok(());
     }
-    // 第 2 层优先：发起 LLM 摘要前（包括防抖熔断态）均先尝试零成本 Micro-Compact；
-    // 若清理后已回落到触发线以下则直接跳过 LLM 摘要。
-    let idle_ttl_ms = context.idle_cache_ttl_ms();
-    if super::micro_compact::maybe_micro_compact(host, context, None, idle_ttl_ms, true).await {
+    // 第 2 层优先：决定处理后仅执行一次强制 Micro-Compact（不递归）；
+    // 清理成功后会自动清零高缓存命中证据并保守扣减锚点，若已回落到线以下则跳过 LLM 摘要。
+    if super::micro_compact::maybe_micro_compact(host, context, idle_elapsed_ms, idle_ttl_ms, true)
+        .await
+    {
         let (still_due, _, _) = context.auto_compact_trigger_state();
         if !still_due {
             return Ok(());
@@ -534,6 +696,24 @@ where
     let forced = no_room
         || (thresholds.dynamic_enabled && predicted >= thresholds.force_at)
         || (!thresholds.dynamic_enabled && predicted >= window);
+    tracing::info!(
+        target: "lx::agent",
+        predicted,
+        window,
+        threshold,
+        defer_until = thresholds.defer_until,
+        force_at = thresholds.force_at,
+        cache_hit_pct = ?context.last_cache_hit_pct,
+        decision = if forced { "trigger_forced" } else { "trigger_normal" },
+        reason = if no_room {
+            "no_room"
+        } else if forced {
+            "force_at"
+        } else {
+            "threshold"
+        },
+        "auto-compact threshold triggered"
+    );
     // 连续无效压缩防抖熔断：未触达强制线 H 且仍有安全预留时暂停自动摘要。
     if context.auto_compact_thrashing && !forced {
         return Ok(());

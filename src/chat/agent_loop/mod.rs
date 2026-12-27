@@ -699,25 +699,21 @@ where
         for text in host.runtime_state_updates().await {
             context.push_user_context(text);
         }
-        // 第 2 层治理：先尝试零 LLM 成本 Micro-Compact（缓存空闲过期或突破 200K 软红线），
-        // 再交由第 3 层 Auto-Compact 兜底；轮首若无本轮实测时刻则使用跨轮历史 assistant 时间戳。
+        // 第 2/3 层统一治理（设计 C §7.4）：先判高缓存保护与强制条件，每次检查只选一种清理模式。
         let idle_elapsed_ms = match last_response_at {
             Some(ts) => Some(u64::try_from(ts.elapsed().as_millis()).unwrap_or(u64::MAX)),
             None => context
                 .previous_turn_finished_at_ms
                 .and_then(|prev| u64::try_from(crate::db::now_ms().saturating_sub(prev)).ok()),
         };
-        let idle_ttl_ms = context.idle_cache_ttl_ms();
-        let _ = micro_compact::maybe_micro_compact(
-            &mut host,
+        if let Err(error) = auto_compact::govern_context_before_step(
             &mut context,
+            &mut host,
+            &stream_one,
+            &cancel,
             idle_elapsed_ms,
-            idle_ttl_ms,
-            false,
         )
-        .await;
-        // 工具批次已全部结算：此时压缩不会切断 call/result 对。
-        if let Err(error) = maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
+        .await
         {
             return match error {
                 HostError::Cancelled => interrupted_turn(usage, billing, throughput),
@@ -745,10 +741,16 @@ where
                         context.push_steer_input(input);
                     }
                     awaited_steer = false;
-                    // 吸收新 steer 后再次核对上下文空间，防止大段 steer 将下一次发包推爆窗口。
+                    // 吸收新 steer 后作为新检查点重新评估上下文空间（steer 已清空缓存命中资格）。
                     if had_steers
-                        && let Err(error) =
-                            maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
+                        && let Err(error) = auto_compact::govern_context_before_step(
+                            &mut context,
+                            &mut host,
+                            &stream_one,
+                            &cancel,
+                            Some(0),
+                        )
+                        .await
                     {
                         return match error {
                             HostError::Cancelled => interrupted_turn(usage, billing, throughput),
@@ -843,6 +845,8 @@ where
                 .await
                 {
                     Some(true) => {
+                        // 半截流重试绕过步末实测记录：显式清零旧高缓存命中证据，避免残留资格。
+                        context.clear_cache_hit_evidence();
                         if let Some(reminder) = budget_reminder {
                             context.push_user_context(reminder);
                         }
@@ -876,6 +880,9 @@ where
         context.push_response_items(step_items);
         if let Some(measured) = step_usage(&outcome.deltas) {
             context.record_measured_step(measured);
+        } else {
+            // 缺失 usage 必须显式清零高缓存命中证据，不能沿用更早步骤的命中资格。
+            context.clear_cache_hit_evidence();
         }
         let mut explorer_nudge: Option<String> = None;
         let mut explorer_enter_summary_only: Option<String> = None;

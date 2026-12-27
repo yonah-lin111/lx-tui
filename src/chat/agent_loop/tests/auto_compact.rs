@@ -2395,6 +2395,585 @@ async fn c0_no_room_closes_all_bypass_paths_and_separates_force_line_h_from_hard
     ));
 }
 
+/// C1 / C-01 / C-02 / C-03 / C-06：缓存命中证据边界（89.99%/90%/100%/0/缺失/超输入）、
+/// 两次连续高命中才可在 [M, D) 与 [T, D) 同时暂缓普通压力清理与自动摘要、
+/// 命中骤降/TTL 到期/达到 D(838,860)/达到 H(950k) 立即恢复处理。
+#[tokio::test]
+async fn c1_cache_hit_qualification_defer_protection_and_exit_boundaries() {
+    // 1. 单步命中率与异常值边界
+    let mut ctx = main_context(1_048_576, Some(65_536))
+        .with_native_main_dynamic_thresholds(true)
+        .with_native_main_cache_defer(true);
+    // 89.99% 不合格
+    ctx.record_measured_step(Usage {
+        input: Some(100_000),
+        output: Some(100),
+        cache_read: Some(89_990),
+        ..Default::default()
+    });
+    assert_eq!(ctx.cache_hit_streak(), 0);
+    // 精确 90.00% -> 计数 1（尚无延期资格）
+    ctx.record_measured_step(Usage {
+        input: Some(100_000),
+        output: Some(100),
+        cache_read: Some(90_000),
+        ..Default::default()
+    });
+    assert_eq!(ctx.cache_hit_streak(), 1);
+    assert!(!ctx.has_hot_cache_protection(Some(1_000), 600_000));
+    // 100% -> 计数饱和于 2（获得保护资格）
+    ctx.record_measured_step(Usage {
+        input: Some(100_000),
+        output: Some(100),
+        cache_read: Some(100_000),
+        ..Default::default()
+    });
+    assert_eq!(ctx.cache_hit_streak(), 2);
+    assert!(ctx.has_hot_cache_protection(Some(1_000), 600_000));
+    assert!(
+        !ctx.has_hot_cache_protection(Some(600_000), 600_000),
+        "TTL 到期立即失效"
+    );
+    // 异常值（负值、read > input、input == 0、缺失 cache_read、甚至双缺 total）必须立即清零
+    for bad in [
+        Usage {
+            input: Some(100),
+            output: Some(10),
+            cache_read: Some(-10),
+            ..Default::default()
+        },
+        Usage {
+            input: Some(-100),
+            output: Some(10),
+            cache_read: Some(0),
+            ..Default::default()
+        },
+        Usage {
+            input: Some(100),
+            output: Some(10),
+            cache_read: Some(101),
+            ..Default::default()
+        },
+        Usage {
+            input: Some(0),
+            output: Some(10),
+            cache_read: Some(0),
+            ..Default::default()
+        },
+        Usage {
+            input: Some(100),
+            output: Some(10),
+            cache_read: None,
+            ..Default::default()
+        },
+        Usage::default(),
+    ] {
+        ctx.record_measured_step(Usage {
+            input: Some(100_000),
+            output: Some(100),
+            cache_read: Some(95_000),
+            ..Default::default()
+        });
+        ctx.record_measured_step(Usage {
+            input: Some(100_000),
+            output: Some(100),
+            cache_read: Some(96_000),
+            ..Default::default()
+        });
+        assert_eq!(ctx.cache_hit_streak(), 2);
+        ctx.record_measured_step(bad);
+        assert_eq!(
+            ctx.cache_hit_streak(),
+            0,
+            "异常或缺失样本必须清零旧命中计数: {bad:?}"
+        );
+    }
+
+    // 2. C-06：1M 下 P=500k 与 P=760k 均有 >35k 可回收旧工具，连续两步高命中有效时
+    //    既不写清理标记也不发摘要；TTL 到期后按空闲模式只清理一次。
+    struct CountingClearHost {
+        clear_calls: usize,
+        cleared_ids: Vec<String>,
+    }
+    impl AgentHost for CountingClearHost {
+        fn send(&mut self, _request: AgentHostRequest) {}
+        fn mark_tools_context_cleared(
+            &mut self,
+            call_ids: &[String],
+            _cleared_at_ms: i64,
+        ) -> impl std::future::Future<Output = Result<(), HostError>> + Send {
+            self.clear_calls += 1;
+            self.cleared_ids.extend(call_ids.iter().cloned());
+            async { Ok(()) }
+        }
+    }
+
+    let make_1m_reclaimable = |measured_input: i64, hits: &[(i64, i64)]| -> ModelContext {
+        let mut items = vec![ModelItem::UserText("task".into())];
+        // 15 个工具 × 40 KiB：前 5 个可回收 ~50k tokens（超过 30k 压力门槛）。
+        for i in 0..15 {
+            let cid = format!("mc-{i}");
+            items.push(ModelItem::AssistantToolCall {
+                call_id: cid.clone(),
+                name: "search".into(),
+                input: serde_json::json!({"q":"x"}),
+                provider_metadata_json: None,
+            });
+            items.push(ModelItem::ToolResult {
+                call_id: cid,
+                content: "a".repeat(40 * 1024),
+                is_error: false,
+                images: Vec::new(),
+            });
+        }
+        let mut c = main_context(1_048_576, Some(65_536))
+            .with_native_main_dynamic_thresholds(true)
+            .with_native_main_cache_defer(true);
+        *c.items_mut() = items;
+        for &(inp, read) in hits {
+            c.record_measured_step(Usage {
+                input: Some(inp),
+                output: Some(0),
+                cache_read: Some(read),
+                ..Default::default()
+            });
+        }
+        if hits.is_empty() {
+            c.record_measured_step(Usage {
+                input: Some(measured_input),
+                output: Some(0),
+                cache_read: Some(0),
+                ..Default::default()
+            });
+        }
+        c
+    };
+
+    let (_tx, cancel) = watch::channel(false);
+    // P=500k（[M, T)）与 P=760k（[T, D)）在两次高命中有效期内均跳过清理与摘要。
+    for (p, r1, r2) in [
+        (500_000_i64, 470_000_i64, 480_000_i64),
+        (760_000, 714_400, 729_600),
+    ] {
+        let mut c = make_1m_reclaimable(p, &[(p, r1), (p, r2)]);
+        let mut h = CountingClearHost {
+            clear_calls: 0,
+            cleared_ids: Vec::new(),
+        };
+        let summary_calls = Arc::new(Mutex::new(0usize));
+        let sc_ref = Arc::clone(&summary_calls);
+        crate::chat::agent_loop::auto_compact::govern_context_before_step(
+            &mut c,
+            &mut h,
+            &|_req, _c| {
+                let sc = Arc::clone(&sc_ref);
+                async move {
+                    *sc.lock().expect("lock") += 1;
+                    StreamOutcome {
+                        deltas: vec![ChatDelta::Part(PartDelta {
+                            kind: PartKind::Text,
+                            text: "sum".into(),
+                            metadata: None,
+                        })],
+                        stop: StopReason::Complete,
+                        metrics: Default::default(),
+                    }
+                }
+            },
+            &cancel,
+            Some(5_000),
+        )
+        .await
+        .expect("protected step ok");
+        assert_eq!(h.clear_calls, 0, "P={p} 高命中有效期内不得触发普通压力清理");
+        assert_eq!(
+            *summary_calls.lock().expect("lock"),
+            0,
+            "P={p} 高命中有效期内不得触发付费摘要"
+        );
+
+        // TTL 到期后（15 分钟 >= 10m TTL）：退出保护，本次仅执行一次清理模式。
+        crate::chat::agent_loop::auto_compact::govern_context_before_step(
+            &mut c,
+            &mut h,
+            &|_req, _c| {
+                let sc = Arc::clone(&sc_ref);
+                async move {
+                    *sc.lock().expect("lock") += 1;
+                    StreamOutcome {
+                        deltas: vec![ChatDelta::Part(PartDelta {
+                            kind: PartKind::Text,
+                            text: "sum".into(),
+                            metadata: None,
+                        })],
+                        stop: StopReason::Complete,
+                        metrics: Default::default(),
+                    }
+                }
+            },
+            &cancel,
+            Some(15 * 60 * 1_000),
+        )
+        .await
+        .expect("idle expired step ok");
+        assert_eq!(h.clear_calls, 1, "P={p} TTL 到期后一次检查只选一种清理模式");
+    }
+
+    // 3. C-02：P=770k，两次高命中后最新一次跌到 75% -> 本次立即失去延期资格；
+    //    清理后若降到 T(734,003) 以下则不发摘要。
+    let mut c_drop = make_1m_reclaimable(
+        770_000,
+        &[
+            (720_000, 676_800),
+            (750_000, 720_000),
+            (770_000, 577_500), // 75% 立即清零资格
+        ],
+    );
+    assert_eq!(c_drop.cache_hit_streak(), 0);
+    let mut h_drop = CountingClearHost {
+        clear_calls: 0,
+        cleared_ids: Vec::new(),
+    };
+    let sc_drop = Arc::new(Mutex::new(0usize));
+    let sc_drop_ref = Arc::clone(&sc_drop);
+    crate::chat::agent_loop::auto_compact::govern_context_before_step(
+        &mut c_drop,
+        &mut h_drop,
+        &|_req, _c| {
+            let sc = Arc::clone(&sc_drop_ref);
+            async move {
+                *sc.lock().expect("lock") += 1;
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "sum".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+        Some(5_000),
+    )
+    .await
+    .expect("drop step ok");
+    assert_eq!(h_drop.clear_calls, 1, "命中跌至 75% 立即执行强制清理");
+    assert!(
+        c_drop.predicted_next_tokens() < 734_003,
+        "清理 5×40KiB 后应降到 T 以下: {}",
+        c_drop.predicted_next_tokens()
+    );
+    assert_eq!(
+        *sc_drop.lock().expect("lock"),
+        0,
+        "清理后回落到 T 以下不得再发摘要"
+    );
+
+    // 4. C-03：P=838,860（== D）且 99% 连续命中 -> 不再延期，立即触发处理。
+    let mut c_at_d = main_context(1_048_576, Some(65_536))
+        .with_native_main_dynamic_thresholds(true)
+        .with_native_main_cache_defer(true);
+    c_at_d.push_response("old reply".into(), &[]);
+    c_at_d.record_measured_step(Usage {
+        input: Some(800_000),
+        output: Some(0),
+        cache_read: Some(792_000),
+        ..Default::default()
+    });
+    c_at_d.record_measured_step(Usage {
+        input: Some(838_860),
+        output: Some(0),
+        cache_read: Some(830_471),
+        ..Default::default()
+    });
+    assert_eq!(c_at_d.cache_hit_streak(), 2);
+    let mut h_d = RecordingHost::default();
+    let sc_d = Arc::new(Mutex::new(0usize));
+    let sc_d_ref = Arc::clone(&sc_d);
+    crate::chat::agent_loop::auto_compact::govern_context_before_step(
+        &mut c_at_d,
+        &mut h_d,
+        &|_req, _c| {
+            let sc = Arc::clone(&sc_d_ref);
+            async move {
+                *sc.lock().expect("lock") += 1;
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "summary at D".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+        Some(5_000),
+    )
+    .await
+    .expect("at D triggers compact");
+    assert_eq!(
+        *sc_d.lock().expect("lock"),
+        1,
+        "到达 D=838,860 即使 99% 命中也不得延期"
+    );
+}
+
+/// C-07：中文已覆盖工具按字符差向下除以 4 保守扣减实测锚点（不按 UTF-8 字节多扣），
+/// 未覆盖尾部工具不从锚点重复扣减，且 `run_agent_turn` 缺 usage / 半截流重试均清零旧命中计数。
+#[tokio::test]
+async fn c1_conservative_chinese_anchor_deduction_no_double_tail_deduct_and_loop_invalidation() {
+    // 1. 已覆盖中文工具 + 未覆盖尾部工具
+    let mut ctx = main_context(1_048_576, Some(65_536))
+        .with_native_main_dynamic_thresholds(true)
+        .with_native_main_cache_defer(true);
+    let mut items = vec![ModelItem::UserText("task".into())];
+    // 放 1 个旧中文工具（4000 汉字 = 12,000 UTF-8 字节，4000 字符 -> 按字符差 /4 约扣 ~975 token，而非字节 /4 的 ~3000 token）
+    // + 5 个旧工具凑足 10k 强制清理收益，先记录实测锚点，再追加 10 个未覆盖尾部工具（受保护）。
+    for i in 0..5 {
+        let cid = format!("zh-{i}");
+        items.push(ModelItem::AssistantToolCall {
+            call_id: cid.clone(),
+            name: "search".into(),
+            input: serde_json::json!({"q":"中文"}),
+            provider_metadata_json: None,
+        });
+        items.push(ModelItem::ToolResult {
+            call_id: cid,
+            content: "汉".repeat(4_000),
+            is_error: false,
+            images: Vec::new(),
+        });
+    }
+    *ctx.items_mut() = items;
+    // 在前 5 个中文工具之后记录实测锚点（total = 100,000, covered = 11）
+    ctx.record_measured_step(Usage {
+        input: Some(100_000),
+        output: Some(0),
+        cache_read: Some(95_000),
+        ..Default::default()
+    });
+    ctx.record_measured_step(Usage {
+        input: Some(100_000),
+        output: Some(0),
+        cache_read: Some(96_000),
+        ..Default::default()
+    });
+    assert_eq!(ctx.cache_hit_streak(), 2);
+    // 追加 1 个未覆盖旧工具（索引 >= covered_item_count，也会被清理，但绝不能从锚点重复扣减）
+    // + 10 个受保护尾部工具。
+    ctx.push_response(
+        String::new(),
+        &[ReadyToolCall {
+            call_id: "tail-uncovered-clearable".into(),
+            name: "search".into(),
+            arguments_json: r#"{"q":"tail"}"#.into(),
+            ordinal: 0,
+            provider_metadata_json: None,
+        }],
+    );
+    ctx.push_tool_result(
+        "tail-uncovered-clearable",
+        "a".repeat(20_000),
+        false,
+        Vec::new(),
+    );
+    for i in 0..10 {
+        let cid = format!("recent-{i}");
+        ctx.push_response(
+            String::new(),
+            &[ReadyToolCall {
+                call_id: cid.clone(),
+                name: "search".into(),
+                arguments_json: r#"{"q":"r"}"#.into(),
+                ordinal: 0,
+                provider_metadata_json: None,
+            }],
+        );
+        ctx.push_tool_result(&cid, "r".repeat(200), false, Vec::new());
+    }
+
+    let mut host = RecordingHost::default();
+    let cleared =
+        super::super::micro_compact::maybe_micro_compact(&mut host, &mut ctx, None, 600_000, true)
+            .await;
+    assert!(cleared);
+    assert_eq!(
+        ctx.cache_hit_streak(),
+        0,
+        "微清理改写历史后必须立即清零高缓存命中计数"
+    );
+    let anchor_after = ctx.measured_anchor().expect("anchor kept").total_tokens;
+    // 前 5 个中文工具每个 4000 字符、占位符约 ~100 字符 -> 最多扣 5 × (4000 / 4) = 5,000 tokens；
+    // 若误用 UTF-8 字节 / 4 会扣 ~15,000，若重复扣未覆盖的 20,000 字节尾部还会再多扣 5,000！
+    assert!(
+        anchor_after >= 95_000 && anchor_after <= 96_000,
+        "实测锚点应仅按已覆盖中文字符差/4保守扣减（~95k..96k），实际 {anchor_after}"
+    );
+
+    // 2. run_agent_turn：缺 usage 步骤必须清零旧命中计数，紧随的步边界越过 T(734,003) 必须触发压缩（不得被旧命中延期）。
+    let mut loop_ctx = main_context(1_048_576, Some(65_536))
+        .with_native_main_dynamic_thresholds(true)
+        .with_native_main_cache_defer(true);
+    loop_ctx.push_response("old".into(), &[]);
+    loop_ctx.record_measured_step(Usage {
+        input: Some(730_000),
+        output: Some(0),
+        cache_read: Some(693_500),
+        ..Default::default()
+    });
+    loop_ctx.record_measured_step(Usage {
+        input: Some(733_995),
+        output: Some(0),
+        cache_read: Some(697_296),
+        ..Default::default()
+    });
+    assert_eq!(loop_ctx.cache_hit_streak(), 2);
+
+    let step = Arc::new(Mutex::new(0usize));
+    let step_ref = Arc::clone(&step);
+    let summary_seen = Arc::new(Mutex::new(0usize));
+    let ss_ref = Arc::clone(&summary_seen);
+    let _summary = run_agent_turn(
+        loop_ctx,
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        move |req, _c| {
+            let step_ref = Arc::clone(&step_ref);
+            let ss_ref = Arc::clone(&ss_ref);
+            async move {
+                if req.purpose == RequestPurpose::CompactSummary {
+                    *ss_ref.lock().expect("lock") += 1;
+                    return StreamOutcome {
+                        deltas: vec![ChatDelta::Part(PartDelta {
+                            kind: PartKind::Text,
+                            text: "compacted after missing usage".into(),
+                            metadata: None,
+                        })],
+                        stop: StopReason::Complete,
+                        metrics: Default::default(),
+                    };
+                }
+                let n = {
+                    let mut g = step_ref.lock().expect("lock");
+                    *g += 1;
+                    *g
+                };
+                if n == 1 {
+                    // 第 1 步无 Usage，发一个工具调用（推进 items 超过 T=734,003 且清零旧命中计数）。
+                    return StreamOutcome {
+                        deltas: tool_calls(&[("c-miss", "read", r#"{"path":"big.txt"}"#, 0)], None),
+                        stop: StopReason::Complete,
+                        metrics: Default::default(),
+                    };
+                }
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "done".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        *summary_seen.lock().expect("lock"),
+        1,
+        "缺失 usage 的普通步必须清零旧高命中计数，使下一步越过 T 时立刻触发压缩"
+    );
+
+    // 3. run_agent_turn：半截流临时失败重试（Some(true) -> continue）同样必须清零旧高命中计数。
+    let mut retry_ctx = main_context(1_048_576, Some(65_536))
+        .with_native_main_dynamic_thresholds(true)
+        .with_native_main_cache_defer(true);
+    retry_ctx.push_response("old".into(), &[]);
+    retry_ctx.record_measured_step(Usage {
+        input: Some(740_000),
+        output: Some(0),
+        cache_read: Some(703_000),
+        ..Default::default()
+    });
+    retry_ctx.record_measured_step(Usage {
+        input: Some(750_000),
+        output: Some(0),
+        cache_read: Some(712_500),
+        ..Default::default()
+    });
+    assert_eq!(retry_ctx.cache_hit_streak(), 2);
+
+    let r_step = Arc::new(Mutex::new(0usize));
+    let r_step_ref = Arc::clone(&r_step);
+    let r_summary = Arc::new(Mutex::new(0usize));
+    let r_sum_ref = Arc::clone(&r_summary);
+    let _ = run_agent_turn(
+        retry_ctx,
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        move |req, _c| {
+            let r_step_ref = Arc::clone(&r_step_ref);
+            let r_sum_ref = Arc::clone(&r_sum_ref);
+            async move {
+                if req.purpose == RequestPurpose::CompactSummary {
+                    *r_sum_ref.lock().expect("lock") += 1;
+                    return StreamOutcome {
+                        deltas: vec![ChatDelta::Part(PartDelta {
+                            kind: PartKind::Text,
+                            text: "compacted after partial stream retry".into(),
+                            metadata: None,
+                        })],
+                        stop: StopReason::Complete,
+                        metrics: Default::default(),
+                    };
+                }
+                let n = {
+                    let mut g = r_step_ref.lock().expect("lock");
+                    *g += 1;
+                    *g
+                };
+                if n == 1 {
+                    // 半截流临时中断（已产可见正文、零工具输入）：触发 maybe_retry_partial_stream -> continue，
+                    // 并清零旧高命中计数；重入循环顶部 P=750k >= T 立即触发压缩。
+                    return StreamOutcome {
+                        deltas: vec![ChatDelta::Part(PartDelta {
+                            kind: PartKind::Text,
+                            text: "halfway".into(),
+                            metadata: None,
+                        })],
+                        stop: StopReason::Failed {
+                            code: "stream ended without completion".into(),
+                        },
+                        metrics: Default::default(),
+                    };
+                }
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "recovered".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        *r_summary.lock().expect("lock"),
+        1,
+        "半截流重试 continue 必须清零旧高命中计数，重入步边界后不再延期"
+    );
+}
+
 #[test]
 fn a1_completed_prefix_plan_invalidation_and_apply_preserve_suffix_and_shift_indices() {
     let req = ChatRequest {

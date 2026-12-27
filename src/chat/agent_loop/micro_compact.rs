@@ -273,10 +273,24 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
         return false;
     }
     let predicted = context.predicted_next_tokens();
-    let soft_limit = context.auto_compact_thresholds().micro_soft;
+    let thresholds = context.auto_compact_thresholds();
+    let soft_limit = thresholds.micro_soft;
     let idle_expired = idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms);
     let under_pressure = force_pressure_check || predicted >= soft_limit;
     if !idle_expired && !under_pressure {
+        return false;
+    }
+    // 热缓存高命中保护（设计 C §7.4）：有效连续高命中、未空闲过期、非强制且低于延迟上限 D 时，
+    // 暂缓普通压力清理，避免在 `[M, D)` 内提前改写前缀破坏缓存。
+    let reserve = context.output_reserve_tokens.min(thresholds.window / 2);
+    let forced = force_pressure_check
+        || predicted.saturating_add(reserve) >= thresholds.window
+        || (thresholds.dynamic_enabled && predicted >= thresholds.force_at);
+    if !forced
+        && !idle_expired
+        && predicted < thresholds.defer_until
+        && context.has_hot_cache_protection(idle_elapsed_ms, idle_ttl_ms)
+    {
         return false;
     }
 
@@ -317,19 +331,32 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
     }
 
     let earliest_mutated_index = candidates.first().map(|c| c.item_index);
+    let covered_count = context
+        .measured_anchor()
+        .map_or(0, |anchor| anchor.covered_item_count);
     let mut total_saved_bytes = 0usize;
+    let mut anchor_deduct_tokens = 0u64;
     for candidate in candidates {
         if let Some(ModelItem::ToolResult {
             content, images, ..
         }) = context.items_mut().get_mut(candidate.item_index)
         {
+            if candidate.item_index < covered_count {
+                // 只从实测锚点扣减已覆盖项的保守文本字符回收（向下除以 4），
+                // 避免中文 UTF-8 字节口径多扣、不对图片额外推测扣减、也不对未覆盖尾部重复扣减。
+                let old_chars = content.chars().count();
+                let new_chars = candidate.placeholder.chars().count();
+                let char_saved = old_chars.saturating_sub(new_chars);
+                anchor_deduct_tokens = anchor_deduct_tokens.saturating_add((char_saved / 4) as u64);
+            }
             *content = candidate.placeholder;
             images.clear();
             total_saved_bytes = total_saved_bytes.saturating_add(candidate.saved_bytes);
         }
     }
-    // 前缀已精简，保守从实测锚点扣减估算回收量（不直接清零，避免高密度中文/代码场景退回 chars/4 低估）。
-    context.deduct_measured_anchor_tokens(saved_tokens);
+    context.deduct_measured_anchor_tokens(anchor_deduct_tokens);
+    // 轻量清理已实际改写历史前缀，立即清零本轮高缓存命中证据。
+    context.clear_cache_hit_evidence();
     let session_id = context.cache_session_id().map(str::to_string);
     if let Some(sid) = session_id.as_deref() {
         crate::chat::cache_diag::record_expected_rebuild(
