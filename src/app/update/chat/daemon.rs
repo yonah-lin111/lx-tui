@@ -892,6 +892,23 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
             changed
         }
+        DaemonEvent::SessionCostChanged { session_id } => {
+            if panes_bound_to_session(state, &session_id).is_empty() {
+                return false;
+            }
+            let already_queued = state.effects.iter().any(|effect| {
+                matches!(
+                    effect,
+                    Effect::RefreshSessionCost { session_id: queued } if queued == &session_id
+                )
+            });
+            if !already_queued {
+                state
+                    .effects
+                    .push(Effect::RefreshSessionCost { session_id });
+            }
+            true
+        }
         DaemonEvent::AttentionRaised {
             session_id,
             workspace,

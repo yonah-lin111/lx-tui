@@ -539,3 +539,54 @@ fn opencode_go_uses_allowance_when_cost_is_zero_and_falls_back_to_catalog_pricin
     );
     approx_eq(insert_uncatalogued_free.rates.total_cost_usd, 0.0);
 }
+
+#[test]
+fn record_stream_finish_invokes_on_usage_committed_after_db_write() {
+    let dir = std::env::temp_dir().join(format!(
+        "lx-usage-notify-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let db_path = dir.join("lx.db");
+    let _db = crate::db::Database::open(&db_path).expect("open db");
+
+    let notified = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let notified_cb = notified.clone();
+    let db_path_cb = db_path.clone();
+    let notifier = crate::chat::client::UsageCommittedNotifier::new(move |sid: &str| {
+        // 回调触发时该条账目必须已落库可读（验证提交后通知顺序）。
+        let db = crate::db::Database::open(&db_path_cb).expect("open in cb");
+        let breakdown = db.session_family_cost_breakdown(sid).expect("breakdown");
+        assert_eq!(breakdown.main.total_requests, 1);
+        notified_cb.lock().expect("lock").push(sid.to_string());
+    });
+
+    let log = StreamLog {
+        kind: "chat",
+        session_id: Some("sess-notify-1".into()),
+        on_usage_committed: Some(notifier),
+        ..StreamLog::default()
+    };
+    let req = sample_request(RequestPurpose::Chat);
+    let deltas = vec![ChatDelta::Usage(Usage {
+        input: Some(1_000),
+        output: Some(200),
+        reported_cost_nano_usd: Some(50_000_000),
+        ..Usage::default()
+    })];
+
+    let cost = with_test_db_path(db_path.clone(), || {
+        record_stream_finish(&log, &req, None, &deltas, &StopReason::Complete, 500)
+    });
+    assert!(cost.is_some());
+    assert_eq!(
+        *notified.lock().expect("lock"),
+        vec!["sess-notify-1".to_string()]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

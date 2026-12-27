@@ -901,6 +901,23 @@ fn handle_engine_event(
                 } => {
                     update::add_session_cost_usd_for_session(state, &session_id, cost_usd);
                 }
+                ChatNetEvent::UsageCommitted { session_id } => {
+                    let affected = persistence
+                        .database()
+                        .and_then(|db| db.affected_root_sessions_for_usage(&session_id).ok())
+                        .unwrap_or_else(|| vec![session_id.clone()]);
+                    for root_sid in affected {
+                        if let Some(breakdown) = persistence
+                            .database()
+                            .and_then(|db| db.session_family_cost_breakdown(&root_sid).ok())
+                        {
+                            update::set_session_cost_breakdown_for_session(
+                                state, &root_sid, breakdown,
+                            );
+                        }
+                        coordinator.emit_session_cost_changed(&root_sid);
+                    }
+                }
             }
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
         }

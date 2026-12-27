@@ -15,33 +15,74 @@ pub fn usd_to_micro_usd(usd: f64) -> u64 {
     ((usd * 1_000_000.0).round() as u64).max(1)
 }
 
+/// 将单个来源桶转为 micro-USD 状态投影。
+pub fn coverage_to_bucket_status(
+    cov: crate::db::chat::SessionFamilyCostCoverage,
+) -> super::CostBucketStatus {
+    let total = cov.total_requests;
+    let priced = cov.priced_requests.min(total);
+    super::CostBucketStatus {
+        cost_micro_usd: usd_to_micro_usd(cov.total_cost_usd),
+        total_requests: total,
+        priced_requests: priced,
+    }
+}
+
+/// 将会话族来源拆分转为状态投影。
+pub fn breakdown_to_status(
+    breakdown: crate::db::chat::SessionCostBreakdown,
+) -> super::SessionCostBreakdownStatus {
+    super::SessionCostBreakdownStatus {
+        main: coverage_to_bucket_status(breakdown.main),
+        subagents: coverage_to_bucket_status(breakdown.subagents),
+        btw: coverage_to_bucket_status(breakdown.btw),
+    }
+}
+
 impl LxChat {
-    /// 设置当前会话族累计费用与定价覆盖率，并立即投影到状态行。
-    pub fn set_session_cost_coverage(
+    /// 设置当前会话族按来源拆分的费用与覆盖率快照，并立即投影到状态行（含总额与三组构成）。
+    pub fn set_session_cost_breakdown(
         &mut self,
-        coverage: crate::db::chat::SessionFamilyCostCoverage,
+        breakdown: crate::db::chat::SessionCostBreakdown,
     ) -> bool {
-        let clamped = if coverage.total_cost_usd.is_finite() && coverage.total_cost_usd > 0.0 {
-            coverage.total_cost_usd
+        let total_cov = breakdown.total();
+        let clamped = if total_cov.total_cost_usd.is_finite() && total_cov.total_cost_usd > 0.0 {
+            total_cov.total_cost_usd
         } else {
             0.0
         };
         let micro = usd_to_micro_usd(clamped);
-        let total = coverage.total_requests;
-        let priced = coverage.priced_requests.min(total);
+        let total = total_cov.total_requests;
+        let priced = total_cov.priced_requests.min(total);
+        let status_breakdown = breakdown_to_status(breakdown);
+        self.session_cost_breakdown = breakdown;
         self.session_cost_usd = clamped;
         self.session_cost_total_requests = total;
         self.session_cost_priced_requests = priced;
         if self.status.session_cost_micro_usd == micro
             && self.status.session_cost_total_requests == total
             && self.status.session_cost_priced_requests == priced
+            && self.status.session_cost_breakdown == status_breakdown
         {
             return false;
         }
         self.status.session_cost_micro_usd = micro;
         self.status.session_cost_total_requests = total;
         self.status.session_cost_priced_requests = priced;
+        self.status.session_cost_breakdown = status_breakdown;
         true
+    }
+
+    /// 设置当前会话族累计费用与定价覆盖率，并立即投影到状态行。
+    pub fn set_session_cost_coverage(
+        &mut self,
+        coverage: crate::db::chat::SessionFamilyCostCoverage,
+    ) -> bool {
+        self.set_session_cost_breakdown(crate::db::chat::SessionCostBreakdown {
+            main: coverage,
+            subagents: crate::db::chat::SessionFamilyCostCoverage::default(),
+            btw: crate::db::chat::SessionFamilyCostCoverage::default(),
+        })
     }
 
     /// 设置当前会话族累计费用（USD）并立即投影到状态行。
@@ -121,6 +162,7 @@ impl LxChat {
             session_cost_micro_usd: usd_to_micro_usd(self.session_cost_usd),
             session_cost_total_requests: self.session_cost_total_requests,
             session_cost_priced_requests: self.session_cost_priced_requests,
+            session_cost_breakdown: breakdown_to_status(self.session_cost_breakdown),
         };
     }
 

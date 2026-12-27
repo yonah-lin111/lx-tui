@@ -751,6 +751,7 @@ pub(crate) fn handle_subagent_net_event(
             session_id,
             cost_usd,
         } => update::add_session_cost_usd_for_session(state, &session_id, cost_usd),
+        ChatNetEvent::UsageCommitted { .. } => false,
     }
 }
 

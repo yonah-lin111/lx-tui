@@ -736,6 +736,7 @@ pub(super) fn start_stream(
         session_id: Some(key.session.clone()),
         turn_index,
         generation: Some(key.generation),
+        on_usage_committed: Some(super::usage_committed_notifier(sender)),
         ..crate::chat::client::StreamLog::default()
     };
     let mut executor = executor;

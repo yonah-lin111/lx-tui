@@ -368,15 +368,23 @@ pub fn record_stream_finish(
             allow_go_zero_fallback,
         );
         let total_cost = entry.rates.total_cost_usd;
-        if let Some(db_path) = target_path
-            && let Err(error) =
-                crate::db::Database::open(&db_path).and_then(|db| db.record_usage_log(&entry))
-        {
-            tracing::warn!(
-                target: "lx::usage",
-                %error,
-                "failed to record usage log in test database"
-            );
+        if let Some(db_path) = target_path {
+            match crate::db::Database::open(&db_path).and_then(|db| db.record_usage_log(&entry)) {
+                Ok(()) => {
+                    if let (Some(notifier), Some(sid)) =
+                        (log.on_usage_committed.as_ref(), entry.session_id.as_deref())
+                    {
+                        notifier.notify(sid);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        target: "lx::usage",
+                        %error,
+                        "failed to record usage log in test database"
+                    );
+                }
+            }
         }
         total_cost
     }
@@ -399,18 +407,28 @@ pub fn record_stream_finish(
         );
         entry.provider = provider_name;
         let total_cost = entry.rates.total_cost_usd;
+        let notifier = log.on_usage_committed.clone();
         std::thread::spawn(move || {
             let linked_worktree = crate::db::is_dev_environment()
                 .then(|| crate::git::dev_database_worktree(std::path::Path::new(".")))
                 .flatten();
-            if let Err(error) = crate::db::Database::open_default(linked_worktree.as_deref())
+            match crate::db::Database::open_default(linked_worktree.as_deref())
                 .and_then(|db| db.record_usage_log(&entry))
             {
-                tracing::warn!(
-                    target: "lx::usage",
-                    %error,
-                    "failed to record usage log"
-                );
+                Ok(()) => {
+                    if let (Some(notifier), Some(sid)) =
+                        (notifier.as_ref(), entry.session_id.as_deref())
+                    {
+                        notifier.notify(sid);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        target: "lx::usage",
+                        %error,
+                        "failed to record usage log"
+                    );
+                }
             }
         });
         total_cost

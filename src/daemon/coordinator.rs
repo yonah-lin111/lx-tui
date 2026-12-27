@@ -626,6 +626,13 @@ impl SessionCoordinator {
         });
     }
 
+    /// 广播会话族费用已入账（不依赖 run 仍处于活跃表，支持末笔取消/子代理/BTW 异步补齐）。
+    pub fn emit_session_cost_changed(&self, session_id: &str) {
+        self.inner.bus.publish(DaemonEvent::SessionCostChanged {
+            session_id: session_id.to_string(),
+        });
+    }
+
     /// 广播子 Agent 状态或消息增量更新（供客户端刷新 `Agents` 面板与子会话视图）。
     pub fn emit_subagent_updated(&self, parent_session_id: &str, child_session_id: &str) {
         self.inner.bus.publish(DaemonEvent::SubagentUpdated {

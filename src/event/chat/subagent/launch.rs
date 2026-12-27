@@ -360,6 +360,7 @@ pub(super) fn launch_child_turn(
         generation: Some(stream_key.generation),
         agent_id: Some(record.agent_id.clone()),
         parent_session: Some(parent_key.session.clone()),
+        on_usage_committed: Some(super::super::usage_committed_notifier(&sender)),
         ..crate::chat::client::StreamLog::default()
     };
     tracing::info!(

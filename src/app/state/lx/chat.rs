@@ -165,6 +165,22 @@ impl RequestState {
     }
 }
 
+/// 单个费用来源桶（Main / Subagents / BTW）的状态投影（micro-USD，保持 `ChatStatus` 的 `Eq`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CostBucketStatus {
+    pub cost_micro_usd: u64,
+    pub total_requests: u64,
+    pub priced_requests: u64,
+}
+
+/// 会话族按来源拆分的费用状态投影（供底栏金额与 hover tooltip 同源读取）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionCostBreakdownStatus {
+    pub main: CostBucketStatus,
+    pub subagents: CostBucketStatus,
+    pub btw: CostBucketStatus,
+}
+
 /// 状态行展示数据：由 app 层按当前选择/usage 刷新，`ui/` 只读。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChatStatus {
@@ -186,10 +202,12 @@ pub struct ChatStatus {
     pub blocked_subagents: usize,
     /// 当前会话族（主会话 + 递归 Subagent + BTW）累计费用（micro-USD，0 = 隐藏或需结合覆盖率判断）。
     pub session_cost_micro_usd: u64,
-    /// 当前会话族总请求数（用于区分无数据、全部未定价 `Unpriced` 与部分定价）。
+    /// 当前会话族总请求数（用于区分无数据、全部未定价与部分定价）。
     pub session_cost_total_requests: u64,
-    /// 当前会话族已定价请求数（`< total_requests` 时底栏展示 `(partial · x/y priced)`）。
+    /// 当前会话族已定价请求数。
     pub session_cost_priced_requests: u64,
+    /// 按来源（Main / Subagents / BTW）拆分的费用构成（hover tooltip 数据源）。
+    pub session_cost_breakdown: SessionCostBreakdownStatus,
 }
 
 /// 当前流式请求正在退避重试的实时状态（收到有效内容或流结束时自动清空）。
@@ -367,6 +385,8 @@ pub struct LxChat {
     pub session_cost_total_requests: u64,
     /// 当前会话族已定价请求数（定价覆盖率分子）。
     pub session_cost_priced_requests: u64,
+    /// 当前会话族按来源（Main / Subagents / BTW）拆分的费用快照。
+    pub session_cost_breakdown: crate::db::chat::SessionCostBreakdown,
 }
 
 pub use crate::ui::style::SESSION_TITLE_PALETTE_COUNT;
@@ -489,6 +509,7 @@ impl LxChat {
             session_cost_usd: 0.0,
             session_cost_total_requests: 0,
             session_cost_priced_requests: 0,
+            session_cost_breakdown: crate::db::chat::SessionCostBreakdown::default(),
         }
     }
 

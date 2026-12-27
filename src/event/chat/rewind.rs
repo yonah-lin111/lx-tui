@@ -649,12 +649,12 @@ pub fn handle_rewind_finished(
                             }
                         }
                     }
-                    if let Some(coverage) = persistence
+                    if let Some(breakdown) = persistence
                         .database()
-                        .and_then(|db| db.session_family_cost_coverage(session_id).ok())
+                        .and_then(|db| db.session_family_cost_breakdown(session_id).ok())
                     {
-                        crate::app::update::set_session_cost_coverage_for_session(
-                            state, session_id, coverage,
+                        crate::app::update::set_session_cost_breakdown_for_session(
+                            state, session_id, breakdown,
                         );
                     }
                     crate::chat::cache_diag::record_expected_rebuild(

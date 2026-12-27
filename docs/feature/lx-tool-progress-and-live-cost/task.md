@@ -116,18 +116,18 @@ ORDER BY m.turn_index, t.position;
 
 ### T4.1 红测和计价数据
 
-- [ ] `src/app/update/chat/tests/daemon_sync.rs` 与 daemon 引擎现有测试宿主：构造 `Usage` 已到、费用待写、写成功、第二笔、手动停止、迟到末笔。使用可控通知顺序，不靠睡眠或真实供应商。
-- [ ] 独立临时库建一个主会话、两层子代理和直接 BTW，另建不相关根。覆盖同名模型、子会话已退出、标题/回顾/压缩、部分未定价、合法零费、取消仍有账单。先确认旧 `StepCost` 无法表达这些情况。
-- [ ] 增加 C 等价汇总：主 392 笔成功和 1 笔取消，子代理 21/18/21 笔全 `NULL`。断言 `393/453`、`$29.11`、`Subagents 0/60`，不能显示“全部已计价”。
+- [x] `src/app/update/chat/tests/daemon_sync.rs` 与 daemon 引擎现有测试宿主：构造 `Usage` 已到、费用待写、写成功、第二笔、手动停止、迟到末笔。使用可控通知顺序，不靠睡眠或真实供应商。
+- [x] 独立临时库建一个主会话、两层子代理和直接 BTW，另建不相关根。覆盖同名模型、子会话已退出、标题/回顾/压缩、部分未定价、合法零费、取消仍有账单。先确认旧 `StepCost` 无法表达这些情况。
+- [x] 增加 C 等价汇总：主 392 笔成功和 1 笔取消，子代理 21/18/21 笔全 `NULL`。断言 `393/453`、`$29.11`、`Subagents 0/60`，不能显示“全部已计价”。
 
 ### T4.2 查询和投递
 
-- [ ] `src/db/chat/usage_card.rs:198–266`：复用原成员加载、去重和分块查询，按会话 ID 分桶。一次读取返回三组金额、总笔数、已定价笔数。总计从三组派生。覆盖大 ID 集合、多层级、去重、防环、空账和 `NULL` 区别。
-- [ ] `src/chat/usage_recorder.rs:330–417`：统一测试和生产的提交后通知时点；写失败不通知成功。提交线程持有实例级轻量通知端，不依赖流仍然活跃。检查 `src/db/usage/mod.rs` 重复插入路径，重复通知不得重复记账。
-- [ ] 接通主请求、子代理、BTW、压缩、标题、回顾和取消的通知端。针对隐藏 `CompactSummary` 单独验证，不能依赖内容回调。计价与原始 `usage_log` 写入仍仅执行一次。
-- [ ] `src/daemon/coordinator/engine.rs`、`src/daemon/coordinator.rs`、`src/daemon/protocol.rs`：增加会话费用失效事件，复用事件流。明确影响的会话 ID，空闲会话也能收到末笔，不产生伪聊天 revision。同步核对协议版本和发现/兼容测试。
-- [ ] `src/app/update/chat/daemon.rs`、`src/app/update/chat/mod.rs`：接收失效并调度后台费用查询。同根只查一次；有在途标记时合并通知，完成后消化 dirty。仅向仍绑定且查询代号匹配的窗格写入完整快照。
-- [ ] `src/app/state/lx/chat/usage.rs` 和加载、重连、回退、回填、`/usage` 入口统一赋值。移除已切换路径的旧费用加法；逐个核对 `StepCost`、`SessionCost` 消费者，保留与显示无关的缓存观测。`app` 不读库，`ui` 不写状态。
+- [x] `src/db/chat/usage_card.rs:198–266`：复用原成员加载、去重和分块查询，按会话 ID 分桶。一次读取返回三组金额、总笔数、已定价笔数。总计从三组派生。覆盖大 ID 集合、多层级、去重、防环、空账和 `NULL` 区别。
+- [x] `src/chat/usage_recorder.rs:330–417`：统一测试和生产的提交后通知时点；写失败不通知成功。提交线程持有实例级轻量通知端，不依赖流仍然活跃。检查 `src/db/usage/mod.rs` 重复插入路径，重复通知不得重复记账。
+- [x] 接通主请求、子代理、BTW、压缩、标题、回顾和取消的通知端。针对隐藏 `CompactSummary` 单独验证，不能依赖内容回调。计价与原始 `usage_log` 写入仍仅执行一次。
+- [x] `src/daemon/coordinator/engine.rs`、`src/daemon/coordinator.rs`、`src/daemon/protocol.rs`：增加会话费用失效事件，复用事件流。明确影响的会话 ID，空闲会话也能收到末笔，不产生伪聊天 revision。同步核对协议版本和发现/兼容测试。
+- [x] `src/app/update/chat/daemon.rs`、`src/app/update/chat/mod.rs`：接收失效并调度后台费用查询。同根只查一次；有在途标记时合并通知，完成后消化 dirty。仅向仍绑定且查询代号匹配的窗格写入完整快照。
+- [x] `src/app/state/lx/chat/usage.rs` 和加载、重连、回退、回填、`/usage` 入口统一赋值。移除已切换路径的旧费用加法；逐个核对 `StepCost`、`SessionCost` 消费者，保留与显示无关的缓存观测。`app` 不读库，`ui` 不写状态。
 
 ### T4.3 并发与恢复门槛
 

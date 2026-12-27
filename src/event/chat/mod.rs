@@ -599,6 +599,20 @@ pub enum ChatNetEvent {
     },
     /// 后台一次性请求（compact / report / title / recap）的单步费用增量。
     SessionCost { session_id: String, cost_usd: f64 },
+    /// 单次模型请求 usage 已成功写入 `usage_log`（携带已入账会话 ID，驱动按会话族绝对快照刷新）。
+    UsageCommitted { session_id: String },
+}
+
+/// 构造账本落库成功后的轻量通知回调：将 `UsageCommitted` 投回主事件循环。
+pub(crate) fn usage_committed_notifier(
+    tx: &tokio::sync::mpsc::UnboundedSender<AppEvent>,
+) -> crate::chat::client::UsageCommittedNotifier {
+    let sender = tx.clone();
+    crate::chat::client::UsageCommittedNotifier::new(move |session_id: &str| {
+        let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::UsageCommitted {
+            session_id: session_id.to_string(),
+        }));
+    })
 }
 
 /// 是否由 `pump_chat_streams` 取走执行（AI Web / OpenClaw / 本地流 / 外部 Agent / 目录切换 / 文件定位）。
@@ -1243,6 +1257,29 @@ pub fn handle_net_event(
             session_id,
             cost_usd,
         } => update::add_session_cost_usd_for_session(state, &session_id, cost_usd),
+        ChatNetEvent::UsageCommitted { session_id } => {
+            let affected = persistence
+                .database()
+                .and_then(|db| db.affected_root_sessions_for_usage(&session_id).ok())
+                .unwrap_or_else(|| vec![session_id]);
+            let mut changed = false;
+            for root_sid in affected {
+                let bound = state.all_pane_ids().into_iter().any(|pane| {
+                    state
+                        .pane_anywhere(pane)
+                        .is_some_and(|t| t.lx.chat.session_id.as_deref() == Some(root_sid.as_str()))
+                });
+                if bound
+                    && let Some(breakdown) = persistence
+                        .database()
+                        .and_then(|db| db.session_family_cost_breakdown(&root_sid).ok())
+                {
+                    changed |=
+                        update::set_session_cost_breakdown_for_session(state, &root_sid, breakdown);
+                }
+            }
+            changed
+        }
         ChatNetEvent::Delta { key, deltas } => {
             // AI Web 是纯内存会话：不写 checkpoint，也不触发任何 DB 快照调度。
             if !web::is_ai_web_session(&key.session) {

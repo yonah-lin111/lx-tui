@@ -792,6 +792,14 @@ impl Persistence {
                 }
                 loaded
             }
+            Effect::RefreshSessionCost { session_id } => {
+                let Some(breakdown) =
+                    self.with_db(|db| db.session_family_cost_breakdown(&session_id))
+                else {
+                    return false;
+                };
+                update::set_session_cost_breakdown_for_session(state, &session_id, breakdown)
+            }
             Effect::ForkChatSession {
                 pane,
                 workspace,
@@ -1079,6 +1087,7 @@ pub(super) fn handles(effect: &Effect) -> bool {
             | Effect::CheckpointChatTurn { .. }
             | Effect::ListChatSessions { .. }
             | Effect::LoadChatSession { .. }
+            | Effect::RefreshSessionCost { .. }
             | Effect::ForkChatSession { .. }
             | Effect::RenameChatSession { .. }
             | Effect::DeleteChatSession { .. }

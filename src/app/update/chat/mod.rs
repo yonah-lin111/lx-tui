@@ -869,6 +869,24 @@ pub fn add_session_cost_usd_for_session(
     changed
 }
 
+/// 按主会话 ID 向所有打开该会话的窗格覆写会话族按来源拆分的累计费用与覆盖率快照。
+pub fn set_session_cost_breakdown_for_session(
+    state: &mut AppState,
+    session_id: &str,
+    breakdown: crate::db::chat::SessionCostBreakdown,
+) -> bool {
+    let mut changed = false;
+    for pane in state.all_pane_ids() {
+        let matches = state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(session_id));
+        if matches && let Some(target) = state.pane_mut_anywhere(pane) {
+            changed |= target.lx.chat.set_session_cost_breakdown(breakdown);
+        }
+    }
+    changed
+}
+
 /// 按主会话 ID 向所有打开该会话的窗格校准会话族累计总费用与定价覆盖率。
 pub fn set_session_cost_coverage_for_session(
     state: &mut AppState,

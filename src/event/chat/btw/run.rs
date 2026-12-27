@@ -258,6 +258,7 @@ pub(super) fn start_recipient(
         session_id: Some(key.session.clone()),
         generation: Some(key.generation),
         parent_session: Some(start.parent_session_id.clone()),
+        on_usage_committed: Some(super::super::usage_committed_notifier(&sender)),
         ..crate::chat::client::StreamLog::default()
     };
     let _ = sender.send(AppEvent::Btw(BtwEvent::RecipientStarted {
@@ -463,6 +464,7 @@ pub(crate) fn handle_net_event(
                 state, session_id, *cost_usd,
             );
         }
+        ChatNetEvent::UsageCommitted { .. } => return false,
     };
     let Some(run) = streams.btw.runs.get(&key) else {
         // 已结束或已删除的 BTW 事件：丢弃，绝不回落主路径。
@@ -523,7 +525,7 @@ pub(crate) fn handle_net_event(
             billing,
             throughput,
         ),
-        ChatNetEvent::SessionCost { .. } => false,
+        ChatNetEvent::SessionCost { .. } | ChatNetEvent::UsageCommitted { .. } => false,
     }
 }
 
