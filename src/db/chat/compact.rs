@@ -107,6 +107,21 @@ pub struct CompactCommit {
     pub operation_id: String,
 }
 
+/// 完整历史轮自动压缩的原子提交参数（仅覆盖已封口历史轮，不触碰活跃流式轮）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedPrefixCompactCommit {
+    pub session_id: String,
+    pub active_assistant_id: String,
+    pub end_assistant_id: String,
+    pub base_checkpoint_id: Option<String>,
+    pub expected_revision: i64,
+    pub start_sequence: i64,
+    pub end_sequence: i64,
+    pub summary_text: String,
+    pub model_label: String,
+    pub operation_id: String,
+}
+
 /// 提交结果（幂等重放时 `created = false`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompactCommitted {
@@ -215,8 +230,20 @@ impl Database {
         if owned.is_none() {
             return Err(DbError::SessionMissing);
         }
-        // 幂等重放：同一 operation_id 视为同一次压缩。
-        if let Some(existing) = checkpoint_by_operation(&transaction, &commit.operation_id)? {
+        // 幂等重放：同一 operation_id 仅在会话、类型、状态、基准、范围与摘要均一致时视为同一次压缩。
+        if let Some((existing_session, existing)) =
+            checkpoint_by_operation(&transaction, &commit.operation_id)?
+        {
+            let matches = existing_session == commit.session_id
+                && existing.kind == kind
+                && existing.is_active()
+                && existing.base_checkpoint_id == commit.base_checkpoint_id
+                && existing.start_sequence == commit.start_sequence
+                && existing.end_sequence == commit.end_sequence
+                && existing.summary_text == commit.summary_text;
+            if !matches {
+                return Err(DbError::PositionConflict);
+            }
             transaction.commit()?;
             return Ok(CompactCommitted {
                 checkpoint: existing,
@@ -300,6 +327,224 @@ impl Database {
             checkpoint,
             created: true,
         })
+    }
+
+    /// 在单一写事务内提交已完结历史轮的自动压缩正式检查点。
+    ///
+    /// 同时核验：
+    /// - `operation_id` 以 `autocompact-` 开头；重复提交先按完整身份核对，匹配则幂等返回、不二次增版；
+    /// - 会话归属、`expected_revision`、基准 active 检查点一致；
+    /// - `active_assistant_id` 仍为当前流式段且位于 `end_sequence` 之后；
+    /// - `end_assistant_id` 处于可回放终态且 `sequence == end_sequence`；
+    /// - `(base_end_sequence, end_sequence]` 内无任何 `streaming` 消息或 `pending/running` 工具；
+    /// - 写入正式检查点、推进 revision 并清理该会话旧 `agent_turn_compact_cursor`。
+    pub fn commit_completed_prefix_auto_compact(
+        &self,
+        workspace: &Path,
+        commit: &CompletedPrefixCompactCommit,
+    ) -> Result<CompactCommitted> {
+        if commit.summary_text.trim().is_empty()
+            || !commit.operation_id.starts_with("autocompact-")
+            || commit.active_assistant_id == commit.end_assistant_id
+        {
+            return Err(DbError::InvalidDraft);
+        }
+        if commit.end_sequence < commit.start_sequence {
+            return Err(DbError::PositionConflict);
+        }
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let transaction = self.write_transaction()?;
+        let owned: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                params![commit.session_id, workspace_external],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if owned.is_none() {
+            return Err(DbError::SessionMissing);
+        }
+        // 幂等重放优先于 revision 检查，避免同次提交重试被自身推进后的 revision 误拒。
+        if let Some((existing_session, existing)) =
+            checkpoint_by_operation(&transaction, &commit.operation_id)?
+        {
+            let matches = existing_session == commit.session_id
+                && existing.kind == CompactKind::Compact
+                && existing.is_active()
+                && existing.base_checkpoint_id == commit.base_checkpoint_id
+                && existing.start_sequence == commit.start_sequence
+                && existing.end_sequence == commit.end_sequence
+                && existing.summary_text == commit.summary_text;
+            if !matches {
+                return Err(DbError::PositionConflict);
+            }
+            transaction.commit()?;
+            return Ok(CompactCommitted {
+                checkpoint: existing,
+                created: false,
+            });
+        }
+        let revision: i64 = transaction.query_row(
+            "SELECT revision FROM agent_session WHERE external_id = ?1",
+            params![commit.session_id],
+            |row| row.get(0),
+        )?;
+        if revision != commit.expected_revision {
+            return Err(DbError::RewindTargetChanged);
+        }
+        // 核验当前生效的非 report 正式检查点与基准一致。
+        let active_cp: Option<(String, i64)> = transaction
+            .query_row(
+                r#"SELECT external_id, end_sequence
+                   FROM agent_compact_checkpoint
+                   WHERE session_id = ?1 AND state = 'active' AND kind = 'compact'
+                   ORDER BY sequence DESC, id DESC
+                   LIMIT 1"#,
+                params![commit.session_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let base_end_seq = match (&commit.base_checkpoint_id, &active_cp) {
+            (None, None) => i64::MIN,
+            (Some(expected), Some((actual, end_seq))) if expected == actual => *end_seq,
+            _ => return Err(DbError::RewindTargetChanged),
+        };
+        if commit.start_sequence <= base_end_seq || commit.end_sequence <= base_end_seq {
+            return Err(DbError::PositionConflict);
+        }
+        // 核验当前活跃段仍处于 streaming 且严格晚于待覆盖终点。
+        let active_asst: Option<(i64, String, String)> = transaction
+            .query_row(
+                "SELECT sequence, role, status FROM agent_message WHERE session_id = ?1 AND external_id = ?2",
+                params![commit.session_id, commit.active_assistant_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((active_seq, active_role, active_status)) = active_asst else {
+            return Err(DbError::RewindTargetChanged);
+        };
+        if active_role != "assistant"
+            || active_status != "streaming"
+            || active_seq <= commit.end_sequence
+        {
+            return Err(DbError::RewindTargetChanged);
+        }
+        // 核验待覆盖终点为已封口的可回放 assistant。
+        let end_asst: Option<(i64, String, String)> = transaction
+            .query_row(
+                "SELECT sequence, role, status FROM agent_message WHERE session_id = ?1 AND external_id = ?2",
+                params![commit.session_id, commit.end_assistant_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((end_seq, end_role, end_status)) = end_asst else {
+            return Err(DbError::RewindTargetChanged);
+        };
+        if end_role != "assistant"
+            || end_seq != commit.end_sequence
+            || !matches!(
+                end_status.as_str(),
+                "complete" | "interrupted" | "failed" | "cancelled"
+            )
+        {
+            return Err(DbError::RewindTargetChanged);
+        }
+        // 核验待覆盖区间内无未封口消息或未闭合工具调用。
+        let has_streaming_in_range: bool = transaction.query_row(
+            r#"SELECT EXISTS(
+                   SELECT 1 FROM agent_message
+                   WHERE session_id = ?1 AND sequence > ?2 AND sequence <= ?3 AND status = 'streaming'
+               )"#,
+            params![commit.session_id, base_end_seq, commit.end_sequence],
+            |row| row.get(0),
+        )?;
+        if has_streaming_in_range {
+            return Err(DbError::RewindTargetChanged);
+        }
+        let has_unclosed_tool: bool = transaction.query_row(
+            r#"SELECT EXISTS(
+                   SELECT 1
+                   FROM agent_tool_call t
+                   JOIN agent_message m
+                     ON m.external_id = t.message_id AND m.session_id = t.session_id
+                   WHERE t.session_id = ?1
+                     AND m.sequence > ?2 AND m.sequence <= ?3
+                     AND t.status IN ('pending', 'running')
+               )"#,
+            params![commit.session_id, base_end_seq, commit.end_sequence],
+            |row| row.get(0),
+        )?;
+        if has_unclosed_tool {
+            return Err(DbError::RewindTargetChanged);
+        }
+
+        let sequence = super::next_session_sequence(&transaction, &commit.session_id)?;
+        let now = now_ms();
+        let id = new_external_id("compact");
+        transaction.execute(
+            r#"INSERT INTO agent_compact_checkpoint
+                   (external_id, session_id, sequence, operation_id, base_checkpoint_id,
+                    start_sequence, end_sequence, summary_text, model_label, kind, state,
+                    reverted_by_operation_id, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'compact', 'active', NULL, ?10)"#,
+            params![
+                id,
+                commit.session_id,
+                sequence,
+                commit.operation_id,
+                commit.base_checkpoint_id,
+                commit.start_sequence,
+                commit.end_sequence,
+                commit.summary_text,
+                commit.model_label,
+                now,
+            ],
+        )?;
+        transaction.execute(
+            "UPDATE agent_session SET revision = revision + 1, updated_at_ms = ?1 WHERE external_id = ?2",
+            params![now, commit.session_id],
+        )?;
+        transaction.execute(
+            "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1",
+            params![commit.session_id],
+        )?;
+        let checkpoint = CompactCheckpoint {
+            id,
+            sequence,
+            operation_id: commit.operation_id.clone(),
+            base_checkpoint_id: commit.base_checkpoint_id.clone(),
+            start_sequence: commit.start_sequence,
+            end_sequence: commit.end_sequence,
+            summary_text: commit.summary_text.clone(),
+            model_label: commit.model_label.clone(),
+            kind: CompactKind::Compact,
+            state: COMPACT_ACTIVE.to_string(),
+            created_at_ms: now,
+        };
+        transaction.commit()?;
+        Ok(CompactCommitted {
+            checkpoint,
+            created: true,
+        })
+    }
+
+    /// 按 `operation_id` 查证同会话下已提交且仍生效的正式 compact 检查点（用于 ACK 中断核对）。
+    pub fn find_active_compact_by_operation(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        operation_id: &str,
+    ) -> Result<Option<CompactCheckpoint>> {
+        if self.owned_session(workspace, session_id)?.is_none() {
+            return Err(DbError::SessionMissing);
+        }
+        let found = checkpoint_by_operation(&self.conn, operation_id)?;
+        Ok(found.and_then(|(row_session, cp)| {
+            (row_session == session_id && cp.kind == CompactKind::Compact && cp.is_active())
+                .then_some(cp)
+        }))
     }
 
     /// 撤销一次 compact：删除目标检查点并推进 revision，**不触碰任何消息或文件**。
@@ -682,18 +927,39 @@ fn checkpoint_by_id(connection: &Connection, id: &str) -> Result<Option<CompactC
         .optional()?)
 }
 
-/// 按幂等键（`operation_id` 唯一）读取既有检查点。
+/// 按幂等键（`operation_id` 唯一）读取既有检查点及其归属 `session_id`。
 fn checkpoint_by_operation(
     connection: &Connection,
     operation_id: &str,
-) -> Result<Option<CompactCheckpoint>> {
+) -> Result<Option<(String, CompactCheckpoint)>> {
     Ok(connection
         .query_row(
-            r#"SELECT external_id, sequence, operation_id, base_checkpoint_id, start_sequence,
-                      end_sequence, summary_text, model_label, kind, state, created_at_ms
+            r#"SELECT session_id, external_id, sequence, operation_id, base_checkpoint_id,
+                      start_sequence, end_sequence, summary_text, model_label, kind, state,
+                      created_at_ms
                FROM agent_compact_checkpoint WHERE operation_id = ?1"#,
             params![operation_id],
-            read_checkpoint,
+            |row| {
+                let session_id: String = row.get(0)?;
+                let checkpoint = CompactCheckpoint {
+                    id: row.get(1)?,
+                    sequence: row.get(2)?,
+                    operation_id: row.get(3)?,
+                    base_checkpoint_id: row.get(4)?,
+                    start_sequence: row.get(5)?,
+                    end_sequence: row.get(6)?,
+                    summary_text: row.get(7)?,
+                    model_label: row.get(8)?,
+                    kind: row
+                        .get::<_, String>(9)
+                        .ok()
+                        .and_then(|value| CompactKind::parse(&value))
+                        .unwrap_or(CompactKind::Compact),
+                    state: row.get(10)?,
+                    created_at_ms: row.get(11)?,
+                };
+                Ok((session_id, checkpoint))
+            },
         )
         .optional()?)
 }

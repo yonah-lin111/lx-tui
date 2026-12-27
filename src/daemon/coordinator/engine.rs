@@ -1344,7 +1344,7 @@ fn handle_engine_event(
         }
         AppEvent::SubagentAutoCompact { key, notice, reply } => {
             let is_main = !streams.subagents.contains_key(&key.session);
-            let persisted = chat::handle_subagent_auto_compact(
+            let outcome = chat::handle_subagent_auto_compact(
                 state,
                 streams,
                 persistence,
@@ -1352,7 +1352,7 @@ fn handle_engine_event(
                 &notice,
                 reply,
             );
-            if is_main && persisted {
+            if is_main && outcome.should_clear_async_asks {
                 coordinator.clear_async_asks(&key.session);
             }
             persistence.pump(state);

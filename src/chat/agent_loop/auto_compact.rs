@@ -350,8 +350,22 @@ where
 
     let threshold =
         (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100).min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
-    let total_items = context.items().len();
-    let mut rolling_summary = context.compact_summary.clone();
+    let reserve = context.output_reserve_tokens.min(window / 2);
+    let selected_plan = select_completed_prefix_plan(context, threshold, window, reserve);
+    let (total_items, mut rolling_summary, formal_operation_id) = match &selected_plan {
+        Some(plan) => {
+            let op_id = crate::db::new_external_id("autocompact");
+            // 若旧正式摘要已作为 `items[0]` 注入前缀，则不再重复把 `compact_summary` 作为 header 拼入。
+            let initial_rolling = if plan.had_prior_compact_item {
+                None
+            } else {
+                context.compact_summary.clone()
+            };
+            (plan.item_cut, initial_rolling, Some(op_id))
+        }
+        None => (context.items().len(), context.compact_summary.clone(), None),
+    };
+    let slice = &context.items()[..total_items];
     let mut cursor = 0usize;
     let mut chunk_idx = 0usize;
     while cursor < total_items {
@@ -366,7 +380,7 @@ where
             .saturating_sub(header.chars().count().saturating_add(chunk_header_reserve))
             .max(4_096);
         let Some((chunk_body, chunk_items, next_cursor)) =
-            pack_next_compact_chunk(context.items(), cursor, remaining_budget)
+            pack_next_compact_chunk(slice, cursor, remaining_budget)
         else {
             break;
         };
@@ -435,15 +449,32 @@ where
         }
     }
 
+    if cursor != total_items {
+        return handle_compact_failure(context, predicted, window, threshold);
+    }
     let Some(summary) = rolling_summary else {
         return handle_compact_failure(context, predicted, window, threshold);
+    };
+    let scope = match (&selected_plan, formal_operation_id) {
+        (Some(plan), Some(operation_id)) => {
+            crate::chat::compact::AutoCompactScope::CompletedPrefix {
+                assistant_id: plan.assistant_id.clone(),
+                end_assistant_id: plan.end_assistant_id.clone(),
+                base_checkpoint_id: plan.base_checkpoint_id.clone(),
+                expected_revision: plan.expected_revision,
+                start_sequence: plan.start_sequence,
+                end_sequence: plan.end_sequence,
+                operation_id,
+            }
+        }
+        _ => crate::chat::compact::AutoCompactScope::InTurn,
     };
     let notice = AutoCompactNotice {
         model_label: context.request.model.model.clone(),
         summary: summary.clone(),
         estimated_tokens: predicted,
         context_limit: window,
-        scope: crate::chat::compact::AutoCompactScope::InTurn,
+        scope,
     };
     // 必须先持久化检查点/临时游标成功，再替换内存；持久化失败保留原未压缩历史。
     match host.notify_auto_compact(&notice).await {
@@ -451,7 +482,16 @@ where
             let summary_chars = notice.summary.chars().count();
             // 防抖前后统一使用 `estimated_tokens()` 同一口径，避免 `measured_anchor` 与 `chars/4` 混比误判。
             let before_est = context.estimated_tokens();
-            context.apply_auto_compact(summary);
+            if let Some(plan) = selected_plan {
+                context.apply_completed_prefix_compact(
+                    summary,
+                    notice.model_label.clone(),
+                    plan.item_cut,
+                    plan.turn_cut,
+                );
+            } else {
+                context.apply_auto_compact(summary);
+            }
             if let Some(sid) = context.cache_session_id() {
                 crate::chat::cache_diag::record_expected_rebuild(
                     sid,
@@ -486,6 +526,10 @@ where
         }
         Err(HostError::Cancelled) => Err(HostError::Cancelled),
         Err(HostError::Failed { code }) => {
+            if selected_plan.is_some() {
+                // 正式提交被拒或范围过期时立即失效本计划，不静默转成二次付费临时压缩。
+                context.invalidate_completed_prefix_plan();
+            }
             tracing::warn!(
                 target: "lx::agent",
                 %code,
@@ -495,6 +539,79 @@ where
             handle_compact_failure(context, predicted, window, threshold)
         }
     }
+}
+
+/// 选择本次是否执行 `CompletedPrefix` 正式跨轮摘要；任一前提不满足时保守降级为 `InTurn`。
+fn select_completed_prefix_plan(
+    context: &ModelContext,
+    threshold: u64,
+    window: u64,
+    reserve: u64,
+) -> Option<crate::chat::context::CompletedPrefixPlan> {
+    if context.is_subagent() {
+        return None;
+    }
+    let plan = context.completed_prefix_plan.clone()?;
+    if plan.item_cut == 0 || plan.item_cut > context.items.len() {
+        return None;
+    }
+    // 校验后缀加上最坏情况摘要（MAX_SUMMARY_CHARS / 4）与系统/工具固定开销后是否已到线：
+    // 若仅压旧前缀仍会立刻再次触发压缩，优先走轮内兜底。
+    let suffix_est = estimate_suffix_plus_worst_summary_tokens(context, plan.item_cut);
+    if suffix_est >= threshold || suffix_est.saturating_add(reserve) >= window {
+        return None;
+    }
+    // 正式路径提交前不允许有损截断：若前缀内存在单原子单元超出字符上限，降级到轮内临时路径。
+    let safe_unit_budget = MAX_TRANSCRIPT_CHARS
+        .saturating_sub(crate::chat::compact::MAX_SUMMARY_CHARS + 64)
+        .max(4_096);
+    if prefix_requires_lossy_truncation(&context.items[..plan.item_cut], safe_unit_budget) {
+        return None;
+    }
+    Some(plan)
+}
+
+/// 估算保留当前轮后缀 `items[item_cut..]` 加上最坏摘要和固定系统/工具开销的 token 数。
+fn estimate_suffix_plus_worst_summary_tokens(context: &ModelContext, item_cut: usize) -> u64 {
+    let mut chars = context
+        .request
+        .system_prompt
+        .as_deref()
+        .map_or(0, |s| s.chars().count());
+    chars = chars.saturating_add(crate::chat::compact::MAX_SUMMARY_CHARS + 256);
+    for decl in context.request.tools.iter() {
+        chars = chars.saturating_add(decl.name.chars().count());
+        chars = chars.saturating_add(decl.description.chars().count());
+        chars = chars.saturating_add(decl.parameters.to_string().chars().count());
+    }
+    for item in &context.items[item_cut..] {
+        chars = chars.saturating_add(item_chars(item));
+    }
+    u64::try_from(chars.div_ceil(4)).unwrap_or(u64::MAX)
+}
+
+/// 检查待正式覆盖前缀内是否存在单个原子单元超限（需要有损省略）。
+fn prefix_requires_lossy_truncation(prefix: &[ModelItem], max_unit_chars: usize) -> bool {
+    let mut cursor = 0usize;
+    while cursor < prefix.len() {
+        let unit_end = atomic_compact_unit_end(prefix, cursor);
+        let mut unit_chars = 0usize;
+        for item in &prefix[cursor..unit_end] {
+            let rendered = render_item_for_compact(item);
+            if rendered.is_empty() {
+                continue;
+            }
+            if unit_chars > 0 {
+                unit_chars = unit_chars.saturating_add(2);
+            }
+            unit_chars = unit_chars.saturating_add(rendered.chars().count());
+        }
+        if unit_chars > max_unit_chars {
+            return true;
+        }
+        cursor = unit_end;
+    }
+    false
 }
 
 /// 压缩失败降级策略：

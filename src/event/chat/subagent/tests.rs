@@ -971,6 +971,194 @@ async fn auto_compact_persists_checkpoint_and_replays_in_subsequent_turn() {
 }
 
 #[tokio::test]
+async fn main_completed_prefix_auto_compact_separates_db_commit_from_ui_and_preserves_async_asks() {
+    let (fixture, mut state, _old_key, persistence, mut streams, _parent) = setup_parent();
+    let db = persistence.database().expect("db");
+    let ws = fixture.workspace();
+    let model = crate::db::chat::ModelSnapshot {
+        provider: "p".into(),
+        model: "m".into(),
+        variant: None,
+    };
+
+    // 建一个主会话：已完成轮 t1 + 活跃流式轮 t2。
+    let t1 = db.begin_turn(ws, None, "old q", &model).expect("t1");
+    db.finish(
+        ws,
+        &t1.assistant_message_id,
+        &[crate::db::chat::ChatPart {
+            position: 0,
+            kind: "text".into(),
+            content: "old a".into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        }],
+        &crate::db::chat::TurnOutcome::Complete { stop_reason: None },
+        Default::default(),
+    )
+    .expect("finish t1");
+    let t2 = db
+        .begin_turn(ws, Some(&t1.session_id), "active q", &model)
+        .expect("t2");
+    let rev = db.session_revision(&t1.session_id).expect("rev");
+
+    let pane = _old_key.pane;
+    let live_key = RequestKey {
+        pane,
+        session: t1.session_id.clone(),
+        generation: 42,
+    };
+    let (cancel_tx, _cancel_rx) = tokio::sync::watch::channel(false);
+    streams.cancels.insert(live_key.clone(), cancel_tx);
+    streams
+        .db_workspaces
+        .insert(live_key.clone(), ws.to_path_buf());
+
+    let notice = AutoCompactNotice {
+        model_label: "m".into(),
+        summary: "formal prefix summary".into(),
+        estimated_tokens: 370_000,
+        context_limit: 1_048_576,
+        scope: crate::chat::compact::AutoCompactScope::CompletedPrefix {
+            assistant_id: t2.assistant_message_id.clone(),
+            end_assistant_id: t1.assistant_message_id.clone(),
+            base_checkpoint_id: None,
+            expected_revision: rev,
+            start_sequence: 0,
+            end_sequence: 1,
+            operation_id: "autocompact-settle-1".into(),
+        },
+    };
+
+    // 1. 过期/未登记 RequestKey 必须被拒绝，不能静默写库。
+    let stale_key = RequestKey {
+        pane,
+        session: t1.session_id.clone(),
+        generation: 999,
+    };
+    let (reply_stale, rx_stale) = tokio::sync::oneshot::channel();
+    let stale_out = handle_subagent_auto_compact(
+        &mut state,
+        &streams,
+        &persistence,
+        &stale_key,
+        &notice,
+        Some(reply_stale),
+    );
+    assert!(!stale_out.persisted);
+    assert!(rx_stale.await.expect("stale reply").is_err());
+
+    // 2. 缺 DB 时（即便窗格可见）必须显式报错，不能假成功。
+    let no_db = Persistence::without_database();
+    let (reply_nodb, rx_nodb) = tokio::sync::oneshot::channel();
+    let nodb_out = handle_subagent_auto_compact(
+        &mut state,
+        &streams,
+        &no_db,
+        &live_key,
+        &notice,
+        Some(reply_nodb),
+    );
+    assert!(!nodb_out.persisted);
+    assert!(matches!(
+        rx_nodb.await.expect("nodb reply"),
+        Err(HostError::Failed { code }) if code == "persistence_unavailable"
+    ));
+
+    // 3. 无可见窗格绑定该会话时，写库仍成功（persisted=true, ui_changed=false），不要求清异步提问。
+    let (reply_ok, rx_ok) = tokio::sync::oneshot::channel();
+    let ok_out = handle_subagent_auto_compact(
+        &mut state,
+        &streams,
+        &persistence,
+        &live_key,
+        &notice,
+        Some(reply_ok),
+    );
+    assert!(rx_ok.await.expect("ok reply").is_ok());
+    assert!(ok_out.persisted, "无可见窗格时写库仍须报告 persisted=true");
+    assert!(!ok_out.ui_changed, "无绑定窗格时 ui_changed 应为 false");
+    assert!(
+        !ok_out.should_clear_async_asks,
+        "正式前缀压缩不得清空当前活跃轮的异步提问"
+    );
+    assert!(
+        db.active_checkpoint(ws, &t1.session_id)
+            .expect("cp")
+            .is_some()
+    );
+
+    // 4. 绑定窗格且当前轮挂有待答 ask_async，先验证若窗格仍在旧 Streaming key 则拒绝，再更新为匹配 Streaming key 后重放同 operation_id：
+    //    幂等投影检查点，且保留当前轮 ask_async，revision 只增不减。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some(t1.session_id.clone());
+        target.lx.chat.revision = (rev as u64) + 10;
+        let _ = target.lx.push_async_ask(crate::app::state::AskState::new(
+            live_key.clone(),
+            "ask-active-1".into(),
+            vec![crate::chat::tools::AskQuestion {
+                id: "q-1".into(),
+                question: "Keep me?".into(),
+                header: "Q".into(),
+                options: vec![crate::chat::tools::AskOption {
+                    label: "Yes".into(),
+                    description: "Keep".into(),
+                    preview: None,
+                }],
+                multi_select: false,
+            }],
+        ));
+    }
+    let (reply_mismatch, rx_mismatch) = tokio::sync::oneshot::channel();
+    let mismatch_out = handle_subagent_auto_compact(
+        &mut state,
+        &streams,
+        &persistence,
+        &live_key,
+        &notice,
+        Some(reply_mismatch),
+    );
+    assert!(!mismatch_out.persisted);
+    assert!(rx_mismatch.await.expect("mismatch reply").is_err());
+
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.request = crate::app::state::RequestState::Streaming {
+            key: live_key.clone(),
+            assistant_id: t2.assistant_message_id.clone(),
+        };
+    }
+    let (reply_replay, rx_replay) = tokio::sync::oneshot::channel();
+    let replay_out = handle_subagent_auto_compact(
+        &mut state,
+        &streams,
+        &persistence,
+        &live_key,
+        &notice,
+        Some(reply_replay),
+    );
+    assert!(rx_replay.await.expect("replay reply").is_ok());
+    assert!(replay_out.persisted);
+    assert!(replay_out.ui_changed);
+    assert!(!replay_out.should_clear_async_asks);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.chat.revision,
+        (rev as u64) + 10,
+        "窗格 revision 不得回退"
+    );
+    assert_eq!(target.lx.compact.checkpoints.len(), 1);
+    assert_eq!(
+        target.lx.async_ask_count(),
+        1,
+        "当前轮待答 ask_async 必须保留"
+    );
+}
+
+#[tokio::test]
 async fn wait_agent_does_not_mistake_previous_completed_turn_for_current_running_turn() {
     let (_fixture, mut state, key, persistence, mut streams, _parent) = setup_parent();
     let SubagentOutcome::Spawned { agent_id, .. } = run_op(

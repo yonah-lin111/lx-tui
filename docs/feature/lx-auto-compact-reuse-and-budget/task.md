@@ -130,15 +130,15 @@ WHERE session_id = 'sess-18f51215ce1dd928-0';
 
 ### A2. 只压前缀并原子提交
 
-- [ ] `src/chat/agent_loop/auto_compact.rs`：触发与强制轻量清理后选范围，正式请求不得包含当前用户、活跃工具或切换后的新事实。完整覆盖后才发送一次通知。临时路径保留现有安全尾部逻辑。
-- [ ] `src/event/chat/host.rs`、`src/daemon/coordinator/engine.rs`、`src/event/chat/subagent/settle.rs`：核验传递范围、请求存活性、持久化结果和回复时序。正式路径无持久化能力必须明确失败，不能以 UI 更新成功代替 DB 成功。
-- [ ] `src/db/chat/compact.rs`：复用 `commit_checkpoint` 写事务。校验会话归属、活跃段、基准 ID、版本、完整轮终点及 `autocompact-…` 操作身份。相同 ID 不同会话、范围、基准、正文、记录类型或已失效时拒绝当作成功；完全相同的有效提交重放不二次增版。单独覆盖写入后清旧游标及同轮再次生成临时游标绑定新基准。
-- [ ] 分别制造两种并发：工具切目录不增 revision，计划不应误拒绝，也不能重复注入更新；steer、报告投递或轮次撤回改变 revision，原计划必须失败。禁止用提交时的新版本覆盖预期版本。
-- [ ] 将数据库提交结果与 UI 是否刷新分离。验证无可见窗格时仍能识别已提交；缺 DB/工作区、错误 generation 或已切换 assistant 时不能给正式计划回复成功。按操作 ID 查证 ACK 中断，不因丢 ACK 重发摘要。状态版本只前进，过期投影重载。
-- [ ] 核查 `src/event/chat/ask_async.rs` 和 `src/daemon/coordinator.rs` 两端，保证仅覆盖过去轮的正式摘要不会清空当前轮待答问题。不能证明归属时保留，不改变手动压缩的既有清理测试。
-- [ ] `src/db/chat/finish.rs`：保留清理本段游标的原行为，证明不会删正式摘要。对照 `src/db/chat/rewind.rs` 和 `src/db/chat/fork/tests.rs` 确认撤回、分叉语义。不要直接移除清理 SQL 或将旧游标无条件升级。
-- [ ] 在正式提交回执后应用后缀，移除旧前缀、平移索引、刷新模型实测锚点和旧防抖状态。主会话使用 `CompactContext::as_prompt`，不可生成两份摘要或注入子 agent 身份提示。
-- [ ] 同步 pane revision 和检查点列表；检查 `src/db/service/chat_load.rs`、`src/app/update/chat/compact.rs` 现有恢复能力是否足够，优先复用。渲染层不访问 DB、不修正后台行为。
+- [x] `src/chat/agent_loop/auto_compact.rs`：触发与强制轻量清理后选范围，正式请求不得包含当前用户、活跃工具或切换后的新事实。完整覆盖后才发送一次通知。临时路径保留现有安全尾部逻辑。
+- [x] `src/event/chat/host.rs`、`src/daemon/coordinator/engine.rs`、`src/event/chat/subagent/settle.rs`：核验传递范围、请求存活性、持久化结果和回复时序。正式路径无持久化能力必须明确失败，不能以 UI 更新成功代替 DB 成功。
+- [x] `src/db/chat/compact.rs`：复用 `commit_checkpoint` 写事务。校验会话归属、活跃段、基准 ID、版本、完整轮终点及 `autocompact-…` 操作身份。相同 ID 不同会话、范围、基准、正文、记录类型或已失效时拒绝当作成功；完全相同的有效提交重放不二次增版。单独覆盖写入后清旧游标及同轮再次生成临时游标绑定新基准。
+- [x] 分别制造两种并发：工具切目录不增 revision，计划不应误拒绝，也不能重复注入更新；steer、报告投递或轮次撤回改变 revision，原计划必须失败。禁止用提交时的新版本覆盖预期版本。
+- [x] 将数据库提交结果与 UI 是否刷新分离。验证无可见窗格时仍能识别已提交；缺 DB/工作区、错误 generation 或已切换 assistant 时不能给正式计划回复成功。按操作 ID 查证 ACK 中断，不因丢 ACK 重发摘要。状态版本只前进，过期投影重载。
+- [x] 核查 `src/event/chat/ask_async.rs` 和 `src/daemon/coordinator.rs` 两端，保证仅覆盖过去轮的正式摘要不会清空当前轮待答问题。不能证明归属时保留，不改变手动压缩的既有清理测试。
+- [x] `src/db/chat/finish.rs`：保留清理本段游标的原行为，证明不会删正式摘要。对照 `src/db/chat/rewind.rs` 和 `src/db/chat/fork/tests.rs` 确认撤回、分叉语义。不要直接移除清理 SQL 或将旧游标无条件升级。
+- [x] 在正式提交回执后应用后缀，移除旧前缀、平移索引、刷新模型实测锚点和旧防抖状态。主会话使用 `CompactContext::as_prompt`，不可生成两份摘要或注入子 agent 身份提示。
+- [x] 同步 pane revision 和检查点列表；检查 `src/db/service/chat_load.rs`、`src/app/update/chat/compact.rs` 现有恢复能力是否足够，优先复用。渲染层不访问 DB、不修正后台行为。
 
 **失败注入**：DB 提交前失败、成功后 ACK 丢失、重复通知、并发撤销、等待期间切段或切换会话。要求当前上下文和持久化状态可核对，无双写、无跨会话写入、无只在内存丢弃的历史。若无法确认提交结果，先按原 operation 查证再恢复。
 

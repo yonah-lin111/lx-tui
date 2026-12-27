@@ -702,19 +702,50 @@ impl AgentHost for DbAutoCompactHost {
         notice: &crate::chat::compact::AutoCompactNotice,
     ) -> impl std::future::Future<Output = Result<(), HostError>> + Send {
         self.notify_calls += 1;
-        let result = self
-            .db
-            .persist_auto_compact_boundary(
-                &self.workspace,
-                &self.session_id,
-                &notice.summary,
-                &notice.model_label,
-            )
-            .map_err(|err| HostError::Failed {
-                code: err.code().to_string(),
-            });
-        if let Ok(persisted) = &result
-            && let Some(cp) = persisted.formal_checkpoint.as_ref()
+        let result = match &notice.scope {
+            crate::chat::compact::AutoCompactScope::CompletedPrefix {
+                assistant_id,
+                end_assistant_id,
+                base_checkpoint_id,
+                expected_revision,
+                start_sequence,
+                end_sequence,
+                operation_id,
+            } => self
+                .db
+                .commit_completed_prefix_auto_compact(
+                    &self.workspace,
+                    &crate::db::chat::CompletedPrefixCompactCommit {
+                        session_id: self.session_id.clone(),
+                        active_assistant_id: assistant_id.clone(),
+                        end_assistant_id: end_assistant_id.clone(),
+                        base_checkpoint_id: base_checkpoint_id.clone(),
+                        expected_revision: *expected_revision,
+                        start_sequence: *start_sequence,
+                        end_sequence: *end_sequence,
+                        summary_text: notice.summary.clone(),
+                        model_label: notice.model_label.clone(),
+                        operation_id: operation_id.clone(),
+                    },
+                )
+                .map(|committed| Some(committed.checkpoint))
+                .map_err(|err| HostError::Failed {
+                    code: err.code().to_string(),
+                }),
+            crate::chat::compact::AutoCompactScope::InTurn => self
+                .db
+                .persist_auto_compact_boundary(
+                    &self.workspace,
+                    &self.session_id,
+                    &notice.summary,
+                    &notice.model_label,
+                )
+                .map(|persisted| persisted.formal_checkpoint)
+                .map_err(|err| HostError::Failed {
+                    code: err.code().to_string(),
+                }),
+        };
+        if let Ok(Some(cp)) = &result
             && !self.in_memory_checkpoints.iter().any(|c| c.id == cp.id)
         {
             self.in_memory_checkpoints.push(cp.clone());
@@ -764,6 +795,9 @@ fn count_marker_occurrences_in_items(req: &ChatRequest, marker: &str) -> usize {
 struct A0TurnTwoObservation {
     formal_checkpoint_end_seq: Option<i64>,
     last_completed_prefix_seq: i64,
+    turn1_summary_prompt_has_old_prefix: bool,
+    turn1_summary_prompt_has_current_user: bool,
+    turn1_summary_prompt_has_cd_result: bool,
     in_process_has_old_prefix: bool,
     reloaded_has_old_prefix: bool,
     in_process_summary_count: usize,
@@ -776,7 +810,10 @@ struct A0TurnTwoObservation {
     turn2_summary_calls: usize,
 }
 
-async fn run_a0_cross_turn_scenario(label: &str) -> A0TurnTwoObservation {
+async fn run_a0_cross_turn_scenario(
+    label: &str,
+    with_completed_prefix_plan: bool,
+) -> A0TurnTwoObservation {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
@@ -930,8 +967,28 @@ async fn run_a0_cross_turn_scenario(label: &str) -> A0TurnTwoObservation {
         supports_image_input: true,
     });
 
+    let completed_prefix_plan = if with_completed_prefix_plan {
+        let expected_revision = db.session_revision(&session_id).expect("rev");
+        let db_active_cp = db.active_checkpoint(&root, &session_id).expect("active cp");
+        crate::chat::context::plan_completed_prefix(
+            &crate::chat::context::CompletedPrefixPlanInput {
+                assembly: &assembled_t1,
+                stored_messages: &stored_active,
+                session_id: &session_id,
+                active_assistant_id: &t_active.assistant_message_id,
+                pane_active_checkpoint_id: db_active_cp.as_ref().map(|cp| cp.id.as_str()),
+                db_active_checkpoint: db_active_cp.as_ref(),
+                expected_revision,
+            },
+        )
+    } else {
+        None
+    };
+
     // 固定旧触发策略（1M 窗口 + 360k 封顶），首步响应返回 361,962 / 694 并调用 change_directory。
     let mut ctx = ModelContext::new(assembled_t1.request, root.clone())
+        .with_synthetic_user_indices(assembled_t1.synthetic_user_indices)
+        .with_completed_prefix_plan(completed_prefix_plan)
         .with_subagent_depth(0, 2)
         .with_context_limit(Some(1_048_576))
         .with_output_reserve(Some(65_536));
@@ -996,13 +1053,26 @@ async fn run_a0_cross_turn_scenario(label: &str) -> A0TurnTwoObservation {
     let (_tx, cancel) = watch::channel(false);
     let turn1_calls = Arc::new(Mutex::new(0usize));
     let t1_calls_ref = Arc::clone(&turn1_calls);
+    let turn1_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+    let t1_prompts_ref = Arc::clone(&turn1_prompts);
     auto_compact::maybe_auto_compact(
         &mut ctx,
         &mut host,
-        &|_req, _c| {
+        &|req, _c| {
             let calls = Arc::clone(&t1_calls_ref);
+            let prompts = Arc::clone(&t1_prompts_ref);
             async move {
                 *calls.lock().expect("lock") += 1;
+                let text = req
+                    .items
+                    .iter()
+                    .filter_map(|it| match it {
+                        ModelItem::UserText(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                prompts.lock().expect("lock").push(text);
                 StreamOutcome {
                     deltas: vec![ChatDelta::Part(PartDelta {
                         kind: PartKind::Text,
@@ -1222,9 +1292,13 @@ async fn run_a0_cross_turn_scenario(label: &str) -> A0TurnTwoObservation {
     .await
     .expect("turn 2 auto compact check");
 
+    let combined_t1_prompt = turn1_prompts.lock().expect("lock").join("\n");
     let obs = A0TurnTwoObservation {
         formal_checkpoint_end_seq: reloaded_cp.map(|cp| cp.end_sequence),
         last_completed_prefix_seq,
+        turn1_summary_prompt_has_old_prefix: combined_t1_prompt.contains("OLD_PREFIX"),
+        turn1_summary_prompt_has_current_user: combined_t1_prompt.contains("CURRENT_USER"),
+        turn1_summary_prompt_has_cd_result: combined_t1_prompt.contains("changed directory to sub"),
         in_process_has_old_prefix: request_contains_marker(
             &assembled_in_proc.request,
             "OLD_PREFIX",
@@ -1255,36 +1329,48 @@ async fn run_a0_cross_turn_scenario(label: &str) -> A0TurnTwoObservation {
     obs
 }
 
-/// A0 复现基线（旧实现失败点锁定）：旧实现活跃轮自动压缩仅落临时游标，finish 后无正式检查点，
+/// A0 复现基线（无计划路径）：无正式前缀计划时仅落临时游标，finish 后无正式检查点，
 /// 导致同进程继续与重启加载都会把 `OLD_PREFIX` 重新回放进下一轮请求并再次触发压缩。
 #[tokio::test]
 async fn a0_repro_legacy_in_turn_auto_compact_replays_old_prefix_on_next_turn() {
-    let obs = run_a0_cross_turn_scenario("legacy-defect").await;
+    let obs = run_a0_cross_turn_scenario("legacy-defect", false).await;
     assert_eq!(obs.turn1_summary_calls, 1, "第 1 轮确实触发了自动压缩");
     assert_eq!(
         obs.formal_checkpoint_end_seq, None,
-        "旧实现 finish 后没有跨轮正式检查点"
+        "无计划路径 finish 后没有跨轮正式检查点"
     );
     assert!(
         obs.in_process_has_old_prefix,
-        "旧实现同进程下一轮会把 OLD_PREFIX 重新装回请求"
+        "无计划路径同进程下一轮会把 OLD_PREFIX 重新装回请求"
     );
     assert!(
         obs.reloaded_has_old_prefix,
-        "旧实现 DB 重载下一轮会把 OLD_PREFIX 重新装回请求"
+        "无计划路径 DB 重载下一轮会把 OLD_PREFIX 重新装回请求"
     );
     assert_eq!(
         obs.turn2_summary_calls, 1,
-        "旧实现因 OLD_PREFIX 回流，下一轮在短输入下仍会再次触发压缩"
+        "无计划路径因 OLD_PREFIX 回流，下一轮在短输入下仍会再次触发压缩"
     );
 }
 
-/// A0 目标验收测试（已在旧实现上确认失败于 formal_checkpoint_end_seq=None / OLD_PREFIX 回流，A1/A2 落地后移除 ignore 并转绿）。
+/// A0/A-01/A-02 目标验收测试：只摘要已完结历史前缀并正式落库，
+/// 当前轮用户、19 次工具和最终回复完整保留且只回放一次，同进程继续与 DB 重载均复用正式摘要。
 #[tokio::test]
-#[ignore = "A0 repro target: fixed by A1/A2"]
 async fn a0_completed_prefix_auto_compact_reuses_summary_across_turns_and_reload() {
-    let obs = run_a0_cross_turn_scenario("target-reuse").await;
+    let obs = run_a0_cross_turn_scenario("target-reuse", true).await;
     assert_eq!(obs.turn1_summary_calls, 1, "第 1 轮应触发一次自动压缩");
+    assert!(
+        obs.turn1_summary_prompt_has_old_prefix,
+        "正式前缀摘要必须覆盖 OLD_PREFIX"
+    );
+    assert!(
+        !obs.turn1_summary_prompt_has_current_user,
+        "正式前缀摘要不得包含当前活跃轮用户指令 CURRENT_USER"
+    );
+    assert!(
+        !obs.turn1_summary_prompt_has_cd_result,
+        "正式前缀摘要不得包含当前活跃轮 change_directory 结果"
+    );
     assert_eq!(
         obs.formal_checkpoint_end_seq,
         Some(obs.last_completed_prefix_seq),
@@ -1320,6 +1406,167 @@ async fn a0_completed_prefix_auto_compact_reuses_summary_across_turns_and_reload
         obs.turn2_summary_calls, 0,
         "下一轮短输入不得因旧前缀再次触发自动压缩"
     );
+}
+
+/// A-04 / A-06：DB 拒绝正式前缀提交时保留原前缀与后缀、失效计划，绝不静默再发一次付费临时摘要；
+/// 后缀本身已近上限时直接走 `InTurn` 兜底不发 `CompletedPrefix`。
+#[tokio::test]
+async fn a2_completed_prefix_db_rejection_preserves_history_and_huge_suffix_falls_back_to_in_turn()
+{
+    struct RejectFormalHost {
+        scopes: Vec<crate::chat::compact::AutoCompactScope>,
+    }
+    impl AgentHost for RejectFormalHost {
+        fn send(&mut self, _request: AgentHostRequest) {}
+        fn notify_auto_compact(
+            &mut self,
+            notice: &crate::chat::compact::AutoCompactNotice,
+        ) -> impl std::future::Future<Output = Result<(), HostError>> + Send {
+            self.scopes.push(notice.scope.clone());
+            let reject = matches!(
+                notice.scope,
+                crate::chat::compact::AutoCompactScope::CompletedPrefix { .. }
+            );
+            async move {
+                if reject {
+                    Err(HostError::Failed {
+                        code: "rewind_target_changed".into(),
+                    })
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    // 1. DB 拒绝正式提交：不替换内存、不发二次摘要、失效旧计划。
+    let req = ChatRequest {
+        turns: vec![
+            crate::chat::events::ChatTurn {
+                role: "user".into(),
+                text: "OLD_Q".into(),
+                reasoning_metadata: None,
+            },
+            crate::chat::events::ChatTurn {
+                role: "assistant".into(),
+                text: "OLD_A".into(),
+                reasoning_metadata: None,
+            },
+            crate::chat::events::ChatTurn {
+                role: "user".into(),
+                text: "CUR_Q".into(),
+                reasoning_metadata: None,
+            },
+        ],
+        items: vec![
+            ModelItem::UserText("OLD_Q".into()),
+            ModelItem::AssistantText("OLD_A".into()),
+            ModelItem::UserText("CUR_Q".into()),
+        ],
+        model: crate::db::chat::ModelSnapshot {
+            provider: "google".into(),
+            model: "gemini-4-neon".into(),
+            variant: None,
+        },
+        variant_params: None,
+        purpose: RequestPurpose::Chat,
+        system_prompt: Some("sys".into()),
+        tools: Arc::new(Vec::new()),
+        cache: PromptCacheOptions::default(),
+    };
+    let plan = crate::chat::context::CompletedPrefixPlan {
+        session_id: "s".into(),
+        assistant_id: "a1".into(),
+        end_assistant_id: "a0".into(),
+        base_checkpoint_id: None,
+        expected_revision: 2,
+        start_sequence: 0,
+        end_sequence: 1,
+        item_cut: 2,
+        turn_cut: 2,
+        had_prior_compact_item: false,
+    };
+    let mut ctx = ModelContext::new(req.clone(), std::env::temp_dir())
+        .with_subagent_depth(0, 2)
+        .with_context_limit(Some(100_000))
+        .with_output_reserve(Some(1_000))
+        .with_completed_prefix_plan(Some(plan.clone()));
+    ctx.record_measured_step(Usage {
+        input: Some(91_000),
+        output: Some(500),
+        ..Default::default()
+    });
+    let mut host = RejectFormalHost { scopes: Vec::new() };
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls_ref = Arc::clone(&calls);
+    let (_tx, cancel) = watch::channel(false);
+    auto_compact::maybe_auto_compact(
+        &mut ctx,
+        &mut host,
+        &|_req, _c| {
+            let calls_ref = Arc::clone(&calls_ref);
+            async move {
+                *calls_ref.lock().expect("lock") += 1;
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "summary text".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("soft db rejection backs off");
+    assert_eq!(
+        *calls.lock().expect("lock"),
+        1,
+        "DB 拒绝后绝不静默重发第二次付费摘要"
+    );
+    assert!(
+        ctx.completed_prefix_plan().is_none(),
+        "被拒后必须失效旧计划"
+    );
+    assert_eq!(ctx.items().len(), 3, "被拒后原前缀与后缀必须完整保留");
+
+    // 2. 当前轮后缀加上最坏摘要本身已达阈值：直接走 InTurn，不走 CompletedPrefix。
+    let mut huge_req = req;
+    huge_req
+        .items
+        .push(ModelItem::AssistantText("Z".repeat(400_000)));
+    let mut ctx_huge = ModelContext::new(huge_req, std::env::temp_dir())
+        .with_subagent_depth(0, 2)
+        .with_context_limit(Some(100_000))
+        .with_output_reserve(Some(1_000))
+        .with_completed_prefix_plan(Some(plan));
+    let mut host2 = RejectFormalHost { scopes: Vec::new() };
+    auto_compact::maybe_auto_compact(
+        &mut ctx_huge,
+        &mut host2,
+        &|_req, _c| async {
+            StreamOutcome {
+                deltas: vec![ChatDelta::Part(PartDelta {
+                    kind: PartKind::Text,
+                    text: "in-turn summary".into(),
+                    metadata: None,
+                })],
+                stop: StopReason::Complete,
+                metrics: Default::default(),
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("fallback to in-turn succeeds");
+    assert_eq!(host2.scopes.len(), 1);
+    assert!(matches!(
+        host2.scopes[0],
+        crate::chat::compact::AutoCompactScope::InTurn
+    ));
 }
 
 #[test]

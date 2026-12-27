@@ -688,3 +688,173 @@ fn single_long_streaming_turn_auto_compact_writes_only_transient_cursor() {
     let cur = persisted.cursor.expect("transient cursor");
     assert_eq!(cur.assistant_message_id, t1.assistant_message_id);
 }
+
+#[test]
+fn completed_prefix_auto_compact_atomic_commit_idempotency_concurrency_and_cursor_chaining() {
+    let (database, workspace) = temp("completed-prefix-a2");
+    let t1 = turn(&database, &workspace, None, "q1", "a1");
+    let session = t1.session_id.clone();
+    let t2 = database
+        .begin_turn(&workspace, Some(&session), "q2 active", &model())
+        .expect("begin t2");
+    let rev_after_begin = database.session_revision(&session).expect("rev");
+
+    // 1. 工具切目录不递增 revision：随后正式前缀提交必须成功，不得被误拒。
+    let _ = database
+        .record_cwd_switch(
+            &workspace,
+            &crate::db::cwd_switch::CwdSwitchCommit {
+                session_id: session.clone(),
+                from_cwd: workspace.to_string_lossy().into_owned(),
+                to_cwd: workspace.join("sub").to_string_lossy().into_owned(),
+                source: crate::db::cwd_switch::CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("record cwd switch");
+    assert_eq!(
+        database.session_revision(&session).expect("rev after cwd"),
+        rev_after_begin
+    );
+
+    // 预先挂一条旧临时游标，验证正式提交在同一事务内清掉它。
+    let _ = database
+        .persist_auto_compact_boundary(&workspace, &session, "stale cursor", "M")
+        .expect("seed cursor");
+    assert!(
+        database
+            .load_turn_compact_cursor(&session, &t2.assistant_message_id)
+            .expect("load")
+            .is_some()
+    );
+
+    let commit = CompletedPrefixCompactCommit {
+        session_id: session.clone(),
+        active_assistant_id: t2.assistant_message_id.clone(),
+        end_assistant_id: t1.assistant_message_id.clone(),
+        base_checkpoint_id: None,
+        expected_revision: rev_after_begin,
+        start_sequence: 0,
+        end_sequence: 1,
+        summary_text: "formal prefix summary".into(),
+        model_label: "gemini-4-neon".into(),
+        operation_id: "autocompact-op-1".into(),
+    };
+    let committed = database
+        .commit_completed_prefix_auto_compact(&workspace, &commit)
+        .expect("commit completed prefix");
+    assert!(committed.created);
+    assert!(committed.checkpoint.is_auto());
+    assert_eq!(committed.checkpoint.end_sequence, 1);
+    let rev_after_commit = database.session_revision(&session).expect("rev bumped");
+    assert_eq!(rev_after_commit, rev_after_begin + 1);
+    assert!(
+        database
+            .load_turn_compact_cursor(&session, &t2.assistant_message_id)
+            .expect("cursor cleared")
+            .is_none(),
+        "正式前缀提交必须清掉旧临时游标"
+    );
+
+    // 2. 同 operation_id 完全一致重放：幂等返回 created=false，不二次增版。
+    let replayed = database
+        .commit_completed_prefix_auto_compact(&workspace, &commit)
+        .expect("idempotent replay");
+    assert!(!replayed.created);
+    assert_eq!(replayed.checkpoint.id, committed.checkpoint.id);
+    assert_eq!(
+        database.session_revision(&session).expect("rev unchanged"),
+        rev_after_commit
+    );
+
+    // 3. 同 operation_id 但摘要/范围/会话不同：必须拒绝（PositionConflict）。
+    let mut tampered = commit.clone();
+    tampered.summary_text = "tampered summary".into();
+    assert!(matches!(
+        database.commit_completed_prefix_auto_compact(&workspace, &tampered),
+        Err(DbError::PositionConflict)
+    ));
+    let other_session = turn(&database, &workspace, None, "other q", "other a");
+    let other_active = database
+        .begin_turn(
+            &workspace,
+            Some(&other_session.session_id),
+            "other active",
+            &model(),
+        )
+        .expect("begin other");
+    let mut cross_session = commit.clone();
+    cross_session.session_id = other_session.session_id.clone();
+    cross_session.active_assistant_id = other_active.assistant_message_id.clone();
+    cross_session.end_assistant_id = other_session.assistant_message_id.clone();
+    cross_session.expected_revision = database
+        .session_revision(&other_session.session_id)
+        .expect("other rev");
+    assert!(matches!(
+        database.commit_completed_prefix_auto_compact(&workspace, &cross_session),
+        Err(DbError::PositionConflict)
+    ));
+
+    // 4. ACK 中断后可按 operation_id 查证已提交的正式检查点。
+    let verified = database
+        .find_active_compact_by_operation(&workspace, &session, "autocompact-op-1")
+        .expect("find op")
+        .expect("found");
+    assert_eq!(verified.id, committed.checkpoint.id);
+
+    // 5. 正式提交后同轮继续增长进入 InTurn：新临时游标 base_checkpoint_id 绑定刚提交的正式 ID，
+    //    finish 只删临时游标，绝不删正式检查点（A-11）。
+    let in_turn = database
+        .persist_auto_compact_boundary(&workspace, &session, "later in-turn", "M")
+        .expect("later in-turn");
+    assert!(in_turn.formal_checkpoint.is_none());
+    let cur = in_turn.cursor.expect("cursor");
+    assert_eq!(
+        cur.base_checkpoint_id.as_deref(),
+        Some(committed.checkpoint.id.as_str())
+    );
+    database
+        .finish(
+            &workspace,
+            &t2.assistant_message_id,
+            &[part(0, "done t2")],
+            &TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            Usage::default(),
+        )
+        .expect("finish t2");
+    assert!(
+        database
+            .load_turn_compact_cursor(&session, &t2.assistant_message_id)
+            .expect("cursor cleaned on finish")
+            .is_none()
+    );
+    let active_after_finish = database
+        .active_checkpoint(&workspace, &session)
+        .expect("active after finish")
+        .expect("formal checkpoint survives finish");
+    assert_eq!(active_after_finish.id, committed.checkpoint.id);
+
+    // 6. 并发 revision 变更（如 steer / rewind / 新轮）导致旧计划失效（RewindTargetChanged）。
+    let t3 = database
+        .begin_turn(&workspace, Some(&session), "q3 active", &model())
+        .expect("begin t3");
+    let stale_rev = database.session_revision(&session).expect("rev t3") - 1;
+    let stale_commit = CompletedPrefixCompactCommit {
+        session_id: session.clone(),
+        active_assistant_id: t3.assistant_message_id.clone(),
+        end_assistant_id: t2.assistant_message_id.clone(),
+        base_checkpoint_id: Some(committed.checkpoint.id.clone()),
+        expected_revision: stale_rev,
+        start_sequence: 2,
+        end_sequence: 3,
+        summary_text: "stale summary".into(),
+        model_label: "gemini-4-neon".into(),
+        operation_id: "autocompact-op-stale".into(),
+    };
+    assert!(matches!(
+        database.commit_completed_prefix_auto_compact(&workspace, &stale_commit),
+        Err(DbError::RewindTargetChanged)
+    ));
+}

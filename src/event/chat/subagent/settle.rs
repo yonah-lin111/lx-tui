@@ -432,6 +432,14 @@ pub(crate) fn finish_subagent_with_billing(
 }
 
 /// 子 agent 自动压缩完成：先把检查点写入 `agent_compact_checkpoint`，再更新 UI 并回执。
+/// 自动压缩事件处理结果：显式区分“写库成功”、“窗格已刷新”和“是否应清空当前轮异步提问”。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct AutoCompactHandleOutcome {
+    pub persisted: bool,
+    pub ui_changed: bool,
+    pub should_clear_async_asks: bool,
+}
+
 pub(crate) fn handle_subagent_auto_compact(
     state: &mut AppState,
     streams: &ChatStreams,
@@ -439,7 +447,7 @@ pub(crate) fn handle_subagent_auto_compact(
     key: &RequestKey,
     notice: &AutoCompactNotice,
     reply: Option<oneshot::Sender<Result<(), HostError>>>,
-) -> bool {
+) -> AutoCompactHandleOutcome {
     let workspace = streams
         .db_workspaces
         .get(key)
@@ -448,6 +456,53 @@ pub(crate) fn handle_subagent_auto_compact(
     let is_subagent = streams.subagents.contains_key(&key.session);
     let mut persisted_formal = None;
     let mut updated_revision = None;
+    let mut persisted_db = false;
+    let is_completed_prefix = matches!(
+        notice.scope,
+        crate::chat::compact::AutoCompactScope::CompletedPrefix { .. }
+    );
+
+    if !is_subagent
+        && let crate::chat::compact::AutoCompactScope::CompletedPrefix {
+            ref assistant_id, ..
+        } = notice.scope
+    {
+        // 核验活跃 RequestKey 存活性与取消状态：拒绝过期 generation 或已切换 assistant 的正式提交。
+        let stream_alive = streams
+            .cancels
+            .get(key)
+            .is_some_and(|cancel| !*cancel.borrow());
+        let pane_mismatch = state.all_pane_ids().into_iter().any(|pane_id| {
+            state.pane_anywhere(pane_id).is_some_and(|target| {
+                target.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+                    && matches!(
+                        &target.lx.chat.request,
+                        crate::app::state::RequestState::Streaming {
+                            key: active_key,
+                            assistant_id: active_assistant,
+                        } if active_key != key || active_assistant != assistant_id
+                    )
+            })
+        });
+        if !stream_alive || pane_mismatch {
+            if let Some(reply) = reply {
+                let err = if streams
+                    .cancels
+                    .get(key)
+                    .is_some_and(|cancel| *cancel.borrow())
+                {
+                    HostError::Cancelled
+                } else {
+                    HostError::Failed {
+                        code: "stale_request".to_string(),
+                    }
+                };
+                let _ = reply.send(Err(err));
+            }
+            return AutoCompactHandleOutcome::default();
+        }
+    }
+
     if let (Some(database), Some(ws)) = (persistence.database(), workspace.as_ref()) {
         if is_subagent {
             let messages = database
@@ -478,47 +533,101 @@ pub(crate) fn handle_subagent_auto_compact(
                         code: err.code().to_string(),
                     }));
                 }
-                return false;
+                return AutoCompactHandleOutcome::default();
             }
+            persisted_db = true;
         } else {
-            // 主轮自动压缩：严格按已完成轮推进正式检查点，活跃流式段仅写临时游标，
-            // 绝不把尚未结束的 assistant 整条标为已压缩。
-            match database.persist_auto_compact_boundary(
-                ws,
-                &key.session,
-                &notice.summary,
-                &notice.model_label,
-            ) {
-                Ok(persisted) => {
-                    persisted_formal = persisted.formal_checkpoint;
-                    updated_revision = database.session_revision(&key.session).ok();
-                }
-                Err(err) => {
-                    if let Some(reply) = reply {
-                        let _ = reply.send(Err(HostError::Failed {
-                            code: err.code().to_string(),
-                        }));
+            match &notice.scope {
+                crate::chat::compact::AutoCompactScope::CompletedPrefix {
+                    assistant_id,
+                    end_assistant_id,
+                    base_checkpoint_id,
+                    expected_revision,
+                    start_sequence,
+                    end_sequence,
+                    operation_id,
+                } => {
+                    let commit = crate::db::chat::CompletedPrefixCompactCommit {
+                        session_id: key.session.clone(),
+                        active_assistant_id: assistant_id.clone(),
+                        end_assistant_id: end_assistant_id.clone(),
+                        base_checkpoint_id: base_checkpoint_id.clone(),
+                        expected_revision: *expected_revision,
+                        start_sequence: *start_sequence,
+                        end_sequence: *end_sequence,
+                        summary_text: notice.summary.clone(),
+                        model_label: notice.model_label.clone(),
+                        operation_id: operation_id.clone(),
+                    };
+                    match database.commit_completed_prefix_auto_compact(ws, &commit) {
+                        Ok(committed) => {
+                            persisted_formal = Some(committed.checkpoint);
+                            updated_revision = database.session_revision(&key.session).ok();
+                            persisted_db = true;
+                        }
+                        Err(err) => {
+                            if let Some(reply) = reply {
+                                let _ = reply.send(Err(HostError::Failed {
+                                    code: err.code().to_string(),
+                                }));
+                            }
+                            return AutoCompactHandleOutcome::default();
+                        }
                     }
-                    return false;
+                }
+                crate::chat::compact::AutoCompactScope::InTurn => {
+                    // 轮内临时压缩：严格按已完成轮推进正式检查点，活跃流式段仅写临时游标，
+                    // 绝不把尚未结束的 assistant 整条标为已压缩。
+                    match database.persist_auto_compact_boundary(
+                        ws,
+                        &key.session,
+                        &notice.summary,
+                        &notice.model_label,
+                    ) {
+                        Ok(persisted) => {
+                            persisted_formal = persisted.formal_checkpoint;
+                            updated_revision = database.session_revision(&key.session).ok();
+                            persisted_db = true;
+                        }
+                        Err(err) => {
+                            if let Some(reply) = reply {
+                                let _ = reply.send(Err(HostError::Failed {
+                                    code: err.code().to_string(),
+                                }));
+                            }
+                            return AutoCompactHandleOutcome::default();
+                        }
+                    }
                 }
             }
         }
+    } else if !is_subagent && is_completed_prefix {
+        // 正式跨轮前缀提交缺少 DB 或 workspace 时必须显式失败，禁止返回假成功。
+        if let Some(reply) = reply {
+            let _ = reply.send(Err(HostError::Failed {
+                code: "persistence_unavailable".to_string(),
+            }));
+        }
+        return AutoCompactHandleOutcome::default();
     }
-    let changed = if is_subagent {
+    let ui_changed = if is_subagent {
         update::on_subagent_auto_compact(state, &key.session, notice)
     } else {
-        // 主会话自动压缩：清掉旧窗口占用百分比、同步最新 revision、按 id 去重追加正式检查点并刷新底栏。
+        // 主会话自动压缩：清掉旧窗口占用百分比、单调推进 revision、按 id 去重追加正式检查点并刷新底栏。
         let mut refreshed_panes = Vec::new();
         for pane_id in state.all_pane_ids() {
             if let Some(target) = state.pane_mut_anywhere(pane_id)
                 && target.lx.chat.session_id.as_deref() == Some(key.session.as_str())
             {
                 target.lx.chat.context_tokens = None;
-                let _ = crate::event::chat::ask_async::clear_for_compact_in_pane(target);
+                // 正式前缀压缩仅覆盖过去已完成轮，绝不清空当前活跃轮待答 `ask_async`。
+                if !is_completed_prefix {
+                    let _ = crate::event::chat::ask_async::clear_for_compact_in_pane(target);
+                }
                 if let Some(rev) = updated_revision
                     && let Ok(rev_u64) = u64::try_from(rev)
                 {
-                    target.lx.chat.revision = rev_u64;
+                    target.lx.chat.revision = target.lx.chat.revision.max(rev_u64);
                 }
                 if let Some(cp) = persisted_formal.as_ref()
                     && !target.lx.compact.checkpoints.iter().any(|c| c.id == cp.id)
@@ -541,7 +650,11 @@ pub(crate) fn handle_subagent_auto_compact(
     if let Some(reply) = reply {
         let _ = reply.send(Ok(()));
     }
-    changed
+    AutoCompactHandleOutcome {
+        persisted: persisted_db,
+        ui_changed,
+        should_clear_async_asks: !is_subagent && !is_completed_prefix && persisted_db,
+    }
 }
 
 /// 父窗格是否空闲且没有排队提交/运行中 shell/待生效队列/steer（自动投递的唯一前置条件）。
