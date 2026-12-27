@@ -153,6 +153,7 @@ fn parse_params(query: &HashMap<String, String>) -> Result<ParsedUsageParams, St
         query: UsageQuery {
             start_time_ms,
             end_time_ms,
+            agent: None,
             provider,
             model,
             workspace_id,

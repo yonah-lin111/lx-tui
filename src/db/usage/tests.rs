@@ -561,3 +561,167 @@ fn local_day_start_ms_matches_sqlite_localtime_bucket() {
     assert_eq!(daily[0].date, date);
     assert_eq!(daily[0].request_count, 2);
 }
+
+#[test]
+fn external_usage_batch_upsert_agent_filter_stats_and_backfill_isolation() {
+    use crate::db::{ExternalSyncCursor, ExternalUsageRow, UsageAgent};
+
+    let db = Database::open_in_memory().expect("open db");
+    // 1) 插入一条 lx 原生记录（默认 agent = 'lx'）。
+    db.record_usage_log(&UsageLogInsert {
+        external_id: "lx-msg-1".to_string(),
+        session_id: None,
+        workspace_id: None,
+        purpose: UsagePurpose::Chat,
+        provider: "openai".to_string(),
+        model: "gpt-4o".to_string(),
+        tokens: UsageTokens {
+            input: 1000,
+            output: 200,
+            cache_read: 400,
+            cache_write: 0,
+        },
+        rates: UsageRates {
+            total_cost_usd: Some(0.05),
+            ..UsageRates::default()
+        },
+        duration_ms: Some(300),
+        status: UsageStatus::Success,
+        error_message: None,
+        created_at_ms: 1_700_000_000_000,
+    })
+    .expect("insert lx row");
+
+    // 2) 批量写入外部 Agent 记录（Claude Code + Codex）与游标。
+    let rows = vec![
+        ExternalUsageRow {
+            agent: UsageAgent::ClaudeCode,
+            insert: UsageLogInsert {
+                external_id: "ext:claude:msg-1".to_string(),
+                session_id: Some("claude-sess-1".to_string()),
+                workspace_id: None,
+                purpose: UsagePurpose::Chat,
+                provider: "anthropic".to_string(),
+                model: "claude-sonnet-4-6".to_string(),
+                tokens: UsageTokens {
+                    input: 1500, // 500 fresh + 800 cache_read + 200 cache_write
+                    output: 300,
+                    cache_read: 800,
+                    cache_write: 200,
+                },
+                rates: UsageRates {
+                    total_cost_usd: Some(0.12),
+                    ..UsageRates::default()
+                },
+                duration_ms: None,
+                status: UsageStatus::Success,
+                error_message: None,
+                created_at_ms: 1_700_000_010_000,
+            },
+        },
+        ExternalUsageRow {
+            agent: UsageAgent::Codex,
+            insert: UsageLogInsert {
+                external_id: "ext:codex:t1:0".to_string(),
+                session_id: Some("codex-sess-1".to_string()),
+                workspace_id: None,
+                purpose: UsagePurpose::Chat,
+                provider: "openai".to_string(),
+                model: "gpt-5.4".to_string(),
+                tokens: UsageTokens {
+                    input: 2000,
+                    output: 400,
+                    cache_read: 1000,
+                    cache_write: 0,
+                },
+                rates: UsageRates {
+                    total_cost_usd: None, // 刻意留空以验证 lx backfill 不会改动外部行
+                    ..UsageRates::default()
+                },
+                duration_ms: None,
+                status: UsageStatus::Success,
+                error_message: None,
+                created_at_ms: 1_700_000_020_000,
+            },
+        },
+    ];
+    let cursors = vec![ExternalSyncCursor {
+        agent: UsageAgent::ClaudeCode,
+        source_path: "/tmp/claude/a.jsonl".to_string(),
+        mtime_ms: 12345,
+        file_size: 678,
+        cursor_text: "v1".to_string(),
+    }];
+    let affected = db
+        .upsert_external_usage_batch(&rows, &cursors)
+        .expect("upsert external batch");
+    assert_eq!(affected, 2);
+
+    // 3) 游标可按 Agent 读回。
+    let loaded = db
+        .load_external_sync_cursors(UsageAgent::ClaudeCode)
+        .expect("load cursors");
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded["/tmp/claude/a.jsonl"].file_size, 678);
+
+    // 4) 同一 external_id 再次 upsert 应原地刷新而非重复插行。
+    let mut updated_row = rows[0].clone();
+    updated_row.insert.tokens.output = 450;
+    updated_row.insert.rates.total_cost_usd = Some(0.18);
+    db.upsert_external_usage_batch(&[updated_row], &[])
+        .expect("re-upsert");
+
+    // 5) 按 agent 聚合统计排序正确，且无重复行。
+    let agent_stats = db
+        .usage_agent_stats(&UsageQuery::default())
+        .expect("agent stats");
+    assert_eq!(agent_stats.len(), 3);
+    assert_eq!(agent_stats[0].agent, "claude_code");
+    assert_eq!(agent_stats[0].request_count, 1);
+    assert_eq!(agent_stats[0].output_tokens, 450);
+    assert_eq!(agent_stats[0].total_cost_usd, Some(0.18));
+
+    // 6) 按 agent 维度筛选日志与级联可选项正确。
+    let claude_page = db
+        .usage_logs(
+            &UsageQuery {
+                agent: Some("claude_code".to_string()),
+                ..UsageQuery::default()
+            },
+            1,
+            20,
+        )
+        .expect("claude logs");
+    assert_eq!(claude_page.total, 1);
+    assert_eq!(claude_page.rows[0].agent, "claude_code");
+
+    let filters = db
+        .usage_filter_options(&UsageQuery {
+            agent: Some("claude_code".to_string()),
+            ..UsageQuery::default()
+        })
+        .expect("filters");
+    assert_eq!(
+        filters.agents,
+        vec![
+            "claude_code".to_string(),
+            "codex".to_string(),
+            "lx".to_string()
+        ]
+    );
+
+    // 7) backfill_usage_costs 绝不修改 agent != 'lx' 的记录。
+    let settings = crate::config::ai::AiSettings::default();
+    let _ = db.backfill_usage_costs(&settings).expect("backfill");
+    let codex_page = db
+        .usage_logs(
+            &UsageQuery {
+                agent: Some("codex".to_string()),
+                ..UsageQuery::default()
+            },
+            1,
+            20,
+        )
+        .expect("codex logs");
+    assert_eq!(codex_page.rows[0].rates.total_cost_usd, None);
+}

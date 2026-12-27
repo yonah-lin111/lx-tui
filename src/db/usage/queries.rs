@@ -4,9 +4,9 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 
 use super::{
-    FilterExclude, UsageDailyPoint, UsageFilterOptions, UsageGranularity, UsageLogPage,
-    UsageLogRecord, UsageModelStats, UsageNamedOption, UsageProviderStats, UsagePurpose,
-    UsageQuery, UsageRates, UsageStatus, UsageSummary, UsageTokens, build_where,
+    FilterExclude, UsageAgentStats, UsageDailyPoint, UsageFilterOptions, UsageGranularity,
+    UsageLogPage, UsageLogRecord, UsageModelStats, UsageNamedOption, UsageProviderStats,
+    UsagePurpose, UsageQuery, UsageRates, UsageStatus, UsageSummary, UsageTokens, build_where,
 };
 use crate::db::{Database, DbError, Result};
 
@@ -231,12 +231,91 @@ impl Database {
             .map_err(DbError::from)
     }
 
+    /// 按 Agent 来源聚合统计（按总成本、总 Token、请求数降序排列）。
+    pub fn usage_agent_stats(&self, query: &UsageQuery) -> Result<Vec<UsageAgentStats>> {
+        let (where_clause, params) = build_where(query, None, FilterExclude::None, None);
+        let sql = format!(
+            r#"SELECT
+                   agent,
+                   COUNT(*) AS request_count,
+                   COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0) AS success_count,
+                   COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                   COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                   COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+                   COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens,
+                   COALESCE(SUM(input_tokens + output_tokens), 0) AS total_tokens,
+                   COALESCE(SUM(CASE WHEN total_cost_usd IS NOT NULL THEN 1 ELSE 0 END), 0) AS priced_count,
+                   SUM(total_cost_usd) AS total_cost_usd,
+                   AVG(duration_ms) AS avg_duration_ms
+               FROM usage_log
+               {where_clause}
+               GROUP BY agent
+               ORDER BY COALESCE(SUM(total_cost_usd), -1.0) DESC, total_tokens DESC, request_count DESC, agent ASC"#
+        );
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(params.iter()), |row| {
+            let agent: String = row.get(0)?;
+            let request_count: i64 = row.get(1)?;
+            let success_count: i64 = row.get(2)?;
+            let input_tokens: i64 = row.get(3)?;
+            let output_tokens: i64 = row.get(4)?;
+            let cache_read_tokens: i64 = row.get(5)?;
+            let cache_write_tokens: i64 = row.get(6)?;
+            let total_tokens: i64 = row.get(7)?;
+            let priced_count: i64 = row.get(8)?;
+            let raw_cost: Option<f64> = row.get(9)?;
+            let avg_duration_ms: Option<f64> = row.get(10)?;
+            let total_cost_usd = if priced_count > 0 {
+                Some(raw_cost.unwrap_or(0.0))
+            } else {
+                None
+            };
+            let avg_cost_per_request_usd = total_cost_usd.and_then(|cost| {
+                if priced_count > 0 {
+                    Some(cost / priced_count as f64)
+                } else {
+                    None
+                }
+            });
+            let success_rate = if request_count > 0 {
+                Some(success_count as f64 / request_count as f64 * 100.0)
+            } else {
+                None
+            };
+            Ok(UsageAgentStats {
+                agent,
+                request_count,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                total_tokens,
+                total_cost_usd,
+                avg_cost_per_request_usd,
+                success_rate,
+                avg_duration_ms,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(DbError::from)
+    }
+
     /// 查询级联筛选项（每个下拉维度排除自身过滤条件，联表解析工作区与会话可读名称）。
     pub fn usage_filter_options(&self, query: &UsageQuery) -> Result<UsageFilterOptions> {
         let base_query = UsageQuery {
             session_id: None,
             ..query.clone()
         };
+        let (agent_where, agent_params) =
+            build_where(&base_query, None, FilterExclude::Agent, Some("agent != ''"));
+        let mut agent_stmt = self.conn.prepare(&format!(
+            "SELECT DISTINCT agent FROM usage_log {agent_where} ORDER BY agent ASC"
+        ))?;
+        let agents = agent_stmt
+            .query_map(params_from_iter(agent_params.iter()), |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         let (prov_where, prov_params) = build_where(
             &base_query,
             None,
@@ -291,6 +370,7 @@ impl Database {
         let session_only_query = UsageQuery {
             start_time_ms: query.start_time_ms,
             end_time_ms: query.end_time_ms,
+            agent: query.agent.clone(),
             provider: None,
             model: None,
             workspace_id: query.workspace_id.clone(),
@@ -335,6 +415,7 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(UsageFilterOptions {
+            agents,
             providers,
             models,
             workspaces,
@@ -371,6 +452,7 @@ impl Database {
             r#"SELECT
                    id,
                    external_id,
+                   agent,
                    session_id,
                    workspace_id,
                    purpose,
@@ -397,33 +479,34 @@ impl Database {
         let mut statement = self.conn.prepare(&rows_sql)?;
         let rows = statement
             .query_map(params_from_iter(params.iter()), |row| {
-                let raw_purpose: String = row.get(4)?;
-                let raw_status: String = row.get(17)?;
+                let raw_purpose: String = row.get(5)?;
+                let raw_status: String = row.get(18)?;
                 Ok(UsageLogRecord {
                     id: row.get(0)?,
                     external_id: row.get(1)?,
-                    session_id: row.get(2)?,
-                    workspace_id: row.get(3)?,
+                    agent: row.get(2)?,
+                    session_id: row.get(3)?,
+                    workspace_id: row.get(4)?,
                     purpose: UsagePurpose::parse(&raw_purpose).unwrap_or(UsagePurpose::Chat),
-                    provider: row.get(5)?,
-                    model: row.get(6)?,
+                    provider: row.get(6)?,
+                    model: row.get(7)?,
                     tokens: UsageTokens {
-                        input: row.get(7)?,
-                        output: row.get(8)?,
-                        cache_read: row.get(9)?,
-                        cache_write: row.get(10)?,
+                        input: row.get(8)?,
+                        output: row.get(9)?,
+                        cache_read: row.get(10)?,
+                        cache_write: row.get(11)?,
                     },
                     rates: UsageRates {
-                        input_cost_usd: row.get(11)?,
-                        output_cost_usd: row.get(12)?,
-                        cache_read_cost_usd: row.get(13)?,
-                        cache_write_cost_usd: row.get(14)?,
-                        total_cost_usd: row.get(15)?,
+                        input_cost_usd: row.get(12)?,
+                        output_cost_usd: row.get(13)?,
+                        cache_read_cost_usd: row.get(14)?,
+                        cache_write_cost_usd: row.get(15)?,
+                        total_cost_usd: row.get(16)?,
                     },
-                    duration_ms: row.get(16)?,
+                    duration_ms: row.get(17)?,
                     status: UsageStatus::parse(&raw_status).unwrap_or(UsageStatus::Success),
-                    error_message: row.get(18)?,
-                    created_at_ms: row.get(19)?,
+                    error_message: row.get(19)?,
+                    created_at_ms: row.get(20)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;

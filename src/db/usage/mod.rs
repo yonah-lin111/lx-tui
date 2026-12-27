@@ -217,12 +217,65 @@ pub struct UsageLogInsert {
     pub created_at_ms: i64,
 }
 
+/// 用量记录所属 Agent 来源（`usage_log.agent`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageAgent {
+    #[default]
+    Lx,
+    ClaudeCode,
+    Codex,
+    Opencode,
+    Antigravity,
+}
+
+impl UsageAgent {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Lx => "lx",
+            Self::ClaudeCode => "claude_code",
+            Self::Codex => "codex",
+            Self::Opencode => "opencode",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "lx" => Some(Self::Lx),
+            "claude_code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
+            "opencode" => Some(Self::Opencode),
+            "antigravity" => Some(Self::Antigravity),
+            _ => None,
+        }
+    }
+}
+
+/// 写入外部 Agent 用量记录载荷（用于批量 upsert 同步）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternalUsageRow {
+    pub agent: UsageAgent,
+    pub insert: UsageLogInsert,
+}
+
+/// 外部 Agent 增量扫描游标（对应 `external_usage_sync_state`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalSyncCursor {
+    pub agent: UsageAgent,
+    pub source_path: String,
+    pub mtime_ms: i64,
+    pub file_size: i64,
+    pub cursor_text: String,
+}
+
 /// 从 `usage_log` 读取的单条完整记录。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLogRecord {
     pub id: i64,
     pub external_id: String,
+    pub agent: String,
     pub session_id: Option<String>,
     pub workspace_id: Option<String>,
     pub purpose: UsagePurpose,
@@ -242,6 +295,7 @@ pub struct UsageLogRecord {
 pub struct UsageQuery {
     pub start_time_ms: Option<i64>,
     pub end_time_ms: Option<i64>,
+    pub agent: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub workspace_id: Option<String>,
@@ -307,6 +361,23 @@ pub struct UsageProviderStats {
     pub avg_duration_ms: Option<f64>,
 }
 
+/// Agent 维度聚合统计行（用于 `Agent Stats` 明细表与 `/api/usage/agents`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageAgentStats {
+    pub agent: String,
+    pub request_count: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub total_tokens: i64,
+    pub total_cost_usd: Option<f64>,
+    pub avg_cost_per_request_usd: Option<f64>,
+    pub success_rate: Option<f64>,
+    pub avg_duration_ms: Option<f64>,
+}
+
 /// 带可读名称的下拉筛选项（工作区 / 会话）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -319,6 +390,7 @@ pub struct UsageNamedOption {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageFilterOptions {
+    pub agents: Vec<String>,
     pub providers: Vec<String>,
     pub models: Vec<String>,
     pub workspaces: Vec<UsageNamedOption>,
@@ -338,6 +410,7 @@ pub struct UsageLogPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FilterExclude {
     None,
+    Agent,
     Provider,
     Model,
     Workspace,
@@ -364,6 +437,12 @@ fn build_where(
     if let Some(end) = query.end_time_ms {
         clauses.push(format!("{prefix}created_at_ms <= ?"));
         params.push(SqlValue::Integer(end));
+    }
+    if exclude != FilterExclude::Agent
+        && let Some(agent) = non_empty(query.agent.as_deref())
+    {
+        clauses.push(format!("{prefix}agent = ?"));
+        params.push(SqlValue::Text(agent.to_string()));
     }
     if exclude != FilterExclude::Provider
         && let Some(provider) = non_empty(query.provider.as_deref())
@@ -459,7 +538,7 @@ impl Database {
     /// 先只读查询缺少成本的 `(provider, model)` 组合；若无匹配的已知正数单价则直接返回 `Ok(0)`（零写锁）。
     pub fn backfill_usage_costs(&self, settings: &crate::config::ai::AiSettings) -> Result<usize> {
         let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT provider, model FROM usage_log WHERE total_cost_usd IS NULL",
+            "SELECT DISTINCT provider, model FROM usage_log WHERE total_cost_usd IS NULL AND agent = 'lx'",
         )?;
         let pairs: Vec<(String, String)> = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -498,7 +577,7 @@ impl Database {
                                + MAX(0, cache_read_tokens) * ?3
                                + MAX(0, cache_write_tokens) * ?4
                            ) / 1000000.0
-                       WHERE total_cost_usd IS NULL AND provider = ?5 AND model = ?6"#,
+                       WHERE total_cost_usd IS NULL AND agent = 'lx' AND provider = ?5 AND model = ?6"#,
                     params![in_rate, out_rate, cr_rate, cw_rate, provider, model],
                 )?;
             } else {
@@ -506,7 +585,7 @@ impl Database {
                     let mut row_stmt = tx.prepare(
                         "SELECT id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
                          FROM usage_log
-                         WHERE total_cost_usd IS NULL AND provider = ?1 AND model = ?2",
+                         WHERE total_cost_usd IS NULL AND agent = 'lx' AND provider = ?1 AND model = ?2",
                     )?;
                     row_stmt
                         .query_map(params![provider, model], |row| {
@@ -628,6 +707,159 @@ impl Database {
             ],
         )?;
         Ok(())
+    }
+
+    /// 读取指定外部 Agent 的全部增量扫描游标（按 `source_path` 索引）。
+    pub fn load_external_sync_cursors(
+        &self,
+        agent: UsageAgent,
+    ) -> Result<std::collections::HashMap<String, ExternalSyncCursor>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT source_path, mtime_ms, file_size, cursor_text
+             FROM external_usage_sync_state
+             WHERE agent = ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![agent.as_str()], |row| {
+                let source_path: String = row.get(0)?;
+                Ok((
+                    source_path.clone(),
+                    ExternalSyncCursor {
+                        agent,
+                        source_path,
+                        mtime_ms: row.get(1)?,
+                        file_size: row.get(2)?,
+                        cursor_text: row.get(3)?,
+                    },
+                ))
+            })?
+            .collect::<std::result::Result<std::collections::HashMap<_, _>, _>>()?;
+        Ok(rows)
+    }
+
+    /// 单事务原子写入外部 Agent 用量记录（`external_id` 冲突时刷新 token/成本/模型）与增量游标。
+    pub fn upsert_external_usage_batch(
+        &self,
+        rows: &[ExternalUsageRow],
+        cursors: &[ExternalSyncCursor],
+    ) -> Result<usize> {
+        if rows.is_empty() && cursors.is_empty() {
+            return Ok(0);
+        }
+        let clean_cost = |val: Option<f64>| val.filter(|v| v.is_finite() && *v >= 0.0);
+        let updated_at = now_ms();
+        let tx = self.write_transaction()?;
+        let mut affected = 0usize;
+        {
+            let mut stmt = tx.prepare(
+                r#"INSERT INTO usage_log (
+                       external_id,
+                       agent,
+                       session_id,
+                       workspace_id,
+                       purpose,
+                       provider,
+                       model,
+                       input_tokens,
+                       output_tokens,
+                       cache_read_tokens,
+                       cache_write_tokens,
+                       input_cost_usd,
+                       output_cost_usd,
+                       cache_read_cost_usd,
+                       cache_write_cost_usd,
+                       total_cost_usd,
+                       duration_ms,
+                       status,
+                       error_message,
+                       created_at_ms
+                   ) VALUES (
+                       ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                       ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20
+                   )
+                   ON CONFLICT(external_id) DO UPDATE SET
+                       session_id = excluded.session_id,
+                       workspace_id = COALESCE(excluded.workspace_id, usage_log.workspace_id),
+                       purpose = excluded.purpose,
+                       provider = excluded.provider,
+                       model = excluded.model,
+                       input_tokens = excluded.input_tokens,
+                       output_tokens = excluded.output_tokens,
+                       cache_read_tokens = excluded.cache_read_tokens,
+                       cache_write_tokens = excluded.cache_write_tokens,
+                       input_cost_usd = excluded.input_cost_usd,
+                       output_cost_usd = excluded.output_cost_usd,
+                       cache_read_cost_usd = excluded.cache_read_cost_usd,
+                       cache_write_cost_usd = excluded.cache_write_cost_usd,
+                       total_cost_usd = excluded.total_cost_usd,
+                       duration_ms = excluded.duration_ms,
+                       status = excluded.status,
+                       created_at_ms = excluded.created_at_ms"#,
+            )?;
+            for item in rows {
+                let entry = &item.insert;
+                let external_id = entry.external_id.trim();
+                if external_id.is_empty() {
+                    continue;
+                }
+                let session_id = non_empty(entry.session_id.as_deref());
+                let workspace_id = non_empty(entry.workspace_id.as_deref());
+                let provider = non_empty(Some(entry.provider.as_str())).unwrap_or("unknown");
+                let model = non_empty(Some(entry.model.as_str())).unwrap_or("unknown");
+                let created_at_ms = if entry.created_at_ms > 0 {
+                    entry.created_at_ms
+                } else {
+                    updated_at
+                };
+                let duration_ms = entry.duration_ms.filter(|d| *d >= 0);
+                affected += stmt.execute(params![
+                    external_id,
+                    item.agent.as_str(),
+                    session_id,
+                    workspace_id,
+                    entry.purpose.as_str(),
+                    provider,
+                    model,
+                    entry.tokens.input.max(0),
+                    entry.tokens.output.max(0),
+                    entry.tokens.cache_read.max(0),
+                    entry.tokens.cache_write.max(0),
+                    clean_cost(entry.rates.input_cost_usd),
+                    clean_cost(entry.rates.output_cost_usd),
+                    clean_cost(entry.rates.cache_read_cost_usd),
+                    clean_cost(entry.rates.cache_write_cost_usd),
+                    clean_cost(entry.rates.total_cost_usd),
+                    duration_ms,
+                    entry.status.as_str(),
+                    entry.error_message.as_deref(),
+                    created_at_ms,
+                ])?;
+            }
+        }
+        {
+            let mut cursor_stmt = tx.prepare(
+                r#"INSERT INTO external_usage_sync_state (
+                       agent, source_path, mtime_ms, file_size, cursor_text, updated_at_ms
+                   ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                   ON CONFLICT(agent, source_path) DO UPDATE SET
+                       mtime_ms = excluded.mtime_ms,
+                       file_size = excluded.file_size,
+                       cursor_text = excluded.cursor_text,
+                       updated_at_ms = excluded.updated_at_ms"#,
+            )?;
+            for cursor in cursors {
+                cursor_stmt.execute(params![
+                    cursor.agent.as_str(),
+                    cursor.source_path,
+                    cursor.mtime_ms,
+                    cursor.file_size,
+                    cursor.cursor_text,
+                    updated_at,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(affected)
     }
 }
 

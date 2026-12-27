@@ -14,6 +14,7 @@ mod v52_prompt_history_spans;
 mod v53_remote_attachment;
 mod v56_tool_call_provider_metadata;
 mod v57_tool_call_context_cleared;
+mod v58_usage_external_agents;
 
 use rusqlite::{Connection, params};
 use schema::*;
@@ -375,6 +376,9 @@ impl Database {
         }
         if version < 57 {
             self.migrate_v57_tool_call_context_cleared()?;
+        }
+        if version < 58 {
+            self.migrate_v58_usage_external_agents()?;
         }
         self.ensure_cwd_switch_allows_move()?;
         self.ensure_preview_submit_message_column()?;
