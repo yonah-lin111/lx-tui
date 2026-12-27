@@ -1569,6 +1569,207 @@ async fn a2_completed_prefix_db_rejection_preserves_history_and_huge_suffix_fall
     ));
 }
 
+/// B0 夹具：构造确定性可产生 8 块（旧 120k 字符上限）且包含 ASCII、中文、混排、重复工具结果、
+/// 空 reasoning、旧摘要与 4 并发工具批次的合成历史，并埋入首/中/末唯一事实标识。
+fn build_b0_eight_chunk_fixture() -> Vec<ModelItem> {
+    let mut items = vec![
+        ModelItem::UserText(
+            "<compact_summary model=\"gemini-4-neon\">PRIOR_SUMMARY_SEED</compact_summary>".into(),
+        ),
+        ModelItem::UserText("UNIT-000 HEAD_CONSTRAINT: keep strict edit matching".into()),
+    ];
+    // 16 组 × ~52k 字符 ≈ 832k 字符：
+    // - 前 9 组为 AssistantText（含 ASCII 代码、中文、混排与空 reasoning）
+    // - 第 10 组为 4 并发工具批次，第 11..=16 组为 6 对工具（合计 10 个 ToolResult，受最近 10 次微清理保护）
+    // 在旧 120k 字符滚动分块下每块容纳 2 组 → 精确切为 8 块；
+    // 而在 1M 窗口候选预算 B=524,288 tokens 下整段字节约 880k 字节（E≈442k <= B）可单次装下。
+    for idx in 1..=16 {
+        let marker = if idx == 8 {
+            "MID_FAILURE_CODE=patch_context_mismatch"
+        } else if idx == 16 {
+            "TAIL_VERIFIED_FACT=all_24_cases_green"
+        } else {
+            "REGULAR_UNIT_FACT"
+        };
+        if idx == 4 {
+            // 空推理项：扫描时可推进游标但绝不产生空请求。
+            items.push(ModelItem::AssistantReasoning {
+                text: "   ".into(),
+                provider_metadata_json: None,
+            });
+        }
+        if idx == 10 {
+            // 4 并发工具批次：必须作为单个原子单元保持完整。
+            for p in 1..=4 {
+                items.push(ModelItem::AssistantToolCall {
+                    call_id: format!("par-{p}"),
+                    name: "read".into(),
+                    input: serde_json::json!({"path": format!("src/p{p}.rs")}),
+                    provider_metadata_json: None,
+                });
+            }
+            for p in 1..=4 {
+                items.push(ModelItem::ToolResult {
+                    call_id: format!("par-{p}"),
+                    content: format!("UNIT-{idx:03}-PAR-{p} {} {marker}", "代码abc".repeat(2_000)),
+                    is_error: false,
+                    images: Vec::new(),
+                });
+            }
+            continue;
+        }
+        if idx <= 9 {
+            let text = if idx % 3 == 0 {
+                format!(
+                    "UNIT-{idx:03} 中文分析与混合记录 {} {marker}",
+                    "甲乙丙xyz".repeat(8_200)
+                )
+            } else {
+                format!(
+                    "UNIT-{idx:03} ascii_analysis_block {} {marker}",
+                    "fn_step(); ".repeat(4_650)
+                )
+            };
+            items.push(ModelItem::AssistantText(text));
+            continue;
+        }
+        let body = if idx % 2 == 0 {
+            format!(
+                "UNIT-{idx:03} repeated_tool_payload {} {marker}",
+                "line_ok(); ".repeat(4_650)
+            )
+        } else {
+            format!(
+                "UNIT-{idx:03} 中文工具结果 {} {marker}",
+                "甲乙丙xyz".repeat(4_600)
+            )
+        };
+        let cid = format!("b0-call-{idx}");
+        items.push(ModelItem::AssistantToolCall {
+            call_id: cid.clone(),
+            name: "read".into(),
+            input: serde_json::json!({"path": format!("src/u{idx}.rs")}),
+            provider_metadata_json: None,
+        });
+        items.push(ModelItem::ToolResult {
+            call_id: cid,
+            content: body,
+            is_error: idx == 12,
+            images: Vec::new(),
+        });
+    }
+    items
+}
+
+/// B0 基线测试：在旧 120,000 字符滚动策略下确定性产生 8 个分块，
+/// 校验每个原子单元按序全覆盖、无跳项、无重复转写，首/中/末事实不丢失，且能处理变化长度滚动摘要。
+#[tokio::test]
+async fn b0_legacy_120k_char_baseline_produces_8_chunks_with_complete_ordered_coverage() {
+    let items = build_b0_eight_chunk_fixture();
+    let mut ctx = main_context(1_048_576, Some(65_536));
+    *ctx.items_mut() = items;
+    ctx.record_measured_step(Usage {
+        input: Some(365_000),
+        output: Some(500),
+        ..Default::default()
+    });
+    let mut host = RecordingHost::default();
+    let (_tx, cancel) = watch::channel(false);
+    let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+    let cap_ref = Arc::clone(&captured);
+    let call_idx = Arc::new(Mutex::new(0usize));
+    let idx_ref = Arc::clone(&call_idx);
+
+    auto_compact::maybe_auto_compact(
+        &mut ctx,
+        &mut host,
+        &|req, _c| {
+            let cap_ref = Arc::clone(&cap_ref);
+            let idx_ref = Arc::clone(&idx_ref);
+            async move {
+                let n = {
+                    let mut guard = idx_ref.lock().expect("lock");
+                    *guard += 1;
+                    *guard
+                };
+                let prompt = req
+                    .items
+                    .iter()
+                    .filter_map(|it| match it {
+                        ModelItem::UserText(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                cap_ref.lock().expect("lock").push(prompt);
+                // 滚动摘要长度逐块变化，验证基线不依赖固定标题长度。
+                let rolling = format!("rolling-summary-{n}: {}", "S".repeat(1_200 * n));
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: rolling,
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("legacy baseline ok");
+
+    let prompts = captured.lock().expect("lock");
+    assert_eq!(
+        prompts.len(),
+        8,
+        "B0 合成夹具在旧 120k 字符策略下应确定性切出 8 块，实际 {} 块",
+        prompts.len()
+    );
+    // 每个原子单元标识只出现在恰好一块的正文中，且按原始顺序单调推进。
+    let mut last_chunk_seen = 0usize;
+    for unit_id in (1..=16).map(|i| {
+        if i == 10 {
+            "UNIT-010-PAR-1".to_string()
+        } else {
+            format!("UNIT-{i:03}")
+        }
+    }) {
+        let hits: Vec<usize> = prompts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.contains(&unit_id).then_some(i))
+            .collect();
+        assert_eq!(
+            hits.len(),
+            1,
+            "单元 {unit_id} 必须恰好被转写一次，实际命中块 {hits:?}"
+        );
+        assert!(
+            hits[0] >= last_chunk_seen,
+            "单元 {unit_id} 顺序不得倒退：{} < {last_chunk_seen}",
+            hits[0]
+        );
+        last_chunk_seen = hits[0];
+    }
+    // 4 并发工具批次必须在同一块内同时出现，绝不拆散。
+    let par_chunk = prompts
+        .iter()
+        .position(|p| p.contains("UNIT-010-PAR-1"))
+        .expect("par-1");
+    for p in 1..=4 {
+        assert!(
+            prompts[par_chunk].contains(&format!("UNIT-010-PAR-{p}")),
+            "4 并发工具批次 par-{p} 必须留在同一块中"
+        );
+    }
+    let joined = prompts.join("\n");
+    assert!(joined.contains("HEAD_CONSTRAINT: keep strict edit matching"));
+    assert!(joined.contains("MID_FAILURE_CODE=patch_context_mismatch"));
+    assert!(joined.contains("TAIL_VERIFIED_FACT=all_24_cases_green"));
+}
+
 #[test]
 fn a1_completed_prefix_plan_invalidation_and_apply_preserve_suffix_and_shift_indices() {
     let req = ChatRequest {
