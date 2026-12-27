@@ -26,6 +26,8 @@ const SYNC_COOLDOWN: Duration = Duration::from_secs(5);
 static LAST_SYNC: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 /// 全局单飞锁：同一时刻最多运行一个后台扫盘任务，防止并发重入或重复扫盘。
 static SYNC_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+/// 若后台同步进行中收到 `force = true` 强制刷新请求，置位以在当前轮结束后自动补跑一次。
+static RESYNC_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 struct SyncGuard;
 
@@ -127,6 +129,9 @@ pub fn trigger_background_sync(db_path: PathBuf, force: bool) -> bool {
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
+        if force {
+            RESYNC_REQUESTED.store(true, Ordering::Release);
+        }
         return false;
     }
 
@@ -134,22 +139,28 @@ pub fn trigger_background_sync(db_path: PathBuf, force: bool) -> bool {
         .name("lx-ext-usage-sync".to_string())
         .spawn(move || {
             let _guard = SyncGuard;
-            match Database::open(&db_path) {
-                Ok(db) => {
-                    let report = sync_external_usage_parallel(&db);
-                    if let Ok(mut slot) = LAST_SYNC.get_or_init(|| Mutex::new(None)).lock() {
-                        *slot = Some(Instant::now());
+            loop {
+                RESYNC_REQUESTED.store(false, Ordering::Release);
+                match Database::open(&db_path) {
+                    Ok(db) => {
+                        let report = sync_external_usage_parallel(&db);
+                        if !report.per_agent_errors.is_empty() {
+                            tracing::warn!(
+                                errors = ?report.per_agent_errors,
+                                written = report.written_rows,
+                                "background external usage sync completed with warnings"
+                            );
+                        }
                     }
-                    if !report.per_agent_errors.is_empty() {
-                        tracing::warn!(
-                            errors = ?report.per_agent_errors,
-                            written = report.written_rows,
-                            "background external usage sync completed with warnings"
-                        );
+                    Err(err) => {
+                        tracing::warn!(error = %err, "background external usage sync failed to open db");
                     }
                 }
-                Err(err) => {
-                    tracing::warn!(error = %err, "background external usage sync failed to open db");
+                if let Ok(mut slot) = LAST_SYNC.get_or_init(|| Mutex::new(None)).lock() {
+                    *slot = Some(Instant::now());
+                }
+                if !RESYNC_REQUESTED.swap(false, Ordering::AcqRel) {
+                    break;
                 }
             }
         });

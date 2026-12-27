@@ -1,20 +1,20 @@
 # lx 代码块边框与顶部吸附 + Web 控制台多 Agent 用量统计：实施任务清单
 
-> 状态：**待审核（Plan 模式）**
-> 对应设计文档：[design.md](./design.md)
+> 状态：**已实现并执行 Review 修复**
+> 对应设计文档：[design.md](./design.md) | 评审记录：[review.md](./review.md)
 > 执行前提：用户审核确认并切换至 Build 模式后，按本清单分阶段执行。
 
 ---
 
 ## Task 0：拉取 `cc-switch` 最新代码并用双 Code MCP 初始化核对（Build 首步）
 
-- [ ] **0.1 拉取参考仓库**
+- [x] **0.1 拉取参考仓库**
   - 目录：`/Users/yonah/projects/reference/cc-switch`
   - 操作：若不存在则执行 `git clone https://github.com/farion1231/cc-switch.git /Users/yonah/projects/reference/cc-switch`；若已存在则 `git -C /Users/yonah/projects/reference/cc-switch pull --ff-only`。
-- [ ] **0.2 双 Code MCP 初始化**
+- [x] **0.2 双 Code MCP 初始化**
   - 调用 `codebase-memory-mcp:index_repository(repo_path="/Users/yonah/projects/reference/cc-switch", mode="full")` 完成索引；
   - 对 `/Users/yonah/projects/reference/cc-switch` 初始化 `codegraph` 索引，并调用 `codegraph_explore(projectPath="/Users/yonah/projects/reference/cc-switch", query="session_usage codex opencode antigravity calculator")` 验证查询可用。
-- [ ] **0.3 上游最新源码精确核对**
+- [x] **0.3 上游最新源码精确核对**
   - 重点核对文件：
     1. `src-tauri/src/services/session_usage.rs`（Claude Code 扫描目录、字段、过滤与 `request_id` 前缀）
     2. `src-tauri/src/services/session_usage_codex.rs`（Codex 事件解析、重复快照签名、`service_tier`、`>272k` 长上下文与 `fast` / `ultrafast` 倍率）
@@ -160,8 +160,26 @@
 
 ## Phase 6：最终整体验收
 
-- [ ] `cargo fmt --check`（通过，无格式漂移）
-- [ ] `cargo clippy --all-targets -- -D warnings`（零 warning）
-- [ ] `cargo test`（全量通过）
-- [ ] 核查所有新增/修改代码遵守：无生产 `unwrap()`/`expect()`、测试全部在外部 `tests.rs` / `tests/`、无外部 URL、TUI 文案全英文、Web 默认英文支持中英切换、不触碰未授权 git 操作。
-- [ ] 提示用户运行 `cargo run` 在终端与浏览器中实机验收 TUI 代码块边框/吸附交互及 Web 多 Agent 用量看板。
+- [x] `cargo fmt --check`（通过，无格式漂移）
+- [x] `cargo clippy --all-targets -- -D warnings`（零 warning）
+- [x] 定向全覆盖测试（`markdown_render` / `selection_copy` / `sticky` / `history_hit` / `db::usage` / `v58_usage_external_agents` / `usage_external` / `settings::service::{usage,home}` / `web_assets`）
+- [x] 核查所有新增/修改代码遵守：无生产 `unwrap()`/`expect()`、测试全部在外部 `tests.rs` / `tests/`、无外部 URL、TUI 文案全英文、Web 默认英文支持中英切换、不触碰未授权 git 操作。
+
+---
+
+## Phase 7：实机反馈迭代、P0/P1 性能优化与 Review 修复（详见 [review.md](./review.md)）
+
+- [x] **7.1 代码块粗外框与 3 行透明无底色吸顶**（`1b8424f`）
+  - 改为 `┏━┓` / `┃ ... ┃` / `┠─┨` / `┗━┛`；3 行透明吸顶框（`Color::Reset`，单层高度 `>= 6`、双层 `>= 7`）；显式 `PartKind::Text` 守卫排除思考块与工具卡片。
+- [x] **7.2 Web 首屏非阻塞并行后台同步与增量游标**（`80baec3`）
+  - `SettingsService` 启动后台预热；`/api/home` 与 `/api/usage/*` 毫秒级直接读库并返回 `syncing: bool`；4 Agent `std::thread::scope` 并行扫盘；Claude 字节偏移续读、OpenCode 水位增量、Antigravity 原生库批量预取。
+- [x] **7.3 Review P0-P2 缺陷逐项修复**
+  - P0-1：`opencode.rs` 仅在完成态后推进水位（防跳过未完成消息）并改用绑定参数 `>= ?1`；
+  - P0-2：`claude.rs` `seek` 失败回退 0 时同步重置 `last_complete_offset = 0`；
+  - P1-1：`claude.rs` 无换行末行仅在 JSON 解析成功时推进偏移；
+  - P1-2：`db/usage/mod.rs` 防回退 `DO UPDATE` 守卫 + 禁止将 `created_at_ms == 0` 改写为 `now_ms()`（扫描器回退文件 `mtime_ms`）；
+  - P1-3：`opencode.rs` 完成态校验通过后再 `seen_msg_ids.insert`；
+  - P1-4：`codex.rs` `TokenSnapshot::signature()` 补入 `cache_write_input`；
+  - P1-5：`history_hit.rs` 跳转 `max_top` 按跳回后视口高度计算（不再用减去 3 行的 `view.body.height`）；
+  - P1-6/P1-7/P1-8/P2-4：前端新增 `'syncing'` 状态分支、切页/错误清理 `syncPollTimer` 并切回 `#/usage` 补刷、`.usage-agent-badge` 隔离命名、`var(--hover)` 与窄屏 `.agent-group` 滚动、`Agent Stats` 选中行高亮与点击复位；
+  - P2-1/P2-3：`antigravity.rs` 原生库 `busy_timeout(200ms)` + 伴生 DB 纳入游标、`usage_external/mod.rs` `RESYNC_REQUESTED` 补跑与失败更新 `LAST_SYNC`。

@@ -398,7 +398,93 @@ fn opencode_scanner_uses_watermark_for_incremental_updates() {
         .map(|c| (c.source_path.clone(), c))
         .collect();
     let out2 = opencode::scan_from_db_path(&db_path, &cursor_map, &WorkspaceMatcher::default());
-    assert_eq!(out2.rows.len(), 1, "水位过滤后仅产出新增的 m2");
-    assert_eq!(out2.rows[0].insert.external_id, "ext:opencode:s1:m2");
+    assert!(
+        out2.rows
+            .iter()
+            .any(|r| r.insert.external_id == "ext:opencode:s1:m2"),
+        "水位过滤后必须包含新增的 m2"
+    );
     assert_eq!(out2.cursors[0].cursor_text, "watermark:2200");
+}
+
+#[test]
+fn opencode_watermark_does_not_skip_incomplete_message_that_finishes_later() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("opencode.db");
+    let conn = Connection::open(&db_path).expect("open");
+    conn.execute_batch(
+        r#"
+        CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, time_updated INTEGER);
+        CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
+        INSERT INTO session_v2 VALUES ('s1', '/tmp/p1', 2000);
+        -- m_inc 未完成（time_updated=1500），m_done 已完成（time_updated=2000）
+        INSERT INTO session_message VALUES ('m_inc', 's1', 'assistant', '{"modelID":"gpt-4o","providerID":"openai","cost":0.01,"tokens":{"input":10,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1400}}', 1400, 1500);
+        INSERT INTO session_message VALUES ('m_done', 's1', 'assistant', '{"modelID":"gpt-4o","providerID":"openai","cost":0.02,"tokens":{"input":30,"output":40,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1800,"completed":2000}}', 1800, 2000);
+        "#,
+    )
+    .expect("seed");
+    drop(conn);
+
+    let out1 = opencode::scan_from_db_path(&db_path, &HashMap::new(), &WorkspaceMatcher::default());
+    assert_eq!(out1.rows.len(), 1);
+    assert_eq!(out1.rows[0].insert.external_id, "ext:opencode:s1:m_done");
+    // 水位被钳制在未完成消息之前（1499），绝不越过 1500。
+    assert_eq!(out1.cursors[0].cursor_text, "watermark:1499");
+
+    // 随后 m_inc 变为完成态（即便 time_updated 仍 <= 2000）也能被下次扫描捕获。
+    let conn = Connection::open(&db_path).expect("reopen");
+    conn.execute(
+        "UPDATE session_message SET data = '{\"modelID\":\"gpt-4o\",\"providerID\":\"openai\",\"cost\":0.01,\"tokens\":{\"input\":10,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"time\":{\"created\":1400,\"completed\":1600}}', time_updated = 1600 WHERE id = 'm_inc'",
+        [],
+    )
+    .expect("complete m_inc");
+    drop(conn);
+
+    let cursor_map: HashMap<_, _> = out1
+        .cursors
+        .into_iter()
+        .map(|c| (c.source_path.clone(), c))
+        .collect();
+    let out2 = opencode::scan_from_db_path(&db_path, &cursor_map, &WorkspaceMatcher::default());
+    assert!(
+        out2.rows
+            .iter()
+            .any(|r| r.insert.external_id == "ext:opencode:s1:m_inc"),
+        "延迟完成的 m_inc 不得被水位跳过"
+    );
+    assert_eq!(out2.cursors[0].cursor_text, "watermark:2000");
+}
+
+#[test]
+fn claude_partial_json_line_ending_in_nested_brace_does_not_drop_record() {
+    use std::io::Write;
+
+    let dir = TempDir::new().expect("tempdir");
+    let proj = dir.path().join("projects").join("partial-demo");
+    fs::create_dir_all(&proj).expect("mkdir");
+    let log = proj.join("s1.jsonl");
+    // 半截行恰好以嵌套对象的 `}` 结尾但无换行且不是完整 JSON。
+    let partial = "{\"type\":\"assistant\",\"sessionId\":\"s1\",\"timestamp\":\"2026-12-20T10:00:00Z\",\"message\":{\"id\":\"m_part\",\"model\":\"claude-sonnet-4-6\",\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":10,\"output_tokens\":25}";
+    fs::write(&log, partial).expect("write partial");
+
+    let out1 = claude::scan_from_root(dir.path(), &HashMap::new(), &WorkspaceMatcher::default());
+    assert!(out1.rows.is_empty());
+    assert_eq!(out1.cursors[0].cursor_text, "offset:0");
+
+    // 补全该行剩余字节并换行。
+    let mut f = fs::OpenOptions::new()
+        .append(true)
+        .open(&log)
+        .expect("open append");
+    writeln!(f, "}}}}").expect("finish line");
+    drop(f);
+
+    let cursor_map: HashMap<_, _> = out1
+        .cursors
+        .into_iter()
+        .map(|c| (c.source_path.clone(), c))
+        .collect();
+    let out2 = claude::scan_from_root(dir.path(), &cursor_map, &WorkspaceMatcher::default());
+    assert_eq!(out2.rows.len(), 1);
+    assert_eq!(out2.rows[0].insert.external_id, "ext:claude:m_part");
 }

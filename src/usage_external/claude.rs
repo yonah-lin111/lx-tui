@@ -69,7 +69,7 @@ pub(crate) fn scan_from_root(
         } else {
             0
         };
-        if let Some(end_offset) = parse_claude_file(&path, start_offset, &mut dedup) {
+        if let Some(end_offset) = parse_claude_file(&path, start_offset, mtime_ms, &mut dedup) {
             out.cursors.push(ExternalSyncCursor {
                 agent: UsageAgent::ClaudeCode,
                 source_path: path_key,
@@ -212,11 +212,14 @@ fn parse_byte_offset(cursor_text: &str) -> Option<u64> {
 fn parse_claude_file(
     path: &Path,
     start_offset: u64,
+    fallback_mtime_ms: i64,
     dedup: &mut HashMap<String, ParsedClaudeMessage>,
 ) -> Option<u64> {
     let mut file = File::open(path).ok()?;
+    let mut effective_start = start_offset;
     if start_offset > 0 && file.seek(SeekFrom::Start(start_offset)).is_err() {
         let _ = file.seek(SeekFrom::Start(0));
+        effective_start = 0;
     }
     let is_subagent = path
         .components()
@@ -228,7 +231,7 @@ fn parse_claude_file(
 
     let mut reader = BufReader::new(file);
     let mut line = String::new();
-    let mut last_complete_offset = start_offset;
+    let mut last_complete_offset = effective_start;
     loop {
         line.clear();
         let n = match reader.read_line(&mut line) {
@@ -236,17 +239,29 @@ fn parse_claude_file(
             Ok(n) => n,
             Err(_) => break,
         };
-        // 未以换行结尾的半截行留待下次续读（避免写入未落盘完整的尾部行）。
-        if !line.ends_with('\n') && !line.trim().ends_with('}') {
-            break;
-        }
-        last_complete_offset = last_complete_offset.saturating_add(n as u64);
+        let has_newline = line.ends_with('\n');
         let trimmed = line.trim();
         if trimmed.is_empty() || !trimmed.starts_with('{') {
+            if has_newline {
+                last_complete_offset = last_complete_offset.saturating_add(n as u64);
+            }
             continue;
         }
-        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
+        let val = match serde_json::from_str::<Value>(trimmed) {
+            Ok(v) => {
+                // 完整 JSON 行（即使 EOF 未带换行）可安全推进偏移。
+                last_complete_offset = last_complete_offset.saturating_add(n as u64);
+                v
+            }
+            Err(_) => {
+                if has_newline {
+                    // 带换行的损坏行跳过并推进偏移，避免死循环。
+                    last_complete_offset = last_complete_offset.saturating_add(n as u64);
+                    continue;
+                }
+                // 无换行且 JSON 不完整（半截流式写入）：不推进偏移，留待下次续读。
+                break;
+            }
         };
         if val.get("type").and_then(Value::as_str) != Some("assistant") {
             continue;
@@ -323,7 +338,8 @@ fn parse_claude_file(
         let created_at_ms = val
             .get("timestamp")
             .and_then(parse_rfc3339_or_epoch_ms)
-            .unwrap_or(0);
+            .filter(|&ts| ts > 0)
+            .unwrap_or(fallback_mtime_ms);
 
         let candidate = ParsedClaudeMessage {
             message_id: message_id.to_string(),

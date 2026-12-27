@@ -387,9 +387,14 @@ fn sticky_hit_for_view(
                 return Some(LxChatHit::StickyBlocked);
             }
         }
+        // 跳回代码块起始行后 3 行代码块吸顶会取消，max_top 需按跳转后视口高度计算（仅扣除可能保留的用户消息置顶 1 行）。
+        let post_jump_height = view
+            .area
+            .height
+            .saturating_sub(u16::from(view.sticky.is_some()));
         let max_top = view
             .total_rows
-            .saturating_sub(usize::from(view.body.height));
+            .saturating_sub(usize::from(post_jump_height));
         return Some(LxChatHit::CodeBlockHeader {
             surface,
             target_row: code.top_border_row.min(max_top),

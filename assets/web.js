@@ -876,6 +876,12 @@ function showView(view) {
   if (view !== 'settings' && typeof window.stopAgentsPolling === 'function') {
     window.stopAgentsPolling();
   }
+  if (view !== 'home' && typeof window.stopHomeSyncPoll === 'function') {
+    window.stopHomeSyncPoll();
+  }
+  if (view !== 'usage' && typeof window.stopUsageSyncPoll === 'function') {
+    window.stopUsageSyncPoll();
+  }
   if (view === 'settings') {
     initOnce('settings', 'Loading settings…', window.initSettingsView);
     const requestedTab = settingsTabFromHash();
@@ -888,7 +894,13 @@ function showView(view) {
       }
     }
   }
-  if (view === 'usage') { initOnce('usage', 'Loading usage…', window.initUsageView); }
+  if (view === 'usage') {
+    if (window.__webInit && window.__webInit.usage === 'done') {
+      if (typeof window.loadUsageDashboard === 'function') { window.loadUsageDashboard(); }
+    } else {
+      initOnce('usage', 'Loading usage…', window.initUsageView);
+    }
+  }
   if (view === 'todo') { initOnce('todo', 'Loading todos…', window.initTodoView); }
   if (view === 'home') {
     if (window.__webInit && window.__webInit.home === 'done') {

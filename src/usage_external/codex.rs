@@ -78,10 +78,11 @@ impl TokenSnapshot {
         self.input == 0 && self.output == 0 && self.cached_input == 0 && self.cache_write_input == 0
     }
 
-    fn signature(&self) -> (i64, i64, i64, i64, i64) {
+    fn signature(&self) -> (i64, i64, i64, i64, i64, i64) {
         (
             self.input,
             self.cached_input,
+            self.cache_write_input,
             self.output,
             self.reasoning_output,
             self.total,
@@ -111,7 +112,7 @@ pub(crate) fn scan_from_root(
         {
             continue;
         }
-        if parse_codex_file(&path, workspaces, &mut out.rows) {
+        if parse_codex_file(&path, mtime_ms, workspaces, &mut out.rows) {
             out.cursors.push(ExternalSyncCursor {
                 agent: UsageAgent::Codex,
                 source_path: path_key,
@@ -161,6 +162,7 @@ fn collect_jsonl_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn parse_codex_file(
     path: &Path,
+    fallback_mtime_ms: i64,
     workspaces: &WorkspaceMatcher,
     rows: &mut Vec<ExternalUsageRow>,
 ) -> bool {
@@ -178,7 +180,7 @@ fn parse_codex_file(
     let mut current_model = "unknown".to_string();
     let mut current_service_tier: Option<String> = None;
     let mut total_high_water: Option<TokenSnapshot> = None;
-    let mut prev_total_sig: Option<(i64, i64, i64, i64, i64)> = None;
+    let mut prev_total_sig: Option<(i64, i64, i64, i64, i64, i64)> = None;
     let mut event_index: usize = 0;
 
     let reader = BufReader::new(file);
@@ -314,7 +316,8 @@ fn parse_codex_file(
                     .get("timestamp")
                     .or_else(|| payload.get("timestamp"))
                     .and_then(parse_rfc3339_or_epoch_ms)
-                    .unwrap_or(0);
+                    .filter(|&ts| ts > 0)
+                    .unwrap_or(fallback_mtime_ms);
                 let normalized_model = pricing::normalize_model_id(&current_model);
                 let rates = pricing::calculate_codex_cost(
                     &normalized_model,

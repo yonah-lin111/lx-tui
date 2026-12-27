@@ -89,28 +89,37 @@ pub(crate) fn scan_from_roots(
             let Some((mtime_ms, file_size)) = file_mtime_and_size(&transcript_path) else {
                 continue;
             };
+            let native_db_path = parent_root
+                .map(|r| r.join("conversations").join(format!("{session_id}.db")))
+                .filter(|p| p.is_file());
+            // 将伴生原生库的 mtime/size 合并进游标，原生库后续更新时自动重试模型恢复。
+            let (db_mtime, db_size) = native_db_path
+                .as_deref()
+                .and_then(file_mtime_and_size)
+                .unwrap_or((0, 0));
+            let effective_mtime = mtime_ms.max(db_mtime);
+            let effective_size = file_size.saturating_add(db_size);
+
             let path_key = transcript_path.to_string_lossy().into_owned();
             if let Some(prev) = existing_cursors.get(&path_key)
-                && prev.mtime_ms == mtime_ms
-                && prev.file_size == file_size
+                && prev.mtime_ms == effective_mtime
+                && prev.file_size == effective_size
             {
                 continue;
             }
 
-            let native_db_path = parent_root
-                .map(|r| r.join("conversations").join(format!("{session_id}.db")))
-                .filter(|p| p.is_file());
             if parse_transcript_file(
                 &session_id,
                 &transcript_path,
+                mtime_ms,
                 native_db_path.as_deref(),
                 &mut out.rows,
             ) {
                 out.cursors.push(ExternalSyncCursor {
                     agent: UsageAgent::Antigravity,
                     source_path: path_key,
-                    mtime_ms,
-                    file_size,
+                    mtime_ms: effective_mtime,
+                    file_size: effective_size,
                     cursor_text: String::new(),
                 });
             }
@@ -137,6 +146,7 @@ struct AgyStep {
 fn parse_transcript_file(
     session_id: &str,
     path: &Path,
+    fallback_mtime_ms: i64,
     native_db_path: Option<&Path>,
     out_rows: &mut Vec<ExternalUsageRow>,
 ) -> bool {
@@ -207,7 +217,8 @@ fn parse_transcript_file(
             .get("timestamp")
             .or_else(|| val.get("created_at"))
             .and_then(parse_rfc3339_or_epoch_ms)
-            .unwrap_or(0);
+            .filter(|&ts| ts > 0)
+            .unwrap_or(fallback_mtime_ms);
 
         // 同一 step_index 后行覆盖前行（last-wins）。
         steps.insert(
@@ -326,7 +337,7 @@ fn extract_user_model_setting(content: &str) -> Option<String> {
 fn open_native_db_readonly(path: &Path) -> Option<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags).ok()?;
-    let _ = conn.busy_timeout(Duration::from_millis(0));
+    let _ = conn.busy_timeout(Duration::from_millis(200));
     conn.execute_batch("PRAGMA query_only = ON;").ok()?;
     Some(conn)
 }

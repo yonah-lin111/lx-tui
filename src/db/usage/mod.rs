@@ -807,7 +807,12 @@ impl Database {
                        total_cost_usd = excluded.total_cost_usd,
                        duration_ms = excluded.duration_ms,
                        status = excluded.status,
-                       created_at_ms = excluded.created_at_ms"#,
+                       created_at_ms = CASE
+                           WHEN excluded.created_at_ms > 0 THEN excluded.created_at_ms
+                           ELSE usage_log.created_at_ms
+                       END
+                   WHERE usage_log.agent != 'claude_code'
+                      OR excluded.output_tokens >= usage_log.output_tokens"#,
             )?;
             for item in rows {
                 let entry = &item.insert;
@@ -819,11 +824,8 @@ impl Database {
                 let workspace_id = non_empty(entry.workspace_id.as_deref());
                 let provider = non_empty(Some(entry.provider.as_str())).unwrap_or("unknown");
                 let model = non_empty(Some(entry.model.as_str())).unwrap_or("unknown");
-                let created_at_ms = if entry.created_at_ms > 0 {
-                    entry.created_at_ms
-                } else {
-                    updated_at
-                };
+                // 保留原始时间戳（0 表示缺失），绝不改写为 now_ms() 以免无日期历史记录污染「今天」。
+                let created_at_ms = entry.created_at_ms.max(0);
                 let duration_ms = entry.duration_ms.filter(|d| *d >= 0);
                 affected += stmt.execute(params![
                     external_id,

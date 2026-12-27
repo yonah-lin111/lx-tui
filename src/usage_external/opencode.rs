@@ -91,14 +91,17 @@ pub(crate) fn scan_from_db_path(
     }
 
     let mut seen_msg_ids: HashSet<String> = HashSet::new();
-    let mut max_watermark = prev_watermark;
-    // V2 优先，再扫 V1，实现混合库无漏扫且 V2 优先去重；带水位增量过滤避免整表重扫。
+    let mut max_completed = prev_watermark;
+    let mut min_incomplete: Option<i64> = None;
+    // V2 优先，再扫 V1，实现混合库无漏扫且 V2 优先去重；带完成态安全水位增量过滤避免整表重扫。
     if has_v2 {
         scan_table_pair(
             &conn,
             true,
             prev_watermark,
-            &mut max_watermark,
+            effective_mtime,
+            &mut max_completed,
+            &mut min_incomplete,
             workspaces,
             &mut seen_msg_ids,
             &mut out.rows,
@@ -109,19 +112,27 @@ pub(crate) fn scan_from_db_path(
             &conn,
             false,
             prev_watermark,
-            &mut max_watermark,
+            effective_mtime,
+            &mut max_completed,
+            &mut min_incomplete,
             workspaces,
             &mut seen_msg_ids,
             &mut out.rows,
         );
     }
 
+    // 若本轮存在未完成消息，水位不得越过最小未完成消息时间，避免其后续完成时被永久跳过。
+    let next_watermark = match min_incomplete {
+        Some(inc) => max_completed.min(inc.saturating_sub(1)).max(0),
+        None => max_completed,
+    };
+
     out.cursors.push(ExternalSyncCursor {
         agent: UsageAgent::Opencode,
         source_path: path_key,
         mtime_ms: effective_mtime,
         file_size: effective_size,
-        cursor_text: format!("watermark:{max_watermark}"),
+        cursor_text: format!("watermark:{next_watermark}"),
     });
     out
 }
@@ -150,11 +161,14 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
         > 0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_table_pair(
     conn: &Connection,
     is_v2: bool,
     since_watermark: i64,
-    max_watermark: &mut i64,
+    fallback_mtime_ms: i64,
+    max_completed: &mut i64,
+    min_incomplete: &mut Option<i64>,
     workspaces: &WorkspaceMatcher,
     seen_msg_ids: &mut HashSet<String>,
     out_rows: &mut Vec<ExternalUsageRow>,
@@ -175,24 +189,25 @@ fn scan_table_pair(
     } else {
         "0"
     };
-    let watermark_filter = if has_updated && since_watermark > 0 {
-        format!(" AND COALESCE(m.time_updated, 0) > {since_watermark}")
-    } else {
-        String::new()
-    };
+    let use_watermark = has_updated && since_watermark > 0;
     let sql = if is_v2 {
+        let wm = if use_watermark {
+            " AND COALESCE(m.time_updated, 0) >= ?1"
+        } else {
+            ""
+        };
         format!(
             "SELECT m.id, m.session_id, m.data, m.type, {dir_expr}, {updated_expr}
              FROM {msg_table} m
              LEFT JOIN {session_table} s ON s.id = m.session_id
-             WHERE m.type IN ('assistant', 'compaction'){watermark_filter}
+             WHERE m.type IN ('assistant', 'compaction'){wm}
              ORDER BY m.time_created ASC"
         )
     } else {
-        let where_clause = if has_updated && since_watermark > 0 {
-            format!("WHERE COALESCE(m.time_updated, 0) > {since_watermark}")
+        let where_clause = if use_watermark {
+            "WHERE COALESCE(m.time_updated, 0) >= ?1"
         } else {
-            String::new()
+            ""
         };
         format!(
             "SELECT m.id, m.session_id, m.data, NULL, {dir_expr}, {updated_expr}
@@ -206,7 +221,7 @@ fn scan_table_pair(
     let Ok(mut stmt) = conn.prepare(&sql) else {
         return;
     };
-    let Ok(iter) = stmt.query_map([], |row| {
+    let mapper = |row: &rusqlite::Row<'_>| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -215,16 +230,21 @@ fn scan_table_pair(
             row.get::<_, Option<String>>(4)?,
             row.get::<_, i64>(5)?,
         ))
-    }) else {
-        return;
+    };
+    let rows_collected: Vec<_> = if use_watermark {
+        let Ok(iter) = stmt.query_map(rusqlite::params![since_watermark], mapper) else {
+            return;
+        };
+        iter.flatten().collect()
+    } else {
+        let Ok(iter) = stmt.query_map([], mapper) else {
+            return;
+        };
+        iter.flatten().collect()
     };
 
-    for item in iter.flatten() {
-        let (msg_id, session_id, data_json, msg_type, directory, row_updated) = item;
-        if row_updated > *max_watermark {
-            *max_watermark = row_updated;
-        }
-        if !seen_msg_ids.insert(msg_id.clone()) {
+    for (msg_id, session_id, data_json, msg_type, directory, row_updated) in rows_collected {
+        if seen_msg_ids.contains(&msg_id) {
             continue;
         }
         let Ok(data) = serde_json::from_str::<Value>(&data_json) else {
@@ -252,7 +272,16 @@ fn scan_table_pair(
                 .is_some()
         };
         if !completed {
+            if row_updated > 0 {
+                *min_incomplete = Some(min_incomplete.map_or(row_updated, |m| m.min(row_updated)));
+            }
             continue;
+        }
+
+        // 仅在完成态校验通过后登记去重与推进完成水位，避免未完成 V2 遮蔽已完成 V1。
+        seen_msg_ids.insert(msg_id.clone());
+        if row_updated > *max_completed {
+            *max_completed = row_updated;
         }
 
         let fresh_input = tokens
@@ -337,7 +366,8 @@ fn scan_table_pair(
         let created_ms = data
             .pointer("/time/created")
             .and_then(Value::as_i64)
-            .unwrap_or(0);
+            .filter(|&ts| ts > 0)
+            .unwrap_or(fallback_mtime_ms);
         let end_ms = data
             .pointer("/time/streamed")
             .and_then(Value::as_i64)

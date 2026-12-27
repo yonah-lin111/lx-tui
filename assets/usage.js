@@ -15,6 +15,7 @@ const usageState = {
   pageSize: 50,
   autoRefreshMs: 0,
   autoRefreshTimer: null,
+  syncPollTimer: null,
   loading: false,
   requestSeq: 0,
   overview: null,
@@ -121,15 +122,26 @@ function buildFilterParams(range, forceSync) {
 
 // ===== 数据拉取与级联筛选 =====
 
+function stopUsageSyncPoll() {
+  if (usageState.syncPollTimer) {
+    clearTimeout(usageState.syncPollTimer);
+    usageState.syncPollTimer = null;
+  }
+}
+
 function setStatusIndicator(stateName, text) {
   const dot = document.getElementById('usage-status-dot');
   const label = document.getElementById('last-updated');
   const spinner = document.getElementById('usage-status-spinner');
   const loading = stateName === 'loading';
+  const syncing = stateName === 'syncing';
   const hasData = !!usageState.overview;
-  // 已有数据时刷新只转 spinner：不改写“Updated HH:MM:SS”，否则快速请求会闪文案。
-  if (dot && !(loading && hasData)) { dot.className = 'status-dot ' + stateName; }
-  if (spinner) { spinner.classList.toggle('on', loading); }
+  // 已有数据时刷新只转 spinner：不改写“Updated HH:MM:SS”，否则快速请求会闪文案；
+  // 后台同步外部 Agent（syncing）允许展示明确同步文案。
+  if (dot && !(loading && hasData)) {
+    dot.className = 'status-dot ' + (syncing ? 'loading' : stateName);
+  }
+  if (spinner) { spinner.classList.toggle('on', loading || syncing); }
   if (loading && hasData) { return; }
   usageState.statusKind = stateName;
   if (label) { label.textContent = loading ? t('Loading…') : text; }
@@ -137,7 +149,9 @@ function setStatusIndicator(stateName, text) {
 
 function usageRefreshStatusText() {
   const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
-  if (usageState.statusKind === 'clean' && usageState.updatedAt) {
+  if (usageState.statusKind === 'syncing') {
+    setStatusIndicator('syncing', t('Syncing external agents…'));
+  } else if (usageState.statusKind === 'clean' && usageState.updatedAt) {
     setStatusIndicator('clean', tf('Updated {time}', {
       time: usageState.updatedAt.toLocaleTimeString(locale, {hour12: false})
     }));
@@ -230,15 +244,13 @@ async function loadUsageDashboard(options) {
     const now = new Date();
     usageState.updatedAt = now;
     const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
-    if (usageState.syncPollTimer) {
-      clearTimeout(usageState.syncPollTimer);
-      usageState.syncPollTimer = null;
-    }
+    stopUsageSyncPoll();
     if (usageState.overview.syncing) {
-      setStatusIndicator('loading', t('Syncing external agents…'));
+      setStatusIndicator('syncing', t('Syncing external agents…'));
       usageState.syncPollTimer = setTimeout(() => {
         usageState.syncPollTimer = null;
-        if (isUsageViewActive() && !usageState.loading) { loadUsageDashboard(); }
+        if (!isUsageViewActive()) { return; }
+        loadUsageDashboard();
       }, 2500);
     } else {
       setStatusIndicator('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
@@ -664,7 +676,7 @@ function renderLogsTable(container, logPage) {
 
     const agentKey = String(row.agent || 'lx');
     const agentTd = domEl('td');
-    agentTd.appendChild(domEl('span', 'agent-badge agent-' + agentKey, formatAgentLabel(agentKey)));
+    agentTd.appendChild(domEl('span', 'usage-agent-badge agent-' + agentKey, formatAgentLabel(agentKey)));
     tr.appendChild(agentTd);
 
     const purposeTd = domEl('td');
@@ -785,8 +797,9 @@ function renderAgentsTable(container, agents) {
     return;
   }
   for (const a of agents) {
-    const tr = domEl('tr', 'agent-row-clickable');
     const agentKey = String(a.agent || 'lx');
+    const isActive = usageState.agent === agentKey;
+    const tr = domEl('tr', isActive ? 'agent-row-clickable active' : 'agent-row-clickable');
     const input = Number(a.inputTokens || 0);
     const cr = Number(a.cacheReadTokens || 0);
     const cw = Number(a.cacheWriteTokens || 0);
@@ -794,7 +807,7 @@ function renderAgentsTable(container, agents) {
     const hitRate = input > 0 ? (cr / input) * 100 : null;
 
     const agentTd = domEl('td');
-    agentTd.appendChild(domEl('span', 'agent-badge agent-' + agentKey, formatAgentLabel(agentKey)));
+    agentTd.appendChild(domEl('span', 'usage-agent-badge agent-' + agentKey, formatAgentLabel(agentKey)));
     tr.appendChild(agentTd);
     tr.appendChild(domEl('td', 'num', formatNumber(a.requestCount)));
     tr.appendChild(domEl('td', 'num', formatNumber(freshIn)));
@@ -806,7 +819,8 @@ function renderAgentsTable(container, agents) {
     tr.appendChild(domEl('td', 'num', formatUsd(a.totalCostUsd)));
     tr.appendChild(domEl('td', 'num', formatUsd(a.avgCostPerRequestUsd)));
     tr.addEventListener('click', () => {
-      usageState.agent = agentKey;
+      // 点击已选中的 Agent 行可再次切回 All，未选中则筛选该 Agent。
+      usageState.agent = usageState.agent === agentKey ? '' : agentKey;
       usageState.page = 1;
       syncUsageAgentControls();
       loadUsageDashboard();

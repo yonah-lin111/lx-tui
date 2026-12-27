@@ -1,6 +1,6 @@
 # lx 代码块边框与顶部吸附 + Web 控制台多 Agent 用量统计：详细设计方案
 
-> 状态：**待审核（Plan 模式）**
+> 状态：**已实现并完成 Review 修复（分支 `feat/lx-codeblock-sticky-and-external-usage`）**
 > 日期：2026-12-27
 > 项目：`/Users/yonah/projects/agent/lx-tui`
 > 作用域：
@@ -24,10 +24,10 @@
 
 | 编号 | 决策项 | 已确认最终行为 |
 | :--- | :--- | :--- |
-| **D1** | 代码块边框与内边距 | 采用直角细框 `┌─┐ / │ ... │ / ├─┤ / └─┘`；头部与代码正文两侧各留 **1 列内边距**（对齐语言首列与代码第 0 列）；头部最左显示语言、最右显示现有 `[c]`（`text::TEMPLATE_BUTTON_COPY`）；头部下方紧接 `├───...───┤` 细分割线；选区/复制剥离顶/分割/底边行与左右边框+内边距。 |
-| **D2** | 代码块顶部吸附层级与热区 | 复用现有双层置顶架构：第 0 行用户消息置顶、第 1 行代码块单行吸附（与展开大折叠互斥，最多占 2 行；视口高度 `>= 5` 叠双层、`>= 4` 单层）。点击吸附栏的 `[c]` 仅复制原始代码并弹窗格内 `Clipboard` Toast（不跳转、保留选区）；点击吸附栏内其他任意位置跳回该代码块 `TopBorder` 起始行（逻辑对齐用户消息置顶跳转）。 |
-| **D3** | Web 控制台 UI 与 Home 范围 | **Usage (`#/usage`)** 顶部新增 Agent 分段切换（`All` / `lx` / `Claude Code` / `Codex` / `OpenCode` / `Antigravity`），明细区新增 `Agent Stats` 表格标签页，`Request Logs` 表新增 `Agent` 列；**Home (`#/`)** 保持极简布局默认聚合全部 5 类 Agent（52 周热力图与 7d/30d KPI 自动覆盖全部 Agent，点击单日仍下钻 Usage 该日）。 |
-| **D4** | 外部用量存储与增量同步 | 扩展现有 `usage_log`（`SCHEMA_V58` 新增 `agent` 列，默认 `'lx'`）+ 新增 `external_usage_sync_state` 文件游标表（`mtime_ms` / `file_size` / `cursor_text`）。Claude Code / OpenCode / Antigravity 入库时按 `lx-tui` 统一口径换算 `input_tokens = fresh + cache_read + cache_write`，使现有 SQL 聚合/分页/图表零分叉；Usage/Home API 请求时在 `spawn_blocking` 内执行带 5 秒冷却的增量同步（手动点击 Refresh 传 `sync=1` 强制绕过冷却）。 |
+| **D1** | 代码块边框与内边距 | 采用**粗外框 + 细内分割线**（`┏━┓` / `┃ ... ┃` / `┠─┨` / `┗━┛`）；头部与代码正文两侧各留 **1 列内边距**（对齐语言首列与代码第 0 列）；头部最左显示语言、最右显示现有 `[c]`（`text::TEMPLATE_BUTTON_COPY`）；头部下方紧接 `┠───...───┨` 细分割线；选区/复制剥离顶/分割/底边行与左右边框+内边距。 |
+| **D2** | 代码块顶部吸附层级与热区 | 复用现有双层置顶架构：第 0 行用户消息置顶、第二层为 **3 行透明无背景色代码块吸附框**（`┏━┓` / `┃ <lang> ... [c] ┃` / `┠─┨`，`Color::Reset` 无底色，与展开大折叠互斥；单层视口高度要求 `>= 6`，叠放用户置顶要求 `>= 7`）。仅助手正文（`PartKind::Text`）触发，思考块（`PartKind::Reasoning`）与工具卡片绝不触发。点击中行 `[c]` 仅复制原始代码并弹窗格内 Toast（不跳转）；点击 3 行吸附框其余任意位置按跳转后视口高度计算 `max_top` 并跳回该代码块 `TopBorder` 起始行。 |
+| **D3** | Web 控制台 UI 与 Home 范围 | **Usage (`#/usage`)** 顶部新增 Agent 分段切换（`All` / `lx` / `Claude Code` / `Codex` / `OpenCode` / `Antigravity`，窄屏支持横向滚动），明细区新增 `Agent Stats` 表格标签页（支持高亮当前行与点击切换/复位），`Request Logs` 表新增 `Agent` 列（使用独立 `.usage-agent-badge` 避免与 Settings 页 `.agent-badge` 冲突）；**Home (`#/`)** 保持极简布局默认聚合全部 5 类 Agent（52 周热力图与 7d/30d KPI 自动覆盖全部 Agent，点击单日仍下钻 Usage 该日）。 |
+| **D4** | 外部用量存储与非阻塞并发增量同步 | 扩展现有 `usage_log`（`SCHEMA_V58` 新增 `agent` 列，默认 `'lx'`）+ 新增 `external_usage_sync_state` 增量游标表。`SettingsService` 启动时后台非阻塞预热，`/api/home` 与 `/api/usage/*` **直接读 SQLite 毫秒级返回**并附带 `syncing: bool`（前端在 `syncing` 态显示 `Syncing external agents…` 并每 2.5s 静默补刷，切页清理定时器）；后台线程持有单飞锁 `SYNC_IN_PROGRESS` + `RESYNC_REQUESTED` 补跑标记，用 `std::thread::scope` 4 路并行扫盘（Claude 字节偏移续读、OpenCode 完成态安全水位 `>= ?1`、Antigravity 伴生原生库单次批量预取）。 |
 | **D5** | 外部 Agent 计费口径 | 严格对齐 `cc-switch`：Claude Code / Codex / Antigravity 按内置目录单价计算（含 Codex `> 272k` 长上下文 `2x` 输入与缓存 / `1.5x` 输出及 Fast 档倍率、Antigravity 模型别名回退与 `unknown -> $0`）；OpenCode 优先使用 `opencode.db` 实报 `cost`（`> 0` 时），否则走目录单价；`lx` 自身的 `backfill_usage_costs` 仅作用于 `agent = 'lx'`，绝不把外部 Codex CLI 费用清零。 |
 | **D6** | `cc-switch` 拉取与 MCP 初始化时机 | 当前 `/Users/yonah/projects/reference` 下尚无 `cc-switch`，且 Plan 模式禁用 `exec_command`。因此 **Build 阶段 Task 0** 第一步先 `git clone https://github.com/farion1231/cc-switch.git /Users/yonah/projects/reference/cc-switch`，立即用 `codebase-memory-mcp` 与 `codegraph` 完成初始化并逐行核对最新上游源码与本设计中的统计细节差异，确认无偏移后再落代码。 |
 

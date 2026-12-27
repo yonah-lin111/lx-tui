@@ -14,8 +14,16 @@ const homeState = {
   statusKind: 'loading',
   updatedAt: null,
   lastError: '',
-  langBound: false
+  langBound: false,
+  syncPollTimer: null
 };
+
+function stopHomeSyncPoll() {
+  if (homeState.syncPollTimer) {
+    clearTimeout(homeState.syncPollTimer);
+    homeState.syncPollTimer = null;
+  }
+}
 
 const HOME_TODO_LIMIT = 6;
 
@@ -43,9 +51,12 @@ function homeSetStatus(stateName, text) {
   const label = document.getElementById('home-last-updated');
   const spinner = document.getElementById('home-status-spinner');
   const loading = stateName === 'loading';
+  const syncing = stateName === 'syncing';
   const hasData = !!homeState.data;
-  if (dot && !(loading && hasData)) { dot.className = 'home-status-dot ' + stateName; }
-  if (spinner) { spinner.classList.toggle('on', loading); }
+  if (dot && !(loading && hasData)) {
+    dot.className = 'home-status-dot ' + (syncing ? 'loading' : stateName);
+  }
+  if (spinner) { spinner.classList.toggle('on', loading || syncing); }
   if (loading && hasData) { return; }
   homeState.statusKind = stateName;
   if (label) { label.textContent = loading ? t('Loading…') : text; }
@@ -53,7 +64,9 @@ function homeSetStatus(stateName, text) {
 
 function homeRefreshStatusText() {
   const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
-  if (homeState.statusKind === 'clean' && homeState.updatedAt) {
+  if (homeState.statusKind === 'syncing') {
+    homeSetStatus('syncing', t('Syncing external agents…'));
+  } else if (homeState.statusKind === 'clean' && homeState.updatedAt) {
     homeSetStatus('clean', tf('Updated {time}', {
       time: homeState.updatedAt.toLocaleTimeString(locale, {hour12: false})
     }));
@@ -410,12 +423,9 @@ async function loadHomeDashboard() {
     const now = new Date();
     homeState.updatedAt = now;
     const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
-    if (homeState.syncPollTimer) {
-      clearTimeout(homeState.syncPollTimer);
-      homeState.syncPollTimer = null;
-    }
+    stopHomeSyncPoll();
     if (homeState.data.syncing) {
-      homeSetStatus('loading', t('Syncing external agents…'));
+      homeSetStatus('syncing', t('Syncing external agents…'));
       homeState.syncPollTimer = setTimeout(() => {
         homeState.syncPollTimer = null;
         if (homeIsActive()) { loadHomeDashboard(); }
