@@ -318,6 +318,14 @@ pub(super) async fn commit_result_with_notes<H: AgentHost>(
         };
     // 同轮采样与后续历史回放共用同一份已截断的模型文本（DB 存 `model_output`）。
     let model_output = crate::chat::context::truncate_result_for_replay(&effective);
+    // 在结果移交给 `finish_tool` 前提取有效文本文件读取区间（仅真实未截断/未落盘预览样本）。
+    let read_observation = if crate::chat::tools::spill::extract_spilled_path(&effective).is_none()
+        && model_output.len() == effective.len()
+    {
+        extract_read_observation(&result)
+    } else {
+        None
+    };
     // 结果必须先落库再进入上下文；落库失败即停止本轮，**不重试写入**。
     host.finish_tool(
         ticket,
@@ -325,8 +333,43 @@ pub(super) async fn commit_result_with_notes<H: AgentHost>(
         Some(model_output.clone()),
     )
     .await?;
+    if let Some(obs) = read_observation {
+        context.record_step_read_observation(call.call_id.clone(), obs);
+    }
     context.push_tool_result(&call.call_id, model_output, is_error, images);
     Ok(())
+}
+
+/// 从已执行的 `ToolExecutionResult::Read` 中提取可用于重复读取判定的最小范围元数据。
+/// 目录、图片、越界空读、缺少版本或单行截断均排除。
+fn extract_read_observation(
+    result: &ToolExecutionResult,
+) -> Option<super::doom_loop::ReadObservation> {
+    let ToolExecutionResult::Read {
+        path,
+        kind: crate::chat::tools::ReadKind::File,
+        image: None,
+        start_line,
+        end_line,
+        version: Some(version),
+        line_truncated: false,
+        offset_past_eof: None,
+        ..
+    } = result
+    else {
+        return None;
+    };
+    let start_line = u64::try_from(*start_line).ok()?;
+    let end_line = u64::try_from(*end_line).ok()?;
+    if start_line == 0 || end_line < start_line || version.is_empty() {
+        return None;
+    }
+    Some(super::doom_loop::ReadObservation {
+        path: path.clone(),
+        version: version.clone(),
+        start_line,
+        end_line,
+    })
 }
 
 /// 把 host 错误映射成批次结局：只有 `Cancelled` 代表用户中断。

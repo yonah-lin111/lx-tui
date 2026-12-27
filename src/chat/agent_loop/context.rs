@@ -69,6 +69,9 @@ pub struct ModelContext {
     pub(super) idle_cache_ttl_override_ms: Option<u64>,
     /// 上一轮历史 assistant 消息完成/创建时刻（毫秒），用于跨用户轮次空闲 TTL 判断。
     pub(super) previous_turn_finished_at_ms: Option<i64>,
+    /// 本步已提交的有效文件读取元数据（`call_id -> ReadObservation`），步末由 `DoomLoopDetector` 消费。
+    pub(super) step_read_observations:
+        std::collections::HashMap<String, super::doom_loop::ReadObservation>,
 }
 
 impl ModelContext {
@@ -103,7 +106,24 @@ impl ModelContext {
             auto_compact_thrashing: false,
             idle_cache_ttl_override_ms: None,
             previous_turn_finished_at_ms: None,
+            step_read_observations: std::collections::HashMap::new(),
         }
+    }
+
+    /// 登记本步已成功落库且完整交付给模型的有效文件读取元数据。
+    pub(super) fn record_step_read_observation(
+        &mut self,
+        call_id: String,
+        obs: super::doom_loop::ReadObservation,
+    ) {
+        self.step_read_observations.insert(call_id, obs);
+    }
+
+    /// 取出并清空本步暂存的有效读取元数据（供步末重复读取保护消费）。
+    pub(super) fn take_step_read_observations(
+        &mut self,
+    ) -> std::collections::HashMap<String, super::doom_loop::ReadObservation> {
+        std::mem::take(&mut self.step_read_observations)
     }
 
     /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`；未知时为 0）。

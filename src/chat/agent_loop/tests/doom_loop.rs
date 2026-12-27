@@ -1,6 +1,7 @@
 use super::super::doom_loop::{
     DoomLoopDetector, IDENTICAL_BREAK_THRESHOLD, IDENTICAL_WARN_THRESHOLD, LoopAction,
-    TOOL_CALL_LOOP_CODE,
+    REPEATED_READ_PAUSE_REASON, ReadObservation, StepObservation, TOOL_CALL_LOOP_CODE,
+    union_overlap_lines,
 };
 use super::*;
 
@@ -236,7 +237,10 @@ fn high_context_single_probe_streak_injects_soft_efficiency_nudge_once_without_b
             ordinal: 0,
             provider_metadata_json: None,
         };
-        assert_eq!(detector.observe_step(&[call], &mut ctx), None);
+        assert_eq!(
+            detector.observe_step(&[call], &mut ctx, None),
+            StepObservation::Continue
+        );
     }
     assert_eq!(
         ctx.items().len(),
@@ -257,7 +261,10 @@ fn high_context_single_probe_streak_injects_soft_efficiency_nudge_once_without_b
         ordinal: 0,
         provider_metadata_json: None,
     };
-    assert_eq!(detector.observe_step(&[extra], &mut ctx), None);
+    assert_eq!(
+        detector.observe_step(&[extra], &mut ctx, None),
+        StepObservation::Continue
+    );
     assert_eq!(ctx.items().len(), initial_len + 1);
 }
 
@@ -279,7 +286,10 @@ fn high_context_nudge_counts_glob_and_uses_readonly_wording_for_subagent() {
             ordinal: 0,
             provider_metadata_json: None,
         };
-        assert_eq!(detector.observe_step(&[call], &mut ctx), None);
+        assert_eq!(
+            detector.observe_step(&[call], &mut ctx, None),
+            StepObservation::Continue
+        );
     }
     assert_eq!(ctx.items().len(), initial_len + 1);
     let last_text = match ctx.items().last() {
@@ -288,4 +298,196 @@ fn high_context_nudge_counts_glob_and_uses_readonly_wording_for_subagent() {
     };
     assert!(last_text.contains("`read`/`search`/`glob`"));
     assert!(!last_text.contains("cargo test"));
+}
+
+#[test]
+fn repeated_read_union_overlap_deduplicates_prior_intervals() {
+    // C1: 先读 1–60 与 41–80，再读 1–100 -> 并集为 80 行（80%），不重复计 41–60。
+    assert_eq!(union_overlap_lines(&[(1, 60), (41, 80)], 1, 100), 80);
+    // 1–79 对 1–100 为 79 行（79% < 80%）。
+    assert_eq!(union_overlap_lines(&[(1, 79)], 1, 100), 79);
+    // 非重叠相邻分页 -> 0。
+    assert_eq!(union_overlap_lines(&[(1, 100)], 101, 200), 0);
+}
+
+#[test]
+fn repeated_read_two_stage_warn_then_pause_and_reset_boundaries() {
+    let fixture = Fixture::new("repeated-read-two-stage");
+    let mut ctx = context(fixture.path());
+    ctx.subagent_depth = 0; // 主会话
+    ctx.request.purpose = crate::chat::events::RequestPurpose::Chat;
+    ctx.work_mode = crate::chat::work_mode::WorkMode::Build;
+    // > 50k tokens 高上下文区
+    ctx.items_mut()
+        .push(ModelItem::AssistantText("x".repeat(220_000)));
+
+    let mut detector = DoomLoopDetector::new();
+    let base_items = ctx.items().len();
+
+    let feed_read = |detector: &mut DoomLoopDetector,
+                     ctx: &mut ModelContext,
+                     idx: usize,
+                     file: &str,
+                     ver: &str,
+                     start: u64,
+                     end: u64|
+     -> StepObservation {
+        let call_id = format!("r-{idx}");
+        let call = ReadyToolCall {
+            call_id: call_id.clone(),
+            name: "read".into(),
+            arguments_json: format!(
+                r#"{{"path":"{file}","offset":{start},"limit":{}}}"#,
+                end - start + 1
+            ),
+            ordinal: 0,
+            provider_metadata_json: None,
+        };
+        ctx.record_step_read_observation(
+            call_id,
+            ReadObservation {
+                path: fixture.path().join(file),
+                version: ver.to_string(),
+                start_line: start,
+                end_line: end,
+            },
+        );
+        detector.observe_step(&[call], ctx, None)
+    };
+
+    // C4: 先 6 次全新读取（0 重复），再 5 次滑窗重叠读取（11 次中 5 重复）-> 尚未满 12，不告警。
+    for i in 0..6 {
+        let file = format!("f{i}.rs");
+        assert_eq!(
+            feed_read(&mut detector, &mut ctx, i, &file, "v1", 1, 100),
+            StepObservation::Continue
+        );
+    }
+    for i in 0..5 {
+        let file = format!("f{i}.rs");
+        assert_eq!(
+            feed_read(&mut detector, &mut ctx, 10 + i, &file, "v1", 2, 100),
+            StepObservation::Continue
+        );
+    }
+    // 第 12 次有效读命中第 6 次重叠 -> 注入一次收敛提示，不暂停。
+    assert_eq!(
+        feed_read(&mut detector, &mut ctx, 15, "f5.rs", "v1", 5, 100),
+        StepObservation::Continue
+    );
+    let warn_text = ctx
+        .items()
+        .iter()
+        .skip(base_items)
+        .filter_map(|item| match item {
+            ModelItem::UserText(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .find(|t| t.contains("substantially overlap earlier reads"))
+        .expect("expected repeated-read warning");
+    assert!(warn_text.contains("6 of your last 12 reads"), "{warn_text}");
+
+    // C5: 提示后再读 7 次（即使全重叠）不暂停；第 8 次累计 5/8 重叠 -> 暂停！
+    for i in 0..7 {
+        let file = format!("f{}.rs", i % 6);
+        assert_eq!(
+            feed_read(
+                &mut detector,
+                &mut ctx,
+                30 + i,
+                &file,
+                "v1",
+                3 + i as u64,
+                100
+            ),
+            StepObservation::Continue
+        );
+    }
+    assert_eq!(
+        feed_read(&mut detector, &mut ctx, 37, "f0.rs", "v1", 4, 100),
+        StepObservation::Pause(REPEATED_READ_PAUSE_REASON)
+    );
+
+    // C8: 发生 edit 后清窗口，重新读取不再立即暂停。
+    let edit_call = ReadyToolCall {
+        call_id: "e-1".into(),
+        name: "edit".into(),
+        arguments_json: r#"{"path":"f0.rs","old_string":"a","new_string":"b"}"#.into(),
+        ordinal: 0,
+        provider_metadata_json: None,
+    };
+    assert_eq!(
+        detector.observe_step(&[edit_call], &mut ctx, None),
+        StepObservation::Continue
+    );
+    assert_eq!(
+        feed_read(&mut detector, &mut ctx, 40, "f0.rs", "v2", 1, 100),
+        StepObservation::Continue
+    );
+}
+
+#[test]
+fn repeated_read_respects_scope_version_and_readonly_mcp() {
+    let fixture = Fixture::new("repeated-read-scope");
+    let mut ctx = context(fixture.path());
+    ctx.subagent_depth = 0;
+    ctx.request.purpose = crate::chat::events::RequestPurpose::Chat;
+    ctx.work_mode = crate::chat::work_mode::WorkMode::Plan; // Plan 模式不启用新增保护
+    ctx.items_mut()
+        .push(ModelItem::AssistantText("x".repeat(220_000)));
+
+    let mut detector = DoomLoopDetector::new();
+    for i in 0..25 {
+        let call_id = format!("p-{i}");
+        let call = ReadyToolCall {
+            call_id: call_id.clone(),
+            name: "read".into(),
+            arguments_json: format!(
+                r#"{{"path":"a.rs","offset":{},"limit":{}}}"#,
+                (i % 3) + 1,
+                90 + i
+            ),
+            ordinal: 0,
+            provider_metadata_json: None,
+        };
+        ctx.record_step_read_observation(
+            call_id,
+            ReadObservation {
+                path: fixture.path().join("a.rs"),
+                version: "v1".into(),
+                start_line: (i % 3) as u64 + 1,
+                end_line: 90,
+            },
+        );
+        assert_eq!(
+            detector.observe_step(&[call], &mut ctx, None),
+            StepObservation::Continue
+        );
+    }
+
+    // C3: Build 主会话下，每次版本变化都不算重复读取。
+    ctx.work_mode = crate::chat::work_mode::WorkMode::Build;
+    for i in 0..25 {
+        let call_id = format!("v-{i}");
+        let call = ReadyToolCall {
+            call_id: call_id.clone(),
+            name: "read".into(),
+            arguments_json: format!(r#"{{"path":"a.rs","offset":1,"limit":{}}}"#, 80 + i),
+            ordinal: 0,
+            provider_metadata_json: None,
+        };
+        ctx.record_step_read_observation(
+            call_id,
+            ReadObservation {
+                path: fixture.path().join("a.rs"),
+                version: format!("v-{i}"),
+                start_line: 1,
+                end_line: 80 + i as u64,
+            },
+        );
+        assert_eq!(
+            detector.observe_step(&[call], &mut ctx, None),
+            StepObservation::Continue
+        );
+    }
 }

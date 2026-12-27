@@ -73,8 +73,8 @@
 
 ### T3.1 回放输入和边界测试
 
-- [ ] 先将 C 第 19 段抽象为文件代号、版本代号、闭区间、position、只读操作类型。只保留数值与匿名标签。先证明原检测器不会对该滑窗模式暂停。在外部测试文件生成可复现的区间序列，不把整份 DB 或模型原文加入仓库。
-- [ ] 用下列查询取得复核所需字段；只在用户授权的本机开发库只读执行。`file_version` 仅作相等比较；夹具用稳定小整数替换。`rn` 是调用序号，绝不代替 `position`。
+- [x] 先将 C 第 19 段抽象为文件代号、版本代号、闭区间、position、只读操作类型。只保留数值与匿名标签。先证明原检测器不会对该滑窗模式暂停。在外部测试文件生成可复现的区间序列，不把整份 DB 或模型原文加入仓库。
+- [x] 用下列查询取得复核所需字段；只在用户授权的本机开发库只读执行。`file_version` 仅作相等比较；夹具用稳定小整数替换。`rn` 是调用序号，绝不代替 `position`。
 
 ```sql
 SELECT m.turn_index, t.position,
@@ -104,11 +104,11 @@ ORDER BY m.turn_index, t.position;
 
 ### T3.2 实施落点
 
-- [ ] `src/chat/agent_loop/tool_batch.rs:268–329`：结果移交前提取小型范围元数据，成功提交后再记入当前步；覆盖普通、并行只读、取消和 Hook 路径。
-- [ ] `src/chat/agent_loop/doom_loop.rs`：在已有检测器内维护有界区间窗口和两阶段计数器。用区间合并算交集并集，不按行数分配内存。用现成模式/角色/只读准入信息判定作用域；不硬编码现场文件名。
-- [ ] `src/chat/agent_loop/mod.rs:1435–1457`：在本批工具结算和既有高优先级保护之后决策。提醒经 `wrap_system_update` 注入一次；暂停带 `repeated_read_no_progress`，沿用现有中断收尾，保留 usage、billing、throughput。
-- [ ] 验证新原因在本地、daemon 结算与历史恢复都可辨识，英文提示说明“为何停、如何继续”；不是 `user_cancelled`，不发多余的总结采样，未消费 steer 不丢失。
-- [ ] 记录回放和负例覆盖结果。观察到必需重读误判时先补反例并复审规则，不改变通用 Micro-Compact/Auto-Compact 阈值。
+- [x] `src/chat/agent_loop/tool_batch.rs:268–329`：结果移交前提取小型范围元数据，成功提交后再记入当前步；覆盖普通、并行只读、取消和 Hook 路径。
+- [x] `src/chat/agent_loop/doom_loop.rs`：在已有检测器内维护有界区间窗口和两阶段计数器。用区间合并算交集并集，不按行数分配内存。用现成模式/角色/只读准入信息判定作用域；不硬编码现场文件名。
+- [x] `src/chat/agent_loop/mod.rs:1435–1457`：在本批工具结算和既有高优先级保护之后决策。提醒经 `wrap_system_update` 注入一次；暂停带 `repeated_read_no_progress`，沿用现有中断收尾，保留 usage、billing、throughput。
+- [x] 验证新原因在本地、daemon 结算与历史恢复都可辨识，英文提示说明“为何停、如何继续”；不是 `user_cancelled`，不发多余的总结采样，未消费 steer 不丢失。
+- [x] 记录回放和负例覆盖结果。观察到必需重读误判时先补反例并复审规则，不改变通用 Micro-Compact/Auto-Compact 阈值。
 
 ## T4 · 入账通知与会话族快照
 

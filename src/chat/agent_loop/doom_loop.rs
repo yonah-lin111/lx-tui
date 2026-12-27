@@ -5,14 +5,22 @@
 //! 以稳定错误码熔断本轮。
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::chat::events::RequestPurpose;
+use crate::chat::work_mode::WorkMode;
+
 use super::ReadyToolCall;
+use super::admission::is_confirmed_read_only_mcp_call;
 use super::context::ModelContext;
 
 /// 触发工具调用死循环熔断时的稳定错误码。
 pub(super) const TOOL_CALL_LOOP_CODE: &str = "tool call loop detected";
+
+/// 高上下文 Build 主会话持续无进展重复读取触发暂停的稳定原因码。
+pub(super) const REPEATED_READ_PAUSE_REASON: &str = "repeated_read_no_progress";
 
 /// 连续完全相同调用触发软警告与硬熔断的次数阈值。
 pub(super) const IDENTICAL_WARN_THRESHOLD: usize = 3;
@@ -29,6 +37,52 @@ pub(super) const CYCLE_BREAK_REPEATS: usize = 4;
 pub(super) const HIGH_CONTEXT_MICRO_LOOP_TOKENS: u64 = 50_000;
 pub(super) const HIGH_CONTEXT_SINGLE_PROBE_THRESHOLD: usize = 6;
 
+/// 高上下文 Build 主会话重复读取保护窗口与阈值（lx 自有两阶段规则）。
+pub(super) const REPEATED_READ_HISTORY_LIMIT: usize = 32;
+pub(super) const REPEATED_READ_WARN_WINDOW: usize = 12;
+pub(super) const REPEATED_READ_WARN_THRESHOLD: usize = 6;
+pub(super) const REPEATED_READ_PAUSE_WINDOW: usize = 8;
+pub(super) const REPEATED_READ_PAUSE_THRESHOLD: usize = 5;
+
+/// 已提交给模型的单次有效文件读取范围元数据（仅保留路径、版本与实际闭区间）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ReadObservation {
+    pub(super) path: PathBuf,
+    pub(super) version: String,
+    pub(super) start_line: u64,
+    pub(super) end_line: u64,
+}
+
+impl ReadObservation {
+    pub(super) fn line_count(&self) -> u64 {
+        self.end_line
+            .saturating_sub(self.start_line)
+            .saturating_add(1)
+    }
+}
+
+/// 步末循环与无进展保护的综合决策。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StepObservation {
+    Continue,
+    Break(&'static str),
+    Pause(&'static str),
+}
+
+#[derive(Debug, Clone)]
+enum ReadRepeatPhase {
+    Collecting { window: VecDeque<bool> },
+    Warned { window: Vec<bool> },
+}
+
+impl Default for ReadRepeatPhase {
+    fn default() -> Self {
+        Self::Collecting {
+            window: VecDeque::with_capacity(REPEATED_READ_WARN_WINDOW),
+        }
+    }
+}
+
 /// 单次记录后的循环判定结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LoopAction {
@@ -37,7 +91,7 @@ pub(super) enum LoopAction {
     Break(String),
 }
 
-/// 单轮内跨步追踪非豁免工具调用指纹的检测器。
+/// 单轮内跨步追踪非豁免工具调用指纹及高上下文重复读取的检测器。
 #[derive(Debug, Default)]
 pub(super) struct DoomLoopDetector {
     history: VecDeque<String>,
@@ -47,6 +101,12 @@ pub(super) struct DoomLoopDetector {
     high_ctx_single_probe_streak: usize,
     /// 当前连续段内是否已发出过一次高上下文效率软提醒。
     high_ctx_nudged: bool,
+    /// 最近已提交的有效文本文件读取（有界 32 条）。
+    recent_reads: VecDeque<ReadObservation>,
+    /// 两阶段重复读取状态（独立于精确循环 `warned`）。
+    read_phase: ReadRepeatPhase,
+    /// 上一次观察到的工作目录（切换目录时清窗口）。
+    last_cwd: Option<PathBuf>,
 }
 
 impl DoomLoopDetector {
@@ -56,6 +116,9 @@ impl DoomLoopDetector {
             warned: false,
             high_ctx_single_probe_streak: 0,
             high_ctx_nudged: false,
+            recent_reads: VecDeque::with_capacity(REPEATED_READ_HISTORY_LIMIT),
+            read_phase: ReadRepeatPhase::default(),
+            last_cwd: None,
         }
     }
 
@@ -65,6 +128,13 @@ impl DoomLoopDetector {
         self.warned = false;
         self.high_ctx_single_probe_streak = 0;
         self.high_ctx_nudged = false;
+        self.reset_repeated_reads();
+    }
+
+    /// 仅清空高上下文重复读取保护状态（不影响精确重复检测）。
+    fn reset_repeated_reads(&mut self) {
+        self.recent_reads.clear();
+        self.read_phase = ReadRepeatPhase::default();
     }
 
     /// 记录一次工具调用并返回警告或熔断决策；合法轮询调用直接豁免。
@@ -127,12 +197,15 @@ impl DoomLoopDetector {
         LoopAction::Continue
     }
 
-    /// 检查本步已结算的一组调用；先在某一步注入 `<system-update>` 纠偏，若后续步仍不收敛则硬熔断。
+    /// 检查本步已结算的一组调用；先在某一步注入 `<system-update>` 纠偏，若后续步仍不收敛则硬熔断；
+    /// 在高上下文 Build 主会话下额外执行两阶段重复读取无进展保护（先提醒，持续重复才暂停）。
     pub(super) fn observe_step(
         &mut self,
         calls: &[ReadyToolCall],
         context: &mut ModelContext,
-    ) -> Option<&'static str> {
+        live_mcp: Option<&crate::mcp::McpToolSnapshot>,
+    ) -> StepObservation {
+        let step_reads = context.take_step_read_observations();
         let warned_before_step = self.warned;
         let mut saw_break = false;
         let mut last_break_tool: Option<&str> = None;
@@ -149,7 +222,7 @@ impl DoomLoopDetector {
         }
         if saw_break {
             if warned_before_step {
-                return Some(TOOL_CALL_LOOP_CODE);
+                return StepObservation::Break(TOOL_CALL_LOOP_CODE);
             }
             let message = pending_warning.unwrap_or_else(|| {
                 let tool = last_break_tool.unwrap_or("tool");
@@ -161,16 +234,29 @@ impl DoomLoopDetector {
             });
             self.warned = true;
             context.push_user_context(crate::chat::agent::wrap_system_update(&message));
-            return None;
+            return StepObservation::Continue;
         }
-        let had_warning = pending_warning.is_some();
+        let mut had_warning = pending_warning.is_some();
         if let Some(message) = pending_warning {
             self.warned = true;
             context.push_user_context(crate::chat::agent::wrap_system_update(&message));
         } else if !self.has_active_repetition() {
             self.warned = false;
         }
-        // 高上下文区连续单发排错/探测微循环软提醒（仅提醒一次，不熔断，且不与死循环告警同歩双发）。
+
+        // 高上下文 Build 主会话两阶段重复读取保护（独立于精确循环 `warned`）。
+        if let Some(obs) = self.observe_repeated_reads(calls, &step_reads, context, live_mcp) {
+            match obs {
+                RepeatedReadOutcome::Pause => {
+                    return StepObservation::Pause(REPEATED_READ_PAUSE_REASON);
+                }
+                RepeatedReadOutcome::Warned => {
+                    had_warning = true;
+                }
+            }
+        }
+
+        // 高上下文区连续单发排错/探测微循环软提醒（仅提醒一次，不熔断，且不与死循环/重复读告警同歩双发）。
         let is_single_probe = calls.len() == 1
             && matches!(
                 calls[0].name.as_str(),
@@ -195,6 +281,116 @@ impl DoomLoopDetector {
         } else {
             self.high_ctx_single_probe_streak = 0;
             self.high_ctx_nudged = false;
+        }
+        StepObservation::Continue
+    }
+
+    /// 评估高上下文 Build 主会话的同版本区间重复读取。
+    fn observe_repeated_reads(
+        &mut self,
+        calls: &[ReadyToolCall],
+        step_reads: &std::collections::HashMap<String, ReadObservation>,
+        context: &mut ModelContext,
+        live_mcp: Option<&crate::mcp::McpToolSnapshot>,
+    ) -> Option<RepeatedReadOutcome> {
+        let in_scope = context.work_mode == WorkMode::Build
+            && !context.is_subagent()
+            && context.request.purpose == RequestPurpose::Chat
+            && context.predicted_next_tokens() >= HIGH_CONTEXT_MICRO_LOOP_TOKENS;
+        if !in_scope {
+            self.reset_repeated_reads();
+            self.last_cwd = Some(context.cwd.clone());
+            return None;
+        }
+        if self.last_cwd.as_deref() != Some(context.cwd.as_path()) {
+            self.reset_repeated_reads();
+            self.last_cwd = Some(context.cwd.clone());
+        }
+
+        // 本步起始阶段冻结：同一步多条读合并决策，不因单个批次连续触发两阶段。
+        let started_warned = matches!(self.read_phase, ReadRepeatPhase::Warned { .. });
+        let mut reset_during_step = false;
+        for call in calls {
+            let is_non_resetting_probe = matches!(
+                call.name.as_str(),
+                "read" | "search" | "glob" | "mcp_search"
+            ) || is_confirmed_read_only_mcp_call(call, live_mcp);
+            if !is_non_resetting_probe {
+                self.reset_repeated_reads();
+                reset_during_step = true;
+                continue;
+            }
+            if call.name != "read" {
+                continue;
+            }
+            let Some(obs) = step_reads.get(&call.call_id) else {
+                continue;
+            };
+            let prior: Vec<(u64, u64)> = self
+                .recent_reads
+                .iter()
+                .filter(|prev| prev.path == obs.path && prev.version == obs.version)
+                .map(|prev| (prev.start_line, prev.end_line))
+                .collect();
+            let covered = union_overlap_lines(&prior, obs.start_line, obs.end_line);
+            let is_repeat = u128::from(covered) * 5 >= u128::from(obs.line_count()) * 4;
+            if self.recent_reads.len() == REPEATED_READ_HISTORY_LIMIT {
+                self.recent_reads.pop_front();
+            }
+            self.recent_reads.push_back(obs.clone());
+
+            match &mut self.read_phase {
+                ReadRepeatPhase::Collecting { window } => {
+                    if window.len() == REPEATED_READ_WARN_WINDOW {
+                        window.pop_front();
+                    }
+                    window.push_back(is_repeat);
+                }
+                ReadRepeatPhase::Warned { window } => {
+                    if window.len() < REPEATED_READ_PAUSE_WINDOW {
+                        window.push(is_repeat);
+                    }
+                }
+            }
+        }
+
+        if reset_during_step {
+            return None;
+        }
+        if !started_warned {
+            if let ReadRepeatPhase::Collecting { window } = &self.read_phase
+                && window.len() == REPEATED_READ_WARN_WINDOW
+            {
+                let repeats = window.iter().filter(|&&r| r).count();
+                if repeats >= REPEATED_READ_WARN_THRESHOLD {
+                    self.read_phase = ReadRepeatPhase::Warned {
+                        window: Vec::with_capacity(REPEATED_READ_PAUSE_WINDOW),
+                    };
+                    let msg = format!(
+                        "{repeats} of your last {REPEATED_READ_WARN_WINDOW} reads substantially overlap earlier reads of the same file versions. \
+                         Use the evidence already gathered, take the next concrete action, or explain the blocker. \
+                         Continued overlap may pause this turn."
+                    );
+                    context.push_user_context(crate::chat::agent::wrap_system_update(&msg));
+                    return Some(RepeatedReadOutcome::Warned);
+                }
+            }
+            return None;
+        }
+
+        if let ReadRepeatPhase::Warned { window } = &self.read_phase
+            && window.len() >= REPEATED_READ_PAUSE_WINDOW
+        {
+            let repeats = window
+                .iter()
+                .take(REPEATED_READ_PAUSE_WINDOW)
+                .filter(|&&r| r)
+                .count();
+            if repeats >= REPEATED_READ_PAUSE_THRESHOLD {
+                return Some(RepeatedReadOutcome::Pause);
+            }
+            // 已收敛：重置为全新收集窗口，避免同批残留样本再次触发。
+            self.read_phase = ReadRepeatPhase::default();
         }
         None
     }
@@ -221,6 +417,43 @@ impl DoomLoopDetector {
         }
         false
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RepeatedReadOutcome {
+    Warned,
+    Pause,
+}
+
+/// 计算 `prior` 中所有闭区间与 `[start, end]` 交集的并集总行数（排序合并，零按行分配）。
+pub(super) fn union_overlap_lines(prior: &[(u64, u64)], start: u64, end: u64) -> u64 {
+    if end < start {
+        return 0;
+    }
+    let mut clipped: Vec<(u64, u64)> = prior
+        .iter()
+        .filter_map(|&(ps, pe)| {
+            let s = ps.max(start);
+            let e = pe.min(end);
+            (s <= e).then_some((s, e))
+        })
+        .collect();
+    if clipped.is_empty() {
+        return 0;
+    }
+    clipped.sort_unstable();
+    let mut total = 0u64;
+    let (mut cur_s, mut cur_e) = clipped[0];
+    for (s, e) in clipped.into_iter().skip(1) {
+        if s <= cur_e.saturating_add(1) {
+            cur_e = cur_e.max(e);
+        } else {
+            total = total.saturating_add(cur_e.saturating_sub(cur_s).saturating_add(1));
+            cur_s = s;
+            cur_e = e;
+        }
+    }
+    total.saturating_add(cur_e.saturating_sub(cur_s).saturating_add(1))
 }
 
 /// 豁免合法轮询等待调用：`wait_agent` 与空 `chars` 的 `write_stdin`。
