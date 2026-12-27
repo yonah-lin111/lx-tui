@@ -5,6 +5,7 @@ const usageState = {
   rangePreset: 'today',
   customStart: '',
   customEnd: '',
+  agent: '',
   provider: '',
   model: '',
   workspaceId: '',
@@ -93,15 +94,28 @@ function resolveTimeRange(preset, customStart, customEnd) {
   return {startTime: undefined, endTime: undefined, granularity: 'day'};
 }
 
-function buildFilterParams(range) {
+function formatAgentLabel(agent) {
+  switch (String(agent || 'lx')) {
+    case 'lx': return 'lx';
+    case 'claude_code': return 'Claude Code';
+    case 'codex': return 'Codex';
+    case 'opencode': return 'OpenCode';
+    case 'antigravity': return 'Antigravity';
+    default: return String(agent || '--');
+  }
+}
+
+function buildFilterParams(range, forceSync) {
   return {
     startTime: range.startTime,
     endTime: range.endTime,
     granularity: range.granularity,
+    agent: usageState.agent || undefined,
     provider: usageState.provider || undefined,
     model: usageState.model || undefined,
     workspaceId: usageState.workspaceId || undefined,
-    sessionId: usageState.sessionId || undefined
+    sessionId: usageState.sessionId || undefined,
+    sync: forceSync ? '1' : undefined
   };
 }
 
@@ -144,6 +158,7 @@ function usageRefreshLoadingPlaceholders() {
   const logsBtn = document.getElementById('tab-btn-logs');
   const modelsBtn = document.getElementById('tab-btn-models');
   const providersBtn = document.getElementById('tab-btn-providers');
+  const agentsBtn = document.getElementById('tab-btn-agents');
   const pageInfo = document.getElementById('pagination-info');
   if (trendSub) { trendSub.textContent = t('Stacked token volume and USD cost over time'); }
   if (modelsSub) { modelsSub.textContent = t('Top 8 by cost'); }
@@ -151,6 +166,7 @@ function usageRefreshLoadingPlaceholders() {
   if (logsBtn) { logsBtn.textContent = tf('Request Logs ({count})', {count: 0}); }
   if (modelsBtn) { modelsBtn.textContent = tf('Model Stats ({count})', {count: 0}); }
   if (providersBtn) { providersBtn.textContent = tf('Provider Stats ({count})', {count: 0}); }
+  if (agentsBtn) { agentsBtn.textContent = tf('Agent Stats ({count})', {count: 0}); }
   if (pageInfo) { pageInfo.textContent = tf('Page {page} of {total} · {count} requests', {page: 1, total: 1, count: 0}); }
 }
 
@@ -172,13 +188,14 @@ function isUsageViewActive() {
   return !!section && section.classList.contains('active');
 }
 
-async function loadUsageDashboard() {
+async function loadUsageDashboard(options) {
+  const forceSync = !!(options && options.forceSync);
   const reqId = ++usageState.requestSeq;
   usageState.loading = true;
   setStatusIndicator('loading');
   const range = resolveTimeRange(usageState.rangePreset, usageState.customStart, usageState.customEnd);
-  const baseParams = buildFilterParams(range);
-  const logParams = Object.assign({}, baseParams, {
+  const baseParams = buildFilterParams(range, forceSync);
+  const logParams = Object.assign({}, buildFilterParams(range, false), {
     page: usageState.page,
     pageSize: usageState.pageSize
   });
@@ -525,7 +542,8 @@ function syncUsageTableTabState() {
   for (const [tabKey, id] of [
     ['logs', 'tab-btn-logs'],
     ['models', 'tab-btn-models'],
-    ['providers', 'tab-btn-providers']
+    ['providers', 'tab-btn-providers'],
+    ['agents', 'tab-btn-agents']
   ]) {
     const btn = document.getElementById(id);
     if (!btn) { continue; }
@@ -542,13 +560,16 @@ function renderTableSection() {
   const logPage = usageState.logPage || {rows: [], total: 0, page: 1, pageSize: usageState.pageSize};
   const models = Array.isArray(overview.models) ? overview.models : [];
   const providers = Array.isArray(overview.providers) ? overview.providers : [];
+  const agents = Array.isArray(overview.agents) ? overview.agents : [];
 
   const logsBtn = document.getElementById('tab-btn-logs');
   const modelsBtn = document.getElementById('tab-btn-models');
   const providersBtn = document.getElementById('tab-btn-providers');
+  const agentsBtn = document.getElementById('tab-btn-agents');
   if (logsBtn) { logsBtn.textContent = tf('Request Logs ({count})', {count: formatNumber(logPage.total || 0)}); }
   if (modelsBtn) { modelsBtn.textContent = tf('Model Stats ({count})', {count: formatNumber(models.length)}); }
   if (providersBtn) { providersBtn.textContent = tf('Provider Stats ({count})', {count: formatNumber(providers.length)}); }
+  if (agentsBtn) { agentsBtn.textContent = tf('Agent Stats ({count})', {count: formatNumber(agents.length)}); }
 
   syncUsageTableTabState();
 
@@ -560,6 +581,8 @@ function renderTableSection() {
     renderPaginationBar(logPage);
   } else if (usageState.activeTab === 'models') {
     renderModelsTable(container, models);
+  } else if (usageState.activeTab === 'agents') {
+    renderAgentsTable(container, agents);
   } else {
     renderProvidersTable(container, providers);
   }
@@ -592,6 +615,7 @@ function renderLogsTable(container, logPage) {
   container.replaceChildren();
   const headers = [
     {label: t('Time')},
+    {label: t('Agent')},
     {label: t('Purpose')},
     {label: t('Provider')},
     {label: t('Model')},
@@ -625,6 +649,11 @@ function renderLogsTable(container, logPage) {
     const status = String(row.status || 'success');
 
     tr.appendChild(domEl('td', 'cell-muted', formatTimestamp(createdAt)));
+
+    const agentKey = String(row.agent || 'lx');
+    const agentTd = domEl('td');
+    agentTd.appendChild(domEl('span', 'agent-badge agent-' + agentKey, formatAgentLabel(agentKey)));
+    tr.appendChild(agentTd);
 
     const purposeTd = domEl('td');
     purposeTd.appendChild(domEl('span', 'purpose-badge purpose-' + purpose, t(purpose)));
@@ -723,6 +752,58 @@ function renderProvidersTable(container, providers) {
   container.appendChild(table);
 }
 
+function renderAgentsTable(container, agents) {
+  container.replaceChildren();
+  const headers = [
+    {label: t('Agent')},
+    {label: t('Requests'), numeric: true},
+    {label: t('Fresh Input'), numeric: true},
+    {label: t('Output'), numeric: true},
+    {label: t('Cache Read'), numeric: true},
+    {label: t('Cache Write'), numeric: true},
+    {label: t('Cache Hit Rate'), numeric: true},
+    {label: t('Total Tokens'), numeric: true},
+    {label: t('Cost'), numeric: true},
+    {label: t('Avg Cost'), numeric: true}
+  ];
+  const {table, tbody} = buildTable(headers);
+  if (!agents.length) {
+    appendEmptyRow(tbody, headers.length);
+    container.appendChild(table);
+    return;
+  }
+  for (const a of agents) {
+    const tr = domEl('tr', 'agent-row-clickable');
+    const agentKey = String(a.agent || 'lx');
+    const input = Number(a.inputTokens || 0);
+    const cr = Number(a.cacheReadTokens || 0);
+    const cw = Number(a.cacheWriteTokens || 0);
+    const freshIn = Math.max(0, input - cr - cw);
+    const hitRate = input > 0 ? (cr / input) * 100 : null;
+
+    const agentTd = domEl('td');
+    agentTd.appendChild(domEl('span', 'agent-badge agent-' + agentKey, formatAgentLabel(agentKey)));
+    tr.appendChild(agentTd);
+    tr.appendChild(domEl('td', 'num', formatNumber(a.requestCount)));
+    tr.appendChild(domEl('td', 'num', formatNumber(freshIn)));
+    tr.appendChild(domEl('td', 'num', formatNumber(a.outputTokens)));
+    tr.appendChild(domEl('td', 'num', formatNumber(cr)));
+    tr.appendChild(domEl('td', 'num', formatNumber(cw)));
+    tr.appendChild(domEl('td', 'num', formatPercent(hitRate, 1)));
+    tr.appendChild(domEl('td', 'num', formatNumber(a.totalTokens)));
+    tr.appendChild(domEl('td', 'num', formatUsd(a.totalCostUsd)));
+    tr.appendChild(domEl('td', 'num', formatUsd(a.avgCostPerRequestUsd)));
+    tr.addEventListener('click', () => {
+      usageState.agent = agentKey;
+      usageState.page = 1;
+      syncUsageAgentControls();
+      loadUsageDashboard();
+    });
+    tbody.appendChild(tr);
+  }
+  container.appendChild(table);
+}
+
 function renderPaginationBar(logPage) {
   const total = Number((logPage && logPage.total) || 0);
   const page = Number((logPage && logPage.page) || usageState.page || 1);
@@ -757,12 +838,20 @@ function updateAutoRefresh(intervalMs) {
   }
 }
 
+function syncUsageAgentControls() {
+  for (const btn of document.querySelectorAll('#usage-agent-group .range-btn[data-agent]')) {
+    const isCurrent = (btn.dataset.agent || '') === usageState.agent;
+    btn.classList.toggle('active', isCurrent);
+    btn.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+  }
+}
+
 function syncUsageRangeControls() {
   const startInput = document.getElementById('custom-start');
   const endInput = document.getElementById('custom-end');
   if (startInput && usageState.customStart) { startInput.value = usageState.customStart; }
   if (endInput && usageState.customEnd) { endInput.value = usageState.customEnd; }
-  for (const btn of document.querySelectorAll('#view-usage .range-btn')) {
+  for (const btn of document.querySelectorAll('#view-usage .range-btn[data-range]')) {
     const isCurrent = (btn.dataset.range || 'today') === usageState.rangePreset;
     btn.classList.toggle('active', isCurrent);
     btn.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
@@ -780,12 +869,14 @@ function usageFocusDateFromHome(dateKey) {
   usageState.rangePreset = 'custom';
   usageState.customStart = day;
   usageState.customEnd = day;
+  usageState.agent = '';
   usageState.provider = '';
   usageState.model = '';
   usageState.workspaceId = '';
   usageState.sessionId = '';
   usageState.activeTab = 'logs';
   usageState.page = 1;
+  syncUsageAgentControls();
   syncUsageRangeControls();
   syncUsageTableTabState();
   if (usageState.overview) { renderTableSection(); }
@@ -835,7 +926,17 @@ function initUsageDashboard() {
     });
   }
 
-  for (const btn of document.querySelectorAll('#view-usage .range-btn')) {
+  for (const btn of document.querySelectorAll('#usage-agent-group .range-btn[data-agent]')) {
+    btn.addEventListener('click', () => {
+      usageState.agent = btn.dataset.agent || '';
+      usageState.page = 1;
+      syncUsageAgentControls();
+      loadUsageDashboard();
+    });
+  }
+  syncUsageAgentControls();
+
+  for (const btn of document.querySelectorAll('#view-usage .range-btn[data-range]')) {
     btn.addEventListener('click', () => {
       const preset = btn.dataset.range || 'today';
       usageState.rangePreset = preset;
@@ -897,7 +998,7 @@ function initUsageDashboard() {
 
   const refreshBtn = document.getElementById('refresh-btn');
   if (refreshBtn) {
-    refreshBtn.addEventListener('click', () => loadUsageDashboard());
+    refreshBtn.addEventListener('click', () => loadUsageDashboard({forceSync: true}));
   }
 
   for (const tabBtn of document.querySelectorAll('.usage-tabs .provider-tab')) {

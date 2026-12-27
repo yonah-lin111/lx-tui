@@ -1593,6 +1593,14 @@
   <section id="view-usage" class="web-view" aria-label="Usage" data-i18n-aria>
     <div class="usage-shell">
       <section class="usage-controls" aria-label="Usage controls" data-i18n-aria>
+        <div id="usage-agent-group" class="range-group agent-group" role="group" aria-label="Agent source" data-i18n-aria>
+          <button type="button" class="range-btn active" data-agent="" aria-pressed="true" data-i18n>All</button>
+          <button type="button" class="range-btn" data-agent="lx" aria-pressed="false">lx</button>
+          <button type="button" class="range-btn" data-agent="claude_code" aria-pressed="false">Claude Code</button>
+          <button type="button" class="range-btn" data-agent="codex" aria-pressed="false">Codex</button>
+          <button type="button" class="range-btn" data-agent="opencode" aria-pressed="false">OpenCode</button>
+          <button type="button" class="range-btn" data-agent="antigravity" aria-pressed="false">Antigravity</button>
+        </div>
         <div class="range-group" role="group" aria-label="Time range" data-i18n-aria>
           <button type="button" class="range-btn active" data-range="today" aria-pressed="true" data-i18n>Today</button>
           <button type="button" class="range-btn" data-range="7d" aria-pressed="false" data-i18n>7d</button>
@@ -1704,6 +1712,7 @@
           <button type="button" class="provider-tab active" data-tab="logs" id="tab-btn-logs" role="tab" aria-selected="true">Request Logs (0)</button>
           <button type="button" class="provider-tab" data-tab="models" id="tab-btn-models" role="tab" aria-selected="false">Model Stats (0)</button>
           <button type="button" class="provider-tab" data-tab="providers" id="tab-btn-providers" role="tab" aria-selected="false">Provider Stats (0)</button>
+          <button type="button" class="provider-tab" data-tab="agents" id="tab-btn-agents" role="tab" aria-selected="false">Agent Stats (0)</button>
         </div>
 
         <div id="table-container" class="table-wrap" role="tabpanel"></div>
