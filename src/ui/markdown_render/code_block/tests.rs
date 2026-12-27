@@ -136,7 +136,9 @@ fn empty_lang_and_indented_code_block_fallback_to_text_label() {
     );
     for (expected_idx, header) in headers.iter().enumerate() {
         assert!(
-            header.text().starts_with(&format!("│ {DEFAULT_CODE_LANG} "))
+            header
+                .text()
+                .starts_with(&format!("│ {DEFAULT_CODE_LANG} "))
                 && header.text().ends_with(" [c] │"),
             "默认语言应左对齐、复制按钮右对齐：{:?}",
             header.text()
@@ -218,7 +220,9 @@ fn soft_wrapped_code_lines_and_blank_lines_prepend_left_bar_on_every_row() {
         );
     }
     assert!(
-        body_lines.iter().any(|line| line.text() == "│            │"),
+        body_lines
+            .iter()
+            .any(|line| line.text() == "│            │"),
         "空代码行也应保留左右边框与等宽空白"
     );
 }
@@ -253,7 +257,11 @@ fn code_blocks_have_one_blank_line_only_below_surrounding_text() {
 fn consecutive_code_blocks_share_a_single_blank_line_and_edges_stay_tight() {
     // 消息以代码块开头：不在顶边前补空行（首行要承载步骤标记）。
     let lines = render_wrapped_code_blocks("```rust\nlet a = 1;\n```", 20);
-    assert_eq!(lines.len(), 5, "起始代码块：顶边 / 头部 / 分割 / 代码 / 底边");
+    assert_eq!(
+        lines.len(),
+        5,
+        "起始代码块：顶边 / 头部 / 分割 / 代码 / 底边"
+    );
     assert_eq!(lines[0].code, Some(CodeLineKind::TopBorder));
     assert_eq!(lines[4].code, Some(CodeLineKind::BottomBorder));
 
@@ -262,7 +270,11 @@ fn consecutive_code_blocks_share_a_single_blank_line_and_edges_stay_tight() {
         render_wrapped_code_blocks("```rust\nlet a = 1;\n```\n\n```rust\nlet b = 2;\n```", 20);
     assert_eq!(lines.len(), 11, "5 + 1空行 + 5");
     assert_eq!(lines[5].width(), 0, "相邻代码块之间恰好一行空行");
-    assert_eq!(lines[9].text(), "│ let b = 2;       │", "第二个代码块正文紧接分割线");
+    assert_eq!(
+        lines[9].text(),
+        "│ let b = 2;       │",
+        "第二个代码块正文紧接分割线"
+    );
 
     // 缩进代码块同样只在下方留一行空行。
     let lines = render_wrapped_code_blocks("before\n\n    indented\n\nafter", 20);

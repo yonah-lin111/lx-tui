@@ -369,14 +369,12 @@ fn sticky_hit_for_view(
         && code.rect.contains((column, row).into())
     {
         let content = history::content_rect(code.rect);
-        let gutter = u16::try_from(history::STEP_GUTTER).unwrap_or(2);
+        let gutter = history::STEP_GUTTER;
         let code_x = content.x.saturating_add(gutter);
         let code_w = usize::from(content.width.saturating_sub(gutter));
         if code_w > 0 {
             let layout = crate::ui::markdown_render::code_block::build_header_layout(
-                &code.lang,
-                code_w,
-                None,
+                &code.lang, code_w, None,
             );
             let btn_start = code_x.saturating_add(layout.button_cols.0);
             let btn_end = code_x.saturating_add(layout.button_cols.1);

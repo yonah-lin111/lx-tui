@@ -91,22 +91,10 @@ pub(crate) fn scan_from_db_path(
     let mut seen_msg_ids: HashSet<String> = HashSet::new();
     // V2 优先，再扫 V1，实现混合库无漏扫且 V2 优先去重。
     if has_v2 {
-        scan_table_pair(
-            &conn,
-            true,
-            workspaces,
-            &mut seen_msg_ids,
-            &mut out.rows,
-        );
+        scan_table_pair(&conn, true, workspaces, &mut seen_msg_ids, &mut out.rows);
     }
     if has_v1 {
-        scan_table_pair(
-            &conn,
-            false,
-            workspaces,
-            &mut seen_msg_ids,
-            &mut out.rows,
-        );
+        scan_table_pair(&conn, false, workspaces, &mut seen_msg_ids, &mut out.rows);
     }
 
     out.cursors.push(ExternalSyncCursor {

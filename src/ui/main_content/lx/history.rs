@@ -491,11 +491,13 @@ fn view_source_inner(
             let scroll_2 = scroll_for(body_after_2.height);
             let prompt_still_valid = chosen_prompt.is_none()
                 || sticky_candidate(source.messages, &view.messages, scroll_2).is_some();
-            let summary_still_valid = sticky::summary_at(&snapshot.summary_expanded_ranges, scroll_2)
-                .is_some_and(|second| {
-                    second.message_index == first_summary.message_index
-                        && second.anchor_step == first_summary.anchor_step
-                });
+            let summary_still_valid =
+                sticky::summary_at(&snapshot.summary_expanded_ranges, scroll_2).is_some_and(
+                    |second| {
+                        second.message_index == first_summary.message_index
+                            && second.anchor_step == first_summary.anchor_step
+                    },
+                );
             if prompt_still_valid && summary_still_valid {
                 let summary_y = area.y.saturating_add(reserved);
                 view.body = body_after_2;

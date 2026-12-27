@@ -317,9 +317,7 @@ fn extract_user_model_setting(content: &str) -> Option<String> {
     let marker = " to ";
     let idx = content.rfind(marker)?;
     let tail = content[idx + marker.len()..].trim();
-    let end = tail
-        .find(['\n', '<', '.', ';'])
-        .unwrap_or(tail.len());
+    let end = tail.find(['\n', '<', '.', ';']).unwrap_or(tail.len());
     let candidate = tail[..end].trim().trim_matches('`').trim();
     (!candidate.is_empty() && !candidate.eq_ignore_ascii_case("unknown"))
         .then(|| candidate.to_string())

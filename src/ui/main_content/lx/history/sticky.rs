@@ -358,10 +358,7 @@ pub(crate) fn sticky_rect(view: &HistoryView) -> Option<StickyRow> {
 }
 
 /// 在已排序且互不重叠的 `ranges` 中定位覆盖 `scroll` 的代码块区间（`[body_start, block_end)`）。
-pub(super) fn code_block_at(
-    ranges: &[CodeBlockRange],
-    scroll: usize,
-) -> Option<&CodeBlockRange> {
+pub(super) fn code_block_at(ranges: &[CodeBlockRange], scroll: usize) -> Option<&CodeBlockRange> {
     let idx = ranges
         .partition_point(|range| range.body_start <= scroll)
         .checked_sub(1)?;
@@ -392,7 +389,7 @@ pub(crate) fn render_sticky_code(buf: &mut Buffer, row: &StickyCodeRow) {
             cell.set_style(Style::default());
         }
     }
-    let gutter = u16::try_from(super::STEP_GUTTER).unwrap_or(2);
+    let gutter = super::STEP_GUTTER;
     if content.width <= gutter {
         return;
     }

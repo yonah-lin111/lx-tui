@@ -325,9 +325,7 @@ fn parse_codex_file(
                     current_service_tier.as_deref(),
                     created_at_ms / 1000,
                 );
-                let workspace_id = cwd
-                    .as_deref()
-                    .and_then(|c| workspaces.match_workspace(c));
+                let workspace_id = cwd.as_deref().and_then(|c| workspaces.match_workspace(c));
 
                 rows.push(ExternalUsageRow {
                     agent: UsageAgent::Codex,

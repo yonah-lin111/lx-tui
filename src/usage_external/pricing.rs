@@ -131,10 +131,7 @@ pub(crate) fn lookup_rates(raw_model: &str) -> Option<ModelRatesPerMillion> {
         }
         "claude-sonnet-5" => Some(ModelRatesPerMillion::new(2.0, 10.0, 0.20, 2.50)),
         "claude-haiku-5-5" => Some(ModelRatesPerMillion::new(0.10, 0.50, 0.01, 0.125)),
-        "claude-sonnet-4-6"
-        | "claude-sonnet-4-5"
-        | "claude-sonnet-4"
-        | "claude-3-5-sonnet"
+        "claude-sonnet-4-6" | "claude-sonnet-4-5" | "claude-sonnet-4" | "claude-3-5-sonnet"
         | "claude-3-7-sonnet" => Some(ModelRatesPerMillion::new(3.0, 15.0, 0.30, 3.75)),
         "claude-haiku-4-5" => Some(ModelRatesPerMillion::new(1.0, 5.0, 0.10, 1.25)),
         "claude-opus-4" | "claude-opus-4-1" => {
@@ -162,11 +159,7 @@ pub(crate) fn lookup_rates(raw_model: &str) -> Option<ModelRatesPerMillion> {
             Some(ModelRatesPerMillion::new(1.75, 14.0, 0.175, 0.0))
         }
         "gpt-5.2-pro" => Some(ModelRatesPerMillion::new(21.0, 168.0, 0.0, 0.0)),
-        "gpt-5.1"
-        | "gpt-5.1-codex"
-        | "gpt-5.1-codex-max"
-        | "gpt-5.1-codex-mini"
-        | "gpt-5"
+        "gpt-5.1" | "gpt-5.1-codex" | "gpt-5.1-codex-max" | "gpt-5.1-codex-mini" | "gpt-5"
         | "gpt-5-codex" => Some(ModelRatesPerMillion::new(1.25, 10.0, 0.125, 0.0)),
         "gpt-5-mini" => Some(ModelRatesPerMillion::new(0.25, 2.0, 0.025, 0.0)),
         "gpt-5-nano" => Some(ModelRatesPerMillion::new(0.05, 0.40, 0.005, 0.0)),
@@ -284,7 +277,10 @@ fn codex_speed_multiplier(
     service_tier: Option<&str>,
     created_at_secs: i64,
 ) -> f64 {
-    match service_tier.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    match service_tier
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
         Some("priority" | "fast") => 2.0,
         Some("ultrafast") => {
             if matches!(normalized_model, "gpt-6.2-astra" | "gpt-6.2-sol")
@@ -323,8 +319,7 @@ pub(crate) fn calculate_codex_cost(
         .saturating_sub(clamped_cr)
         .saturating_sub(clamped_cw);
 
-    let long_ctx =
-        total_input > CODEX_LONG_CONTEXT_THRESHOLD && codex_supports_tiers(&normalized);
+    let long_ctx = total_input > CODEX_LONG_CONTEXT_THRESHOLD && codex_supports_tiers(&normalized);
     let in_mult = if long_ctx { 2.0 } else { 1.0 };
     let out_mult = if long_ctx { 1.5 } else { 1.0 };
     let speed_mult = if codex_supports_tiers(&normalized) {

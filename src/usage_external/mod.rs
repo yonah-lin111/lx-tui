@@ -58,7 +58,7 @@ impl WorkspaceMatcher {
                 (!norm.is_empty()).then_some((norm, ws_id))
             })
             .collect();
-        entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        entries.sort_by_key(|b| std::cmp::Reverse(b.0.len()));
         Self { entries }
     }
 
@@ -139,12 +139,8 @@ pub fn sync_external_usage(db: &Database, force: bool) -> ExternalSyncReport {
     report
 }
 
-fn run_agent<F>(
-    db: &Database,
-    agent: UsageAgent,
-    report: &mut ExternalSyncReport,
-    scan_fn: F,
-) where
+fn run_agent<F>(db: &Database, agent: UsageAgent, report: &mut ExternalSyncReport, scan_fn: F)
+where
     F: FnOnce(&HashMap<String, ExternalSyncCursor>) -> ScanOutput,
 {
     let cursors = match db.load_external_sync_cursors(agent) {
@@ -205,7 +201,11 @@ pub(crate) fn parse_rfc3339_or_epoch_ms(val: &Value) -> Option<i64> {
 /// 零依赖 RFC3339 时间戳解析器（支持 `YYYY-MM-DDTHH:MM:SS(.fff)?(Z|±HH:MM)`），返回 Unix 毫秒。
 fn parse_rfc3339_ms(s: &str) -> Option<i64> {
     let bytes = s.as_bytes();
-    if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b' ') {
+    if bytes.len() < 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+    {
         return None;
     }
     let year: i64 = s.get(0..4)?.parse().ok()?;

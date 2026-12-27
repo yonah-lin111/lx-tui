@@ -15,10 +15,8 @@ impl TempDir {
     fn new() -> std::io::Result<Self> {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "lx-tui-usage-ext-test-{}-{id}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("lx-tui-usage-ext-test-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path)?;
         Ok(Self(path))
@@ -74,8 +72,7 @@ fn claude_scanner_dedups_streaming_chunks_handles_subagents_and_1h_cache() {
     assert_eq!(main_row.insert.tokens.input, 800);
     assert_eq!(main_row.insert.tokens.output, 80);
     // claude-sonnet-4-6: in=3, out=15, cr=0.30, cw=3.75 (100*1 + 100*1.6 = 260 计费写缓存)
-    let expected_cost =
-        (100.0 * 3.0 + 80.0 * 15.0 + 500.0 * 0.30 + 260.0 * 3.75) / 1_000_000.0;
+    let expected_cost = (100.0 * 3.0 + 80.0 * 15.0 + 500.0 * 0.30 + 260.0 * 3.75) / 1_000_000.0;
     assert!(approx_eq(
         main_row.insert.rates.total_cost_usd.expect("cost"),
         expected_cost
@@ -102,7 +99,12 @@ fn claude_scanner_dedups_streaming_chunks_handles_subagents_and_1h_cache() {
 #[test]
 fn codex_scanner_handles_last_usage_delta_dedup_and_long_context_fast_pricing() {
     let dir = TempDir::new().expect("tempdir");
-    let sess_dir = dir.path().join("sessions").join("2026").join("12").join("20");
+    let sess_dir = dir
+        .path()
+        .join("sessions")
+        .join("2026")
+        .join("12")
+        .join("20");
     fs::create_dir_all(&sess_dir).expect("mkdir");
     let log_path = sess_dir.join("rollout-abc.jsonl");
 
@@ -180,7 +182,10 @@ fn opencode_scanner_reads_mixed_v1_v2_readonly_and_prefers_reported_cost() {
     // fresh(100) + cr(300) + cw(50) = 450; output(40) + reasoning(20) = 60
     assert_eq!(m1.insert.tokens.input, 450);
     assert_eq!(m1.insert.tokens.output, 60);
-    assert!(approx_eq(m1.insert.rates.total_cost_usd.expect("cost"), 0.25));
+    assert!(approx_eq(
+        m1.insert.rates.total_cost_usd.expect("cost"),
+        0.25
+    ));
     assert_eq!(m1.insert.duration_ms, Some(800));
 
     let m2 = out
@@ -262,7 +267,11 @@ fn antigravity_scanner_dedups_roots_recovers_protobuf_model_and_applies_aliases(
 
     let roots = vec![cli_root.join("brain"), std_root.join("brain")];
     let out = antigravity::scan_from_roots(&roots, &HashMap::new());
-    assert_eq!(out.rows.len(), 2, "同 session_id 不双计，step 1 与 step 2 共 2 条");
+    assert_eq!(
+        out.rows.len(),
+        2,
+        "同 session_id 不双计，step 1 与 step 2 共 2 条"
+    );
 
     let s1 = out
         .rows
@@ -294,9 +303,7 @@ fn antigravity_scanner_dedups_roots_recovers_protobuf_model_and_applies_aliases(
     let db = Database::open_in_memory().expect("db");
     db.upsert_external_usage_batch(&out.rows, &out.cursors)
         .expect("upsert");
-    let stats = db
-        .usage_agent_stats(&UsageQuery::default())
-        .expect("stats");
+    let stats = db.usage_agent_stats(&UsageQuery::default()).expect("stats");
     assert_eq!(stats.len(), 1);
     assert_eq!(stats[0].agent, "antigravity");
     assert_eq!(stats[0].request_count, 2);

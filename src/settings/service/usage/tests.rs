@@ -491,7 +491,9 @@ async fn usage_api_supports_agent_filter_agents_endpoint_and_rejects_invalid_age
     // 1. 非法 agent 参数返回 422
     let bad = request(
         port,
-        &get(&format!("/api/usage/overview?token={token}&agent=invalid_bot")),
+        &get(&format!(
+            "/api/usage/overview?token={token}&agent=invalid_bot"
+        )),
     )
     .await;
     assert_eq!(status(&bad), 422);

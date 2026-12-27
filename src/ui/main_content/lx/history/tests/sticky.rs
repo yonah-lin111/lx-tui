@@ -712,7 +712,11 @@ fn sticky_code_block_stacks_below_prompt_and_renders_aligned_header() {
     let code_md = format!("Intro line\n\n```rust\n{body}\n```\n\nOutro line");
     let mut lx = Lx::new();
     lx.chat.messages = vec![
-        message("user", "complete", vec![text_part("Show me a rust snippet")]),
+        message(
+            "user",
+            "complete",
+            vec![text_part("Show me a rust snippet")],
+        ),
         message("assistant", "complete", vec![text_part(&code_md)]),
     ];
     lx.chat.follow_bottom = false;
