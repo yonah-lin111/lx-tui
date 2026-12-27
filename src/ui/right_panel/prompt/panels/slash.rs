@@ -247,10 +247,10 @@ fn slash_row(
                 let badge = entry.priority.as_str();
                 let badge_style = style::todo_priority_badge(entry.priority, entry.status);
                 let prefix_style = style::todo_group_connector(entry.status);
-                // 未完成与进行中正文均保持默认色（仅 `[~]` 高亮黄色），已完成压暗。
+                // 未完成与进行中正文均保持默认色（仅 `[~]` 高亮黄色），已完成压暗并加删除线。
                 let text_style = match entry.status {
                     TodoStatus::Todo | TodoStatus::InProgress => style::text(),
-                    TodoStatus::Done => style::todo_status_done(),
+                    TodoStatus::Done => style::todo_text_done(),
                 };
                 // 首行固定前缀宽度：`"[ ] "(4) + "P1 "(3) = 7` 列；若放得下 `bind_tag`，再预留 `1 + bind_tag.width()`。
                 let head_fixed = status.width() + 1 + badge.width() + 1;

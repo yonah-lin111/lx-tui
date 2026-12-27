@@ -91,7 +91,6 @@ pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
 /// 组内统计快照（对齐 `opencode-v2` `activity_summary`：仅对已完成项单调计数，避免标题宽度频繁跳动）。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SummaryStats {
-    is_write_group: bool,
     thought_done: usize,
     skill_done: usize,
     read_done: usize,
@@ -125,6 +124,19 @@ fn push_named_count(buckets: &mut Vec<(String, usize)>, key: String) {
     }
 }
 
+/// 累计写工具增删行数；仅在成功完成态标记 `counts_unknown`，避免失败/中断写调用拖出 `(?）`。
+fn accumulate_write_diff(stats: &mut SummaryStats, call: &ToolCallView, status: ToolStatus) {
+    let Some(s) = call.summary.as_deref() else {
+        return;
+    };
+    if s.counts_known {
+        stats.added_lines = stats.added_lines.saturating_add(s.added.unwrap_or(0));
+        stats.removed_lines = stats.removed_lines.saturating_add(s.removed.unwrap_or(0));
+    } else if status == ToolStatus::Completed {
+        stats.counts_unknown = true;
+    }
+}
+
 fn collect_stats(
     source: HistorySource<'_>,
     message_index: usize,
@@ -154,9 +166,6 @@ fn collect_stats(
                 }
             }
             AssistantStepView::Tool { call, .. } => {
-                if crate::app::state::lx::chat::is_write_collapsible_tool_name(&call.name) {
-                    stats.is_write_group = true;
-                }
                 stats.hook_count += message
                     .visible_tool_hooks(&call.call_id)
                     .into_iter()
@@ -218,29 +227,11 @@ fn collect_stats(
                         "curr_time" => stats.curr_time_done += 1,
                         "edit" | "apply_patch" => {
                             stats.edit_done += 1;
-                            if let Some(s) = call.summary.as_deref() {
-                                if s.counts_known {
-                                    stats.added_lines =
-                                        stats.added_lines.saturating_add(s.added.unwrap_or(0));
-                                    stats.removed_lines =
-                                        stats.removed_lines.saturating_add(s.removed.unwrap_or(0));
-                                } else {
-                                    stats.counts_unknown = true;
-                                }
-                            }
+                            accumulate_write_diff(&mut stats, call, status);
                         }
                         "write" => {
                             stats.write_done += 1;
-                            if let Some(s) = call.summary.as_deref() {
-                                if s.counts_known {
-                                    stats.added_lines =
-                                        stats.added_lines.saturating_add(s.added.unwrap_or(0));
-                                    stats.removed_lines =
-                                        stats.removed_lines.saturating_add(s.removed.unwrap_or(0));
-                                } else {
-                                    stats.counts_unknown = true;
-                                }
-                            }
+                            accumulate_write_diff(&mut stats, call, status);
                         }
                         name if crate::mcp::is_mcp_or_resource_tool(name) => {
                             push_named_count(&mut stats.mcp_servers, mcp_server_name(call));
@@ -267,11 +258,10 @@ fn collect_stats(
 }
 
 /// 计算大折叠左侧箭头前缀与样式：
-/// - 折叠态字形为 `» `（普通活动组）或 `± `（写操作组），展开态恒为 `« `；
+/// - 折叠态恒为 `» `，展开态恒为 `« `；
 /// - 静态 / 完成 / 动画冻结：压暗 `style::muted()`；
 /// - 运行中且动画推进中：复用 `STEP_BREATH_TICKS` 节拍，仅在亮粗与压暗间颜色闪烁。
 fn summary_prefix(
-    is_write_group: bool,
     expanded: bool,
     running: bool,
     loading_frame: usize,
@@ -279,8 +269,6 @@ fn summary_prefix(
 ) -> (&'static str, Style) {
     let glyph = if expanded {
         text::agent::SUMMARY_EXPANDED_PREFIX
-    } else if is_write_group {
-        text::agent::WRITE_SUMMARY_COLLAPSED_PREFIX
     } else {
         text::agent::SUMMARY_COLLAPSED_PREFIX
     };
@@ -399,16 +387,13 @@ fn build_parts(
     let stats = collect_stats(source, message_index, first_step, count);
     let body = compose_summary_body(&stats)?;
     let (prefix, prefix_style) = summary_prefix(
-        stats.is_write_group,
         expanded,
         stats.any_running,
         source.chat.loading_frame,
         animated && source.animating,
     );
     let mut tail = Vec::new();
-    if stats.is_write_group
-        && (stats.added_lines > 0 || stats.removed_lines > 0 || stats.counts_unknown)
-    {
+    if stats.added_lines > 0 || stats.removed_lines > 0 || stats.counts_unknown {
         if stats.added_lines > 0 || stats.removed_lines > 0 {
             tail.push(Segment::new(" ", style::muted()));
             tail.push(Segment::new(

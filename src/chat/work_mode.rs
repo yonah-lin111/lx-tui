@@ -606,7 +606,7 @@ pub fn render_plan_mode_context_with_tools(
          Workflow:\n\
          1. Explore the codebase inside Plan mode before designing; use `ask` only when genuine requirements or approach choices need user input.\n\
          2. Bind plan documents via `enter_plan(bound_docs=[...])` if writing `.md`/`.txt` files, then write/update them (or prepare a concise proposal).\n\
-         3. Once ready for user sign-off, call `request_build` and end your turn. Never ask for plan approval in plain text or via `ask` — only `request_build` opens the host approval panel and transitions to Build mode.\n\
+         3. Once your Q&A discussion converges on an actionable implementation plan (or bound plan docs are ready), proactively call `request_build` and end your turn to open the host approval/build options panel. Never ask in plain text \"ready to implement?\" or use `ask` for plan approval — use `ask` only while genuine ambiguities remain, and `request_build` once ready for Build sign-off.\n\
          </plan_mode>"
     )
 }
@@ -819,6 +819,46 @@ pub fn build_approved_execution_prompt(
         format!("{BUILD_APPROVED_OPEN_TAG}>")
     } else {
         format!("{BUILD_APPROVED_OPEN_TAG} {}>", attrs.join(" "))
+    };
+    format!("{open}\n{}\n{BUILD_APPROVED_CLOSE_TAG}", lines.join("\n"))
+}
+
+/// 构造从 Plan 多轮 Q&A（无正式 `request_build` 提案）直接切 Build 实施的首轮英文指令。
+/// 复用 `<build_approved>` 系统标签，使历史列表自动渲染为统一的 `◆ Build approved` 系统卡片。
+pub fn build_plan_context_execution_prompt(
+    bound_docs: &[String],
+    custom_message: Option<&str>,
+    compacted: bool,
+) -> String {
+    let mut lines = Vec::new();
+    if compacted {
+        lines.push(
+            "Switched to Build mode after compacting the Plan discussion. Implement the agreed plan based on the compacted summary and any referenced plan documents."
+                .to_string(),
+        );
+    } else {
+        lines.push(
+            "Switched to Build mode from the Plan discussion. Implement the agreed plan based on the Q&A and design decisions above."
+                .to_string(),
+        );
+    }
+    if !bound_docs.is_empty() {
+        lines.push(
+            "Reviewed plan documents (read and follow these files as the source of truth):"
+                .to_string(),
+        );
+        for path in bound_docs {
+            lines.push(format!("- {path}"));
+        }
+    }
+    if let Some(msg) = custom_message.map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(String::new());
+        lines.push(format!("Additional user instructions:\n{msg}"));
+    }
+    let open = if compacted {
+        format!("{BUILD_APPROVED_OPEN_TAG} compacted=\"true\">")
+    } else {
+        format!("{BUILD_APPROVED_OPEN_TAG}>")
     };
     format!("{open}\n{}\n{BUILD_APPROVED_CLOSE_TAG}", lines.join("\n"))
 }

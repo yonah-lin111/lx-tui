@@ -30,8 +30,8 @@ pub use loading::{
     LOADING_LABEL_MIN_DWELL_MS, LOADING_TOKEN_SAMPLE_INTERVAL_MS, LoadingDisplayState, LoadingPhase,
 };
 pub use queries::{
-    SUMMARY_SLOT_PREFIX, SummaryGroupKind, SummaryGroupSpan, is_summary_collapsible_tool_name,
-    is_write_collapsible_tool_name, summary_anchor_key, summary_slot,
+    SUMMARY_SLOT_PREFIX, SummaryGroupSpan, is_summary_collapsible_tool_name, is_write_tool_name,
+    summary_anchor_key, summary_slot,
 };
 pub use shell::{PendingShell, QueuedSubmission, UserShellView};
 pub use steer::{PendingAsyncAnswer, PendingSteer, SteerBatch, build_batch};

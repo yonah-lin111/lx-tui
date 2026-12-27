@@ -206,8 +206,15 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         };
         let body_style = text_style(*status);
         if !prefix.trim().is_empty() {
-            // 圆点前缀跟随正文色（Done 压暗）：选区与复制永不覆盖 `"• "`。
-            paint_text_in(buf, block_x, y, prefix, body_style, paint_area.right());
+            // 圆点前缀跟随状态压暗但不加删除线：选区与复制永不覆盖 `"• "`。
+            paint_text_in(
+                buf,
+                block_x,
+                y,
+                prefix,
+                bullet_style(*status),
+                paint_area.right(),
+            );
         }
         let text_x = block_x.saturating_add(visual.text_offset());
         let selected = selection.and_then(|selection| selection.row_range(start + offset));
@@ -598,11 +605,19 @@ fn status_style(status: TodoStatus) -> Style {
     }
 }
 
-fn text_style(status: TodoStatus) -> Style {
-    // 未完成与进行中正文保持默认色（仅分割线 `[~]` 高亮黄色），已完成压暗。
+fn bullet_style(status: TodoStatus) -> Style {
+    // 圆点前缀：已完成压暗不加删除线，其余保持默认正文色。
     match status {
         TodoStatus::Todo | TodoStatus::InProgress => style::text(),
         TodoStatus::Done => style::todo_status_done(),
+    }
+}
+
+fn text_style(status: TodoStatus) -> Style {
+    // 未完成与进行中正文保持默认色（仅分割线 `[~]` 高亮黄色），已完成压暗并加删除线。
+    match status {
+        TodoStatus::Todo | TodoStatus::InProgress => style::text(),
+        TodoStatus::Done => style::todo_text_done(),
     }
 }
 

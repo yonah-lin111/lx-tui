@@ -245,7 +245,7 @@ fn standalone_thought_is_not_collapsed() {
         vec![part(0, timed_reasoning_part("solo", 1_000, 1_320))],
         vec![
             part(0, timed_reasoning_part("before", 1_000, 1_320)),
-            gen_tool(1, "e1", "edit"),
+            gen_tool(1, "a1", "ask"),
             part(2, timed_reasoning_part("after", 2_000, 2_320)),
         ],
         vec![
@@ -265,8 +265,6 @@ fn standalone_thought_is_not_collapsed() {
 fn non_collapsible_tools_stay_expanded_and_split_groups() {
     let area = Rect::new(0, 0, 80, 20);
     let breakers = [
-        ("edit", text::agent::VERB_TOOL_EDIT),
-        ("write", text::agent::VERB_TOOL_WRITE),
         ("ask", text::agent::VERB_TOOL_ASK),
         ("update_plan", text::agent::VERB_UPDATE_PLAN),
         ("spawn_agent", "Spawn"),
@@ -504,7 +502,7 @@ fn write_stdin_and_mcp_resources_and_independent_groups() {
 
     for sep in [
         part(1, text_part("Key finding:\n- divider")),
-        gen_tool(1, "e1", "edit"),
+        gen_tool(1, "a1", "ask"),
     ] {
         let mut lx_two = lx_with(vec![msg(
             "m3",
@@ -913,7 +911,7 @@ fn three_surface_click_routing_toggles_summary_groups() {
 }
 
 #[test]
-fn absorbed_short_commentary_renders_muted_inside_expanded_summary_while_findings_stay_bright() {
+fn visible_text_between_tools_always_stays_outside_summary_groups() {
     let mut lx = Lx::default();
     lx.chat.messages = vec![msg(
         "m-commentary",
@@ -931,30 +929,21 @@ fn absorbed_short_commentary_renders_muted_inside_expanded_summary_while_finding
 
     let rect = Rect::new(0, 0, 64, 24);
 
-    // 1. 折叠态：首句方向、多行关键发现与最终回复独立可见；夹在工具间的短独白收进首组摘要行。
+    // 1. 折叠态：所有可见正文（含工具间的短句）均保持独立可见，不吸进大折叠。
     let collapsed_rows = render_lines(&lx, rect);
-    assert!(
-        collapsed_rows
-            .iter()
-            .any(|r| r.contains("Checking file first.")),
-        "首句方向说明必须保持独立可见: {collapsed_rows:?}"
-    );
-    assert!(
-        collapsed_rows.iter().any(|r| r.contains("Key findings:")),
-        "多行/列表关键发现必须保持独立可见: {collapsed_rows:?}"
-    );
-    assert!(
-        collapsed_rows.iter().any(|r| r.contains("All done.")),
-        "最终回答必须保持独立可见: {collapsed_rows:?}"
-    );
-    assert!(
-        !collapsed_rows
-            .iter()
-            .any(|r| r.contains("Searching callers next.")),
-        "工具间短独白在折叠态下应被 ToolSummary 吸收隐藏: {collapsed_rows:?}"
-    );
+    for visible in [
+        "Checking file first.",
+        "Searching callers next.",
+        "Key findings:",
+        "All done.",
+    ] {
+        assert!(
+            collapsed_rows.iter().any(|r| r.contains(visible)),
+            "可见正文必须保持独立可见，避免流式先露出再被吸回闪现: {visible} in {collapsed_rows:?}"
+        );
+    }
 
-    // 2. 展开首组：组内被吸收的短独白呈 DIM 压暗 + 展开浅灰底；首句、独立关键发现与最终回复保持标准正文色且无展开底色。
+    // 2. 展开首组：所有正文保持标准正文色且不沾染大折叠展开底色。
     assert!(lx.chat.toggle_summary_group("m-commentary", "c1"));
     let expanded_buf = render_buf(&lx, rect);
     let expanded_rows: Vec<String> = (0..rect.height)
@@ -972,28 +961,15 @@ fn absorbed_short_commentary_renders_muted_inside_expanded_summary_while_finding
         .expect("summary bg");
     let body_fg = crate::ui::style::md_read_body().fg.expect("body fg");
 
-    let absorbed_y = rect.y + find_row("Searching callers next.") as u16;
-    let dot = expanded_buf.cell((rect.x, absorbed_y)).expect("dot cell");
-    let ch = expanded_buf
-        .cell((rect.x + 2, absorbed_y))
-        .expect("body cell");
-    assert!(
-        dot.modifier.contains(Modifier::DIM),
-        "展开组内短独白圆点应压暗"
-    );
-    assert!(
-        ch.modifier.contains(Modifier::DIM),
-        "展开组内短独白正文应压暗"
-    );
-    assert_eq!(ch.bg, summary_bg, "展开组内短独白应带展开底色");
-
-    for standalone in ["Checking file first.", "Key findings:", "All done."] {
+    for standalone in [
+        "Checking file first.",
+        "Searching callers next.",
+        "Key findings:",
+        "All done.",
+    ] {
         let y = rect.y + find_row(standalone) as u16;
         let ch = expanded_buf.cell((rect.x + 2, y)).expect("standalone cell");
-        assert_eq!(
-            ch.fg, body_fg,
-            "独立首句/关键发现/最终正文应保持标准正文色: {standalone}"
-        );
+        assert_eq!(ch.fg, body_fg, "独立正文应保持标准正文色: {standalone}");
         assert!(
             !ch.modifier.contains(Modifier::DIM),
             "独立正文不得被压暗: {standalone}"

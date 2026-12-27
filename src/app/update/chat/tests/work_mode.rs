@@ -742,6 +742,7 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
     };
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.clear();
         target.lx.work_mode = WorkMode::Plan;
         target.lx.work_mode_epoch = 1;
         target.lx.chat.session_id = Some("sess-compact-1".into());
@@ -757,7 +758,7 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
         else {
             panic!("BuildReview panel must open");
         };
-        assert_eq!(panel.options.len(), 3);
+        assert_eq!(panel.options.len(), 4);
         assert_eq!(
             panel.options[0].kind,
             BuildReviewOptionKind::CompactAndBuild
@@ -766,7 +767,11 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
             panel.options[1].kind,
             BuildReviewOptionKind::ApproveAndBuild
         );
-        assert_eq!(panel.options[2].kind, BuildReviewOptionKind::StayInPlan);
+        assert_eq!(
+            panel.options[2].kind,
+            BuildReviewOptionKind::ReturnToBuildEmpty
+        );
+        assert_eq!(panel.options[3].kind, BuildReviewOptionKind::StayInPlan);
         assert!(panel.options[0].label.contains("78% used"));
     }
 
@@ -779,6 +784,23 @@ fn build_review_panel_passes_context_usage_and_dispatches_compact_and_build_deci
             decision: BuildReviewDecision::CompactAndBuild,
             ..
         }
+    )));
+
+    // 输入框有附言时（如 `/build\n...` 留下的草稿），确认发出 CompactAndBuildWithMessage。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("focus core\nadd tests");
+    crate::app::update::chat::work_mode::open_build_review_panel(&mut state, pane, req.clone());
+    state.effects.clear();
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ResolveBuildReview {
+            decision: BuildReviewDecision::CompactAndBuildWithMessage { message },
+            ..
+        } if message == "focus core\nadd tests"
     )));
 
     // 正在压缩时拒绝重复触发 CompactAndBuild 并弹窗格内 toast。
@@ -894,5 +916,226 @@ fn build_review_stay_in_plan_then_send_does_not_reopen_panel() {
     assert!(
         state.pane_anywhere(pane).expect("pane").lx.slash.is_none(),
         "仅在模型重新调用 request_build 时才应再弹出 Build Approval 面板"
+    );
+}
+
+#[test]
+fn multiline_plan_and_build_commands_submit_and_preserve_notes() {
+    let mut state = ready_state("work-mode-multiline-slash");
+    let pane = focus_pane(&state);
+
+    // 1. `/plan\n多行任务` 在 Build 下切入 Plan 并发送多行正文
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("/plan\nfirst line\nsecond line");
+    assert!(crate::app::update::try_send(&mut state, pane));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.work_mode,
+        WorkMode::Plan
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::BeginChatTurn { draft, .. } if draft == "first line\nsecond line"
+    )));
+
+    // 2. `line 1\n/plan` 与 `line 1\n/build` 按普通消息发送，不拦截为命令
+    state.effects.clear();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("line 1\n/build");
+    assert!(!crate::app::update::chat::work_mode::try_submit_work_mode_command(&mut state, pane));
+
+    // 3. `/build\n多行附言` 在 Plan 下打开面板并剥离 `/build`、保留多行附言作草稿
+    let req = BuildReviewRequest {
+        request_id: "rev-ml-1".into(),
+        session_id: "sess-ml-1".into(),
+        epoch: 1,
+        title: "Multiline build note".into(),
+        body: ReviewBody::Proposal {
+            text: "Plan".into(),
+        },
+        content_version: "verml1234567".into(),
+    };
+    {
+        let t = state.pane_mut_anywhere(pane).expect("pane");
+        t.lx.pending_build_review = Some(req);
+        t.lx.replace_input("/build\nfocus core\nadd tests");
+    }
+    assert!(crate::app::update::chat::work_mode::try_submit_work_mode_command(&mut state, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(matches!(target.lx.slash, Some(SlashPanel::BuildReview(_))));
+    assert_eq!(target.lx.input, "focus core\nadd tests");
+}
+
+#[test]
+fn shift_tab_switches_modes_opens_qa_four_option_panel_and_confirms_active_item() {
+    use crate::app::actions::LxInput;
+    use crate::app::state::ChatMessageView;
+    use crate::app::update::apply_lx_input;
+
+    let mut state = ready_state("work-mode-shift-tab-qa");
+    let pane = focus_pane(&state);
+
+    // 1. Build 模式下按 Shift+Tab 直接切入 Plan 并保留草稿
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("draft note");
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    {
+        let t = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(t.lx.work_mode, WorkMode::Plan);
+        assert_eq!(t.lx.input, "draft note");
+        assert!(t.lx.slash.is_none());
+    }
+
+    // 2. Plan 模式下讨论多轮 Q&A（无正式 request_build，甚至含未提交 bound_docs）后按 Shift+Tab 弹出 4 项选择面板
+    {
+        let t = state.pane_mut_anywhere(pane).expect("pane");
+        t.lx.chat.messages.push(ChatMessageView {
+            id: "m-qa-1".into(),
+            sequence: 1,
+            kind: "chat".into(),
+            role: "user".into(),
+            status: "complete".into(),
+            turn_index: 1,
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: None,
+        });
+        t.lx.plan_bound_docs = vec!["docs/feature/qa/design.md".into()];
+    }
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    {
+        let t = state.pane_anywhere(pane).expect("pane");
+        let Some(SlashPanel::BuildReview(panel)) = t.lx.slash.as_ref() else {
+            panic!("Shift+Tab in Plan with Q&A must open BuildReview panel");
+        };
+        assert!(!panel.is_empty_plan());
+        assert_eq!(panel.options.len(), 4);
+        assert_eq!(
+            panel.options[0].kind,
+            BuildReviewOptionKind::BuildFromPlanContext
+        );
+        assert_eq!(
+            panel.options[1].kind,
+            BuildReviewOptionKind::CompactAndBuildFromPlanContext
+        );
+        assert_eq!(
+            panel.options[2].kind,
+            BuildReviewOptionKind::ReturnToBuildEmpty
+        );
+        assert_eq!(panel.options[3].kind, BuildReviewOptionKind::StayInPlan);
+        assert_eq!(t.lx.input, "draft note");
+    }
+
+    // 3. 面板已打开时再按 Shift+Tab 直接确认当前高亮项（BuildFromPlanContext），切 Build 并发送带附言的 <build_approved>
+    state.effects.clear();
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.work_mode, WorkMode::Build);
+    assert!(target.lx.slash.is_none());
+    assert!(target.lx.plan_bound_docs.is_empty());
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::BeginChatTurn { draft, .. }
+            if draft.contains("<build_approved>")
+                && draft.contains("docs/feature/qa/design.md")
+                && draft.contains("draft note")
+    )));
+}
+
+#[test]
+fn plan_context_compact_and_switch_only_options_work_cleanly() {
+    use crate::app::state::ChatMessageView;
+
+    let mut state = ready_state("work-mode-qa-compact-switch-only");
+    let pane = focus_pane(&state);
+    {
+        let t = state.pane_mut_anywhere(pane).expect("pane");
+        t.lx.work_mode = WorkMode::Plan;
+        t.lx.work_mode_epoch = 2;
+        t.lx.chat.session_id = Some("sess-qa-compact".into());
+        t.lx.chat.status.context_limit = Some(100_000);
+        t.lx.chat.status.input_tokens = Some(52_000); // 52% >= 40%
+        t.lx.chat.messages.push(ChatMessageView {
+            id: "m-1".into(),
+            sequence: 1,
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "complete".into(),
+            turn_index: 1,
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: None,
+        });
+        t.lx.replace_input("focus tests");
+    }
+
+    // >= 40% 时第 1 项为 CompactAndBuildFromPlanContext
+    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(&mut state, pane));
+    state.effects.clear();
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.work_mode,
+        WorkMode::Plan,
+        "压缩完成前仍停留在 Plan 模式"
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::CompactAndBuildFromPlanContext {
+            session_id,
+            epoch: 2,
+            custom_message: Some(msg),
+            ..
+        } if session_id == "sess-qa-compact" && msg == "focus tests"
+    )));
+
+    // 选第 3 项 Switch to Build only：不发新轮、保留草稿并切回 Build
+    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(&mut state, pane));
+    if let Some(SlashPanel::BuildReview(panel)) = state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .slash
+        .as_mut()
+    {
+        panel.window.active = 2;
+    }
+    state.effects.clear();
+    assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.work_mode, WorkMode::Build);
+    assert_eq!(target.lx.input, "focus tests");
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::BeginChatTurn { .. }))
     );
 }

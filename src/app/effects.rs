@@ -270,6 +270,15 @@ pub enum Effect {
         operation_id: String,
         decision: crate::chat::work_mode::BuildReviewDecision,
     },
+    /// 无正式 `request_build` 提案时（多轮 Plan Q&A），先在 Plan 模式下跑 `/compact`，
+    /// 压缩完成后由事件层自动切回 Build 并派发实施轮次。
+    CompactAndBuildFromPlanContext {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        epoch: u64,
+        bound_docs: Vec<String>,
+        custom_message: Option<String>,
+    },
     /// 通知守护进程从 DB 重新广播会话工作模式与待审状态，使同会话多客户端实时同步。
     NotifyDaemonWorkModeSync { session_id: String },
     /// 手动 `/cd` 切换会话工作目录（由事件层在后台解析目录并同步落库/状态/Toast）。

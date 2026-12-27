@@ -19,6 +19,40 @@ fn renders_text_and_skips_wide_spacers() {
 }
 
 #[test]
+fn terminal_maps_strikeout_and_dim_modifiers() {
+    let mut terminal = Terminal::new(24, 2);
+    terminal.feed("\x1b[2m[x] \x1b[9m完成done\x1b[0m \x1b[8;9mhid\x1b[0m plain".as_bytes());
+    terminal.start_selection(0, 4);
+    terminal.update_selection(0, 9);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 24, 2));
+    render_terminal(Rect::new(0, 0, 24, 2), &mut buf, &terminal, false);
+
+    // `[x] ` 仅 DIM，不带删除线。
+    assert!(buf[(0, 0)].modifier.contains(Modifier::DIM));
+    assert!(!buf[(0, 0)].modifier.contains(Modifier::CROSSED_OUT));
+
+    // 宽字符 `完` 占列 4..6：主格保留 DIM + CROSSED_OUT + REVERSED，续格保持 Skip。
+    assert_eq!(buf[(4, 0)].symbol(), "完");
+    assert!(buf[(4, 0)].modifier.contains(Modifier::DIM));
+    assert!(buf[(4, 0)].modifier.contains(Modifier::CROSSED_OUT));
+    assert!(buf[(4, 0)].modifier.contains(Modifier::REVERSED));
+    assert_eq!(buf[(5, 0)].diff_option, CellDiffOption::Skip);
+
+    // `done` 同时保留 DIM 与 CROSSED_OUT。
+    assert_eq!(buf[(8, 0)].symbol(), "d");
+    assert!(buf[(8, 0)].modifier.contains(Modifier::DIM));
+    assert!(buf[(8, 0)].modifier.contains(Modifier::CROSSED_OUT));
+
+    // HIDDEN + STRIKEOUT 替换为空白且不画可见删除线。
+    assert_eq!(buf[(13, 0)].symbol(), " ");
+    assert!(!buf[(13, 0)].modifier.contains(Modifier::CROSSED_OUT));
+
+    // `plain` 恢复无修饰。
+    assert_eq!(buf[(17, 0)].symbol(), "p");
+    assert!(!buf[(17, 0)].modifier.contains(Modifier::CROSSED_OUT));
+}
+
+#[test]
 fn focused_terminal_returns_cursor_position() {
     let mut terminal = Terminal::new(10, 2);
     terminal.feed(b"ab");

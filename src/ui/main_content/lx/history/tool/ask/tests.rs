@@ -84,10 +84,19 @@ fn answers_are_tree_nodes() {
         panic!("missing ask detail");
     };
     let rendered = tree::layout(&[Section::fixed(nodes(view))], 60).rows;
-    assert_eq!(rendered[0].segments[0].style, style::agent_step_detail());
-    assert_eq!(rendered[0].segments[1].style, style::agent_step_detail());
-    assert_eq!(rendered[1].segments[0].style, style::md_read_body());
-    assert_eq!(rendered[1].segments[1].style, style::md_read_body());
+    assert_eq!(
+        rendered[0].segments[0].style,
+        style::chat_ask_question_prefix()
+    );
+    assert_eq!(
+        rendered[0].segments[1].style,
+        style::chat_ask_question_text()
+    );
+    assert_eq!(
+        rendered[1].segments[0].style,
+        style::chat_ask_answer_prefix()
+    );
+    assert_eq!(rendered[1].segments[1].style, style::chat_ask_answer_text());
 }
 
 #[test]
@@ -144,4 +153,57 @@ fn empty_answers_and_zero_width_do_not_panic() {
         pending: false,
     })));
     assert_eq!(rows(&call, 40, false), 1);
+}
+
+#[test]
+fn qa_colors_use_wheat_gold_question_and_slate_answer_hierarchy() {
+    use ratatui::style::Modifier;
+
+    let mut call = ask();
+    call.detail = Some(Box::new(ToolDetailView::Ask(AskDetailView {
+        questions: vec![
+            AskAnsweredView {
+                id: "layout".into(),
+                header: "Layout".into(),
+                question: "Which layout?".into(),
+                answers: vec!["Split".into()],
+            },
+            AskAnsweredView {
+                id: "extra".into(),
+                header: "Optional".into(),
+                question: "Extra note?".into(),
+                answers: Vec::new(),
+            },
+        ],
+        pending: false,
+    })));
+    let rect = Rect::new(0, 0, 60, rows(&call, 60, false).max(1) as u16);
+    let mut grid = Grid::new(rect);
+    let mut row = 0;
+    draw(&mut grid, rect, 0, &mut row, &call, 0, false, false);
+
+    // 树前缀占 5 列（`  ├─ ` / `  │  ` / `  └─ ` / `     `）：
+    // Row 1: `Q1: Which layout?` -> Q1: 与题干统一深麦黄，前缀加粗、题干不加粗
+    assert_eq!(grid.cell(5, 1).ch, 'Q');
+    assert_eq!(grid.cell(5, 1).style, style::chat_ask_question_prefix());
+    assert!(grid.cell(5, 1).style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(grid.cell(9, 1).ch, 'W');
+    assert_eq!(grid.cell(9, 1).style, style::chat_ask_question_text());
+    assert!(!grid.cell(9, 1).style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(grid.cell(5, 1).style.fg, grid.cell(9, 1).style.fg);
+
+    // Row 2: `A1: Split` -> A1: 与回答统一深岩灰，前缀加粗、回答不加粗
+    assert_eq!(grid.cell(5, 2).ch, 'A');
+    assert_eq!(grid.cell(5, 2).style, style::chat_ask_answer_prefix());
+    assert!(grid.cell(5, 2).style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(grid.cell(9, 2).ch, 'S');
+    assert_eq!(grid.cell(9, 2).style, style::chat_ask_answer_text());
+    assert!(!grid.cell(9, 2).style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(grid.cell(5, 2).style.fg, grid.cell(9, 2).style.fg);
+
+    // Row 4: `A2: (no answer)` -> A2: 深岩灰加粗，(no answer) 压暗 muted()
+    assert_eq!(grid.cell(5, 4).ch, 'A');
+    assert_eq!(grid.cell(5, 4).style, style::chat_ask_answer_prefix());
+    assert_eq!(grid.cell(9, 4).ch, '(');
+    assert_eq!(grid.cell(9, 4).style, style::chat_ask_no_answer());
 }

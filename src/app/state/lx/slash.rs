@@ -23,8 +23,9 @@ pub use move_ws::{
 };
 pub use openclaw::{AUTOMATION_COMMANDS, openclaw_command_entries};
 pub use parse::{
-    active_argument_hint, active_argument_hint_for, parse_btw_command, parse_cd_command,
-    parse_rename_command, parse_report_command, parse_review_command, slash_trigger,
+    active_argument_hint, active_argument_hint_for, parse_btw_command, parse_build_command,
+    parse_cd_command, parse_plan_command, parse_rename_command, parse_report_command,
+    parse_review_command, slash_trigger,
 };
 pub(crate) use parse::{alias_prefix_score, command_score};
 pub use permission::{PermissionPicker, permission_candidates};

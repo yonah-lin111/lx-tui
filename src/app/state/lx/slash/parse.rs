@@ -46,9 +46,9 @@ pub(crate) fn alias_prefix_score(alias: &str, query: &str) -> Option<u32> {
     alias.starts_with(query).then_some(800)
 }
 
-/// 行首命令位置判定：当前段落首个非空字符是 `/` 且光标不在围栏代码块内。
+/// 全文首行首词命令位置判定：仅当光标位于首行（前方无换行）、首个非空字符是 `/` 且不在围栏代码块内时触发。
 ///
-/// 输入 `/model` 并确认后消费整条命令，不写入草稿或 DB。
+/// 输入 `/model` 并确认后消费整条命令，不写入草稿或 DB；第 2 行起输入 `/plan` 等不会误弹命令面板。
 pub fn slash_trigger(input: &str, cursor: usize) -> Option<String> {
     if cursor > input.len() || !input.is_char_boundary(cursor) {
         return None;
@@ -58,11 +58,12 @@ pub fn slash_trigger(input: &str, cursor: usize) -> Option<String> {
     if crate::app::prompt::list::in_fence(input, cursor) {
         return None;
     }
-    // 命令面板只在行首命令位置：当前光标所在行的前缀（含换行前内容）。
-    let line_start = before.rfind('\n').map_or(0, |offset| offset + 1);
-    let line_prefix = &input[line_start..cursor];
+    // lx 聊天斜杠命令只认全文首行首词；光标前存在换行（含裸 `\r`）即处于第 2+ 行，永不触发 `/` 候选面板。
+    if before.contains('\n') || before.contains('\r') {
+        return None;
+    }
     // 行首前导空白（空格或 Tab）后必须是 `/`，且命令词内部不含空白（输入空格即进入命令参数区，关闭候选面板）。
-    let trimmed_prefix = line_prefix.trim_start_matches([' ', '\t']);
+    let trimmed_prefix = before.trim_start_matches([' ', '\t']);
     if !trimmed_prefix.starts_with('/') || trimmed_prefix.contains(char::is_whitespace) {
         return None;
     }
@@ -107,6 +108,28 @@ pub fn active_argument_hint_for(input: &str, allow_report: bool) -> Option<&'sta
     } else {
         None
     }
+}
+
+/// 仅当全文首行首个非空词为 `/<cmd>`（允许行首空格或 Tab，禁止前导换行），
+/// 且其后为空或任意空白（空格 / Tab / 换行）时匹配；返回剥离命令与首尾空白后的可选多行正文。
+fn parse_head_slash_command<'a>(input: &'a str, cmd: &str) -> Option<Option<&'a str>> {
+    let trimmed = input.trim_start_matches([' ', '\t']);
+    let rest = trimmed.strip_prefix('/')?.strip_prefix(cmd)?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let payload = rest.trim();
+    Some((!payload.is_empty()).then_some(payload))
+}
+
+/// 解析 `/plan [task]`（支持多行正文）：首行首词为 `/plan` 且后接空白（含换行）或结尾时生效。
+pub fn parse_plan_command(input: &str) -> Option<Option<&str>> {
+    parse_head_slash_command(input, SlashCommand::Plan.name())
+}
+
+/// 解析 `/build [note]`（支持多行附言）：首行首词为 `/build` 且后接空白（含换行）或结尾时生效。
+pub fn parse_build_command(input: &str) -> Option<Option<&str>> {
+    parse_head_slash_command(input, SlashCommand::Build.name())
 }
 
 /// 解析 `/btw [prompt]`：返回 `(prompt, 是否为裸命令)`。

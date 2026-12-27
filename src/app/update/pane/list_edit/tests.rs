@@ -25,7 +25,9 @@ fn type_lx(state: &mut AppState, text: &str) {
 }
 
 #[test]
-fn lx_tab_and_shift_tab_indent_outdent_list_when_no_panel_open() {
+fn lx_tab_indents_list_while_shift_tab_switches_work_mode_without_outdenting() {
+    use crate::chat::work_mode::WorkMode;
+
     let (mut state, pane) = lx_state();
     type_lx(&mut state, "1. first");
     apply_lx_input(&mut state, LxInput::Newline);
@@ -33,7 +35,7 @@ fn lx_tab_and_shift_tab_indent_outdent_list_when_no_panel_open() {
     apply_lx_input(&mut state, LxInput::Newline);
     type_lx(&mut state, "third");
 
-    // 回到 `2. second` 行缩进
+    // 回到 `2. second` 行按 Tab 缩进仍生效
     apply_lx_input(&mut state, LxInput::Up);
     apply_lx_input(&mut state, LxInput::Tab);
     assert_eq!(
@@ -41,19 +43,17 @@ fn lx_tab_and_shift_tab_indent_outdent_list_when_no_panel_open() {
         "1. first\n  1. second\n2. third"
     );
 
-    // Shift+Tab 反缩进恢复连续编号
+    // 主输入框已移除 Shift+Tab 列表反缩进，改为切换 Plan/Build 并保留草稿
     apply_lx_input(&mut state, LxInput::PrevStep);
-    assert_eq!(
-        state.pane_anywhere(pane).expect("pane").lx.input,
-        "1. first\n2. second\n3. third"
-    );
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.work_mode, WorkMode::Plan);
+    assert_eq!(target.lx.input, "1. first\n  1. second\n2. third");
 
-    // 顶层列表 Shift+Tab 为 no-op
+    // Plan 模式下再按 Shift+Tab 打开 Build 选择面板，草稿保持不变
     apply_lx_input(&mut state, LxInput::PrevStep);
-    assert_eq!(
-        state.pane_anywhere(pane).expect("pane").lx.input,
-        "1. first\n2. second\n3. third"
-    );
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(matches!(target.lx.slash, Some(SlashPanel::BuildReview(_))));
+    assert_eq!(target.lx.input, "1. first\n  1. second\n2. third");
 }
 
 #[test]

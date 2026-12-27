@@ -340,9 +340,19 @@ fn pending_step_uses_crisp_slate_body_color() {
     let mut row = 0;
     draw(&mut grid, rect, 0, &mut row, &call, 0, false);
 
-    // 第 1 行 Completed（灰色）、第 2 行 InProgress（黄色）、第 3 行 Pending（默认）；前 9 列为树前缀 + 状态标记。
+    // 第 1 行 Completed（`[x]` 压暗无删除线，正文压暗+删除线）、第 2 行 InProgress（黄色）、第 3 行 Pending（默认）；前 9 列为树前缀 + 状态标记。
+    let marker_col = 5u16;
+    assert_eq!(grid.cell(marker_col, 1).ch, '[');
+    assert_eq!(grid.cell(marker_col, 1).style, style::todo_status_done());
+    assert!(
+        !grid
+            .cell(marker_col, 1)
+            .style
+            .add_modifier
+            .contains(ratatui::style::Modifier::CROSSED_OUT)
+    );
     let text_col = 9u16;
-    assert_eq!(grid.cell(text_col, 1).style, style::todo_status_done());
+    assert_eq!(grid.cell(text_col, 1).style, style::todo_text_done());
     assert_eq!(grid.cell(text_col, 2).style, style::todo_status_active());
     assert_eq!(
         grid.cell(text_col, 2).style.fg,
@@ -350,6 +360,42 @@ fn pending_step_uses_crisp_slate_body_color() {
     );
     assert_eq!(grid.cell(text_col, 3).ch, 'T');
     assert_eq!(grid.cell(text_col, 3).style, style::text());
+
+    // 已完成长步骤折行续行：正文继续带删除线，但左侧悬挂缩进空白不带删除线。
+    let wrapped_call = plan(
+        vec![(
+            "Completed step with enough words to wrap onto a second line cleanly",
+            PlanStepView::Completed,
+        )],
+        None,
+    );
+    let narrow = 32u16;
+    let wrapped_h = rows(&wrapped_call, narrow, false).max(1) as u16;
+    assert!(wrapped_h >= 3, "窄宽应产生至少两行步骤正文");
+    let wrapped_rect = Rect::new(0, 0, narrow, wrapped_h);
+    let mut wrapped_grid = Grid::new(wrapped_rect);
+    let mut wrapped_row = 0;
+    draw(
+        &mut wrapped_grid,
+        wrapped_rect,
+        0,
+        &mut wrapped_row,
+        &wrapped_call,
+        0,
+        false,
+    );
+    // 续行（row 2）前导悬挂缩进（col 5..9）不含 CROSSED_OUT，正文起列（col 9）含 CROSSED_OUT。
+    for pad_col in 5..9u16 {
+        assert!(
+            !wrapped_grid
+                .cell(pad_col, 2)
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::CROSSED_OUT),
+            "续行缩进空白列 {pad_col} 不应带删除线"
+        );
+    }
+    assert_eq!(wrapped_grid.cell(9, 2).style, style::todo_text_done());
 }
 
 #[test]

@@ -11,7 +11,8 @@ use crate::chat::agent::AgentRole;
 use crate::chat::agent_loop::{EnterPlanOutcome, HostError, RequestBuildOutcome};
 use crate::chat::work_mode::{
     BuildReviewDecision, BuildReviewRequest, EnterPlanArgs, ModeSnapshot, RequestBuildArgs,
-    ReviewBody, WorkMode, build_approved_execution_prompt, verify_bound_documents,
+    ReviewBody, WorkMode, build_approved_execution_prompt, build_plan_context_execution_prompt,
+    verify_bound_documents,
 };
 use crate::db::service::Persistence;
 use crate::db::work_mode::ApproveReviewOutcome;
@@ -51,8 +52,11 @@ pub(super) fn persist_work_mode(
         }
         Err(err) => {
             tracing::warn!(%err, session_id, ?mode, "persist_work_mode failed");
-            // 落库失败必须按 DB 权威状态回滚乐观内存修改，避免 UI 显示与真实模式分裂。
+            // 落库失败必须按 DB 权威状态回滚乐观内存修改，避免 UI 显示与真实模式分裂；
+            // 若同 tick 已为乐观切换入队 BeginChatTurn（如 BuildFromPlanContext），一并撤回并复位 Committing。
+            let mut rolled_back_different = true;
             if let Ok(authoritative) = db.session_work_mode(session_id) {
+                rolled_back_different = authoritative.mode != mode;
                 update::work_mode::sync_work_mode_across_panes(
                     state,
                     session_id,
@@ -63,6 +67,27 @@ pub(super) fn persist_work_mode(
                     Some(authoritative.bound_docs),
                     authoritative.pending_review,
                 );
+            }
+            if rolled_back_different {
+                state.effects.retain(|eff| {
+                    !matches!(
+                        eff,
+                        crate::app::effects::Effect::BeginChatTurn {
+                            pane: p,
+                            session_id: Some(sid),
+                            ..
+                        } if *p == pane && sid == session_id
+                    )
+                });
+                if let Some(target) = state.pane_mut_anywhere(pane)
+                    && target.lx.chat.session_id.as_deref() == Some(session_id)
+                    && matches!(
+                        target.lx.chat.request,
+                        crate::app::state::RequestState::Committing { .. }
+                    )
+                {
+                    target.lx.chat.request = crate::app::state::RequestState::Idle;
+                }
             }
             update::show_lx_toast(
                 state,
@@ -265,12 +290,14 @@ pub(super) fn resolve_build_review(
                     Some(crate::app::state::lx::work_mode::PendingBuildAfterCompact {
                         compact_operation_id,
                         session_id: session_id.to_string(),
-                        request_id: request_id.to_string(),
                         epoch,
-                        content_version: content_version.to_string(),
-                        approval_operation_id: operation_id.to_string(),
-                        review_title: pending.title,
-                        review_body: pending.body,
+                        source: crate::app::state::lx::work_mode::PendingBuildSource::Reviewed {
+                            request_id: request_id.to_string(),
+                            content_version: content_version.to_string(),
+                            approval_operation_id: operation_id.to_string(),
+                            review_title: pending.title,
+                            review_body: pending.body,
+                        },
                         custom_message,
                     });
             }
@@ -278,6 +305,149 @@ pub(super) fn resolve_build_review(
         }
         BuildReviewDecision::StayInPlan | BuildReviewDecision::ReturnToBuildEmpty => false,
     }
+}
+
+/// 无正式 `request_build` 提案时（多轮 Plan Q&A / 未提交绑定文档）：先在 Plan 模式下启动 `/compact`，
+/// 压缩完成后由 `compact.rs` 调用 `finalize_direct_build_from_plan` 自动切 Build 并派发实施轮次。
+pub(super) fn start_compact_and_build_from_plan_context(
+    state: &mut AppState,
+    pane: PaneId,
+    session_id: &str,
+    epoch: u64,
+    bound_docs: Vec<String>,
+    custom_message: Option<String>,
+) -> bool {
+    let prev_compact_op = state
+        .pane_anywhere(pane)
+        .and_then(|t| t.lx.compact.running.clone());
+    update::compact_command(state, pane);
+    let compact_op_id = state
+        .pane_anywhere(pane)
+        .and_then(|t| t.lx.compact.running.clone())
+        .filter(|op| prev_compact_op.as_deref() != Some(op.as_str()));
+    let Some(compact_operation_id) = compact_op_id else {
+        return true;
+    };
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        if custom_message.is_some() {
+            target.lx.clear();
+        }
+        target.lx.pending_build_after_compact =
+            Some(crate::app::state::lx::work_mode::PendingBuildAfterCompact {
+                compact_operation_id,
+                session_id: session_id.to_string(),
+                epoch,
+                source: crate::app::state::lx::work_mode::PendingBuildSource::DirectPlanContext {
+                    bound_docs,
+                },
+                custom_message,
+            });
+    }
+    true
+}
+
+/// 压缩完成后（无正式 `request_build` 提案路径）：核验 epoch 与 Plan 态 -> 切回 Build 并持久化 -> 自动派发实施首轮。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finalize_direct_build_from_plan(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    epoch: u64,
+    bound_docs: &[String],
+    custom_message: Option<String>,
+    from_compact: bool,
+) -> bool {
+    let still_valid = state.pane_anywhere(pane).is_some_and(|t| {
+        t.lx.chat.session_id.as_deref() == Some(session_id)
+            && t.lx.work_mode == WorkMode::Plan
+            && t.lx.work_mode_epoch == epoch
+    });
+    if !still_valid {
+        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
+        return false;
+    }
+
+    if !persist_work_mode(
+        state,
+        persistence,
+        pane,
+        session_id,
+        WorkMode::Build,
+        Some(&[]),
+        true,
+    ) {
+        // 无持久化 DB（例如轻量单测或离线内存态）时仍执行本地状态切换。
+        let next_epoch = epoch.saturating_add(1);
+        update::work_mode::sync_work_mode_across_panes(
+            state,
+            session_id,
+            ModeSnapshot {
+                mode: WorkMode::Build,
+                epoch: next_epoch,
+            },
+            Some(Vec::new()),
+            None,
+        );
+    }
+
+    let switched = state
+        .pane_anywhere(pane)
+        .is_some_and(|t| t.lx.work_mode == WorkMode::Build);
+    if !switched {
+        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
+        return true;
+    }
+
+    let prompt =
+        build_plan_context_execution_prompt(bound_docs, custom_message.as_deref(), from_compact);
+    let saved_draft = state.pane_mut_anywhere(pane).and_then(|target| {
+        let draft = (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
+        target.lx.clear();
+        target.lx.import_full_text(&prompt);
+        draft
+    });
+    let dispatched = update::try_send_synthetic(state, pane);
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        if !dispatched {
+            target.lx.clear();
+            let restore = saved_draft
+                .as_deref()
+                .filter(|d| !d.trim().is_empty())
+                .or(custom_message.as_deref().filter(|d| !d.trim().is_empty()));
+            if let Some(text) = restore {
+                target.lx.import_full_text(text);
+            }
+        } else if let Some(draft) = saved_draft
+            && !draft.trim().is_empty()
+        {
+            target.lx.import_full_text(&draft);
+        }
+    }
+    if dispatched {
+        let toast_text = if from_compact {
+            txt::LX_WORK_MODE_COMPACT_SWITCHED_BUILD
+        } else {
+            txt::LX_WORK_MODE_SWITCHED_BUILD_FROM_PLAN
+        };
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(ToastKind::Default, toast_text, Some(pane), Instant::now()),
+        );
+    } else {
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Warning,
+                "Switched to Build mode, but could not start turn",
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+    }
+    true
 }
 
 /// 若窗格仍绑定目标会话且输入框为空，将冻结的 `custom_message` 草稿还原到输入框，避免非批准退出路径静默丢稿。
@@ -407,14 +577,7 @@ pub(super) fn finalize_approve_and_build(
 ) -> bool {
     let from_compact = review_snapshot.is_some() || compacted;
     let Some(db) = persistence.database() else {
-        if from_compact {
-            restore_frozen_custom_message_if_empty(
-                state,
-                pane,
-                session_id,
-                custom_message.as_deref(),
-            );
-        }
+        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
         return false;
     };
     let Some(verified_pending) = verify_pending_review_for_approval(
@@ -426,14 +589,7 @@ pub(super) fn finalize_approve_and_build(
         epoch,
         content_version,
     ) else {
-        if from_compact {
-            restore_frozen_custom_message_if_empty(
-                state,
-                pane,
-                session_id,
-                custom_message.as_deref(),
-            );
-        }
+        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
         return true;
     };
     let plan_meta = Some((verified_pending.title, verified_pending.body)).or(review_snapshot);
@@ -504,7 +660,7 @@ pub(super) fn finalize_approve_and_build(
                     target.lx.import_full_text(&draft);
                 }
             }
-            if !dispatched && from_compact {
+            if !dispatched {
                 restore_frozen_custom_message_if_empty(
                     state,
                     pane,
@@ -515,14 +671,12 @@ pub(super) fn finalize_approve_and_build(
             true
         }
         Ok(ApproveReviewOutcome::AlreadyConsumed) => {
-            if from_compact {
-                restore_frozen_custom_message_if_empty(
-                    state,
-                    pane,
-                    session_id,
-                    custom_message.as_deref(),
-                );
-            }
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+            );
             update::show_lx_toast(
                 state,
                 pane,
@@ -536,14 +690,12 @@ pub(super) fn finalize_approve_and_build(
             true
         }
         Ok(ApproveReviewOutcome::Stale) => {
-            if from_compact {
-                restore_frozen_custom_message_if_empty(
-                    state,
-                    pane,
-                    session_id,
-                    custom_message.as_deref(),
-                );
-            }
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+            );
             update::show_lx_toast(
                 state,
                 pane,
@@ -557,14 +709,12 @@ pub(super) fn finalize_approve_and_build(
             true
         }
         Err(err) => {
-            if from_compact {
-                restore_frozen_custom_message_if_empty(
-                    state,
-                    pane,
-                    session_id,
-                    custom_message.as_deref(),
-                );
-            }
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+            );
             tracing::warn!(%err, session_id, request_id, "approve_build_review failed");
             update::show_lx_toast(
                 state,

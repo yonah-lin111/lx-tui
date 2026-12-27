@@ -287,6 +287,7 @@ async fn run_loop(
             &mut mcp_statuses,
             &sender,
         );
+        dirty |= chat::pump_work_mode_effects(state, persistence);
         dirty |= daemon_bridge.pump_effects(state, persistence, &sender);
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
@@ -295,7 +296,6 @@ async fn run_loop(
         dirty |= chat::hooks::sync_missing_hooks_catalog(state, &mut chat_streams);
         dirty |= update::maybe_open_hook_review_for_focused_pane(state);
         let saved_model_choice = super::config_reload::has_save_model_choice(state);
-        dirty |= chat::pump_work_mode_effects(state, persistence);
         dirty |= persistence.pump(state);
         if saved_model_choice {
             disk_config.mark_synced(state);

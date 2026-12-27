@@ -37,27 +37,33 @@ fn nodes(view: &AskDetailView) -> Vec<Node> {
             } else {
                 &question.question
             };
-            let answers = if question.answers.is_empty() {
-                a::ASK_NO_ANSWER.to_string()
+            let (answers, answer_style) = if question.answers.is_empty() {
+                (a::ASK_NO_ANSWER.to_string(), style::chat_ask_no_answer())
             } else {
-                question
-                    .answers
-                    .iter()
-                    .map(|answer| single_line(answer, SAMPLE_CHARS))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                (
+                    question
+                        .answers
+                        .iter()
+                        .map(|answer| single_line(answer, SAMPLE_CHARS))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    style::chat_ask_answer_text(),
+                )
             };
             Node::block(vec![
                 vec![
-                    Segment::new(a::ask_question_prefix(index), style::agent_step_detail()),
+                    Segment::new(
+                        a::ask_question_prefix(index),
+                        style::chat_ask_question_prefix(),
+                    ),
                     Segment::new(
                         single_line(prompt, SAMPLE_CHARS),
-                        style::agent_step_detail(),
+                        style::chat_ask_question_text(),
                     ),
                 ],
                 vec![
-                    Segment::new(a::ask_answer_prefix(index), style::md_read_body()),
-                    Segment::new(answers, style::md_read_body()),
+                    Segment::new(a::ask_answer_prefix(index), style::chat_ask_answer_prefix()),
+                    Segment::new(answers, answer_style),
                 ],
             ])
         })

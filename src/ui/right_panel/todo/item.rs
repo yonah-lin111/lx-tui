@@ -273,11 +273,11 @@ fn status_style(status: TodoStatus) -> Style {
     }
 }
 
-/// 行文本样式：未完成与进行中保持默认正文色（仅 `[~]` 状态框高亮黄色），已完成压暗。
+/// 行文本样式：未完成与进行中保持默认正文色（仅 `[~]` 状态框高亮黄色），已完成压暗并加删除线。
 fn text_style(status: TodoStatus) -> Style {
     match status {
         TodoStatus::Todo | TodoStatus::InProgress => style::text(),
-        TodoStatus::Done => style::todo_status_done(),
+        TodoStatus::Done => style::todo_text_done(),
     }
 }
 
@@ -516,7 +516,7 @@ fn render_item(
 
 /// 逐行绘制折行正文：单条与聚合组（首条与子项）统一首行 9/续行 9（位于 `P(n)` 后面）。
 ///
-/// 命中 `<type>:` 时按累计字符偏移跨软折行连续着色（已完成压暗不加删除线、拖拽源压暗），
+/// 命中 `<type>:` 时按累计字符偏移跨软折行连续着色（已完成压暗并加删除线、拖拽源压暗），
 /// 其余部分沿用行正文样式；选中底色保留（只覆盖前景与修饰符）。
 fn render_wrapped_text(
     buf: &mut Buffer,

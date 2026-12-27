@@ -132,7 +132,7 @@ fn toggle_summary_group_validates_message_role_and_collapsible_anchor() {
         1,
         vec![
             tool_step(0, "call_1", "exec_command"),
-            tool_step(1, "call_edit", "edit"),
+            tool_step(1, "call_ask", "ask"),
             tool_step(2, "", "search"),
         ],
     ));
@@ -141,9 +141,9 @@ fn toggle_summary_group_validates_message_role_and_collapsible_anchor() {
     assert!(!chat.toggle_summary_group("missing_msg", "call_1"));
     assert!(!chat.toggle_summary_group("m1", "missing_call"));
     assert!(!chat.toggle_summary_group("u1", "call_u"));
-    assert!(!chat.toggle_summary_group("m1", "call_edit"));
+    assert!(!chat.toggle_summary_group("m1", "call_ask"));
     assert!(!chat.has_summary_anchor("u1", "call_u"));
-    assert!(!chat.has_summary_anchor("m1", "call_edit"));
+    assert!(!chat.has_summary_anchor("m1", "call_ask"));
     assert!(chat.detail_expanded.is_empty());
 
     assert!(chat.toggle_summary_group("m1", "call_1"));
@@ -166,14 +166,14 @@ fn collapsing_summary_group_clears_inner_thinking_toggled_only() {
         0,
         vec![thought_step(0), tool_step(1, "call_m0", "read")],
     ));
-    // m1（下标 1）中 step 1 为非折叠工具 edit，step 7 为可见正文，
-    // 摘要组实时区间覆盖前导与尾随思考 [2..7)；step 0（edit 之前）与 step 8（可见正文之后）在组外。
+    // m1（下标 1）中 step 1 为非折叠工具 ask，step 7 为可见正文，
+    // 摘要组实时区间覆盖前导与尾随思考 [2..7)；step 0（ask 之前）与 step 8（可见正文之后）在组外。
     chat.messages.push(assistant_message(
         "m1",
         1,
         vec![
             thought_step(0),
-            tool_step(1, "call_edit", "edit"),
+            tool_step(1, "call_ask", "ask"),
             thought_step(2),
             tool_step(3, "call_anchor", "exec_command"),
             thought_step(4),
@@ -238,7 +238,7 @@ fn tool_hidden_by_collapsed_summary_tracks_group_state() {
         "m1",
         0,
         vec![
-            tool_step(0, "c_edit", "edit"),
+            tool_step(0, "c_ask", "ask"),
             thought_step(1),
             tool_step(2, "c1", "read"),
             thought_step(3),
@@ -246,7 +246,7 @@ fn tool_hidden_by_collapsed_summary_tracks_group_state() {
         ],
     ));
 
-    assert!(!chat.tool_hidden_by_collapsed_summary("m1", "c_edit"));
+    assert!(!chat.tool_hidden_by_collapsed_summary("m1", "c_ask"));
     assert!(chat.tool_hidden_by_collapsed_summary("m1", "c1"));
     assert!(chat.tool_hidden_by_collapsed_summary("m1", "c2"));
     assert!(!chat.tool_hidden_by_collapsed_summary("m1", "missing"));
@@ -277,7 +277,6 @@ fn scan_summary_group_absorbs_trailing_streaming_and_finished_reasoning() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 2,
             anchor_step: 0,
@@ -299,7 +298,6 @@ fn scan_summary_group_absorbs_trailing_streaming_and_finished_reasoning() {
     assert_eq!(
         chat.scan_summary_group_in(1, &chat.messages[1], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 2,
             anchor_step: 0,
@@ -335,7 +333,6 @@ fn scan_summary_group_bridges_invisible_whitespace_text_without_splitting() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -361,7 +358,6 @@ fn scan_summary_group_bridges_invisible_whitespace_text_without_splitting() {
     assert_eq!(
         chat.scan_summary_group_in(1, &chat.messages[1], 1),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 6,
             anchor_step: 3,
@@ -389,7 +385,6 @@ fn scan_summary_group_stops_before_manually_expanded_trailing_reasoning_when_col
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 1,
             anchor_step: 0,
@@ -401,7 +396,6 @@ fn scan_summary_group_stops_before_manually_expanded_trailing_reasoning_when_col
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 3),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 3,
             end: 4,
             anchor_step: 3,
@@ -442,7 +436,6 @@ fn toggle_summary_group_clears_trailing_expanded_reasoning_across_whitespace_bri
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 5,
             anchor_step: 2,
@@ -488,7 +481,6 @@ fn toggle_summary_group_cleans_stale_inner_summary_slots_on_expand_and_collapse(
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -532,7 +524,6 @@ fn scan_summary_group_rejects_leading_manual_thought_and_bridges_newline_whitesp
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 3),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 3,
             end: 4,
             anchor_step: 3,
@@ -572,6 +563,9 @@ fn b1_auxiliary_tools_are_included_in_summary_collapsible_tools() {
         "inspect_command",
         "read",
         "exec_command",
+        "edit",
+        "apply_patch",
+        "write",
     ] {
         assert!(
             is_summary_collapsible_tool_name(collapsible),
@@ -579,9 +573,6 @@ fn b1_auxiliary_tools_are_included_in_summary_collapsible_tools() {
         );
     }
     for standalone in [
-        "edit",
-        "apply_patch",
-        "write",
         "ask",
         "ask_async",
         "update_plan",
@@ -663,7 +654,6 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 5,
             anchor_step: 1,
@@ -681,9 +671,9 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
         vec![
             hook_step(0, "h_solo", SessionStart, Completed, true, None),
             text_step(1, "hello"),
-            hook_step(2, "h_before_edit", UserPromptSubmit, Completed, true, None),
-            tool_step(3, "e1", "edit"),
-            hook_step(4, "h_after_edit", Stop, Completed, true, None),
+            hook_step(2, "h_before_ask", UserPromptSubmit, Completed, true, None),
+            tool_step(3, "a1", "ask"),
+            hook_step(4, "h_after_ask", Stop, Completed, true, None),
         ],
     ));
     for idx in 0..chat.messages[1].steps.len() {
@@ -708,7 +698,6 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
         assert_eq!(
             chat.scan_summary_group_in(msg_idx, &chat.messages[msg_idx], 0),
             Some(SummaryGroupSpan {
-                kind: SummaryGroupKind::Activity,
                 start: 0,
                 end: 1,
                 anchor_step: 0,
@@ -723,7 +712,6 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
         assert_eq!(
             chat.scan_summary_group_in(msg_idx, &chat.messages[msg_idx], 3),
             Some(SummaryGroupSpan {
-                kind: SummaryGroupKind::Activity,
                 start: 3,
                 end: 4,
                 anchor_step: 3,
@@ -759,7 +747,6 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
     assert_eq!(
         chat.scan_summary_group_in(idx_inline, &chat.messages[idx_inline], 2),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 2,
             end: 3,
             anchor_step: 2,
@@ -826,7 +813,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -845,7 +831,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -856,7 +841,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 1),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 3,
             anchor_step: 1,
@@ -890,7 +874,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         background.scan_summary_group_in(0, &background.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 2,
             anchor_step: 0,
@@ -901,7 +884,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         background.scan_summary_group_in(0, &background.messages[0], 1),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 2,
             anchor_step: 1,
@@ -955,7 +937,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         reloaded.scan_summary_group_in(0, &reloaded.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 3,
             anchor_step: 0,
@@ -966,7 +947,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         reloaded.scan_summary_group_in(0, &reloaded.messages[0], 1),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 1,
             end: 3,
             anchor_step: 1,
@@ -977,7 +957,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         reloaded.scan_summary_group_in(0, &reloaded.messages[0], 2),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 2,
             end: 3,
             anchor_step: 2,
@@ -1013,7 +992,6 @@ fn long_running_and_background_commands_stay_in_summary_group() {
     assert_eq!(
         daemon_chat.scan_summary_group_in(0, &daemon_chat.messages[0], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 2,
             anchor_step: 0,
@@ -1058,9 +1036,9 @@ fn toggle_summary_group_write_clears_inner_thinking_toggled_on_collapse() {
 }
 
 #[test]
-fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
+fn scan_summary_group_never_absorbs_visible_text_between_tools() {
     let mut chat = LxChat::new();
-    // 1. 首句方向说明保持独立；夹在可折叠工具之间的短独白并入同一摘要组；末尾简短最终回复保持独立。
+    // 任意非空正文（无论长短或是否含 Markdown）均截断摘要组，防止流式先露出再被吸回造成闪现。
     chat.messages.push(assistant_message(
         "m_short",
         0,
@@ -1076,17 +1054,27 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     assert_eq!(
         chat.scan_summary_group_in(0, &chat.messages[0], 1),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 1,
-            end: 4,
+            end: 2,
             anchor_step: 1,
             anchor_call_id: "c1".into(),
             expanded: false,
         })
     );
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 2), None);
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 3),
+        Some(SummaryGroupSpan {
+            start: 3,
+            end: 4,
+            anchor_step: 3,
+            anchor_call_id: "c2".into(),
+            expanded: false,
+        })
+    );
     assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 4), None);
 
-    // 2. 紧邻非折叠工具（ask / edit）前的短正文（即使中间夹着思考）绝不被前一组误吸。
+    // 紧邻非折叠工具（ask）前的短正文与思考同样不会被前一组吸收。
     chat.messages.push(assistant_message(
         "m_before_non_collapsible",
         1,
@@ -1100,7 +1088,6 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     assert_eq!(
         chat.scan_summary_group_in(1, &chat.messages[1], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
             end: 1,
             anchor_step: 0,
@@ -1110,91 +1097,30 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     );
     assert_eq!(chat.scan_summary_group_in(1, &chat.messages[1], 1), None);
 
-    // 3. 多行/结构化关键发现在两次可折叠工具之间截断摘要组，保持独立可见。
+    // 仅含空白字符的不可见正文仍作为桥接透传，不拆分相邻工具。
     chat.messages.push(assistant_message(
-        "m_key_finding",
+        "m_whitespace_bridge",
         2,
         vec![
-            tool_step(0, "c_r2", "read"),
-            text_step(
-                1,
-                "已核实关键现状：\n- 大折叠被中间正文切碎\n- 需保留关键发现",
-            ),
-            tool_step(2, "c_s2", "search"),
+            tool_step(0, "c_w1", "read"),
+            text_step(1, "   \n  "),
+            tool_step(2, "c_w2", "search"),
         ],
     ));
     assert_eq!(
         chat.scan_summary_group_in(2, &chat.messages[2], 0),
         Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
             start: 0,
-            end: 1,
-            anchor_step: 0,
-            anchor_call_id: "c_r2".into(),
-            expanded: false,
-        })
-    );
-    assert_eq!(chat.scan_summary_group_in(2, &chat.messages[2], 1), None);
-    assert_eq!(
-        chat.scan_summary_group_in(2, &chat.messages[2], 2),
-        Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
-            start: 2,
             end: 3,
-            anchor_step: 2,
-            anchor_call_id: "c_s2".into(),
-            expanded: false,
-        })
-    );
-
-    // 4. 流式输出中的末尾短正文不被吸收。
-    let mut streaming_msg = assistant_message(
-        "m_streaming",
-        3,
-        vec![tool_step(0, "c_r3", "read"), text_step(1, "正在整理结果")],
-    );
-    streaming_msg.status = "streaming".into();
-    chat.messages.push(streaming_msg);
-    assert_eq!(
-        chat.scan_summary_group_in(3, &chat.messages[3], 0),
-        Some(SummaryGroupSpan {
-            kind: SummaryGroupKind::Activity,
-            start: 0,
-            end: 1,
             anchor_step: 0,
-            anchor_call_id: "c_r3".into(),
+            anchor_call_id: "c_w1".into(),
             expanded: false,
         })
     );
-    assert!(!is_absorbable_commentary_step(&chat.messages[3], 1));
-
-    // 5. 结构化短块（缩进代码块、2 行表格、无空格引用、水平线、2 行框图）绝不误吸。
-    for structured in [
-        "Checking:\n\n    let x = 1;",
-        "| A | B |\n| 1 | 2 |",
-        "| Key | Val |\n|:---|---:|",
-        ">Critical finding",
-        "---",
-        "┌───┐\n└───┘",
-    ] {
-        let msg = assistant_message(
-            "m_structured",
-            4,
-            vec![
-                tool_step(0, "c_s1", "read"),
-                text_step(1, structured),
-                tool_step(2, "c_s2", "search"),
-            ],
-        );
-        assert!(
-            !is_absorbable_commentary_step(&msg, 1),
-            "结构化 Markdown 不应被误判为短独白: {structured:?}"
-        );
-    }
 }
 
 #[test]
-fn toggle_summary_group_cleans_slots_and_thinking_across_short_commentary() {
+fn toggle_summary_group_stops_at_visible_text_boundary() {
     use crate::app::state::CardSection;
 
     let mut chat = LxChat::new();
@@ -1218,16 +1144,16 @@ fn toggle_summary_group_cleans_slots_and_thinking_across_short_commentary() {
         true,
     ));
 
-    // 展开 c1：跨短独白清理右侧孤儿 summary:c2 槽位。
+    // 展开 c1：停在可见正文 step 2 之前，不触碰右侧独立组 c2。
     assert!(chat.toggle_summary_group("m_toggle", "c1"));
     assert!(chat.summary_is_expanded("m_toggle", "c1"));
-    assert!(!chat.summary_is_expanded("m_toggle", "c2"));
+    assert!(chat.summary_is_expanded("m_toggle", "c2"));
 
-    // 收起 c1：跨短独白清理前导 step 0 与中间 step 3 的手动思考展开记录。
+    // 收起 c1：只清理本组前导 step 0，不清理正文之后的 step 3。
     assert!(chat.toggle_summary_group("m_toggle", "c1"));
     assert!(!chat.summary_is_expanded("m_toggle", "c1"));
     assert!(!chat.reasoning_expanded(0, 0));
-    assert!(!chat.reasoning_expanded(0, 3));
+    assert!(chat.reasoning_expanded(0, 3));
 }
 
 #[test]
@@ -1276,4 +1202,89 @@ fn toggle_summary_group_cleanup_bounds_match_scan_across_hooks_and_anomalies() {
     assert!(!chat.reasoning_expanded(0, 3));
     assert!(chat.reasoning_expanded(0, 7));
     assert!(chat.summary_is_expanded("m1", "c_after"));
+}
+
+#[test]
+fn unified_summary_group_merges_writes_and_activity_with_single_tool_threshold() {
+    use crate::chat::hooks::HookRunStatus::Blocked;
+    use crate::config::hooks::HookEventName::PreToolUse;
+
+    let mut chat = LxChat::new();
+
+    // 1. 单个写工具独立归入统一大折叠（1+ 门槛）
+    chat.messages.push(assistant_message(
+        "m_single_edit",
+        0,
+        vec![tool_step(0, "e1", "edit")],
+    ));
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 1,
+            anchor_step: 0,
+            anchor_call_id: "e1".into(),
+            expanded: false,
+        })
+    );
+    assert!(chat.has_summary_anchor("m_single_edit", "e1"));
+
+    // 2. 读/写/命令/写 连续混排合并为同一个大折叠
+    chat.messages.push(assistant_message(
+        "m_mixed",
+        1,
+        vec![
+            thought_step(0),
+            tool_step(1, "r1", "read"),
+            tool_step(2, "e1", "edit"),
+            tool_step(3, "cmd1", "exec_command"),
+            tool_step(4, "w1", "write"),
+            tool_step(5, "p1", "apply_patch"),
+        ],
+    ));
+    assert_eq!(
+        chat.scan_summary_group_in(1, &chat.messages[1], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 6,
+            anchor_step: 1,
+            anchor_call_id: "r1".into(),
+            expanded: false,
+        })
+    );
+    assert!(chat.tool_hidden_by_collapsed_summary("m_mixed", "e1"));
+    assert!(chat.tool_hidden_by_collapsed_summary("m_mixed", "w1"));
+
+    // 3. 带异常工具 Hook 的写工具仍独立暴露并阻断合并
+    chat.messages.push(assistant_message(
+        "m_anomalous_edit",
+        2,
+        vec![
+            tool_step(0, "r1", "read"),
+            tool_step(1, "e_bad", "edit"),
+            hook_step(2, "h_bad", PreToolUse, Blocked, true, Some("e_bad")),
+            tool_step(3, "w1", "write"),
+        ],
+    ));
+    assert_eq!(
+        chat.scan_summary_group_in(2, &chat.messages[2], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 1,
+            anchor_step: 0,
+            anchor_call_id: "r1".into(),
+            expanded: false,
+        })
+    );
+    assert_eq!(chat.scan_summary_group_in(2, &chat.messages[2], 1), None);
+    assert_eq!(
+        chat.scan_summary_group_in(2, &chat.messages[2], 3),
+        Some(SummaryGroupSpan {
+            start: 3,
+            end: 4,
+            anchor_step: 3,
+            anchor_call_id: "w1".into(),
+            expanded: false,
+        })
+    );
 }

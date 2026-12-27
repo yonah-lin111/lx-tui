@@ -240,8 +240,6 @@ pub fn group_cancelled_label(count: usize) -> String {
 
 /// 折叠态摘要行的行首指示符（与 `● ` / `■ ` 同宽 2 列，点击该行文字区域展开，绘制时压暗）。
 pub const SUMMARY_COLLAPSED_PREFIX: &str = "» ";
-/// 写工具独立大折叠的折叠态行首指示符（与 `» ` / `● ` / `■ ` 同宽 2 列，直接复用 `±`）。
-pub const WRITE_SUMMARY_COLLAPSED_PREFIX: &str = "± ";
 /// 展开态摘要行的行首指示符（与 `» ` 镜像配对、与 `● ` / `■ ` 同宽 2 列，点击该行文字区域收起，绘制时压暗）。
 pub const SUMMARY_EXPANDED_PREFIX: &str = "« ";
 /// 摘要计数项之间的连接符（如 `2 thoughts, 3 reads, 1 command`）。

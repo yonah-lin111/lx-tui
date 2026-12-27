@@ -688,8 +688,8 @@ fn v06_ctrl_o_and_alt_arrows_are_noop_in_history() {
 
     let inner = h.screen();
     let before = h.render();
-    assert!(find_row(&before, inner, "» 1 read").is_some());
-    assert!(find_row(&before, inner, "■ Edit").is_some());
+    assert!(find_row(&before, inner, "» 1 read, 1 edit").is_some());
+    assert!(find_row(&before, inner, "■ Edit").is_none());
 
     h.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     h.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
@@ -780,18 +780,21 @@ fn v07_db_record_resume_replay_matches_live_collapse_and_preserves_edit() {
 
     let inner = h.screen();
     let buf = h.render();
-    let body = "1 thought, 1 read, 1 search, 1 command, 1 codegraph call";
-    let expected = format!("» {body}");
+    let body = "1 thought, 1 read, 1 search, 1 command, 1 edit, 1 codegraph call";
+    let expected = format!("» {body} +1 -1");
     let (sum_col, sum_row) = find_text_pos(&buf, inner, &expected).expect("replayed summary");
     assert!(buf[(sum_col, sum_row)].modifier.contains(Modifier::DIM));
-    let edit_row = find_row(&buf, inner, "■ Edit").expect("edit remains expanded below summary");
+    assert!(
+        find_row(&buf, inner, "■ Edit").is_none(),
+        "edit merges into unified summary when collapsed"
+    );
     let text_row =
         find_row(&buf, inner, "● Updated src/lib.rs cleanly.").expect("final text visible");
-    assert!(sum_row < edit_row && edit_row < text_row);
+    assert!(sum_row < text_row);
 
     h.click(sum_col + 1, sum_row);
     let exp_buf = h.render();
-    assert!(find_row(&exp_buf, inner, &format!("« {body}")).is_some());
+    assert!(find_row(&exp_buf, inner, &format!("« {body} +1 -1")).is_some());
     assert!(find_row(&exp_buf, inner, "● Thought · 450ms").is_some());
     assert!(find_row(&exp_buf, inner, "■ Read").is_some());
     assert!(find_row(&exp_buf, inner, "■ Search").is_some());

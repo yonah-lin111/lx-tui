@@ -93,8 +93,8 @@ fn row_prefix_uses_type_color_for_every_status() {
     assert!(
         done.iter()
             .all(|(_, _, modifier)| modifier.contains(Modifier::DIM)
-                && !modifier.contains(Modifier::CROSSED_OUT)),
-        "已完成前缀必须压暗且不带删除线: {done:?}"
+                && modifier.contains(Modifier::CROSSED_OUT)),
+        "已完成前缀必须压暗且带删除线: {done:?}"
     );
 }
 

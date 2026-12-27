@@ -149,29 +149,38 @@ pub(super) fn build(
             .iter()
             .enumerate()
             .map(|(index, item)| {
-                let answers = if item.answers.is_empty() {
-                    text::agent::ASK_NO_ANSWER.to_string()
+                let (answers, answer_style) = if item.answers.is_empty() {
+                    (
+                        text::agent::ASK_NO_ANSWER.to_string(),
+                        style::chat_ask_no_answer(),
+                    )
                 } else {
-                    item.answers
-                        .iter()
-                        .map(|ans| single_line(ans, SAMPLE_CHARS))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    (
+                        item.answers
+                            .iter()
+                            .map(|ans| single_line(ans, SAMPLE_CHARS))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        style::chat_ask_answer_text(),
+                    )
                 };
                 Node::block(vec![
                     vec![
                         Segment::new(
                             text::agent::ask_question_prefix(index),
-                            style::agent_step_detail(),
+                            style::chat_ask_question_prefix(),
                         ),
                         Segment::new(
                             single_line(&item.question, SAMPLE_CHARS),
-                            style::agent_step_detail(),
+                            style::chat_ask_question_text(),
                         ),
                     ],
                     vec![
-                        Segment::new(text::agent::ask_answer_prefix(index), style::md_read_body()),
-                        Segment::new(answers, style::md_read_body()),
+                        Segment::new(
+                            text::agent::ask_answer_prefix(index),
+                            style::chat_ask_answer_prefix(),
+                        ),
+                        Segment::new(answers, answer_style),
                     ],
                 ])
             })

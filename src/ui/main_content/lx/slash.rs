@@ -748,8 +748,10 @@ fn view<'a>(
         SlashPanel::BuildReview(panel) => (
             if panel.request.is_some() {
                 text::work_mode::LX_BUILD_REVIEW_HEADER
-            } else {
+            } else if panel.is_empty_plan() {
                 text::work_mode::LX_BUILD_REVIEW_EMPTY_HEADER
+            } else {
+                text::work_mode::LX_BUILD_REVIEW_PLAN_CONTEXT_HEADER
             },
             panel.window,
             text::LX_SLASH_PANEL_FOOTER,

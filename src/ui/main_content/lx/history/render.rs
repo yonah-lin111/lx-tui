@@ -99,16 +99,9 @@ fn render_source_inner(
                 continue;
             }
             used.push(block.key);
-            let muted_body = is_in_expanded_summary(&snapshot.summary_expanded_ranges, block.start);
-            block.paint.draw(
-                grid,
-                content,
-                scroll,
-                block.start,
-                source,
-                block.source,
-                muted_body,
-            );
+            block
+                .paint
+                .draw(grid, content, scroll, block.start, source, block.source);
         }
     }
     tint_expanded_summary_rows(
@@ -126,13 +119,6 @@ fn render_source_inner(
     // 两次快照重建之间（静置、只滚动）这是唯一的回收点。
     cache.reclaim();
     snapshot.total_rows
-}
-
-fn is_in_expanded_summary(ranges: &[super::snapshot::ExpandedSummaryRange], row: usize) -> bool {
-    let idx = ranges.partition_point(|range| range.body_end <= row);
-    ranges
-        .get(idx)
-        .is_some_and(|range| row >= range.body_start && row < range.body_end)
 }
 
 /// 为视口内可见的展开大折叠内容行补齐整行底色（不含 `« ...` 摘要头、不含右侧滚动条列）。

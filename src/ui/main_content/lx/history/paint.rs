@@ -427,7 +427,6 @@ impl BlockPaint {
         start: usize,
         history: HistorySource<'_>,
         source: BlockSource,
-        muted_body: bool,
     ) {
         let viewport_end = scroll.saturating_add(usize::from(rect.height));
         match self {
@@ -458,7 +457,6 @@ impl BlockPaint {
                 viewport_end,
                 prefix,
                 tail,
-                muted_body,
             ),
             Self::Thinking { prefix, tail, .. } => draw_thinking(
                 grid,
@@ -993,7 +991,6 @@ fn draw_markdown(
     viewport_end: usize,
     prefix: &[MdLine],
     tail: &[MdLine],
-    muted_body: bool,
 ) {
     let BlockSource::Step {
         message_index,
@@ -1011,12 +1008,7 @@ fn draw_markdown(
     } else {
         StepMark::Done
     };
-    let dot_style = if muted_body {
-        mark.style(StepKind::Body, false)
-            .patch(crate::ui::style::muted())
-    } else {
-        mark.style(StepKind::Body, false)
-    };
+    let dot_style = mark.style(StepKind::Body, false);
     let total = prefix.len().saturating_add(tail.len());
     for offset in scroll.saturating_sub(start)..total {
         let row = start.saturating_add(offset);
@@ -1081,17 +1073,12 @@ fn draw_markdown(
             );
         }
         for (value, span_style) in &line.spans {
-            let draw_style = if muted_body {
-                span_style.patch(crate::ui::style::muted())
-            } else {
-                *span_style
-            };
             for ch in value.chars() {
                 let cell = ch.width().unwrap_or(1).max(1) as u16;
                 if cx.saturating_add(cell) > rect.right() {
                     break;
                 }
-                grid.put_char(cx, y, ch, draw_style);
+                grid.put_char(cx, y, ch, *span_style);
                 cx = cx.saturating_add(cell);
             }
         }

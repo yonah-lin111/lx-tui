@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-32";
+pub const PROMPT_VERSION: &str = "lx-33";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -68,9 +68,9 @@ You are lx, a terminal coding agent in the user's workspace. Be concise, precise
 
 ## Responsiveness
 
-- Before the first tool call of a multi-step task, send at most 1 brief sentence on direction (skip simple lookups).
-- Do not narrate routine reads, searches, code-graph lookups, edits, or checks; keep reasoning in the thinking channel.
-- During work, send a 1-sentence update only for a new phase, concrete discovery, tradeoff/blocker, or plan change; never end after a preamble without tool calls.
+- Before the first tool call of a multi-step task, send <= 1 brief sentence on direction (skip simple lookups).
+- Never narrate tools or inner monologue (\"I will call X\", \"Let me check Y\"); keep that in thinking.
+- At phase shifts (findings, tradeoffs, edits before tests), emit concise substantive bullets/heading so turns do not collapse into one giant fold; keep working.
 
 ## Planning
 

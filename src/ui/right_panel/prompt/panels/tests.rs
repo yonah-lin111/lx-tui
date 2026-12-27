@@ -1284,7 +1284,7 @@ fn add_todo_chooser_highlights_builtin_and_custom_type_prefixes() {
     let ops_style = style::todo_type_prefix(TodoTypeColor::Purple, TodoStatus::Todo, false);
     assert_eq!(buf[(ops_x, ops_y)].fg, ops_style.fg.expect("ops fg"));
 
-    // 已完成条目：`add:` 仍带绿色前景且叠加 DIM（不带删除线）。
+    // 已完成条目：`add:` 仍带绿色前景且叠加 DIM + 删除线，`[x]` 不带删除线。
     let (done_x, done_y) = find_row("add: already shipped");
     let done_style = style::todo_type_prefix(TodoTypeColor::Emerald, TodoStatus::Done, false);
     assert_eq!(
@@ -1293,8 +1293,18 @@ fn add_todo_chooser_highlights_builtin_and_custom_type_prefixes() {
     );
     assert!(buf[(done_x, done_y)].modifier.contains(Modifier::DIM));
     assert!(
-        !buf[(done_x, done_y)]
+        buf[(done_x, done_y)]
             .modifier
             .contains(Modifier::CROSSED_OUT)
     );
+    let (checkbox_x, checkbox_y) = find_row("[x]");
+    assert_eq!(checkbox_y, done_y);
+    for dx in 0..3u16 {
+        assert!(
+            !buf[(checkbox_x + dx, done_y)]
+                .modifier
+                .contains(Modifier::CROSSED_OUT),
+            "checkbox col {dx} must not have strikethrough"
+        );
+    }
 }
