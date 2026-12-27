@@ -675,3 +675,649 @@ fn pack_next_compact_chunk_keeps_tool_call_and_result_paired_and_bounds_oversize
     assert!(bounded.contains("TAIL_CONSTRAINT"), "{bounded}");
     assert!(bounded.contains("chars omitted"), "{bounded}");
 }
+
+/// A0 复现夹具：DB 支撑的最小主会话 host，把 `notify_auto_compact` 直接接到持久化边界。
+struct DbAutoCompactHost {
+    db: crate::db::Database,
+    workspace: std::path::PathBuf,
+    session_id: String,
+    in_memory_checkpoints: Vec<crate::db::chat::CompactCheckpoint>,
+    notify_calls: usize,
+}
+
+impl DbAutoCompactHost {
+    fn active_in_memory(&self) -> Option<&crate::db::chat::CompactCheckpoint> {
+        self.in_memory_checkpoints
+            .iter()
+            .rev()
+            .find(|cp| cp.is_active() && !cp.kind.is_report())
+    }
+}
+
+impl AgentHost for DbAutoCompactHost {
+    fn send(&mut self, _request: AgentHostRequest) {}
+
+    fn notify_auto_compact(
+        &mut self,
+        notice: &crate::chat::compact::AutoCompactNotice,
+    ) -> impl std::future::Future<Output = Result<(), HostError>> + Send {
+        self.notify_calls += 1;
+        let result = self
+            .db
+            .persist_auto_compact_boundary(
+                &self.workspace,
+                &self.session_id,
+                &notice.summary,
+                &notice.model_label,
+            )
+            .map_err(|err| HostError::Failed {
+                code: err.code().to_string(),
+            });
+        if let Ok(persisted) = &result
+            && let Some(cp) = persisted.formal_checkpoint.as_ref()
+            && !self.in_memory_checkpoints.iter().any(|c| c.id == cp.id)
+        {
+            self.in_memory_checkpoints.push(cp.clone());
+        }
+        async move { result.map(|_| ()) }
+    }
+}
+
+fn request_contains_marker(req: &ChatRequest, marker: &str) -> bool {
+    req.items.iter().any(|item| match item {
+        ModelItem::UserText(t)
+        | ModelItem::AssistantText(t)
+        | ModelItem::AssistantSignedText { text: t, .. }
+        | ModelItem::AssistantReasoning { text: t, .. } => t.contains(marker),
+        ModelItem::UserContent { text, .. } => text.contains(marker),
+        ModelItem::AssistantToolCall { input, .. } => input.to_string().contains(marker),
+        ModelItem::ToolResult { content, .. } => content.contains(marker),
+    }) || req.turns.iter().any(|t| t.text.contains(marker))
+}
+
+fn count_compact_summary_blocks(req: &ChatRequest) -> usize {
+    req.items
+        .iter()
+        .filter(|item| match item {
+            ModelItem::UserText(t) => t.contains("<compact_summary"),
+            ModelItem::UserContent { text, .. } => text.contains("<compact_summary"),
+            _ => false,
+        })
+        .count()
+}
+
+fn count_marker_occurrences_in_items(req: &ChatRequest, marker: &str) -> usize {
+    req.items
+        .iter()
+        .filter(|item| match item {
+            ModelItem::UserText(t)
+            | ModelItem::AssistantText(t)
+            | ModelItem::AssistantSignedText { text: t, .. }
+            | ModelItem::AssistantReasoning { text: t, .. } => t.contains(marker),
+            ModelItem::UserContent { text, .. } => text.contains(marker),
+            ModelItem::AssistantToolCall { input, .. } => input.to_string().contains(marker),
+            ModelItem::ToolResult { content, .. } => content.contains(marker),
+        })
+        .count()
+}
+
+struct A0TurnTwoObservation {
+    formal_checkpoint_end_seq: Option<i64>,
+    last_completed_prefix_seq: i64,
+    in_process_has_old_prefix: bool,
+    reloaded_has_old_prefix: bool,
+    in_process_summary_count: usize,
+    reloaded_summary_count: usize,
+    in_process_current_user_count: usize,
+    reloaded_current_user_count: usize,
+    in_process_final_count: usize,
+    reloaded_final_count: usize,
+    turn1_summary_calls: usize,
+    turn2_summary_calls: usize,
+}
+
+async fn run_a0_cross_turn_scenario(label: &str) -> A0TurnTwoObservation {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "lx-a0-repro-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).expect("workspace dir");
+    let db_path = root.join("lx.db");
+    let db = crate::db::Database::open(&db_path).expect("open test db");
+    let model = crate::db::chat::ModelSnapshot {
+        provider: "google".into(),
+        model: "gemini-4-neon".into(),
+        variant: Some("medium".into()),
+    };
+
+    // 1. 构造已完结的旧历史轮（含 OLD_PREFIX、早期约束、失败工具与变更结果）。
+    let t0 = db
+        .begin_turn(
+            &root,
+            None,
+            "OLD_PREFIX early-constraint: keep edit uniqueness strict",
+            &model,
+        )
+        .expect("begin t0");
+    let session_id = t0.session_id.clone();
+    let fail_edit = db
+        .begin_tool_call(
+            &root,
+            &session_id,
+            &t0.assistant_message_id,
+            "t0-edit-fail",
+            "edit",
+            r#"{"path":"src/lib.rs","old_string":"missing","new_string":"ok"}"#,
+        )
+        .expect("begin fail edit");
+    db.mark_tool_running(&root, &fail_edit).expect("run fail");
+    db.finish_tool_call(
+        &root,
+        &fail_edit,
+        &crate::db::chat::ToolCallResult {
+            status: crate::db::chat::ToolTerminalStatus::Failed,
+            result_json: Some(r#"{"code":"patch_context_mismatch"}"#.into()),
+            error_text: Some("old_string not found".into()),
+            model_output: Some(
+                r#"{"code":"patch_context_mismatch","error":"old_string not found"}"#.into(),
+            ),
+        },
+    )
+    .expect("finish fail edit");
+    db.finish(
+        &root,
+        &t0.assistant_message_id,
+        &[crate::db::chat::ChatPart {
+            position: 1,
+            kind: "text".into(),
+            content: "OLD_PREFIX edit recovered and applied.".into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        }],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("stop".into()),
+        },
+        Usage {
+            input: Some(180_000),
+            output: Some(600),
+            ..Default::default()
+        },
+    )
+    .expect("finish t0");
+
+    let t1 = db
+        .begin_turn(
+            &root,
+            Some(&session_id),
+            "OLD_PREFIX verify previous workspace state",
+            &model,
+        )
+        .expect("begin t1");
+    db.finish(
+        &root,
+        &t1.assistant_message_id,
+        &[crate::db::chat::ChatPart {
+            position: 0,
+            kind: "text".into(),
+            content: "OLD_PREFIX all prior checks passed.".into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        }],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("stop".into()),
+        },
+        Usage {
+            input: Some(360_039),
+            output: Some(1_349),
+            ..Default::default()
+        },
+    )
+    .expect("finish t1");
+
+    // 按真实消息 ID 查 DB 分配的最后已完成 assistant sequence，不写死编号。
+    let stored_before_active = db
+        .load_chat_session(&root, &session_id)
+        .expect("load")
+        .expect("session");
+    let last_completed_prefix_seq = stored_before_active
+        .iter()
+        .find(|m| m.external_id == t1.assistant_message_id)
+        .expect("t1 assistant")
+        .sequence;
+
+    // 2. 启动活跃轮（对应事故 turn 22）：CURRENT_USER + streaming assistant + change_directory。
+    let t_active = db
+        .begin_turn(
+            &root,
+            Some(&session_id),
+            "CURRENT_USER merge feature worktree into dev",
+            &model,
+        )
+        .expect("begin active");
+    let stored_active = db
+        .load_chat_session(&root, &session_id)
+        .expect("load active")
+        .expect("session");
+    let cwd_switches = db.cwd_switches(&root, &session_id).expect("cwd switches");
+    let assembled_t1 = crate::chat::context::assemble(&crate::chat::context::AssemblyInput {
+        messages: &stored_active,
+        draft: "CURRENT_USER merge feature worktree into dev",
+        draft_attachments: &[],
+        model: &model,
+        context_limit: Some(1_048_576),
+        output_limit: Some(65_536),
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &cwd_switches,
+        hook_contexts: &[],
+        skill_blocks: &[],
+        runtime_summary: None,
+        supports_image_input: true,
+    });
+
+    // 固定旧触发策略（1M 窗口 + 360k 封顶），首步响应返回 361,962 / 694 并调用 change_directory。
+    let mut ctx = ModelContext::new(assembled_t1.request, root.clone())
+        .with_subagent_depth(0, 2)
+        .with_context_limit(Some(1_048_576))
+        .with_output_reserve(Some(65_536));
+    ctx.push_response(
+        String::new(),
+        &[ReadyToolCall {
+            call_id: "cd-1".into(),
+            name: "change_directory".into(),
+            arguments_json: r#"{"directory":"sub"}"#.into(),
+            ordinal: 0,
+            provider_metadata_json: None,
+        }],
+    );
+    ctx.record_measured_step(Usage {
+        input: Some(361_962),
+        output: Some(694),
+        ..Default::default()
+    });
+    let cd_ticket = db
+        .begin_tool_call(
+            &root,
+            &session_id,
+            &t_active.assistant_message_id,
+            "cd-1",
+            "change_directory",
+            r#"{"directory":"sub"}"#,
+        )
+        .expect("begin cd");
+    db.mark_tool_running(&root, &cd_ticket).expect("run cd");
+    db.finish_tool_call(
+        &root,
+        &cd_ticket,
+        &crate::db::chat::ToolCallResult {
+            status: crate::db::chat::ToolTerminalStatus::Completed,
+            result_json: Some(r#"{"cwd":"sub"}"#.into()),
+            error_text: None,
+            model_output: Some("changed directory to sub".into()),
+        },
+    )
+    .expect("finish cd");
+    let _ = db
+        .record_cwd_switch(
+            &root,
+            &crate::db::cwd_switch::CwdSwitchCommit {
+                session_id: session_id.clone(),
+                from_cwd: root.to_string_lossy().into_owned(),
+                to_cwd: root.join("sub").to_string_lossy().into_owned(),
+                source: crate::db::cwd_switch::CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("record cwd switch");
+    ctx.push_tool_result("cd-1", "changed directory to sub".into(), false, Vec::new());
+
+    let mut host = DbAutoCompactHost {
+        db,
+        workspace: root.clone(),
+        session_id: session_id.clone(),
+        in_memory_checkpoints: Vec::new(),
+        notify_calls: 0,
+    };
+    let (_tx, cancel) = watch::channel(false);
+    let turn1_calls = Arc::new(Mutex::new(0usize));
+    let t1_calls_ref = Arc::clone(&turn1_calls);
+    auto_compact::maybe_auto_compact(
+        &mut ctx,
+        &mut host,
+        &|_req, _c| {
+            let calls = Arc::clone(&t1_calls_ref);
+            async move {
+                *calls.lock().expect("lock") += 1;
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "COMPACTED_SUMMARY_OF_OLD_TURNS: early-constraint preserved, edit recovered.".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("turn 1 auto compact");
+
+    // 模拟压后本轮继续执行 18 次工具并输出 FINAL_AFTER_COMPACT，以 42,240 / 348 结束。
+    for idx in 1..=18 {
+        let cid = format!("after-{idx}");
+        let ticket = host
+            .db
+            .begin_tool_call(
+                &root,
+                &session_id,
+                &t_active.assistant_message_id,
+                &cid,
+                "read",
+                &format!(r#"{{"path":"src/f{idx}.rs"}}"#),
+            )
+            .expect("begin after tool");
+        host.db
+            .mark_tool_running(&root, &ticket)
+            .expect("run after tool");
+        host.db
+            .finish_tool_call(
+                &root,
+                &ticket,
+                &crate::db::chat::ToolCallResult {
+                    status: crate::db::chat::ToolTerminalStatus::Completed,
+                    result_json: Some(r#"{"ok":true}"#.into()),
+                    error_text: None,
+                    model_output: Some(format!("after-output-{idx}")),
+                },
+            )
+            .expect("finish after tool");
+    }
+    host.db
+        .finish(
+            &root,
+            &t_active.assistant_message_id,
+            &[crate::db::chat::ChatPart {
+                position: 20,
+                kind: "text".into(),
+                content: "FINAL_AFTER_COMPACT merge completed cleanly.".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            }],
+            &crate::db::chat::TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            Usage {
+                input: Some(42_240),
+                output: Some(348),
+                ..Default::default()
+            },
+        )
+        .expect("finish active turn");
+
+    // 3. 下一轮只发短问题：同时检查（a）同进程继续 与（b）销毁内存后从测试 DB 重新加载。
+    let t_next = host
+        .db
+        .begin_turn(
+            &root,
+            Some(&session_id),
+            "FOLLOW_UP_SHORT_QUESTION did everything merge?",
+            &model,
+        )
+        .expect("begin next turn");
+    let _ = &t_next.assistant_message_id;
+
+    let in_proc_compact = host
+        .active_in_memory()
+        .map(|cp| crate::chat::context::CompactContext {
+            end_sequence: cp.end_sequence,
+            summary: cp.summary_text.clone(),
+            model_label: cp.model_label.clone(),
+        });
+    let in_proc_messages = host
+        .db
+        .load_chat_session(&root, &session_id)
+        .expect("load in proc")
+        .expect("session");
+    let in_proc_cwds = host
+        .db
+        .cwd_switches(&root, &session_id)
+        .expect("cwd switches");
+    let assembled_in_proc = crate::chat::context::assemble(&crate::chat::context::AssemblyInput {
+        messages: &in_proc_messages,
+        draft: "FOLLOW_UP_SHORT_QUESTION did everything merge?",
+        draft_attachments: &[],
+        model: &model,
+        context_limit: Some(1_048_576),
+        output_limit: Some(65_536),
+        variant_params: None,
+        compact: in_proc_compact.as_ref(),
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &in_proc_cwds,
+        hook_contexts: &[],
+        skill_blocks: &[],
+        runtime_summary: None,
+        supports_image_input: true,
+    });
+
+    // 销毁内存状态，重新打开测试 DB 恢复。
+    drop(host);
+    let reopened_db = crate::db::Database::open(&db_path).expect("reopen test db");
+    let reloaded_cp = reopened_db
+        .active_checkpoint(&root, &session_id)
+        .expect("active cp");
+    let reloaded_compact = reloaded_cp
+        .as_ref()
+        .map(|cp| crate::chat::context::CompactContext {
+            end_sequence: cp.end_sequence,
+            summary: cp.summary_text.clone(),
+            model_label: cp.model_label.clone(),
+        });
+    let reloaded_messages = reopened_db
+        .load_chat_session(&root, &session_id)
+        .expect("reload messages")
+        .expect("session");
+    let reloaded_cwds = reopened_db
+        .cwd_switches(&root, &session_id)
+        .expect("reload cwds");
+    let assembled_reloaded = crate::chat::context::assemble(&crate::chat::context::AssemblyInput {
+        messages: &reloaded_messages,
+        draft: "FOLLOW_UP_SHORT_QUESTION did everything merge?",
+        draft_attachments: &[],
+        model: &model,
+        context_limit: Some(1_048_576),
+        output_limit: Some(65_536),
+        variant_params: None,
+        compact: reloaded_compact.as_ref(),
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &reloaded_cwds,
+        hook_contexts: &[],
+        skill_blocks: &[],
+        runtime_summary: None,
+        supports_image_input: true,
+    });
+
+    // 第二轮模拟用量由“实际请求是否重新回放了 OLD_PREFIX”动态决定，不硬塞 388,537。
+    let reloaded_has_old_prefix =
+        request_contains_marker(&assembled_reloaded.request, "OLD_PREFIX");
+    let mock_turn2_input = if reloaded_has_old_prefix {
+        388_537
+    } else {
+        25_000
+    };
+    let mut ctx_t2 = ModelContext::new(assembled_reloaded.request.clone(), root.clone())
+        .with_subagent_depth(0, 2)
+        .with_context_limit(Some(1_048_576))
+        .with_output_reserve(Some(65_536));
+    ctx_t2.push_response(
+        String::new(),
+        &[ReadyToolCall {
+            call_id: "plan-1".into(),
+            name: "update_plan".into(),
+            arguments_json: r#"{"steps":[]}"#.into(),
+            ordinal: 0,
+            provider_metadata_json: None,
+        }],
+    );
+    ctx_t2.record_measured_step(Usage {
+        input: Some(mock_turn2_input),
+        output: Some(240),
+        ..Default::default()
+    });
+    ctx_t2.push_tool_result("plan-1", "updated".into(), false, Vec::new());
+
+    let turn2_calls = Arc::new(Mutex::new(0usize));
+    let t2_calls_ref = Arc::clone(&turn2_calls);
+    let mut host2 = RecordingHost::default();
+    auto_compact::maybe_auto_compact(
+        &mut ctx_t2,
+        &mut host2,
+        &|_req, _c| {
+            let calls = Arc::clone(&t2_calls_ref);
+            async move {
+                *calls.lock().expect("lock") += 1;
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "second summary".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("turn 2 auto compact check");
+
+    let obs = A0TurnTwoObservation {
+        formal_checkpoint_end_seq: reloaded_cp.map(|cp| cp.end_sequence),
+        last_completed_prefix_seq,
+        in_process_has_old_prefix: request_contains_marker(
+            &assembled_in_proc.request,
+            "OLD_PREFIX",
+        ),
+        reloaded_has_old_prefix,
+        in_process_summary_count: count_compact_summary_blocks(&assembled_in_proc.request),
+        reloaded_summary_count: count_compact_summary_blocks(&assembled_reloaded.request),
+        in_process_current_user_count: count_marker_occurrences_in_items(
+            &assembled_in_proc.request,
+            "CURRENT_USER",
+        ),
+        reloaded_current_user_count: count_marker_occurrences_in_items(
+            &assembled_reloaded.request,
+            "CURRENT_USER",
+        ),
+        in_process_final_count: count_marker_occurrences_in_items(
+            &assembled_in_proc.request,
+            "FINAL_AFTER_COMPACT",
+        ),
+        reloaded_final_count: count_marker_occurrences_in_items(
+            &assembled_reloaded.request,
+            "FINAL_AFTER_COMPACT",
+        ),
+        turn1_summary_calls: *turn1_calls.lock().expect("lock"),
+        turn2_summary_calls: *turn2_calls.lock().expect("lock"),
+    };
+    let _ = std::fs::remove_dir_all(&root);
+    obs
+}
+
+/// A0 复现基线（旧实现失败点锁定）：旧实现活跃轮自动压缩仅落临时游标，finish 后无正式检查点，
+/// 导致同进程继续与重启加载都会把 `OLD_PREFIX` 重新回放进下一轮请求并再次触发压缩。
+#[tokio::test]
+async fn a0_repro_legacy_in_turn_auto_compact_replays_old_prefix_on_next_turn() {
+    let obs = run_a0_cross_turn_scenario("legacy-defect").await;
+    assert_eq!(obs.turn1_summary_calls, 1, "第 1 轮确实触发了自动压缩");
+    assert_eq!(
+        obs.formal_checkpoint_end_seq, None,
+        "旧实现 finish 后没有跨轮正式检查点"
+    );
+    assert!(
+        obs.in_process_has_old_prefix,
+        "旧实现同进程下一轮会把 OLD_PREFIX 重新装回请求"
+    );
+    assert!(
+        obs.reloaded_has_old_prefix,
+        "旧实现 DB 重载下一轮会把 OLD_PREFIX 重新装回请求"
+    );
+    assert_eq!(
+        obs.turn2_summary_calls, 1,
+        "旧实现因 OLD_PREFIX 回流，下一轮在短输入下仍会再次触发压缩"
+    );
+}
+
+/// A0 目标验收测试（已在旧实现上确认失败于 formal_checkpoint_end_seq=None / OLD_PREFIX 回流，A1/A2 落地后移除 ignore 并转绿）。
+#[tokio::test]
+#[ignore = "A0 repro target: fixed by A1/A2"]
+async fn a0_completed_prefix_auto_compact_reuses_summary_across_turns_and_reload() {
+    let obs = run_a0_cross_turn_scenario("target-reuse").await;
+    assert_eq!(obs.turn1_summary_calls, 1, "第 1 轮应触发一次自动压缩");
+    assert_eq!(
+        obs.formal_checkpoint_end_seq,
+        Some(obs.last_completed_prefix_seq),
+        "finish 后必须保留指向最后已完成轮的正式检查点"
+    );
+    assert!(
+        !obs.in_process_has_old_prefix,
+        "同进程下一轮不得重新回放 OLD_PREFIX"
+    );
+    assert!(
+        !obs.reloaded_has_old_prefix,
+        "DB 重载下一轮不得重新回放 OLD_PREFIX"
+    );
+    assert_eq!(obs.in_process_summary_count, 1, "同进程应恰好有一份摘要");
+    assert_eq!(obs.reloaded_summary_count, 1, "DB 重载应恰好有一份摘要");
+    assert_eq!(
+        obs.in_process_current_user_count, 1,
+        "同进程当前轮用户正文应恰好保留一次"
+    );
+    assert_eq!(
+        obs.reloaded_current_user_count, 1,
+        "DB 重载当前轮用户正文应恰好保留一次"
+    );
+    assert_eq!(
+        obs.in_process_final_count, 1,
+        "同进程压缩后最终回复应恰好保留一次"
+    );
+    assert_eq!(
+        obs.reloaded_final_count, 1,
+        "DB 重载压缩后最终回复应恰好保留一次"
+    );
+    assert_eq!(
+        obs.turn2_summary_calls, 0,
+        "下一轮短输入不得因旧前缀再次触发自动压缩"
+    );
+}

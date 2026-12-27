@@ -108,11 +108,11 @@ WHERE session_id = 'sess-18f51215ce1dd928-0';
 
 ### A0. 先复现：两轮、一次有效前缀
 
-- [ ] 从 `src/chat/agent_loop/tests/auto_compact.rs` 的 `case_c_main_turn_auto_compacts_mid_turn_and_preserves_tail_without_orphans`、`one_million_window_caps_auto_compact_trigger_at_360k` 入手，复用模拟 stream 和 host。DB 侧参照 `src/db/chat/compact/tests.rs:577–670`，保留原“活跃轮绝不直接标为完成”的回归断言。
-- [ ] 在外部测试文件构造合成历史：旧轮包含唯一标记 `OLD_PREFIX`、早期用户约束、工具错误和变更结果；最后已完成 assistant 的逻辑终点为 49。后缀含当前用户 `CURRENT_USER`、在途 assistant、`change_directory` 及后续时间线事件。测试允许 DB 自动取号，按消息 ID 找实际序号。
-- [ ] A0 单独固定旧触发策略，首次普通响应返回用量 `361962/694`，随后提供工具结果；摘要输入有可回收旧历史，避免轻量清理先把样本降到线下。模拟压缩后的 18 个工具及最终 `FINAL_AFTER_COMPACT`，以 `42240/348` 结束。第二轮只追加短用户问题。启用 C 的组合用例另构造达到新 T 的合成样本，防止因根本没触发压缩而误判复用成功。
-- [ ] 在旧实现确认失败点：finish 后无正式边界，第二轮装配会重新包含 `OLD_PREFIX`。要检查实际组装的请求内容；不能直接给第二轮硬塞 388537 的固定用量、再把重压当成复现。让模拟用量取决于是否真的回放了大前缀。
-- [ ] 同时覆盖同进程继续、销毁内存后从测试 DB 重新加载两种情况。不连接开发库，不重放真实请求。
+- [x] 从 `src/chat/agent_loop/tests/auto_compact.rs` 的 `case_c_main_turn_auto_compacts_mid_turn_and_preserves_tail_without_orphans`、`one_million_window_caps_auto_compact_trigger_at_360k` 入手，复用模拟 stream 和 host。DB 侧参照 `src/db/chat/compact/tests.rs:577–670`，保留原“活跃轮绝不直接标为完成”的回归断言。
+- [x] 在外部测试文件构造合成历史：旧轮包含唯一标记 `OLD_PREFIX`、早期用户约束、工具错误和变更结果；最后已完成 assistant 的逻辑终点为 49。后缀含当前用户 `CURRENT_USER`、在途 assistant、`change_directory` 及后续时间线事件。测试允许 DB 自动取号，按消息 ID 找实际序号。
+- [x] A0 单独固定旧触发策略，首次普通响应返回用量 `361962/694`，随后提供工具结果；摘要输入有可回收旧历史，避免轻量清理先把样本降到线下。模拟压缩后的 18 个工具及最终 `FINAL_AFTER_COMPACT`，以 `42240/348` 结束。第二轮只追加短用户问题。启用 C 的组合用例另构造达到新 T 的合成样本，防止因根本没触发压缩而误判复用成功。
+- [x] 在旧实现确认失败点：finish 后无正式边界，第二轮装配会重新包含 `OLD_PREFIX`。要检查实际组装的请求内容；不能直接给第二轮硬塞 388537 的固定用量、再把重压当成复现。让模拟用量取决于是否真的回放了大前缀。
+- [x] 同时覆盖同进程继续、销毁内存后从测试 DB 重新加载两种情况。不连接开发库，不重放真实请求。
 
 **通过标准**：旧版失败准确落在“前缀回来了”；新版两个入口都只有一份摘要，完整后缀只出现一次，新轮不因旧前缀再次压缩。单独的纯函数测试不能代替这条组合验证。
 
