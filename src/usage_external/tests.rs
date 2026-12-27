@@ -325,3 +325,80 @@ fn antigravity_model_aliases_and_effort_stripping() {
     );
     let _ = PathBuf::new();
 }
+
+#[test]
+fn claude_scanner_resumes_from_byte_offset_on_file_append() {
+    use std::io::Write;
+
+    let dir = TempDir::new().expect("tempdir");
+    let proj = dir.path().join("projects").join("append-demo");
+    fs::create_dir_all(&proj).expect("mkdir");
+    let log = proj.join("s1.jsonl");
+    let first_line = "{\"type\":\"assistant\",\"sessionId\":\"s1\",\"timestamp\":\"2026-12-20T10:00:00Z\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-4-6\",\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n";
+    fs::write(&log, first_line).expect("write first");
+
+    let out1 = claude::scan_from_root(dir.path(), &HashMap::new(), &WorkspaceMatcher::default());
+    assert_eq!(out1.rows.len(), 1);
+    assert!(out1.cursors[0].cursor_text.starts_with("offset:"));
+
+    // 追加第 2 行：仅应解析新增的第 2 条，不重扫第 1 行。
+    let mut f = fs::OpenOptions::new()
+        .append(true)
+        .open(&log)
+        .expect("open append");
+    writeln!(
+        f,
+        "{{\"type\":\"assistant\",\"sessionId\":\"s1\",\"timestamp\":\"2026-12-20T10:01:00Z\",\"message\":{{\"id\":\"m2\",\"model\":\"claude-sonnet-4-6\",\"stop_reason\":\"end_turn\",\"usage\":{{\"input_tokens\":30,\"output_tokens\":40,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}}}}"
+    )
+    .expect("append second");
+    drop(f);
+
+    let cursor_map: HashMap<_, _> = out1
+        .cursors
+        .into_iter()
+        .map(|c| (c.source_path.clone(), c))
+        .collect();
+    let out2 = claude::scan_from_root(dir.path(), &cursor_map, &WorkspaceMatcher::default());
+    assert_eq!(out2.rows.len(), 1, "增量续读只产出新追加的 m2");
+    assert_eq!(out2.rows[0].insert.external_id, "ext:claude:m2");
+}
+
+#[test]
+fn opencode_scanner_uses_watermark_for_incremental_updates() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("opencode.db");
+    let conn = Connection::open(&db_path).expect("open");
+    conn.execute_batch(
+        r#"
+        CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, time_updated INTEGER);
+        CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
+        INSERT INTO session_v2 VALUES ('s1', '/tmp/p1', 1000);
+        INSERT INTO session_message VALUES ('m1', 's1', 'assistant', '{"modelID":"gpt-4o","providerID":"openai","cost":0.01,"tokens":{"input":10,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1000,"completed":1100}}', 1000, 1100);
+        "#,
+    )
+    .expect("seed");
+    drop(conn);
+
+    let out1 = opencode::scan_from_db_path(&db_path, &HashMap::new(), &WorkspaceMatcher::default());
+    assert_eq!(out1.rows.len(), 1);
+    assert_eq!(out1.cursors[0].cursor_text, "watermark:1100");
+
+    // 写入一条 time_updated 更大的新消息。
+    let conn = Connection::open(&db_path).expect("reopen");
+    conn.execute(
+        "INSERT INTO session_message VALUES ('m2', 's1', 'assistant', '{\"modelID\":\"gpt-4o\",\"providerID\":\"openai\",\"cost\":0.02,\"tokens\":{\"input\":50,\"output\":60,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"time\":{\"created\":2000,\"completed\":2200}}', 2000, 2200)",
+        [],
+    )
+    .expect("insert m2");
+    drop(conn);
+
+    let cursor_map: HashMap<_, _> = out1
+        .cursors
+        .into_iter()
+        .map(|c| (c.source_path.clone(), c))
+        .collect();
+    let out2 = opencode::scan_from_db_path(&db_path, &cursor_map, &WorkspaceMatcher::default());
+    assert_eq!(out2.rows.len(), 1, "水位过滤后仅产出新增的 m2");
+    assert_eq!(out2.rows[0].insert.external_id, "ext:opencode:s1:m2");
+    assert_eq!(out2.cursors[0].cursor_text, "watermark:2200");
+}

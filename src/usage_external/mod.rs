@@ -10,9 +10,9 @@ pub(crate) mod codex;
 pub(crate) mod opencode;
 pub(crate) mod pricing;
 
-use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -24,6 +24,21 @@ use crate::db::{Database, ExternalSyncCursor, ExternalUsageRow, UsageAgent};
 const SYNC_COOLDOWN: Duration = Duration::from_secs(5);
 
 static LAST_SYNC: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+/// 全局单飞锁：同一时刻最多运行一个后台扫盘任务，防止并发重入或重复扫盘。
+static SYNC_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+struct SyncGuard;
+
+impl Drop for SyncGuard {
+    fn drop(&mut self) {
+        SYNC_IN_PROGRESS.store(false, Ordering::Release);
+    }
+}
+
+/// 当前是否有外部 Agent 用量后台扫描任务正在运行。
+pub fn is_syncing() -> bool {
+    SYNC_IN_PROGRESS.load(Ordering::Acquire)
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct ScanOutput {
@@ -91,7 +106,61 @@ fn normalize_dir_path(raw: &str) -> String {
     }
 }
 
-/// 在阻塞线程中增量扫描四个外部 Agent 并将变动落库到 `usage_log`。
+/// 非阻塞触发后台单飞增量同步（供 `/api/home`、`/api/usage/*` 与服务启动预热调用，绝不阻塞 HTTP 响应）。
+///
+/// 返回 `true` 表示本次新启动了后台同步线程，`false` 表示命中冷却或已有同步任务正在运行。
+pub fn trigger_background_sync(db_path: PathBuf, force: bool) -> bool {
+    if cfg!(test) && std::env::var_os("LX_ENABLE_EXTERNAL_USAGE_SYNC_IN_TESTS").is_none() {
+        return false;
+    }
+    let lock = LAST_SYNC.get_or_init(|| Mutex::new(None));
+    {
+        let guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if !force && guard.is_some_and(|last| last.elapsed() < SYNC_COOLDOWN) {
+            return false;
+        }
+    }
+    if SYNC_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
+
+    let spawned = std::thread::Builder::new()
+        .name("lx-ext-usage-sync".to_string())
+        .spawn(move || {
+            let _guard = SyncGuard;
+            match Database::open(&db_path) {
+                Ok(db) => {
+                    let report = sync_external_usage_parallel(&db);
+                    if let Ok(mut slot) = LAST_SYNC.get_or_init(|| Mutex::new(None)).lock() {
+                        *slot = Some(Instant::now());
+                    }
+                    if !report.per_agent_errors.is_empty() {
+                        tracing::warn!(
+                            errors = ?report.per_agent_errors,
+                            written = report.written_rows,
+                            "background external usage sync completed with warnings"
+                        );
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "background external usage sync failed to open db");
+                }
+            }
+        });
+    if spawned.is_err() {
+        SYNC_IN_PROGRESS.store(false, Ordering::Release);
+        return false;
+    }
+    true
+}
+
+/// 同步执行四个外部 Agent 的并行增量扫描并入库（供测试或同步调用方使用）。
 pub fn sync_external_usage(db: &Database, force: bool) -> ExternalSyncReport {
     // 单元测试默认隔离宿主机真实 `~/.claude` / `~/.codex` / `~/.local/share/opencode` / `~/.gemini`，
     // 避免污染临时测试库；各扫描器通过 `scan_from_root*` 在独立 `TempDir` 中充分测试。
@@ -112,56 +181,79 @@ pub fn sync_external_usage(db: &Database, force: bool) -> ExternalSyncReport {
         }
         *guard = Some(Instant::now());
     }
+    sync_external_usage_parallel(db)
+}
 
+/// 4 个外部 Agent 并行扫盘（`std::thread::scope`），主线程汇总写入 SQLite（单连接零写锁竞争）。
+fn sync_external_usage_parallel(db: &Database) -> ExternalSyncReport {
     let Some(home) = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
     else {
         return ExternalSyncReport::default();
     };
     let workspaces = WorkspaceMatcher::from_db(db);
     let mut report = ExternalSyncReport::default();
 
-    run_agent(db, UsageAgent::ClaudeCode, &mut report, |cursors| {
-        claude::scan(&home, cursors, &workspaces)
-    });
-    run_agent(db, UsageAgent::Codex, &mut report, |cursors| {
-        codex::scan(&home, cursors, &workspaces)
-    });
-    run_agent(db, UsageAgent::Opencode, &mut report, |cursors| {
-        opencode::scan(&home, cursors, &workspaces)
-    });
-    run_agent(db, UsageAgent::Antigravity, &mut report, |cursors| {
-        antigravity::scan(&home, cursors)
-    });
-
-    report
-}
-
-fn run_agent<F>(db: &Database, agent: UsageAgent, report: &mut ExternalSyncReport, scan_fn: F)
-where
-    F: FnOnce(&HashMap<String, ExternalSyncCursor>) -> ScanOutput,
-{
-    let cursors = match db.load_external_sync_cursors(agent) {
-        Ok(c) => c,
+    let load_cursors = |agent: UsageAgent, report: &mut ExternalSyncReport| match db
+        .load_external_sync_cursors(agent)
+    {
+        Ok(c) => Some(c),
         Err(err) => {
             tracing::warn!(agent = agent.as_str(), error = %err, "load external usage cursors failed");
             report.per_agent_errors.push((agent, err.to_string()));
-            return;
+            None
         }
     };
-    let output = scan_fn(&cursors);
-    if output.rows.is_empty() && output.cursors.is_empty() {
-        return;
-    }
-    match db.upsert_external_usage_batch(&output.rows, &output.cursors) {
-        Ok(n) => report.written_rows = report.written_rows.saturating_add(n),
-        Err(err) => {
-            tracing::warn!(agent = agent.as_str(), error = %err, "upsert external usage batch failed");
-            report.per_agent_errors.push((agent, err.to_string()));
+    let c_claude = load_cursors(UsageAgent::ClaudeCode, &mut report);
+    let c_codex = load_cursors(UsageAgent::Codex, &mut report);
+    let c_opencode = load_cursors(UsageAgent::Opencode, &mut report);
+    let c_agy = load_cursors(UsageAgent::Antigravity, &mut report);
+
+    let (r_claude, r_codex, r_opencode, r_agy) = std::thread::scope(|s| {
+        let h_claude = s.spawn(|| {
+            c_claude
+                .as_ref()
+                .map(|c| claude::scan(&home, c, &workspaces))
+        });
+        let h_codex = s.spawn(|| c_codex.as_ref().map(|c| codex::scan(&home, c, &workspaces)));
+        let h_opencode = s.spawn(|| {
+            c_opencode
+                .as_ref()
+                .map(|c| opencode::scan(&home, c, &workspaces))
+        });
+        let h_agy = s.spawn(|| c_agy.as_ref().map(|c| antigravity::scan(&home, c)));
+        (
+            h_claude.join().ok().flatten(),
+            h_codex.join().ok().flatten(),
+            h_opencode.join().ok().flatten(),
+            h_agy.join().ok().flatten(),
+        )
+    });
+
+    for (agent, output) in [
+        (UsageAgent::ClaudeCode, r_claude),
+        (UsageAgent::Codex, r_codex),
+        (UsageAgent::Opencode, r_opencode),
+        (UsageAgent::Antigravity, r_agy),
+    ] {
+        let Some(output) = output else {
+            continue;
+        };
+        if output.rows.is_empty() && output.cursors.is_empty() {
+            continue;
+        }
+        match db.upsert_external_usage_batch(&output.rows, &output.cursors) {
+            Ok(n) => report.written_rows = report.written_rows.saturating_add(n),
+            Err(err) => {
+                tracing::warn!(agent = agent.as_str(), error = %err, "upsert external usage batch failed");
+                report.per_agent_errors.push((agent, err.to_string()));
+            }
         }
     }
+
+    report
 }
 
 /// 读取文件 `(mtime_ms, file_size)`；文件不存在或不可访问时返回 `None`。

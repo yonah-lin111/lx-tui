@@ -410,7 +410,19 @@ async function loadHomeDashboard() {
     const now = new Date();
     homeState.updatedAt = now;
     const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
-    homeSetStatus('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
+    if (homeState.syncPollTimer) {
+      clearTimeout(homeState.syncPollTimer);
+      homeState.syncPollTimer = null;
+    }
+    if (homeState.data.syncing) {
+      homeSetStatus('loading', t('Syncing external agents…'));
+      homeState.syncPollTimer = setTimeout(() => {
+        homeState.syncPollTimer = null;
+        if (homeIsActive()) { loadHomeDashboard(); }
+      }, 2500);
+    } else {
+      homeSetStatus('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
+    }
   } catch (error) {
     if (reqId !== homeState.requestSeq) { return; }
     if (!homeState.data) { homeRenderLoadError(); }

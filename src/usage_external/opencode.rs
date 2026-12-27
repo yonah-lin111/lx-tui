@@ -66,12 +66,14 @@ pub(crate) fn scan_from_db_path(
     let effective_size = db_size.saturating_add(wal_size);
 
     let path_key = db_path.to_string_lossy().into_owned();
-    if let Some(prev) = existing_cursors.get(&path_key)
-        && prev.mtime_ms == effective_mtime
-        && prev.file_size == effective_size
-    {
-        return out;
-    }
+    let prev_watermark = if let Some(prev) = existing_cursors.get(&path_key) {
+        if prev.mtime_ms == effective_mtime && prev.file_size == effective_size {
+            return out;
+        }
+        parse_watermark(&prev.cursor_text).unwrap_or(0)
+    } else {
+        0
+    };
 
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let Ok(conn) = Connection::open_with_flags(db_path, flags) else {
@@ -89,12 +91,29 @@ pub(crate) fn scan_from_db_path(
     }
 
     let mut seen_msg_ids: HashSet<String> = HashSet::new();
-    // V2 优先，再扫 V1，实现混合库无漏扫且 V2 优先去重。
+    let mut max_watermark = prev_watermark;
+    // V2 优先，再扫 V1，实现混合库无漏扫且 V2 优先去重；带水位增量过滤避免整表重扫。
     if has_v2 {
-        scan_table_pair(&conn, true, workspaces, &mut seen_msg_ids, &mut out.rows);
+        scan_table_pair(
+            &conn,
+            true,
+            prev_watermark,
+            &mut max_watermark,
+            workspaces,
+            &mut seen_msg_ids,
+            &mut out.rows,
+        );
     }
     if has_v1 {
-        scan_table_pair(&conn, false, workspaces, &mut seen_msg_ids, &mut out.rows);
+        scan_table_pair(
+            &conn,
+            false,
+            prev_watermark,
+            &mut max_watermark,
+            workspaces,
+            &mut seen_msg_ids,
+            &mut out.rows,
+        );
     }
 
     out.cursors.push(ExternalSyncCursor {
@@ -102,9 +121,17 @@ pub(crate) fn scan_from_db_path(
         source_path: path_key,
         mtime_ms: effective_mtime,
         file_size: effective_size,
-        cursor_text: String::new(),
+        cursor_text: format!("watermark:{max_watermark}"),
     });
     out
+}
+
+fn parse_watermark(cursor_text: &str) -> Option<i64> {
+    cursor_text
+        .trim()
+        .strip_prefix("watermark:")?
+        .parse::<i64>()
+        .ok()
 }
 
 fn table_exists(conn: &Connection, name: &str) -> bool {
@@ -126,6 +153,8 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
 fn scan_table_pair(
     conn: &Connection,
     is_v2: bool,
+    since_watermark: i64,
+    max_watermark: &mut i64,
     workspaces: &WorkspaceMatcher,
     seen_msg_ids: &mut HashSet<String>,
     out_rows: &mut Vec<ExternalUsageRow>,
@@ -140,19 +169,36 @@ fn scan_table_pair(
     } else {
         "NULL"
     };
+    let has_updated = has_column(conn, msg_table, "time_updated");
+    let updated_expr = if has_updated {
+        "COALESCE(m.time_updated, 0)"
+    } else {
+        "0"
+    };
+    let watermark_filter = if has_updated && since_watermark > 0 {
+        format!(" AND COALESCE(m.time_updated, 0) > {since_watermark}")
+    } else {
+        String::new()
+    };
     let sql = if is_v2 {
         format!(
-            "SELECT m.id, m.session_id, m.data, m.type, {dir_expr}
+            "SELECT m.id, m.session_id, m.data, m.type, {dir_expr}, {updated_expr}
              FROM {msg_table} m
              LEFT JOIN {session_table} s ON s.id = m.session_id
-             WHERE m.type IN ('assistant', 'compaction')
+             WHERE m.type IN ('assistant', 'compaction'){watermark_filter}
              ORDER BY m.time_created ASC"
         )
     } else {
+        let where_clause = if has_updated && since_watermark > 0 {
+            format!("WHERE COALESCE(m.time_updated, 0) > {since_watermark}")
+        } else {
+            String::new()
+        };
         format!(
-            "SELECT m.id, m.session_id, m.data, NULL, {dir_expr}
+            "SELECT m.id, m.session_id, m.data, NULL, {dir_expr}, {updated_expr}
              FROM {msg_table} m
              LEFT JOIN {session_table} s ON s.id = m.session_id
+             {where_clause}
              ORDER BY m.time_created ASC"
         )
     };
@@ -167,13 +213,17 @@ fn scan_table_pair(
             row.get::<_, String>(2)?,
             row.get::<_, Option<String>>(3)?,
             row.get::<_, Option<String>>(4)?,
+            row.get::<_, i64>(5)?,
         ))
     }) else {
         return;
     };
 
     for item in iter.flatten() {
-        let (msg_id, session_id, data_json, msg_type, directory) = item;
+        let (msg_id, session_id, data_json, msg_type, directory, row_updated) = item;
+        if row_updated > *max_watermark {
+            *max_watermark = row_updated;
+        }
         if !seen_msg_ids.insert(msg_id.clone()) {
             continue;
         }

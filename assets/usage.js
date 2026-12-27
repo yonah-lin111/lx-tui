@@ -230,7 +230,19 @@ async function loadUsageDashboard(options) {
     const now = new Date();
     usageState.updatedAt = now;
     const locale = getWebLang() === 'zh' ? 'zh-CN' : 'en-US';
-    setStatusIndicator('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
+    if (usageState.syncPollTimer) {
+      clearTimeout(usageState.syncPollTimer);
+      usageState.syncPollTimer = null;
+    }
+    if (usageState.overview.syncing) {
+      setStatusIndicator('loading', t('Syncing external agents…'));
+      usageState.syncPollTimer = setTimeout(() => {
+        usageState.syncPollTimer = null;
+        if (isUsageViewActive() && !usageState.loading) { loadUsageDashboard(); }
+      }, 2500);
+    } else {
+      setStatusIndicator('clean', tf('Updated {time}', {time: now.toLocaleTimeString(locale, {hour12: false})}));
+    }
   } catch (error) {
     if (reqId !== usageState.requestSeq) { return; }
     // 首次请求失败时把骨架换成真正的空态，避免一直闪“加载中”而只有 banner 说明失败。

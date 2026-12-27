@@ -60,7 +60,8 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
         let _ = db.sync_usage_provider_names(&settings.provider_name_map());
         let _ = db.backfill_usage_costs(&settings);
     }
-    let _ = crate::usage_external::sync_external_usage(&db, params.force_sync);
+    // 非阻塞触发后台增量同步，避免扫盘阻塞 HTTP 首屏响应（5s 连接超时）。
+    crate::usage_external::trigger_background_sync(state.db_path(), params.force_sync);
 
     match request.path.as_str() {
         "/api/usage/overview" => overview_json(&db, &params),
@@ -127,6 +128,7 @@ fn overview_json(db: &Database, params: &ParsedUsageParams) -> Response {
         "providers": providers,
         "agents": agents,
         "filters": filters,
+        "syncing": crate::usage_external::is_syncing(),
     });
     ok_json(&body)
 }

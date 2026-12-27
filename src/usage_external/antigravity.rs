@@ -227,7 +227,7 @@ fn parse_transcript_file(
         );
     }
 
-    let native_conn = native_db_path.and_then(open_native_db_readonly);
+    let native_index = native_db_path.and_then(load_native_step_index);
     let mut inherited_model: Option<String> = None;
 
     for step in steps.values() {
@@ -245,10 +245,10 @@ fn parse_transcript_file(
             continue;
         }
 
-        // 若存在原生库：校验是否为 fork 外来步，并在缺少模型名时从 gen_metadata 恢复。
+        // 若存在原生库预取索引：校验是否为 fork 外来步，并在缺少模型名时从 gen_metadata 恢复（O(1) 内存查找）。
         let mut recovered_model: Option<String> = None;
-        if let Some(conn) = native_conn.as_ref()
-            && let Some(info) = query_native_step_model(conn, step.step_index)
+        if let Some(index) = native_index.as_ref()
+            && let Some(info) = index.get(&step.step_index)
         {
             if info
                 .source_session
@@ -258,7 +258,7 @@ fn parse_transcript_file(
                 // fork 外来步，跳过避免重复计费。
                 continue;
             }
-            recovered_model = info.model;
+            recovered_model = info.model.clone();
         }
 
         let raw_model = step
@@ -337,32 +337,46 @@ struct NativeStepInfo {
     model: Option<String>,
 }
 
-/// 从原生库 `steps.metadata`（tag 20: GenerationReference）与 `gen_metadata.data`（tag 1 -> tag 21/19）恢复模型名。
-fn query_native_step_model(conn: &Connection, step_index: u64) -> Option<NativeStepInfo> {
-    let idx = i64::try_from(step_index).ok()?;
-    let metadata: Vec<u8> = conn
-        .query_row(
-            "SELECT metadata FROM steps WHERE idx = ?1 AND step_type = 15 LIMIT 1",
-            [idx],
-            |row| row.get(0),
-        )
-        .ok()?;
-    let (gen_idx, source_session) = decode_step_generation_ref(&metadata);
-    let model = gen_idx.and_then(|gidx| {
-        let g = i64::try_from(gidx).ok()?;
-        let data: Vec<u8> = conn
-            .query_row(
-                "SELECT data FROM gen_metadata WHERE idx = ?1 LIMIT 1",
-                [g],
-                |row| row.get(0),
-            )
-            .ok()?;
-        decode_gen_metadata_model(&data)
-    });
-    Some(NativeStepInfo {
-        source_session,
-        model,
-    })
+/// 单次批量预取原生库全部 `steps (step_type=15)` 与 `gen_metadata` 到内存 Map，彻底消除 N+1 查询。
+fn load_native_step_index(path: &Path) -> Option<HashMap<u64, NativeStepInfo>> {
+    let conn = open_native_db_readonly(path)?;
+    let mut gen_models: HashMap<u64, String> = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT idx, data FROM gen_metadata")
+        && let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+    {
+        for (idx, data) in rows.flatten() {
+            if let Ok(gidx) = u64::try_from(idx)
+                && let Some(model) = decode_gen_metadata_model(&data)
+            {
+                gen_models.insert(gidx, model);
+            }
+        }
+    }
+
+    let mut index: HashMap<u64, NativeStepInfo> = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT idx, metadata FROM steps WHERE step_type = 15")
+        && let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+    {
+        for (idx, metadata) in rows.flatten() {
+            let Ok(step_idx) = u64::try_from(idx) else {
+                continue;
+            };
+            let (gen_idx, source_session) = decode_step_generation_ref(&metadata);
+            let model = gen_idx.and_then(|g| gen_models.get(&g).cloned());
+            index.insert(
+                step_idx,
+                NativeStepInfo {
+                    source_session,
+                    model,
+                },
+            );
+        }
+    }
+    Some(index)
 }
 
 /// 轻量 protobuf wire 解码：`StepMetadata` 中 tag 20 (`GenerationReference`) 的 tag 3 (`index`) 与 tag 4 (`source_session`)。

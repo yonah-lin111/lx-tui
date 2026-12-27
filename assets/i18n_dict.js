@@ -419,6 +419,7 @@ const I18N_ZH = {
   'Agent': 'Agent',
   'Agent Stats ({count})': 'Agent 统计 ({count})',
   'Agent source': 'Agent 来源',
+  'Syncing external agents…': '正在后台同步外部 Agent…',
   'Provider Stats ({count})': '供应商统计 ({count})',
   'Purpose': '用途',
   'Read Only': '只读',

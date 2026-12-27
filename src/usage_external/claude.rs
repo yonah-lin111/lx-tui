@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -58,19 +58,24 @@ pub(crate) fn scan_from_root(
             continue;
         };
         let path_key = path.to_string_lossy().into_owned();
-        if let Some(prev) = existing_cursors.get(&path_key)
-            && prev.mtime_ms == mtime_ms
-            && prev.file_size == file_size
-        {
-            continue;
-        }
-        if parse_claude_file(&path, &mut dedup) {
+        let start_offset = if let Some(prev) = existing_cursors.get(&path_key) {
+            if prev.mtime_ms == mtime_ms && prev.file_size == file_size {
+                continue;
+            }
+            // 文件仅追加增长时直接从上次字节偏移续读；若被截断/重写则从 0 重扫。
+            parse_byte_offset(&prev.cursor_text)
+                .filter(|&off| file_size >= prev.file_size && off <= file_size as u64)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        if let Some(end_offset) = parse_claude_file(&path, start_offset, &mut dedup) {
             out.cursors.push(ExternalSyncCursor {
                 agent: UsageAgent::ClaudeCode,
                 source_path: path_key,
                 mtime_ms,
                 file_size,
-                cursor_text: String::new(),
+                cursor_text: format!("offset:{end_offset}"),
             });
         }
     }
@@ -196,10 +201,23 @@ fn is_jsonl(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
 }
 
-fn parse_claude_file(path: &Path, dedup: &mut HashMap<String, ParsedClaudeMessage>) -> bool {
-    let Ok(file) = File::open(path) else {
-        return false;
-    };
+fn parse_byte_offset(cursor_text: &str) -> Option<u64> {
+    cursor_text
+        .trim()
+        .strip_prefix("offset:")?
+        .parse::<u64>()
+        .ok()
+}
+
+fn parse_claude_file(
+    path: &Path,
+    start_offset: u64,
+    dedup: &mut HashMap<String, ParsedClaudeMessage>,
+) -> Option<u64> {
+    let mut file = File::open(path).ok()?;
+    if start_offset > 0 && file.seek(SeekFrom::Start(start_offset)).is_err() {
+        let _ = file.seek(SeekFrom::Start(0));
+    }
     let is_subagent = path
         .components()
         .any(|c| c.as_os_str().to_str() == Some("subagents"));
@@ -208,11 +226,21 @@ fn parse_claude_file(path: &Path, dedup: &mut HashMap<String, ParsedClaudeMessag
         .and_then(|s| s.to_str())
         .map(ToString::to_string);
 
-    let reader = BufReader::new(file);
-    for line_res in reader.lines() {
-        let Ok(line) = line_res else {
-            continue;
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    let mut last_complete_offset = start_offset;
+    loop {
+        line.clear();
+        let n = match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
         };
+        // 未以换行结尾的半截行留待下次续读（避免写入未落盘完整的尾部行）。
+        if !line.ends_with('\n') && !line.trim().ends_with('}') {
+            break;
+        }
+        last_complete_offset = last_complete_offset.saturating_add(n as u64);
         let trimmed = line.trim();
         if trimmed.is_empty() || !trimmed.starts_with('{') {
             continue;
@@ -327,5 +355,5 @@ fn parse_claude_file(path: &Path, dedup: &mut HashMap<String, ParsedClaudeMessag
             }
         }
     }
-    true
+    Some(last_complete_offset)
 }

@@ -482,6 +482,8 @@ impl SettingsService {
         tokio::spawn(async move {
             accept_loop(listener, accept_state).await;
         });
+        // 服务启动时后台非阻塞预热外部 Agent 用量缓存，首屏打开 Home/Usage 不再阻塞等待扫盘。
+        crate::usage_external::trigger_background_sync(state.db_path(), true);
         Ok(Self { state, port })
     }
 

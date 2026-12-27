@@ -64,6 +64,7 @@ impl HomeUsageRange {
 struct HomeOverviewResponse {
     date: String,
     usage_range: &'static str,
+    syncing: bool,
     heatmap: HomeHeatmapSection,
     usage: HomeUsageSection,
     todo: HomeTodoSection,
@@ -327,7 +328,8 @@ fn build_home_response(state: &ServiceState, usage_range: HomeUsageRange) -> Res
         Ok(db) => {
             let _ = db.sync_usage_provider_names(&runtime_ai.provider_name_map());
             let _ = db.backfill_usage_costs(&runtime_ai);
-            let _ = crate::usage_external::sync_external_usage(&db, false);
+            // 非阻塞触发后台增量同步，首屏直接读 SQLite 立即返回。
+            crate::usage_external::trigger_background_sync(state.db_path(), false);
             (
                 build_heatmap(&db, &today, now_ms),
                 build_usage(&db, &today, now_ms, usage_range),
@@ -349,6 +351,7 @@ fn build_home_response(state: &ServiceState, usage_range: HomeUsageRange) -> Res
     let payload = HomeOverviewResponse {
         date: today,
         usage_range: usage_range.as_str(),
+        syncing: crate::usage_external::is_syncing(),
         heatmap,
         usage,
         todo,
