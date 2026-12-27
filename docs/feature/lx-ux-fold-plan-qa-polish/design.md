@@ -1,14 +1,15 @@
 # lx-tui 交互与视觉综合优化设计文档
 
 - **Feature 目录**：`docs/feature/lx-ux-fold-plan-qa-polish/`
-- **状态**：待审核（Plan 模式设计完成，待用户通过 `request_build` 批准后进入实施）
-- **覆盖范围（6 项子需求，经 Grill Me 三轮确认）**：
-  1. **统一 lx 消息列表大折叠**：移除独立写操作大折叠（`SummaryGroupKind::Write` / `± `），将 `edit` / `apply_patch` / `write` 并入唯一大折叠（`» ` / `« `，1+ 工具混排），摘要头保留 `N edits, M writes` 与 `+A -R` 增删统计。
-  2. **系统提示词关键正文规范**：更新 `src/chat/prompt.rs`（`PROMPT_VERSION: lx-32 -> lx-33`），严禁「我将调用/查看/编辑 xxx」式过程独白，明确要求在关键阶段边界输出简明结构化实质正文，防止整轮坍缩为单个大折叠；UI 侧保留现行 `is_absorbable_commentary_step` 兜底吸收废话。
-  3. **Todo Item 与 lx Plan 完成项删除线**：右侧 Todo 列表、Prompt 底部 Todo 栏、`/addTodo` 选择面板、lx `update_plan` 卡片 4 处统一为已完成内容（含 `<type>:` 前缀与折行正文）加 `Modifier::CROSSED_OUT`；`[x]`、`P(n)`、树连线 `├─`/`└─`/`│`、圆点 `•`、续行缩进空白、绑定标签与聊天正文 Markdown `- [x]` 均不加线。
-  4. **Plan ↔ Build 切换交互升级**：新增 `Shift+Tab` 快捷键（Build 下直切 Plan 保留草稿；Plan 下弹选择面板；面板已开时再按 `Shift+Tab` 确认当前项），移除主输入框 `Shift+Tab` 的 Markdown 列表反缩进；多轮 Q&A 无待审 `request_build` 提案时统一弹出 4 项选择面板（含保留上下文执行、压缩后执行且 `>=40%` 置顶、仅切回 Build、留在 Plan），并在 `<plan_mode>` 提示词中引导模型 Q&A 收敛后主动调用 `request_build`。
-  5. **`/plan` 与 `/build` 多行提示词检测与执行统一**：对齐 `/btw` 与 `/review`，仅全文首行首词触发（`line1\n/plan` 不触发、且修复 lx 输入框第 2+ 行不再误弹 `/` 命令面板），支持空格 / Tab / 换行分隔多行正文；`/build\n补充指令` 自动剥离命令头并将多行正文留作输入框草稿，自然透传为审批附言。
-  6. **消息列表 `ask` 卡片 QA 配色重设计**：对齐 H1 · Crisp Slate 色板，题干 + `Qn:` 使用麦黄色系（`Qn:` 深麦黄 `#b89246` + `BOLD`，题干柔麦黄 `#dfc17a`），回答 + `An:` 使用亮岩灰色系（`An:` 深岩灰 `#9aa6ba` + `BOLD`，回答亮冷岩板灰 `#dce2ec`），空答 `(no answer)` 使用 `muted()`。
+- **状态**：已合并至 `dev`
+- **关联文档**：`docs/feature/lx-ux-fold-plan-qa-polish/task.md`、`docs/feature/lx-ux-fold-plan-qa-polish/review.md`
+- **覆盖范围（6 项子需求 + 验收打磨与 3 路 Review 修复）**：
+  1. **统一 lx 消息列表大折叠 & 消除正文闪现**：移除独立写操作大折叠（`SummaryGroupKind::Write` / `± `），将 `edit` / `apply_patch` / `write` 并入唯一大折叠（`» ` / `« `，1+ 工具混排），摘要头保留 `N edits, M writes` 与 `+A -R`（未知计数 `(?)`，仅成功完成态置位）；验收打磨阶段移除 `is_absorbable_commentary_step` 与 `muted_body`，任意非空可见正文永久留在大折叠外、不再先露出再被吸回造成闪现。
+  2. **系统提示词关键正文规范**：更新 `src/chat/prompt.rs`（`PROMPT_VERSION: lx-32 -> lx-33`），严禁「我将调用/查看/编辑 xxx」式过程独白，明确要求在关键阶段边界输出简明结构化实质正文，防止整轮坍缩为单个大折叠。
+  3. **Todo Item、lx Plan 与终端窗格删除线**：右侧 Todo 列表、Prompt 底部 Todo 栏、`/addTodo` 选择面板、lx `update_plan` 卡片 4 处统一为已完成内容（含 `<type>:` 前缀与折行正文）加 `Modifier::CROSSED_OUT`；`[x]`、`P(n)`、树连线 `├─`/`└─`/`│`、圆点 `•`、续行缩进空白、绑定标签与聊天正文 Markdown `- [x]` 均不加线；并在 `src/ui/main_content/mod.rs` 补齐 `alacritty_terminal` 的 `Flags::STRIKEOUT => Modifier::CROSSED_OUT`（非 `HIDDEN`）映射，使宿主终端窗格内的 `lx` Plan 与 Markdown 删除线完整透出。
+  4. **Plan ↔ Build 切换交互升级**：新增 `Shift+Tab` 快捷键（Build 下直切 Plan 保留草稿；Plan 下弹选择面板；面板已开时再按 `Shift+Tab` 确认当前项），移除主输入框 `Shift+Tab` 的 Markdown 列表反缩进；多轮 Q&A 无待审 `request_build` 提案时统一弹出 4 项选择面板（含保留上下文执行、压缩后执行且 `>=40%` 置顶、仅切回 Build、留在 Plan），并在 `<plan_mode>` 提示词中引导模型 Q&A 收敛后主动调用 `request_build`；Review 阶段补齐了独立模式 `pump_work_mode_effects` 顺序、落库失败回滚撤回 `BeginChatTurn`、失败路径草稿还原与跨窗格忙态门禁。
+  5. **`/plan` 与 `/build` 多行提示词检测与执行统一**：对齐 `/btw` 与 `/review`，仅全文首行首词触发（`line1\n/plan` 与裸 `\r` 不触发、且修复 lx 输入框第 2+ 行不再误弹 `/` 命令面板），支持空格 / Tab / 换行分隔多行正文；`/build\n补充指令` 自动剥离命令头并将多行正文留作输入框草稿，自然透传为审批附言。
+  6. **消息列表 `ask` 与 `◆ Async answer` 卡片 QA 配色统一**：对齐 H1 · Crisp Slate 色板，题干与 `Qn:` 统一深麦黄 `#b89246`（仅 `Qn:` 加粗），回答与 `An:` 统一深岩灰 `#9aa6ba`（仅 `An:` 加粗），空答 `(no answer)` 使用 `muted()`。
 
 ---
 
