@@ -278,13 +278,20 @@ pub(crate) fn build(
             last_end = rows.end;
         }
     }
-    builder.snapshot.code_block_ranges = collect_code_block_ranges(&builder.snapshot.entries);
+    builder.snapshot.code_block_ranges =
+        collect_code_block_ranges(&builder.snapshot.entries, source.messages);
     builder.snapshot.total_rows = builder.rows;
     builder.snapshot
 }
 
-/// 扫描所有 `BlockPaint::Markdown` 块，收集带正文行的代码块区间供顶部吸附使用。
-fn collect_code_block_ranges(entries: &[SnapEntry]) -> Vec<CodeBlockRange> {
+/// 扫描助手正文（`PartKind::Text`）中的 `BlockPaint::Markdown` 块，收集带正文行的代码块区间供顶部吸附使用。
+///
+/// 显式校验源步骤必须为 `AssistantStepView::Part { part }` 且 `part.kind == PartKind::Text`，
+/// 确保思考块、工具卡片、汇报块等非正文区域绝不会触发代码块吸顶。
+fn collect_code_block_ranges(
+    entries: &[SnapEntry],
+    messages: &[crate::app::state::ChatMessageView],
+) -> Vec<CodeBlockRange> {
     let mut ranges = Vec::new();
     for entry in entries {
         let Some(message_id) = entry.id.as_deref() else {
@@ -298,6 +305,20 @@ fn collect_code_block_ranges(entries: &[SnapEntry]) -> Vec<CodeBlockRange> {
             else {
                 continue;
             };
+            let is_text_step = messages
+                .get(message_index)
+                .filter(|msg| msg.id == message_id && msg.role == "assistant")
+                .and_then(|msg| msg.steps.get(step_index))
+                .is_some_and(|step| {
+                    matches!(
+                        step,
+                        AssistantStepView::Part { part, .. }
+                            if part.kind == crate::chat::events::PartKind::Text
+                    )
+                });
+            if !is_text_step {
+                continue;
+            }
             let BlockPaint::Markdown { prefix, tail, .. } = block.paint.as_ref() else {
                 continue;
             };

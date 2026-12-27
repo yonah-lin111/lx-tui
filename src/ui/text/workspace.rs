@@ -715,15 +715,16 @@ pub const SUPPLE_BUTTON_DEL: &str = TEMPLATE_BUTTON_DEL;
 pub const PROMPT_BLOCK_BAR: &str = "▎";
 /// prompt 块顶部边框字形：下 1/4 块（与左侧 `▎` 等厚，紧贴起始行顶部）。
 pub const PROMPT_BLOCK_TOP_BORDER: &str = "▂";
-/// Markdown 代码块直角细框字形（`┌─┐` / `│ ... │` / `├─┤` / `└─┘`）。
-pub const CODE_BLOCK_TOP_LEFT: &str = "┌";
-pub const CODE_BLOCK_TOP_RIGHT: &str = "┐";
-pub const CODE_BLOCK_BOTTOM_LEFT: &str = "└";
-pub const CODE_BLOCK_BOTTOM_RIGHT: &str = "┘";
-pub const CODE_BLOCK_DIVIDER_LEFT: &str = "├";
-pub const CODE_BLOCK_DIVIDER_RIGHT: &str = "┤";
-pub const CODE_BLOCK_HORIZONTAL: &str = "─";
-pub const CODE_BLOCK_VERTICAL: &str = "│";
+/// Markdown 代码块粗外框 + 细内分割线字形（`┏━┓` / `┃ ... ┃` / `┠─┨` / `┗━┛`）。
+pub const CODE_BLOCK_TOP_LEFT: &str = "┏";
+pub const CODE_BLOCK_TOP_RIGHT: &str = "┓";
+pub const CODE_BLOCK_BOTTOM_LEFT: &str = "┗";
+pub const CODE_BLOCK_BOTTOM_RIGHT: &str = "┛";
+pub const CODE_BLOCK_HORIZONTAL: &str = "━";
+pub const CODE_BLOCK_VERTICAL: &str = "┃";
+pub const CODE_BLOCK_DIVIDER_LEFT: &str = "┠";
+pub const CODE_BLOCK_DIVIDER_RIGHT: &str = "┨";
+pub const CODE_BLOCK_DIVIDER_HORIZONTAL: &str = "─";
 /// 块结构分割线（标题下 / 绑定行上的空行）。
 pub const PROMPT_BLOCK_RULE: char = '─';
 

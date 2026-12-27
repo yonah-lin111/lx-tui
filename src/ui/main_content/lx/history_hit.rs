@@ -372,7 +372,7 @@ fn sticky_hit_for_view(
         let gutter = history::STEP_GUTTER;
         let code_x = content.x.saturating_add(gutter);
         let code_w = usize::from(content.width.saturating_sub(gutter));
-        if code_w > 0 {
+        if row == code.rect.y.saturating_add(1) && code_w > 0 {
             let layout = crate::ui::markdown_render::code_block::build_header_layout(
                 &code.lang, code_w, None,
             );

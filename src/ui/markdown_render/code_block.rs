@@ -68,25 +68,51 @@ pub(crate) fn body_chrome_widths(cols: usize) -> (usize, usize) {
     }
 }
 
-/// 构造水平边框行（顶边 `┌─┐` / 分割 `├─┤` / 底边 `└─┘`）。
+/// 构造水平边框行文本（外框 `┏━┓`/`┗━┛` 或细内分割线 `┠─┨`）。
+fn box_horizontal_text(cols: usize, left: &str, fill: &str, right: &str) -> String {
+    let cols = cols.max(1);
+    if cols == 1 {
+        return text::CODE_BLOCK_VERTICAL.to_string();
+    }
+    let mut s = String::with_capacity(cols * 3);
+    s.push_str(left);
+    for _ in 0..(cols - 2) {
+        s.push_str(fill);
+    }
+    s.push_str(right);
+    s
+}
+
+/// 构造代码块顶部粗边框文本（`┏━━━...━━━┓`），供正文与 3 行顶部吸附栏共用。
+pub(crate) fn top_border_text(cols: usize) -> String {
+    box_horizontal_text(
+        cols,
+        text::CODE_BLOCK_TOP_LEFT,
+        text::CODE_BLOCK_HORIZONTAL,
+        text::CODE_BLOCK_TOP_RIGHT,
+    )
+}
+
+/// 构造代码块头部下方细分割线文本（`┠───...───┨`），供正文与 3 行顶部吸附栏共用。
+pub(crate) fn divider_text(cols: usize) -> String {
+    box_horizontal_text(
+        cols,
+        text::CODE_BLOCK_DIVIDER_LEFT,
+        text::CODE_BLOCK_DIVIDER_HORIZONTAL,
+        text::CODE_BLOCK_DIVIDER_RIGHT,
+    )
+}
+
+/// 构造水平边框行（顶边 `┏━┓` / 分割 `┠─┨` / 底边 `┗━┛`）。
 fn box_horizontal_line(
     width: Option<usize>,
     left: &str,
+    fill: &str,
     right: &str,
     kind: CodeLineKind,
 ) -> MdLine {
     let cols = width.unwrap_or(40).max(1);
-    let text_line = if cols == 1 {
-        text::CODE_BLOCK_VERTICAL.to_string()
-    } else {
-        let mut s = String::with_capacity(cols * 3);
-        s.push_str(left);
-        for _ in 0..(cols - 2) {
-            s.push_str(text::CODE_BLOCK_HORIZONTAL);
-        }
-        s.push_str(right);
-        s
-    };
+    let text_line = box_horizontal_text(cols, left, fill, right);
     MdLine {
         indent: 0,
         hang: 0,
@@ -100,31 +126,34 @@ fn box_horizontal_line(
     }
 }
 
-/// 构造代码块顶部边框行（`┌───...───┐`）。
+/// 构造代码块顶部粗边框行（`┏━━━...━━━┓`）。
 pub(super) fn top_border_line(width: Option<usize>) -> MdLine {
     box_horizontal_line(
         width,
         text::CODE_BLOCK_TOP_LEFT,
+        text::CODE_BLOCK_HORIZONTAL,
         text::CODE_BLOCK_TOP_RIGHT,
         CodeLineKind::TopBorder,
     )
 }
 
-/// 构造代码块头部下方分割线（`├───...───┤`）。
+/// 构造代码块头部下方细分割线（`┠───...───┨`）。
 pub(super) fn divider_line(width: Option<usize>) -> MdLine {
     box_horizontal_line(
         width,
         text::CODE_BLOCK_DIVIDER_LEFT,
+        text::CODE_BLOCK_DIVIDER_HORIZONTAL,
         text::CODE_BLOCK_DIVIDER_RIGHT,
         CodeLineKind::Divider,
     )
 }
 
-/// 构造代码块底部边框行（`└───...───┘`）。
+/// 构造代码块底部粗边框行（`┗━━━...━━━┛`）。
 pub(super) fn bottom_border_line(width: Option<usize>) -> MdLine {
     box_horizontal_line(
         width,
         text::CODE_BLOCK_BOTTOM_LEFT,
+        text::CODE_BLOCK_HORIZONTAL,
         text::CODE_BLOCK_BOTTOM_RIGHT,
         CodeLineKind::BottomBorder,
     )

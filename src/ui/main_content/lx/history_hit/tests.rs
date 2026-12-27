@@ -111,9 +111,9 @@ fn chat_hit_returns_copy_code_on_assistant_code_block_button_and_misses_outside(
         "按钮左侧的填充空白不应命中复制按钮"
     );
     let bar_x = (area.x..area.right())
-        .find(|&x| buf[(x, btn_y)].symbol() == "│")
+        .find(|&x| buf[(x, btn_y)].symbol() == "┃")
         .expect("left border of code block header");
-    let lang_x = bar_x + 2; // `│ ` 之后首列即语言名
+    let lang_x = bar_x + 2; // `┃ ` 之后首列即语言名
     assert_eq!(
         chat_hit(area, &lx, lang_x, btn_y, &mut cache),
         None,

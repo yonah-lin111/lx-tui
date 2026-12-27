@@ -21,6 +21,12 @@ use super::{HistorySource, HistoryView, MessageRows, USER_PREFIX, content_rect, 
 pub(super) const MIN_HEIGHT: u16 = 4;
 /// 双层置顶（用户消息 + 展开大折叠）的最小可用视口高度（至少留 3 行给正文）。
 pub(super) const MIN_HEIGHT_DOUBLE: u16 = 5;
+/// 置顶代码块吸附框固定高度：顶粗框 `┏━┓` + 头部行 `┃ <lang> ... [c] ┃` + 底细分割线 `┠─┨`。
+pub(super) const STICKY_CODE_HEIGHT: u16 = 3;
+/// 单独启用 3 行代码块吸附时的最低历史区高度（至少留 3 行给正文）。
+pub(super) const MIN_HEIGHT_CODE: u16 = STICKY_CODE_HEIGHT + 3;
+/// 用户消息置顶（1 行）+ 代码块吸附（3 行）叠放时的最低历史区高度（至少留 3 行给正文）。
+pub(super) const MIN_HEIGHT_DOUBLE_CODE: u16 = 1 + STICKY_CODE_HEIGHT + 3;
 pub(super) const MIN_WIDTH: u16 = 16;
 /// 置顶行摘要的最大取样字符数（限住超长粘贴的每帧成本，对齐 codex 的 512）。
 pub(super) const SAMPLE_CHARS: usize = 512;
@@ -68,10 +74,10 @@ impl StickySummaryRow {
     }
 }
 
-/// 置顶代码块单行吸附描述符（位于用户消息置顶行下方或第 0 行，与 [`StickySummaryRow`] 互斥）。
+/// 置顶代码块 3 行吸附框描述符（位于用户消息置顶行下方或第 0 行，与 [`StickySummaryRow`] 互斥）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StickyCodeRow {
-    /// 屏幕矩形（高度恒为 1，宽度同历史整区；绘制时扣除右侧滚动条列）。
+    /// 屏幕矩形（高度恒为 3：`┏━┓` / `┃ <lang> ... [c] ┃` / `┠─┨`，宽度同历史整区；绘制时扣除右侧滚动条列）。
     pub rect: Rect,
     pub message_index: usize,
     pub message_id: String,
@@ -375,18 +381,24 @@ pub(crate) fn sticky_headers(view: &HistoryView) -> StickyHeaders {
     }
 }
 
-/// 绘制置顶代码块单行吸附栏（表现层：直写 `Buffer`、不进 `Grid`，与下方代码块左右边框逐列对齐）。
+/// 绘制置顶代码块 3 行透明吸附框（表现层：直写 `Buffer`、不进 `Grid`、无背景色，与下方代码框逐列对齐）：
+/// - 第 0 行：`┏━━━...━━━┓`（顶粗框）
+/// - 第 1 行：`┃ <lang> ... [c] ┃`（最左语言、最右复制按钮）
+/// - 第 2 行：`┠───...───┨`（底细分割线，衔接下方滚动代码正文）
 pub(crate) fn render_sticky_code(buf: &mut Buffer, row: &StickyCodeRow) {
     let content = content_rect(row.rect);
-    if content.width == 0 || row.rect.height == 0 {
+    if content.width == 0 || row.rect.height < STICKY_CODE_HEIGHT {
         return;
     }
-    // 整行先清空底层网格字符，gutter 保持透明底，代码块区域铺低饱和置顶底色。
-    for x in content.x..content.right() {
-        if let Some(cell) = buf.cell_mut((x, row.rect.y)) {
-            cell.reset();
-            cell.set_char(' ');
-            cell.set_style(Style::default());
+    // 3 行均清空底层网格字符并保持透明底色（Style::default()），绝不叠加背景色。
+    for dy in 0..STICKY_CODE_HEIGHT {
+        let y = row.rect.y.saturating_add(dy);
+        for x in content.x..content.right() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.reset();
+                cell.set_char(' ');
+                cell.set_style(Style::default());
+            }
         }
     }
     let gutter = super::STEP_GUTTER;
@@ -395,15 +407,28 @@ pub(crate) fn render_sticky_code(buf: &mut Buffer, row: &StickyCodeRow) {
     }
     let code_x = content.x.saturating_add(gutter);
     let code_w = usize::from(content.width.saturating_sub(gutter));
-    let bg = style::chat_user_bg().bg;
-    let layout = crate::ui::markdown_render::code_block::build_header_layout(&row.lang, code_w, bg);
+    let rule = style::md_read_rule();
+
+    // 第 0 行：顶粗框 `┏━━━...━━━┓`
+    let top_border = crate::ui::markdown_render::code_block::top_border_text(code_w);
+    put_buffer_line(buf, code_x, row.rect.y, &top_border, rule, content.right());
+
+    // 第 1 行：透明头部行 `┃ <lang> ... [c] ┃`
+    let header_y = row.rect.y.saturating_add(1);
+    let layout =
+        crate::ui::markdown_render::code_block::build_header_layout(&row.lang, code_w, None);
     let mut x = code_x;
     for (text, span_style) in &layout.spans {
         if x >= content.right() {
             break;
         }
-        x = put_buffer_line(buf, x, row.rect.y, text, *span_style, content.right());
+        x = put_buffer_line(buf, x, header_y, text, *span_style, content.right());
     }
+
+    // 第 2 行：底细分割线 `┠───...───┨`
+    let divider_y = row.rect.y.saturating_add(2);
+    let divider = crate::ui::markdown_render::code_block::divider_text(code_w);
+    put_buffer_line(buf, code_x, divider_y, &divider, rule, content.right());
 }
 
 /// 绘制置顶大折叠头（透明底、强制单行、`« ` 起头、优先保留末尾异常后缀）。
