@@ -420,3 +420,102 @@ async fn custom_provider_internal_id_is_synced_to_display_name() {
 
     service.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn usage_api_supports_agent_filter_agents_endpoint_and_rejects_invalid_agent() {
+    use crate::db::{ExternalUsageRow, UsageAgent};
+
+    let (service, _rx, dir) = start_usage_service("agent-filter").await;
+    let db = Database::open(&service.state.db_path()).expect("open db");
+    db.upsert_external_usage_batch(
+        &[
+            ExternalUsageRow {
+                agent: UsageAgent::ClaudeCode,
+                insert: UsageLogInsert {
+                    external_id: "ext:claude:http-1".to_string(),
+                    session_id: Some("c-1".to_string()),
+                    workspace_id: None,
+                    purpose: UsagePurpose::Chat,
+                    provider: "anthropic".to_string(),
+                    model: "claude-sonnet-4-6".to_string(),
+                    tokens: UsageTokens {
+                        input: 1000,
+                        output: 200,
+                        cache_read: 400,
+                        cache_write: 0,
+                    },
+                    rates: UsageRates {
+                        total_cost_usd: Some(0.08),
+                        ..UsageRates::default()
+                    },
+                    duration_ms: None,
+                    status: UsageStatus::Success,
+                    error_message: None,
+                    created_at_ms: 1_760_000_000_000,
+                },
+            },
+            ExternalUsageRow {
+                agent: UsageAgent::Codex,
+                insert: UsageLogInsert {
+                    external_id: "ext:codex:http-1".to_string(),
+                    session_id: Some("x-1".to_string()),
+                    workspace_id: None,
+                    purpose: UsagePurpose::Chat,
+                    provider: "openai".to_string(),
+                    model: "gpt-5.4".to_string(),
+                    tokens: UsageTokens {
+                        input: 500,
+                        output: 100,
+                        cache_read: 0,
+                        cache_write: 0,
+                    },
+                    rates: UsageRates {
+                        total_cost_usd: Some(0.02),
+                        ..UsageRates::default()
+                    },
+                    duration_ms: None,
+                    status: UsageStatus::Success,
+                    error_message: None,
+                    created_at_ms: 1_760_000_010_000,
+                },
+            },
+        ],
+        &[],
+    )
+    .expect("seed external usage");
+    drop(db);
+
+    let port = service.port();
+    let token = service.token().to_string();
+
+    // 1. 非法 agent 参数返回 422
+    let bad = request(
+        port,
+        &get(&format!("/api/usage/overview?token={token}&agent=invalid_bot")),
+    )
+    .await;
+    assert_eq!(status(&bad), 422);
+
+    // 2. /api/usage/agents 返回全部 Agent 聚合
+    let agents_resp = request(port, &get(&format!("/api/usage/agents?token={token}"))).await;
+    assert_eq!(status(&agents_resp), 200);
+    let agents: Value = serde_json::from_str(body(&agents_resp)).expect("agents json");
+    assert_eq!(agents.as_array().map(Vec::len), Some(2));
+    assert_eq!(agents[0]["agent"], "claude_code");
+
+    // 3. /api/usage/overview?agent=claude_code 精确过滤
+    let overview_resp = request(
+        port,
+        &get(&format!(
+            "/api/usage/overview?token={token}&agent=claude_code&sync=1"
+        )),
+    )
+    .await;
+    assert_eq!(status(&overview_resp), 200);
+    let overview: Value = serde_json::from_str(body(&overview_resp)).expect("overview json");
+    assert_eq!(overview["summary"]["requestCount"], 1);
+    assert_eq!(overview["agents"][0]["agent"], "claude_code");
+
+    service.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -709,6 +709,17 @@ impl Database {
         Ok(())
     }
 
+    /// 返回全部已登记本地工作区的 `(external_id, path)`，供外部 Agent `cwd` 前缀匹配。
+    pub fn usage_workspace_paths(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT external_id, path FROM workspace WHERE path != ''")?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// 读取指定外部 Agent 的全部增量扫描游标（按 `source_path` 索引）。
     pub fn load_external_sync_cursors(
         &self,

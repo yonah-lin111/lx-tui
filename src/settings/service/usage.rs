@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::ServiceState;
 use super::handlers::{Request, Response};
-use crate::db::{Database, UsageGranularity, UsageQuery};
+use crate::db::{Database, UsageAgent, UsageGranularity, UsageQuery};
 
 /// 解析后的 `/api/usage/*` 查询参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +19,7 @@ struct ParsedUsageParams {
     granularity: UsageGranularity,
     page: usize,
     page_size: usize,
+    force_sync: bool,
 }
 
 /// `/api/usage/*` 路由分发（调用前已由 `handlers::route` 完成 capability token 校验）。
@@ -31,6 +32,7 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
             | "/api/usage/daily"
             | "/api/usage/models"
             | "/api/usage/providers"
+            | "/api/usage/agents"
             | "/api/usage/filters"
     );
     if !known_path {
@@ -58,6 +60,7 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
         let _ = db.sync_usage_provider_names(&settings.provider_name_map());
         let _ = db.backfill_usage_costs(&settings);
     }
+    let _ = crate::usage_external::sync_external_usage(&db, params.force_sync);
 
     match request.path.as_str() {
         "/api/usage/overview" => overview_json(&db, &params),
@@ -78,6 +81,10 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
             Ok(providers) => ok_json(&providers),
             Err(error) => Response::error(500, &error.to_string()),
         },
+        "/api/usage/agents" => match db.usage_agent_stats(&params.query) {
+            Ok(agents) => ok_json(&agents),
+            Err(error) => Response::error(500, &error.to_string()),
+        },
         "/api/usage/filters" => match db.usage_filter_options(&params.query) {
             Ok(filters) => ok_json(&filters),
             Err(error) => Response::error(500, &error.to_string()),
@@ -86,7 +93,7 @@ pub(super) fn route(request: &Request, state: &ServiceState) -> Response {
     }
 }
 
-/// `GET /api/usage/overview`：一次请求返回汇总卡片、趋势序列、模型/供应商分布与级联筛选项。
+/// `GET /api/usage/overview`：一次请求返回汇总卡片、趋势序列、模型/供应商/Agent 分布与级联筛选项。
 fn overview_json(db: &Database, params: &ParsedUsageParams) -> Response {
     let summary = match db.usage_summary(&params.query) {
         Ok(summary) => summary,
@@ -104,6 +111,10 @@ fn overview_json(db: &Database, params: &ParsedUsageParams) -> Response {
         Ok(providers) => providers,
         Err(error) => return Response::error(500, &error.to_string()),
     };
+    let agents = match db.usage_agent_stats(&params.query) {
+        Ok(agents) => agents,
+        Err(error) => return Response::error(500, &error.to_string()),
+    };
     let filters = match db.usage_filter_options(&params.query) {
         Ok(filters) => filters,
         Err(error) => return Response::error(500, &error.to_string()),
@@ -114,6 +125,7 @@ fn overview_json(db: &Database, params: &ParsedUsageParams) -> Response {
         "daily": daily,
         "models": models,
         "providers": providers,
+        "agents": agents,
         "filters": filters,
     });
     ok_json(&body)
@@ -138,6 +150,18 @@ fn ok_json<T: Serialize>(value: &T) -> Response {
 fn parse_params(query: &HashMap<String, String>) -> Result<ParsedUsageParams, String> {
     let start_time_ms = parse_optional_i64(query, "startTime")?;
     let end_time_ms = parse_optional_i64(query, "endTime")?;
+    let agent = match parse_optional_string(query, "agent") {
+        Some(raw) => match UsageAgent::parse(&raw) {
+            Some(valid) => Some(valid.as_str().to_string()),
+            None => {
+                return Err(
+                    "invalid agent (expected lx, claude_code, codex, opencode, or antigravity)"
+                        .to_string(),
+                );
+            }
+        },
+        None => None,
+    };
     let provider = parse_optional_string(query, "provider");
     let model = parse_optional_string(query, "model");
     let workspace_id = parse_optional_string(query, "workspaceId");
@@ -148,12 +172,16 @@ fn parse_params(query: &HashMap<String, String>) -> Result<ParsedUsageParams, St
         .unwrap_or(UsageGranularity::Day);
     let page = parse_optional_usize(query, "page")?.unwrap_or(1);
     let page_size = parse_optional_usize(query, "pageSize")?.unwrap_or(50);
+    let force_sync = matches!(
+        parse_optional_string(query, "sync").as_deref(),
+        Some("1" | "true")
+    );
 
     Ok(ParsedUsageParams {
         query: UsageQuery {
             start_time_ms,
             end_time_ms,
-            agent: None,
+            agent,
             provider,
             model,
             workspace_id,
@@ -162,6 +190,7 @@ fn parse_params(query: &HashMap<String, String>) -> Result<ParsedUsageParams, St
         granularity,
         page,
         page_size,
+        force_sync,
     })
 }
 
