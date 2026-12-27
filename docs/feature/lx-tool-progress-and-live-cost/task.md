@@ -1,8 +1,8 @@
 # lx 工具可靠性、重复读取与费用同步执行清单
 
-> 基线 `6b0561e2` · 2026-12-27 · [设计、现场数据和关键代码](design.md)
+> 基线 `6b0561e2` · 2026-12-27 · [设计、现场数据和关键代码](design.md) · [代码评审报告](review.md)
 >
-> **当前关卡：等待用户审核两份文档。** 已勾选项仅是取证、方案确认和文档工作。T1–T6 尚未执行。每个缺陷先复现，再最小修改，再验证。不要在真实会话库上执行写入或重放现场命令。
+> **当前状态：已完成 T1–T6、Shell 卡片视觉打磨、热缓存 `micro_compact` 保护、CLI 实测及 Review P1–P3 修复**（分支 `feat/lx-tool-progress-and-live-cost`）。待用户最终确认是否合并回 `dev`。
 
 ## T0 · 已完成的调查与决策
 
@@ -184,5 +184,6 @@ ORDER BY m.turn_index, t.position;
 | --- | --- |
 | 调查与离线回放 | 已完成，详见 [design.md](design.md) |
 | 用户文档审核 | **已通过** |
-| 实现、Rust 回归、静态检查 | **已完成**（T1–T5 分步提交；17 个定向测试集 164/164 通过；`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 全绿） |
+| 实现、Rust 回归、静态检查 | **已完成**（T1–T5 + `b3751b0a` Shell 卡片视觉 + `2218c9f6` 热缓存 `micro_compact`/只读 MCP 探测 + [review.md](review.md) P1–P3 全部修复与回归测试；`cargo fmt` 与 `cargo clippy --all-targets -- -D warnings` 全绿） |
+| CLI 实测验证 | **已完成**（默认 DeepSeek 模型 3 个新建 `lx exec` 会话 + TUI 高上下文对照，详见 `/Users/yonah/Desktop/lx-tool-cost-verify/verification-report.md`） |
 | 真机交互与外观 | 待用户运行 `cargo run` 验收；待用户确认是否合并分支 `feat/lx-tool-progress-and-live-cost` |

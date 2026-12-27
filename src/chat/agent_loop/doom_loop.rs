@@ -101,8 +101,8 @@ pub(super) struct DoomLoopDetector {
     high_ctx_single_probe_streak: usize,
     /// 当前连续段内是否已发出过一次高上下文效率软提醒。
     high_ctx_nudged: bool,
-    /// 最近已提交的有效文本文件读取（有界 32 条）。
-    recent_reads: VecDeque<ReadObservation>,
+    /// 最近已提交的有效文本文件读取（有界 32 条），附带是否命中 ≥80% 重叠标记。
+    recent_reads: VecDeque<(ReadObservation, bool)>,
     /// 两阶段重复读取状态（独立于精确循环 `warned`）。
     read_phase: ReadRepeatPhase,
     /// 上一次观察到的工作目录（切换目录时清窗口）。
@@ -206,6 +206,7 @@ impl DoomLoopDetector {
         live_mcp: Option<&crate::mcp::McpToolSnapshot>,
     ) -> StepObservation {
         let step_reads = context.take_step_read_observations();
+        let step_failed_calls = context.take_step_failed_calls();
         let warned_before_step = self.warned;
         let mut saw_break = false;
         let mut last_break_tool: Option<&str> = None;
@@ -245,7 +246,9 @@ impl DoomLoopDetector {
         }
 
         // 高上下文 Build 主会话两阶段重复读取保护（独立于精确循环 `warned`）。
-        if let Some(obs) = self.observe_repeated_reads(calls, &step_reads, context, live_mcp) {
+        if let Some(obs) =
+            self.observe_repeated_reads(calls, &step_reads, &step_failed_calls, context, live_mcp)
+        {
             match obs {
                 RepeatedReadOutcome::Pause => {
                     return StepObservation::Pause(REPEATED_READ_PAUSE_REASON);
@@ -257,11 +260,11 @@ impl DoomLoopDetector {
         }
 
         // 高上下文区连续单发排错/探测微循环软提醒（仅提醒一次，不熔断，且不与死循环/重复读告警同步双发）。
-        // 已证实只读的 MCP 调用同样计入单发探测，避免穿插代码图查询反复清零计数器。
+        // 已证实只读的 MCP 调用与 `mcp_search` 同样计入单发探测，避免穿插代码图查询反复清零计数器。
         let is_single_probe = calls.len() == 1
             && (matches!(
                 calls[0].name.as_str(),
-                "exec_command" | "read" | "search" | "glob"
+                "exec_command" | "read" | "search" | "glob" | "mcp_search"
             ) || is_confirmed_read_only_mcp_call(&calls[0], live_mcp));
         if is_single_probe && context.predicted_next_tokens() >= HIGH_CONTEXT_MICRO_LOOP_TOKENS {
             self.high_ctx_single_probe_streak = self.high_ctx_single_probe_streak.saturating_add(1);
@@ -291,6 +294,7 @@ impl DoomLoopDetector {
         &mut self,
         calls: &[ReadyToolCall],
         step_reads: &std::collections::HashMap<String, ReadObservation>,
+        step_failed_calls: &std::collections::HashSet<String>,
         context: &mut ModelContext,
         live_mcp: Option<&crate::mcp::McpToolSnapshot>,
     ) -> Option<RepeatedReadOutcome> {
@@ -317,28 +321,33 @@ impl DoomLoopDetector {
                 "read" | "search" | "glob" | "mcp_search"
             ) || is_confirmed_read_only_mcp_call(call, live_mcp);
             if !is_non_resetting_probe {
-                self.reset_repeated_reads();
-                reset_during_step = true;
+                // 失败的写/编辑/验证调用未改变工作状态，不重置重复读取窗口。
+                if !step_failed_calls.contains(&call.call_id) {
+                    self.reset_repeated_reads();
+                    reset_during_step = true;
+                }
                 continue;
             }
             if call.name != "read" {
                 continue;
             }
-            let Some(obs) = step_reads.get(&call.call_id) else {
+            let Some(raw_obs) = step_reads.get(&call.call_id) else {
                 continue;
             };
+            let mut obs = raw_obs.clone();
+            obs.path = normalize_lexical_path(&obs.path);
             let prior: Vec<(u64, u64)> = self
                 .recent_reads
                 .iter()
-                .filter(|prev| prev.path == obs.path && prev.version == obs.version)
-                .map(|prev| (prev.start_line, prev.end_line))
+                .filter(|(prev, _)| prev.path == obs.path && prev.version == obs.version)
+                .map(|(prev, _)| (prev.start_line, prev.end_line))
                 .collect();
             let covered = union_overlap_lines(&prior, obs.start_line, obs.end_line);
             let is_repeat = u128::from(covered) * 5 >= u128::from(obs.line_count()) * 4;
             if self.recent_reads.len() == REPEATED_READ_HISTORY_LIMIT {
                 self.recent_reads.pop_front();
             }
-            self.recent_reads.push_back(obs.clone());
+            self.recent_reads.push_back((obs, is_repeat));
 
             match &mut self.read_phase {
                 ReadRepeatPhase::Collecting { window } => {
@@ -432,29 +441,90 @@ enum RepeatedReadOutcome {
     Pause,
 }
 
-/// 从近期有效读取窗口中挑出重复次数最多的前 `limit` 个文件名（仅取 `file_name`，不泄露绝对路径）。
-fn top_repeated_read_filenames(reads: &VecDeque<ReadObservation>, limit: usize) -> Vec<String> {
-    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for obs in reads {
-        let name = obs
-            .path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        if let Some(name) = name {
-            *counts.entry(name).or_insert(0) += 1;
+/// 纯词法路径规范化（折叠 `.` 与可抵消的 `..`，不触碰磁盘 IO）。
+fn normalize_lexical_path(path: &std::path::Path) -> PathBuf {
+    use std::path::Component;
+    let mut parts: Vec<Component<'_>> = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => match parts.last() {
+                Some(Component::Normal(_)) => {
+                    parts.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => parts.push(comp),
+            },
+            other => parts.push(other),
         }
     }
-    let mut ranked: Vec<(String, usize)> = counts
+    let mut out = PathBuf::new();
+    for part in parts {
+        out.push(part.as_os_str());
+    }
+    out
+}
+
+/// 从触发警告的最近 12 条读取中，按 `(path, version)` 挑出命中 `is_repeat` 次数最多的前 `limit` 个文件名。
+///
+/// 仅展示 `file_name`（不泄露绝对路径）；若入围文件名发生冲突则补上一级父目录名消歧。
+fn top_repeated_read_filenames(
+    reads: &VecDeque<(ReadObservation, bool)>,
+    limit: usize,
+) -> Vec<String> {
+    let skip = reads.len().saturating_sub(REPEATED_READ_WARN_WINDOW);
+    let mut counts: std::collections::HashMap<(&std::path::Path, &str), usize> =
+        std::collections::HashMap::new();
+    for (obs, is_repeat) in reads.iter().skip(skip) {
+        if *is_repeat {
+            *counts
+                .entry((obs.path.as_path(), obs.version.as_str()))
+                .or_insert(0) += 1;
+        }
+    }
+    let mut ranked: Vec<(&std::path::Path, usize)> = counts
         .into_iter()
-        .filter(|(_, count)| *count >= 2)
+        .map(|((path, _), count)| (path, count))
         .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    ranked
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+
+    let mut selected: Vec<&std::path::Path> = Vec::with_capacity(limit);
+    for (path, _) in ranked {
+        if !selected.contains(&path) {
+            selected.push(path);
+            if selected.len() >= limit {
+                break;
+            }
+        }
+    }
+    let basenames: Vec<String> = selected
+        .iter()
+        .filter_map(|p| {
+            p.file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .collect();
+    let has_dup_basename = basenames.len() > 1
+        && basenames
+            .iter()
+            .any(|b| basenames.iter().filter(|x| *x == b).count() > 1);
+    selected
         .into_iter()
-        .take(limit)
-        .map(|(name, _)| name)
+        .filter_map(|p| {
+            let file = p.file_name()?.to_str().filter(|s| !s.is_empty())?;
+            if has_dup_basename
+                && let Some(parent) = p
+                    .parent()
+                    .and_then(|d| d.file_name())
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+            {
+                return Some(format!("{parent}/{file}"));
+            }
+            Some(file.to_string())
+        })
         .collect()
 }
 

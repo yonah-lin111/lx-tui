@@ -299,3 +299,19 @@ async fn ls_repeated_program_name_emits_hint_on_nonzero_without_breaking_literal
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn git_global_override_and_delete_options_remain_policy_denied() {
+    for raw in [
+        r#"{"program":"git","args":["-C","/tmp","status"]}"#,
+        r#"{"program":"git","args":["--bare","status"]}"#,
+        r#"{"program":"git","args":["--delete","main"]}"#,
+        r#"{"program":"git","args":["-D","main"]}"#,
+    ] {
+        let err = parse_inspect_args_typed(raw, None, None).expect_err("must be rejected");
+        assert!(
+            matches!(err, InspectArgError::Policy(_)),
+            "expected Policy error for {raw}, got {err:?}"
+        );
+    }
+}

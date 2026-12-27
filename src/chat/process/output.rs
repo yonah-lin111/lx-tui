@@ -188,6 +188,56 @@ impl OutputBuffer {
         }
     }
 
+    /// 读取尾部最多 `max_bytes` 原始字节，并在截断落于行中时按**原始字节**对齐到下一完整行。
+    ///
+    /// - 若 `from == 0` 或原始字节 `from - 1` 已是 `\n`/`\r`，保留完整首行不丢弃；
+    /// - 若首行残缺且首个原始 `\n` 之后仍有非空白有效正文，跳过残行并用真实原始字节位置推进 `start`；
+    /// - 超长单行（含末尾仅剩空行）保留有界尾部，不因末尾空行整段清空。
+    pub fn read_tail_line_aligned(&self, max_bytes: usize) -> OutputRead {
+        let budget = max_bytes.clamp(1, MAX_PROCESS_OUTPUT_BYTES) as u64;
+        let requested_from = self.end.saturating_sub(budget);
+        let mut from = requested_from.max(self.start);
+        let dropped_bytes = from.saturating_sub(requested_from);
+        let to = from.saturating_add(budget).min(self.end);
+        let raw = self.bytes_between(from, to);
+
+        let mid_line = if from == 0 {
+            false
+        } else if from > self.start {
+            let prev = self.bytes_between(from - 1, from);
+            !matches!(prev.first().copied(), Some(b'\n' | b'\r'))
+        } else {
+            // `from == self.start > 0`：前序字节已被环形缓冲淘汰，保守视为可能落于行中。
+            true
+        };
+
+        let slice = if mid_line
+            && let Some(raw_nl) = raw.iter().position(|&b| b == b'\n')
+            && raw_nl + 1 < raw.len()
+        {
+            let tail_candidate = &raw[raw_nl + 1..];
+            let (candidate_text, _) = sanitize_text(tail_candidate, true);
+            if !candidate_text.trim().is_empty() {
+                from = from.saturating_add((raw_nl + 1) as u64).min(to);
+                tail_candidate
+            } else {
+                &raw[..]
+            }
+        } else {
+            &raw[..]
+        };
+
+        let (text, consumed) = sanitize_text(slice, true);
+        let end = from.saturating_add(consumed);
+        OutputRead {
+            start: from,
+            end,
+            dropped_bytes,
+            truncated: end < self.end,
+            text,
+        }
+    }
+
     /// 取出 `[from, to)` 的原始字节（跨来源段拼接）。
     fn bytes_between(&self, from: u64, to: u64) -> Vec<u8> {
         let mut out = Vec::with_capacity(to.saturating_sub(from) as usize);

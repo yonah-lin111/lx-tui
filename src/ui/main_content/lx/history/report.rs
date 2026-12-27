@@ -231,19 +231,23 @@ fn header_segments(report: &SubagentReportView, width: u16) -> Vec<Segment> {
         Segment::new(mark.segment(StepKind::Report, 0, false), title_style),
         Segment::new(format!("{verb} "), title_style),
     ];
-    if is_shell && matches!(report.status.as_str(), "failed" | "cancelled") {
+    if is_shell
+        && let Some((badge_text, badge_style)) = match report.status.as_str() {
+            "failed" => Some((
+                text::agent::REPORT_SHELL_COMMAND_FAILED,
+                style::agent_fail(),
+            )),
+            "timed_out" => Some((text::agent::REPORT_SHELL_TIMED_OUT, style::agent_fail())),
+            "interrupted" => Some((text::agent::REPORT_SHELL_INTERRUPTED, style::agent_fail())),
+            "error" => Some((text::agent::REPORT_SHELL_PROCESS_ERROR, style::agent_fail())),
+            "cancelled" => Some((report.status.as_str(), style::agent_warn())),
+            _ => None,
+        }
+    {
         let sep = Segment::new(
             text::LX_CHAT_TOOL_STATUS_SEP.to_string(),
             style::agent_step_detail(),
         );
-        let (badge_text, badge_style) = if report.status == "failed" {
-            (
-                text::agent::REPORT_SHELL_COMMAND_FAILED,
-                style::agent_fail(),
-            )
-        } else {
-            (report.status.as_str(), style::agent_warn())
-        };
         let badge = Segment::new(badge_text.to_string(), badge_style);
         if segments_cols(&header) + sep.cols() + badge.cols() <= usize::from(width) {
             header.push(sep);

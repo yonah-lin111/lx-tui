@@ -141,6 +141,17 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
     }
 }
 
+/// 将已定价的微美元金额格式化为英文展示串（`$0.00` / `<$0.01` / `$n.mm`）。
+fn format_micro_usd_amount(micro_usd: u64) -> String {
+    if micro_usd == 0 {
+        "$0.00".to_string()
+    } else if micro_usd < 10_000 {
+        "<$0.01".to_string()
+    } else {
+        format!("${:.2}", micro_usd as f64 / 1_000_000.0)
+    }
+}
+
 /// 格式化单个费用来源桶（Main / Subagents / BTW）的金额与覆盖率文案（英文）。
 fn format_cost_bucket(bucket: crate::app::state::lx::chat::CostBucketStatus) -> (String, String) {
     if bucket.total_requests == 0 {
@@ -153,14 +164,7 @@ fn format_cost_bucket(bucket: crate::app::state::lx::chat::CostBucketStatus) -> 
     if bucket.priced_requests == 0 {
         return ("Unpriced".to_string(), coverage);
     }
-    let amount = if bucket.cost_micro_usd == 0 {
-        "$0.00".to_string()
-    } else if bucket.cost_micro_usd < 10_000 {
-        "<$0.01".to_string()
-    } else {
-        format!("${:.2}", bucket.cost_micro_usd as f64 / 1_000_000.0)
-    };
-    (amount, coverage)
+    (format_micro_usd_amount(bucket.cost_micro_usd), coverage)
 }
 
 /// 生成 lx 右下角会话费用 hover tooltip 的多行英文明细（按 Main / Subagents / BTW 拆分）。
@@ -211,13 +215,7 @@ pub fn session_cost_tooltip_lines(
         } else if b.priced_requests == 0 {
             format!("{name} Unpriced (0/{})", b.total_requests)
         } else {
-            let amt = if b.cost_micro_usd == 0 {
-                "$0.00".to_string()
-            } else if b.cost_micro_usd < 10_000 {
-                "<$0.01".to_string()
-            } else {
-                format!("${:.2}", b.cost_micro_usd as f64 / 1_000_000.0)
-            };
+            let amt = format_micro_usd_amount(b.cost_micro_usd);
             format!("{name} {amt} ({}/{})", b.priced_requests, b.total_requests)
         }
     };

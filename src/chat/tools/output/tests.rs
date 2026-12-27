@@ -719,6 +719,31 @@ fn shell_verification_summary_distinguishes_zero_tests_compile_errors_failures_a
         linker_summary.contains("ld: symbol(s) not found"),
         "{linker_summary}"
     );
+    assert!(
+        linker_summary.contains("exit code 1"),
+        "linker summary must preserve inner linker exit code: {linker_summary}"
+    );
+
+    // P2-6: 测试断言输出中若包含 `ld: symbol(s) not found`，必须优先归类为 test failure。
+    let test_printing_ld = "test output::tests::linker_case ... FAILED\n\
+                            ---- output::tests::linker_case stdout ----\n\
+                            ld: symbol(s) not found for architecture arm64\n\
+                            test result: FAILED. 1 passed; 1 failed; 0 ignored\n";
+    let test_over_ld = summarize_shell_verification("failed", Some(101), test_printing_ld, false)
+        .expect("test failure summary");
+    assert!(
+        test_over_ld.starts_with("test failure (exit 101)"),
+        "test failure must take precedence over linker text in stdout: {test_over_ld}"
+    );
+
+    // P2-6: 紧凑格式 `test result: FAILED. 2 passed; 1 failed`（无尾随分号）在 exit 0 下必须告警。
+    let compact_masked = "test result: FAILED. 2 passed; 1 failed\n";
+    let masked = summarize_shell_verification("completed", Some(0), compact_masked, false)
+        .expect("masked failure warning");
+    assert!(
+        masked.contains("warning: exit code 0"),
+        "compact FAILED line without trailing semicolon must warn: {masked}"
+    );
 
     // B5: 退出码缺失时明确提示 Exit status unavailable。
     let missing_code = summarize_shell_verification("failed", None, "partial output", false)

@@ -557,3 +557,101 @@ fn high_context_nudge_counts_confirmed_readonly_mcp_calls() {
         "{last_text}"
     );
 }
+
+#[test]
+fn failed_edit_does_not_reset_repeated_read_window_and_dotdot_paths_normalize() {
+    let fixture = Fixture::new("failed-edit-and-dotdot");
+    let mut ctx = context(fixture.path());
+    ctx.subagent_depth = 0;
+    ctx.work_mode = crate::chat::work_mode::WorkMode::Build;
+    ctx.request.purpose = crate::chat::events::RequestPurpose::Chat;
+    ctx.items_mut()
+        .push(ModelItem::AssistantText("x".repeat(220_000)));
+
+    let mut detector = DoomLoopDetector::new();
+    // 先读 6 次不同区间建立基线（前 6 条不重复）。
+    for i in 0..6 {
+        let call_id = format!("base-{i}");
+        let call = ReadyToolCall {
+            call_id: call_id.clone(),
+            name: "read".into(),
+            arguments_json: format!(
+                r#"{{"path":"src/a.rs","offset":{},"limit":20}}"#,
+                i * 25 + 1
+            ),
+            ordinal: 0,
+            provider_metadata_json: None,
+        };
+        ctx.record_step_read_observation(
+            call_id,
+            ReadObservation {
+                path: fixture.path().join("src/a.rs"),
+                version: "v1".into(),
+                start_line: (i * 25 + 1) as u64,
+                end_line: (i * 25 + 20) as u64,
+            },
+        );
+        assert_eq!(
+            detector.observe_step(&[call], &mut ctx, None),
+            StepObservation::Continue
+        );
+    }
+
+    // 中间穿插一次失败的 `edit`：工作状态未变，不得重置重复读取窗口。
+    let failed_edit = ReadyToolCall {
+        call_id: "edit-fail".into(),
+        name: "edit".into(),
+        arguments_json: r#"{"path":"src/a.rs","old_string":"x","new_string":"y"}"#.into(),
+        ordinal: 0,
+        provider_metadata_json: None,
+    };
+    ctx.record_step_failed_call("edit-fail".into());
+    assert_eq!(
+        detector.observe_step(&[failed_edit], &mut ctx, None),
+        StepObservation::Continue
+    );
+
+    // 用带 `..` 的词法路径重复读取已有区间 6 次，应仍命中 6/12 警告。
+    let before = ctx.items().len();
+    for i in 0..6 {
+        let call_id = format!("rep-{i}");
+        let call = ReadyToolCall {
+            call_id: call_id.clone(),
+            name: "read".into(),
+            arguments_json: format!(
+                r#"{{"path":"src/../src/a.rs","offset":{},"limit":20}}"#,
+                i * 25 + 1
+            ),
+            ordinal: 0,
+            provider_metadata_json: None,
+        };
+        ctx.record_step_read_observation(
+            call_id,
+            ReadObservation {
+                path: fixture.path().join("src/../src/a.rs"),
+                version: "v1".into(),
+                start_line: (i * 25 + 1) as u64,
+                end_line: (i * 25 + 20) as u64,
+            },
+        );
+        assert_eq!(
+            detector.observe_step(&[call], &mut ctx, None),
+            StepObservation::Continue
+        );
+    }
+    assert!(
+        ctx.items().len() > before,
+        "failed edit must not clear window and `..` path must match prior reads"
+    );
+    let warn = ctx
+        .items()
+        .iter()
+        .skip(before)
+        .filter_map(|it| match it {
+            ModelItem::UserText(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .find(|t| t.contains("substantially overlap earlier reads"))
+        .expect("expected repeated-read warning");
+    assert!(warn.contains("(most repeated: a.rs)"), "{warn}");
+}

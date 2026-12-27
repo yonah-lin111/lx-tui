@@ -295,33 +295,36 @@ pub(super) async fn commit_result_with_notes<H: AgentHost>(
     // 第 1 层治理：超过 20 KiB 的非豁免工具输出落盘至会话输出目录，模型仅接收头尾预览与路径。
     // 若 `execute_process` 已在 `rtk`/边界截断前落盘完整原始输出（`content` 已携带落盘路径），
     // 严禁覆写原文件：仍超 20 KiB 时直接引用既有路径生成头尾预览即可。
-    let effective =
+    let (effective, was_spilled) =
         if let Some(existing_path) = crate::chat::tools::spill::extract_spilled_path(&content) {
             if !crate::chat::tools::spill::is_spill_exempt(&call.name)
                 && content.len() > crate::chat::tools::spill::TOOL_OUTPUT_SPILL_THRESHOLD_BYTES
             {
-                crate::chat::tools::spill::format_spilled_preview(
-                    std::path::Path::new(existing_path),
-                    &content,
+                (
+                    crate::chat::tools::spill::format_spilled_preview(
+                        std::path::Path::new(existing_path),
+                        &content,
+                    ),
+                    true,
                 )
             } else {
-                content
+                (content, false)
             }
         } else {
-            crate::chat::tools::spill::spill_if_oversized(
+            match crate::chat::tools::spill::spill_if_oversized(
                 &ticket.session_id,
                 &call.call_id,
                 &call.name,
                 &content,
-            )
-            .unwrap_or(content)
+            ) {
+                Some(preview) => (preview, true),
+                None => (content, false),
+            }
         };
     // 同轮采样与后续历史回放共用同一份已截断的模型文本（DB 存 `model_output`）。
     let model_output = crate::chat::context::truncate_result_for_replay(&effective);
     // 在结果移交给 `finish_tool` 前提取有效文本文件读取区间（仅真实未截断/未落盘预览样本）。
-    let read_observation = if crate::chat::tools::spill::extract_spilled_path(&effective).is_none()
-        && model_output.len() == effective.len()
-    {
+    let read_observation = if !was_spilled && model_output.len() == effective.len() {
         extract_read_observation(&result)
     } else {
         None
@@ -333,6 +336,9 @@ pub(super) async fn commit_result_with_notes<H: AgentHost>(
         Some(model_output.clone()),
     )
     .await?;
+    if is_error {
+        context.record_step_failed_call(call.call_id.clone());
+    }
     if let Some(obs) = read_observation {
         context.record_step_read_observation(call.call_id.clone(), obs);
     }

@@ -332,7 +332,7 @@ impl Database {
                 let parent = parent?;
                 if seen.insert(parent.clone()) {
                     out.push(parent.clone());
-                    queue.push_back((parent, 1));
+                    queue.push_back((parent, 0));
                 }
             }
         }
@@ -790,7 +790,7 @@ fn load_subagent_tree(
                SELECT child_session_id, status, 1
                FROM agent_subagent
                WHERE parent_session_id = ?1
-               UNION ALL
+               UNION
                SELECT a.child_session_id, a.status, t.depth + 1
                FROM agent_subagent a
                JOIN sub_tree t ON a.parent_session_id = t.child_session_id

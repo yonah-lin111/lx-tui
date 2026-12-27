@@ -33,6 +33,7 @@ pub(crate) fn report_block_signature(
     hash.write_i64(report.duration_ms.unwrap_or(-1));
     hash.write_usize(report.body.len());
     hash.write_edges(&report.body);
+    hash.write_u8(u8::from(report.output_truncated));
     hash.write_u8(u8::from(expanded));
     hash.write_usize(more_steps);
     hash.finish()

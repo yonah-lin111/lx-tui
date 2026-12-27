@@ -245,4 +245,40 @@ fn shell_report_renders_shell_verb_and_command_line() {
                 && seg.style == style::agent_fail()),
         "命令失败应在右侧以红色 command failed 标识注明：{segs:?}"
     );
+
+    // P2-4: `timed_out` 与 `cancelled` 保留细分徽标，不误标为 `command failed`。
+    let timed_out_shell = SubagentReportView::shell_report(
+        44,
+        "cargo test".into(),
+        "timed_out".into(),
+        Some(120_000),
+        "partial".into(),
+        3,
+    );
+    let to_segs = header_segments(&timed_out_shell, 80);
+    assert_eq!(to_segs[1].style, style::chat_tool_verb());
+    assert!(
+        to_segs
+            .iter()
+            .any(|seg| seg.text == text::agent::REPORT_SHELL_TIMED_OUT
+                && seg.style == style::agent_fail()),
+        "timed_out 应展示红色 timed out 徽标：{to_segs:?}"
+    );
+
+    let cancelled_shell = SubagentReportView::shell_report(
+        45,
+        "cargo test".into(),
+        "cancelled".into(),
+        Some(2000),
+        "".into(),
+        4,
+    );
+    let cancel_segs = header_segments(&cancelled_shell, 80);
+    assert_eq!(cancel_segs[1].style, style::chat_tool_verb());
+    assert!(
+        cancel_segs
+            .iter()
+            .any(|seg| seg.text == "cancelled" && seg.style == style::agent_warn()),
+        "cancelled 应展示黄色 cancelled 徽标：{cancel_segs:?}"
+    );
 }

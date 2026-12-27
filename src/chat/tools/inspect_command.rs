@@ -281,7 +281,7 @@ fn validate_rg_args(args: &[String]) -> Result<(), InspectArgError> {
     Ok(())
 }
 
-/// 判断是否是明确被禁止的 git 危险选项（配置注入/外部命令/写输出）。
+/// 判断是否是明确被禁止的 git 危险选项（配置注入/外部命令/写输出/目录覆盖/删分支）。
 fn is_disallowed_git_option(arg: &str) -> bool {
     let Some(short) = arg.strip_prefix('-') else {
         return false;
@@ -291,7 +291,8 @@ fn is_disallowed_git_option(arg: &str) -> bool {
     is_short_attached_o
         || matches!(
             name,
-            "-c" | "--config-env"
+            "-c" | "-C"
+                | "--config-env"
                 | "--git-dir"
                 | "--work-tree"
                 | "--exec-path"
@@ -300,7 +301,37 @@ fn is_disallowed_git_option(arg: &str) -> bool {
                 | "--textconv"
                 | "--output"
                 | "-o"
+                | "--bare"
+                | "--namespace"
+                | "--super-prefix"
+                | "--literal-pathspecs"
+                | "--delete"
+                | "-D"
         )
+}
+
+/// 常见的只读展示选项（忘记写子命令时常见的前导选项，用于把形状错误与策略拒绝区分开）。
+fn is_common_readonly_git_option(arg: &str) -> bool {
+    matches!(
+        flag_name(arg),
+        "--stat"
+            | "--numstat"
+            | "--shortstat"
+            | "--name-only"
+            | "--name-status"
+            | "--oneline"
+            | "--cached"
+            | "--staged"
+            | "--short"
+            | "--porcelain"
+            | "-p"
+            | "--patch"
+            | "-s"
+            | "-n"
+            | "--graph"
+            | "--decorate"
+            | "--all"
+    )
 }
 
 /// `git` 校验：仅允许只读子命令，拦截配置注入/外部命令/写输出/分支修改旗标；其余只读旗标放行。
@@ -323,7 +354,7 @@ fn validate_git_args(args: &[String]) -> Result<(), InspectArgError> {
             | "branch"
             | "worktree"
     ) {
-        if sub.starts_with('-') && !is_disallowed_git_option(sub) {
+        if is_common_readonly_git_option(sub) && !is_disallowed_git_option(sub) {
             return Err(InspectArgError::Shape(format!(
                 "git requires a read-only subcommand before option '{sub}', e.g. [\"diff\", \"{sub}\"] (allowed: status, diff, log, show, rev-parse, ls-files, blame, branch, worktree list)"
             )));

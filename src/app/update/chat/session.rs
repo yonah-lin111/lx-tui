@@ -90,6 +90,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     if reset_ai_web && is_busy {
         stop_stream(state, pane);
     }
+    super::clear_pane_cost_tooltip(state, pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -452,8 +453,9 @@ pub fn on_session_loaded_full(
         .pane_anywhere(pane)
         .is_some_and(|target| target.lx.chat.session_id.as_deref() != Some(session_id));
     if session_changed {
-        // 未生效 steer 不搬进新会话：先提示并清空。
+        // 未生效 steer 不搬进新会话：先提示并清空；同时清掉旧会话的费用 hover tooltip。
         super::steer::discard_for_session_change(state, pane);
+        super::clear_pane_cost_tooltip(state, pane);
     }
     if !session_changed
         && state
@@ -711,6 +713,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(session_id));
     if was_current {
         super::steer::discard_for_session_change(state, pane);
+        super::clear_pane_cost_tooltip(state, pane);
     }
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;

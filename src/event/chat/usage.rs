@@ -45,12 +45,6 @@ pub fn apply_usage_effects(state: &mut AppState, persistence: &Persistence) -> b
                         &req.session_id,
                         breakdown,
                     );
-                } else {
-                    changed |= update::set_session_cost_usd_for_session(
-                        state,
-                        &req.session_id,
-                        card.snapshot.total.total_cost_usd.unwrap_or(0.0),
-                    );
                 }
             }
             Err(error) => {

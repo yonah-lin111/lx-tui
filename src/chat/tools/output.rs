@@ -334,7 +334,7 @@ fn parse_test_result_line(line: &str) -> Option<(bool, u64, u64, u64)> {
         before.split_whitespace().last()?.parse::<u64>().ok()
     };
     let passed = parse_metric(" passed;")?;
-    let failed = parse_metric(" failed;")?;
+    let failed = parse_metric(" failed;").or_else(|| parse_metric(" failed"))?;
     let ignored = parse_metric(" ignored").unwrap_or(0);
     Some((is_ok, passed, failed, ignored))
 }
@@ -397,6 +397,15 @@ pub(crate) fn summarize_shell_verification(
                 "warning: exit code 0, but {failed_suites} test suite(s) reported failures ({total_passed} passed, {total_failed} failed)."
             ));
         }
+        if let Some(failed_line) = test_result_lines
+            .iter()
+            .rev()
+            .find(|line| line.contains("FAILED"))
+        {
+            return Some(format!(
+                "warning: exit code 0, but test output reported failures ({failed_line})."
+            ));
+        }
         if !truncated
             && !parsed_suites.is_empty()
             && parsed_suites
@@ -444,18 +453,7 @@ pub(crate) fn summarize_shell_verification(
         return Some(format!("compile/command error (exit {code}): {clipped}"));
     }
 
-    // 1b. 识别链接器错误（macOS `ld:` / `clang: error: linker command failed` / `rust-lld: error:` / `undefined reference to`）。
-    if let Some(linker_err) = output.lines().map(str::trim).find(|line| {
-        line.starts_with("ld: symbol(s) not found")
-            || line.starts_with("clang: error: linker command failed")
-            || line.starts_with("rust-lld: error:")
-            || line.contains("undefined reference to ")
-    }) {
-        let clipped: String = linker_err.chars().take(200).collect();
-        return Some(format!("linker error (exit {code}): {clipped}"));
-    }
-
-    // 2. 其次识别测试失败列表（必须排在泛化 `error:` 之前，避免 Cargo 尾行 `error: test failed` 吞掉失败用例）。
+    // 2. 其次识别测试失败列表（必须排在链接器诊断与泛化 `error:` 之前，避免测试断言打印的链接错误或 Cargo 尾行吞掉失败用例）。
     let failed_tests: Vec<&str> = output
         .lines()
         .map(str::trim)
@@ -503,6 +501,31 @@ pub(crate) fn summarize_shell_verification(
             ));
         }
         return Some(format!("test failure (exit {code}): {summary_tail}"));
+    }
+
+    // 2c. 识别链接器错误（macOS `ld:` / `clang: error: linker command failed` / `rust-lld: error:` / `undefined reference to`），
+    // 最多保留 2 条关键诊断以同时呈现缺失符号与内层链接器退出码。
+    let mut linker_lines: Vec<String> = Vec::new();
+    for line in output.lines().map(str::trim) {
+        let is_linker_diag = line.starts_with("ld: symbol(s) not found")
+            || line.starts_with("clang: error: linker command failed")
+            || line.starts_with("rust-lld: error:")
+            || line.contains("undefined reference to ");
+        if is_linker_diag {
+            let clipped: String = line.chars().take(160).collect();
+            if !linker_lines.contains(&clipped) {
+                linker_lines.push(clipped);
+                if linker_lines.len() >= 2 {
+                    break;
+                }
+            }
+        }
+    }
+    if !linker_lines.is_empty() {
+        return Some(format!(
+            "linker error (exit {code}): {}",
+            linker_lines.join(" | ")
+        ));
     }
 
     // 3. 泛化 `error:` 行（排除 Cargo 固定尾行 `error: test failed`）。

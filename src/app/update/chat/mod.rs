@@ -751,9 +751,7 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
     ) {
         return false;
     }
-    let main_session_id = target.lx.chat.session_id.clone();
     let mut changed = false;
-    let mut step_cost_usd = 0.0_f64;
     for delta in deltas {
         match delta {
             ChatDelta::Part(part) => {
@@ -770,10 +768,8 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
                 target.lx.chat.absorb_usage_delta(usage);
                 changed = true;
             }
-            ChatDelta::StepCost(cost) => {
-                if cost.is_finite() && *cost > 0.0 {
-                    step_cost_usd += *cost;
-                }
+            ChatDelta::StepCost(_) => {
+                // 费用刷新统一由 `UsageCommitted` 提交后快照驱动，避免写库前或写库失败产生幻影增量。
             }
             ChatDelta::ReasoningEnded { item_id } => {
                 changed |= target.lx.chat.reasoning_ended(item_id.as_deref());
@@ -817,18 +813,22 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
             }
         }
     }
-    if step_cost_usd > 0.0 {
-        if let Some(session_id) = main_session_id.as_deref() {
-            changed |= add_session_cost_usd_for_session(state, session_id, step_cost_usd);
-        } else if let Some(target) = state.pane_mut_anywhere(key.pane) {
-            changed |= target.lx.chat.add_session_cost_usd(step_cost_usd);
-        }
-    }
     if changed {
         refresh_lx_status(state, key.pane);
         subagent::request_subagent_cards_refresh(state, key.pane);
     }
     changed
+}
+
+/// 清理指定窗格的右下角费用 hover tooltip（用于会话切换、视图重置或费用归零隐藏时）。
+pub(super) fn clear_pane_cost_tooltip(state: &mut AppState, pane: PaneId) {
+    if state
+        .tooltip
+        .as_ref()
+        .is_some_and(|tip| tip.target == crate::app::tooltip::TooltipTarget::LxSessionCost(pane))
+    {
+        state.tooltip = None;
+    }
 }
 
 /// 按会话 ID（主会话、子 Agent 或 BTW 子会话）向所有打开同一根会话的窗格累加单步费用。
@@ -881,7 +881,12 @@ pub fn set_session_cost_breakdown_for_session(
             .pane_anywhere(pane)
             .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(session_id));
         if matches && let Some(target) = state.pane_mut_anywhere(pane) {
-            changed |= target.lx.chat.set_session_cost_breakdown(breakdown);
+            let pane_changed = target.lx.chat.set_session_cost_breakdown(breakdown);
+            let cost_hidden = target.lx.chat.status.session_cost_micro_usd == 0;
+            changed |= pane_changed;
+            if cost_hidden {
+                clear_pane_cost_tooltip(state, pane);
+            }
         }
     }
     changed

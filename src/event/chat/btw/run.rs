@@ -456,15 +456,7 @@ pub(crate) fn handle_net_event(
 ) -> bool {
     let key = match &event {
         ChatNetEvent::Delta { key, .. } | ChatNetEvent::Finished { key, .. } => key.clone(),
-        ChatNetEvent::SessionCost {
-            session_id,
-            cost_usd,
-        } => {
-            return crate::app::update::add_session_cost_usd_for_session(
-                state, session_id, *cost_usd,
-            );
-        }
-        ChatNetEvent::UsageCommitted { .. } => return false,
+        ChatNetEvent::SessionCost { .. } | ChatNetEvent::UsageCommitted { .. } => return false,
     };
     let Some(run) = streams.btw.runs.get(&key) else {
         // 已结束或已删除的 BTW 事件：丢弃，绝不回落主路径。

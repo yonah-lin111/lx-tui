@@ -289,29 +289,7 @@ pub(crate) fn render_with_openclaw(
         return;
     }
     let status = &lx.chat.status;
-    // 右侧一次性省略提示先占位：布局只在扣除后的有效宽度内跑降级链，
-    // 避免提示右对齐绘制时覆盖已经画出的上下文字段。
-    let notice = status
-        .omitted_turns
-        .map(|omitted| format!("{} {omitted}", text::LX_CHAT_OMITTED_PREFIX));
-    let notice_w = notice
-        .as_ref()
-        .map_or(0, |value| u16::try_from(value.width()).unwrap_or(u16::MAX));
-    let usable = bar.width;
-    let notice_need = notice_w.saturating_add(GAP);
-    // 预留提示后仍需留出最小状态宽度（6 列），否则放弃右侧提示优先保留模型名，
-    // 避免 17..=22 列宽度下触发 `layout` 退化导致整行空白。
-    let notice_reserve = if notice_w > 0 && usable.saturating_sub(notice_need) >= 6 {
-        notice_need
-    } else {
-        0
-    };
-    let effective = Rect::new(
-        bar.x,
-        bar.y,
-        bar.width.saturating_sub(notice_reserve),
-        bar.height,
-    );
+    let (effective, notice, notice_w, notice_reserve) = effective_bar_for_status(bar, status);
     let lay = layout(
         effective,
         status,
@@ -535,6 +513,32 @@ fn status_cost_text(status: &ChatStatus) -> Option<String> {
     crate::ui::text::chat::session_cost_label(status.session_cost_micro_usd)
 }
 
+/// 扣除右侧一次性 `omitted_turns` 提示预留宽度后的有效状态栏矩形（渲染与费用热区共用）。
+fn effective_bar_for_status(bar: Rect, status: &ChatStatus) -> (Rect, Option<String>, u16, u16) {
+    let notice = status
+        .omitted_turns
+        .map(|omitted| format!("{} {omitted}", text::LX_CHAT_OMITTED_PREFIX));
+    let notice_w = notice
+        .as_ref()
+        .map_or(0, |value| u16::try_from(value.width()).unwrap_or(u16::MAX));
+    let usable = bar.width;
+    let notice_need = notice_w.saturating_add(GAP);
+    // 预留提示后仍需留出最小状态宽度（6 列），否则放弃右侧提示优先保留模型名，
+    // 避免 17..=22 列宽度下触发 `layout` 退化导致整行空白。
+    let notice_reserve = if notice_w > 0 && usable.saturating_sub(notice_need) >= 6 {
+        notice_need
+    } else {
+        0
+    };
+    let effective = Rect::new(
+        bar.x,
+        bar.y,
+        bar.width.saturating_sub(notice_reserve),
+        bar.height,
+    );
+    (effective, notice, notice_w, notice_reserve)
+}
+
 /// 底部状态行右侧费用金额的精确字符矩形（渲染与 hover tooltip 命中共用同一布局计算）。
 pub(super) fn status_cost_rect(bar: Rect, lx: &Lx) -> Option<Rect> {
     if bar.width == 0
@@ -544,10 +548,11 @@ pub(super) fn status_cost_rect(bar: Rect, lx: &Lx) -> Option<Rect> {
     {
         return None;
     }
+    let (effective, _, _, _) = effective_bar_for_status(bar, &lx.chat.status);
     let tasks = lx.background_tasks;
     let subagents = lx.agents.running_count();
     let externals = lx.external_agents.running_count();
-    let lay = layout(bar, &lx.chat.status, tasks, subagents, externals);
+    let lay = layout(effective, &lx.chat.status, tasks, subagents, externals);
     (lay.cost.width > 0 && lay.cost.height > 0).then_some(lay.cost)
 }
 

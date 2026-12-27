@@ -72,6 +72,7 @@ pub struct ModelContext {
     /// 本步已提交的有效文件读取元数据（`call_id -> ReadObservation`），步末由 `DoomLoopDetector` 消费。
     pub(super) step_read_observations:
         std::collections::HashMap<String, super::doom_loop::ReadObservation>,
+    pub(super) step_failed_calls: std::collections::HashSet<String>,
 }
 
 impl ModelContext {
@@ -107,6 +108,7 @@ impl ModelContext {
             idle_cache_ttl_override_ms: None,
             previous_turn_finished_at_ms: None,
             step_read_observations: std::collections::HashMap::new(),
+            step_failed_calls: std::collections::HashSet::new(),
         }
     }
 
@@ -119,11 +121,21 @@ impl ModelContext {
         self.step_read_observations.insert(call_id, obs);
     }
 
+    /// 登记本步执行失败的调用 ID（供步末重复读取保护区分真实状态变更与失败尝试）。
+    pub(super) fn record_step_failed_call(&mut self, call_id: String) {
+        self.step_failed_calls.insert(call_id);
+    }
+
     /// 取出并清空本步暂存的有效读取元数据（供步末重复读取保护消费）。
     pub(super) fn take_step_read_observations(
         &mut self,
     ) -> std::collections::HashMap<String, super::doom_loop::ReadObservation> {
         std::mem::take(&mut self.step_read_observations)
+    }
+
+    /// 取出并清空本步执行失败的调用 ID 集合。
+    pub(super) fn take_step_failed_calls(&mut self) -> std::collections::HashSet<String> {
+        std::mem::take(&mut self.step_failed_calls)
     }
 
     /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`；未知时为 0）。
@@ -617,6 +629,13 @@ impl ModelContext {
             })
             .unwrap_or(self.items.len());
         self.items.insert(pos, ModelItem::UserText(wrapped_text));
+        // 插入项在 `pos` 处导致后续所有索引右移 1 位，同步平移 `synthetic_user_indices` 并标记 `pos` 为合成消息。
+        let mut shifted = std::collections::BTreeSet::new();
+        for &idx in &self.synthetic_user_indices {
+            shifted.insert(if idx >= pos { idx + 1 } else { idx });
+        }
+        shifted.insert(pos);
+        self.synthetic_user_indices = shifted;
     }
 
     /// 追加一条工具结果（与前面的调用成对；失败结果带 `is_error`）。

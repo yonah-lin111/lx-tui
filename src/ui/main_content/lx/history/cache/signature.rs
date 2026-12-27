@@ -612,6 +612,7 @@ fn report_signature(hash: &mut Fnv, report: &crate::app::state::SubagentReportVi
     hash.write_i64(report.duration_ms.unwrap_or(-1));
     hash.write_usize(report.body.len());
     hash.write_edges(&report.body);
+    hash.write_u8(u8::from(report.output_truncated));
 }
 
 /// `/usage` 卡片完整内容指纹（块级与列表级指纹共用）。

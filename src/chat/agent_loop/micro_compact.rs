@@ -1,7 +1,8 @@
 //! 第 2 层上下文治理：缓存感知 Micro-Compaction（零 LLM 成本旧工具输出清理）。
 //!
 //! 仅在「Prompt Cache 大概率已过期（空闲 ≥ 传输层自适应 TTL）且可回收 ≥ 20K tokens」
-//! 或「上下文突破软红线 `min(window * 65%, 200K)` 且可回收 ≥ 10K tokens」时一次性执行，
+//! 或「热缓存软压力（突破 `min(window * 65%, 200K)`，保护当前轮 `read` 且可回收 ≥ 30K tokens）」
+//! 或「`auto_compact` 强压兜底（`force_pressure_check` 且可回收 ≥ 10K tokens）」时执行，
 //! 避免高频改写消息前缀击穿高命中率的 Prompt Cache。
 //!
 //! 跨轮一致性不变量：

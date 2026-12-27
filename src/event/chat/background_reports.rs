@@ -186,8 +186,8 @@ pub(crate) fn collect_pending(
                 "error" | "timed_out" | "interrupted" | "cancelled" | "failed" => {
                     item.state.as_str()
                 }
-                _ if item.exit_code.is_some_and(|c| c != 0) => "failed",
-                _ => "completed",
+                "completed" | "exited" if item.exit_code == Some(0) => "completed",
+                _ => "failed",
             };
             let model_body = match crate::chat::tools::summarize_shell_verification(
                 model_state,
@@ -210,11 +210,7 @@ pub(crate) fn collect_pending(
                 Some(code) => format!("{} (exit {code})", item.command),
                 None => item.command.clone(),
             };
-            let card_status = match model_state {
-                "failed" | "error" | "timed_out" | "interrupted" => "failed",
-                "cancelled" => "cancelled",
-                _ => "completed",
-            };
+            let card_status = model_state;
             reports.push(
                 SubagentReportView::shell_report(
                     item.process_id,

@@ -76,6 +76,7 @@ pub(super) fn start(
         session_id: state
             .pane_anywhere(pane)
             .and_then(|target| target.lx.chat.session_id.clone()),
+        on_usage_committed: Some(crate::event::chat::usage_committed_notifier(sender)),
         ..crate::chat::client::StreamLog::default()
     };
     let sender = sender.clone();

@@ -1,8 +1,8 @@
 # lx 工具错误、重复读取保护与实时费用设计
 
-> 2026-12-27 · 评审稿 v1 · 源码基线 `6b0561e2` · [执行清单与验收](task.md)
+> 2026-12-27 · 实施定稿 v2 · 源码基线 `6b0561e2` · [执行清单与验收](task.md) · [代码评审报告](review.md)
 >
-> **等待用户审核。** 已完成只读取证和规则离线回放。下文标为“拟议”的接口、提示和测试还未实现。本文用 `src/` 相对仓库根定位代码，行号对应上述基线。
+> **已完成实施与评审修复**（分支 `feat/lx-tool-progress-and-live-cost`）。下文原“拟议”条目已按实测与 [review.md](review.md) 完成落地与校准，关键修订已标注为“实施口径”。本文用 `src/` 相对仓库根定位代码。
 
 ## 1. 先看结论
 
@@ -126,15 +126,17 @@ if item.exit_code.is_some_and(|c| c != 0) { "failed" } else { "completed" }
 
 拟议：在已认领后台汇报的终态快照上统一计算**命令结果**，卡片和模型共用同一判定，保留细分原因。进程表生命周期仍为 `exited` 等原值；`failed` 指命令失败，不等于工具启动失败。原 `claimed_bg_report` 一次性认领和去重逻辑保留。
 
-| 终态输入 | 模型 state / 卡片 | 必须保留 |
+| 终态输入 | 模型 state / 卡片 state（UI 徽标） | 必须保留 |
 | --- | --- | --- |
-| 退出 0 | `completed` / `completed` | 真实退出码；输出有失败证据时摘要指出冲突，不擅改码 |
-| 非零退出 | `failed` / `failed` | `exit_code`、命令标题和诊断 |
-| 退出码缺失 | `failed` / `failed`，说明 `Exit status unavailable` | 不编造 0 或声称工具未启动 |
-| 启动或运行时故障 | `error` / `failed` | 独立原因；不冒充命令自报错 |
-| 超时、中断、主动停止 | `timed_out`、`interrupted`、`cancelled` / 前二者 `failed`、后者 `cancelled` | 保留原因，不概括为测试失败 |
+| 退出 0 | `completed` / `completed`（无错误徽标） | 真实退出码；输出有失败证据时摘要指出冲突，不擅改码 |
+| 非零退出 | `failed` / `failed`（红色 `command failed`） | `exit_code`、命令标题和诊断 |
+| 退出码缺失 | `failed` / `failed`（红色 `command failed`），说明 `Exit status unavailable` | 不编造 0 或声称工具未启动 |
+| 启动或运行时故障 | `error` / `error`（红色 `process error`） | 独立原因；不冒充命令自报错 |
+| 超时、中断、主动停止 | `timed_out` / `interrupted` / `cancelled`（红色 `timed out` / `interrupted`、黄色 `cancelled`） | 保留原因，不概括为测试失败 |
 
-`src/chat/tools/output.rs:346–478` 现有识别优先保留编译器错误和具名失败测试。增加两个受限兜底：有 `test result: FAILED.` 但缺少 `test … ... FAILED` 时取失败套件统计，必要时从 `---- … stdout ----` 取有界名称；针对 `ld: symbol(s) not found`、`clang: error: linker command failed` 取有界链接诊断。先查具体错误再用泛化文案，保留已有退出 0、零测试命中、部分输出规则。汇报原文与模型摘要分开，卡片不重复贴模型包装。
+*实施口径（视觉一致性）*：`▲ Shell report` 三角标记与动词恒定保持绿色工具色（`style::chat_tool_verb()`），代表“汇报投递本身成功”；命令/进程异常仅通过右侧分隔符后的彩色细分徽标区分。
+
+`src/chat/tools/output.rs:346–478` 现有识别优先保留编译器错误和具名失败测试。增加两个受限兜底：有 `test result: FAILED.` 但缺少 `test … ... FAILED` 时取失败套件统计，必要时从 `---- … stdout ----` 取有界名称；针对 `ld: symbol(s) not found`、`clang: error: linker command failed` 取有界链接诊断（最多保留 2 条关键行以同时保留缺失符号与内层退出码 1，且优先级排在测试失败之后避免测试 stdout 误报）。先查具体错误再用泛化文案，保留已有退出 0、零测试命中、部分输出规则。汇报原文与模型摘要分开，卡片不重复贴模型包装。
 
 ### 3.2 时间与截断
 
@@ -144,7 +146,7 @@ if item.exit_code.is_some_and(|c| c != 0) { "failed" } else { "completed" }
 | `sh_1` 汇报 161,035 ms、DB 起止相减 320,926 ms；`sh_2` 为 234,508 / 145,859 ms | `src/db/chat/process.rs:162–200` 更高 revision 可重写终态时间，部分结束时间与运行时清理对齐 | 优先真实 `ended_at_ms`，首次终态写后固定；迟到快照只允许按原 revision 规则补输出，禁止重置终态或重复汇报。 |
 | `sh_1` 总末偏移 903,157，展示自 851,957 起，保留 51,200 字节，环形缓冲已丢 641,013 字节 | `src/chat/process/manager/handle.rs:284–291`、`src/chat/process/output.rs:16–19` 有两级保留；`background_reports.rs:182–183` 却按 48 KiB 和单词猜截断 | 分开记录“报告略去的前缀”和“缓冲区已淘汰”。从快照透传真实偏移；不可把两数相加，也不可因正文长就认定截断。 |
 
-报告首行 `nced from:` 是尾部切片结果。若存在省略前缀，按有效字符边界裁切，并在能确定首行残缺且后面还有有效内容时跳过残行；单行超长时保留有界尾部。原始偏移与实际展示偏移分开计算。`PendingShellReport` 向模型和卡片传递截断事实，卡片以英文短标识 `Output truncated` 提醒；如需扩展持久化汇报 JSON，旧字段缺失时为未知，老记录可加载。外部压缩器产生的省略提示和 lx 自身截断分别处理。`src/ui/main_content/lx/history/report.rs` 保持既有独立折叠、压暗 Markdown、行高与命中共用几何。
+报告首行 `nced from:` 是尾部切片结果。`OutputBuffer::read_tail_line_aligned` 基于**原始字节**判断 `from - 1` 是否已位于行边界（`\n`/`\r`）；仅确认首行残缺且首个原始 `\n` 后仍有非空白内容时才跳过残行并同步推进真实原始字节偏移 `start`；超长单行（含末尾空行）保留有界尾部。`PendingShellReport` 向模型和卡片传递截断事实（`output_truncated: bool`，旧持久化记录缺字段时默认 `false` 可正常加载），卡片以英文短标识 `Output truncated` 提醒并纳入历史缓存指纹。外部压缩器产生的省略提示和 lx 自身截断分别处理。`src/ui/main_content/lx/history/report.rs` 保持既有独立折叠、压暗 Markdown、行高与命中共用几何。
 
 ## 4. C：为什么看起来一直在查却没有交付
 
@@ -176,7 +178,9 @@ if item.exit_code.is_some_and(|c| c != 0) { "failed" } else { "completed" }
 | [Codex CLI 0.180.0，12-23](https://github.com/openai/codex/releases/tag/rust-v0.180.0) | 固定版本 [turn.rs:815–957](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/session/turn.rs#L815-L957) 以 `model_needs_follow_up`、`has_pending_input`、`resume_prompt` 决定是否继续，另处理 token 压力与停止钩子；[采样前压缩](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/session/turn.rs#L1716-L1755) 独立处理。 | 从核对的主循环未证实通用的同文件重读硬阈值。[历史 issue #27759](https://github.com/openai/codex/issues/27759) 是旧版复现，不能当作当前版本保证。 |
 | [Claude Code 2.1.358，12-24](https://github.com/anthropics/claude-code/releases/tag/v2.1.358) | [2.1.317 更新记录](https://github.com/anthropics/claude-code/blob/v2.1.358/CHANGELOG.md#L4369) 移除未变文件的占位返回，重读可拿到正文。[工作原理](https://code.claude.com/docs/en/how-claude-code-works) 和 [故障排查](https://code.claude.com/docs/en/troubleshooting#auto-compaction-stops-with-a-thrashing-error) 说明压缩后反复立即填满时停止自动压缩并报错。 | [2.1.212 专项上限](https://github.com/anthropics/claude-code/blob/v2.1.358/CHANGELOG.md#L9136-L9137) 针对 WebSearch 与子代理创建。[SDK 预算](https://code.claude.com/docs/en/agent-sdk/agent-loop) 也不是交互端通用重读限制。公开材料不够推断其内部私有算法。 |
 
-以下阈值是用户确认的 **lx 自有规则**，不归因给上述产品。保留重读正文能力，不改全局清理阈值，不为避免重复而把读请求替换成“文件未变”。
+以下阈值是用户确认的 **lx 自有规则**，不归因给上述产品。保留重读正文能力，不为避免重复而把读请求替换成“文件未变”。
+
+*实施口径（上游上下文联动优化）*：在保持冷缓存清理（`idle_expired`）与强压兜底（`force_pressure_check`，`10_000` tokens）不变的前提下，`micro_compact.rs` 对**热缓存软压力路径**额外保护当前真实用户轮内的 `read` 结果不被清掉，并将热路径最小净回收门槛提至 `30_000` tokens，打断“清理 → 失忆 → 重读”正反馈；同时 `doom_loop.rs` 将已证实只读的 MCP 调用与 `mcp_search` 纳入 6 步单发探测计数，第 1 阶段重复读警告从最近 12 条内按 `(path, version)` 与 `is_repeat == true` 点名重复最多的前 2 个文件名（同名冲突补父目录名消歧）；失败的写/编辑调用不重置重复读窗口，`ReadObservation.path` 做纯词法规范化。
 
 ### 4.4 拟议：从工具实测结果识别反复覆盖
 
@@ -313,8 +317,8 @@ SessionCostChanged { session_id: String }
 RefreshSessionCost { session_id: String, token: u64 }
 ```
 
-- `app/update/chat/daemon.rs` 收到事件时仅调度 effect。每个已打开会话最多一个在途请求；期间再收到通知只记 `dirty`，回包后补查一次最新值。回包必须同时匹配当前请求代号及会话绑定。切换/关闭/重新绑定使旧代号失效；同一会话多窗格共用结果，更新所有仍绑定的窗格。切换会话先清旧来源数据。异步失败释放在途标记，保留旧值，可在下一次提交、恢复或显式刷新时重试，不忙轮询。
-- 首次加载、重连附着、SSE 缺口恢复、正常结束/手动停止、`/usage`、`/rewind`、价格回填后走同一快照赋值/失效规则。`src/db/service/chat_load.rs` 只有在会话加载被接受时才绑定新值；`src/event/chat/usage.rs`、`rewind.rs`、`src/event/inventory.rs` 不能再只覆盖总数留下旧明细。主动重载和在途查询用同一代号失效机制，不以金额单调递增过滤合法回退。
+- `app/update/chat/daemon.rs` 收到 `SessionCostChanged` 或重连 `Connected` 时按会话去重排入 `Effect::RefreshSessionCost { session_id }`；与 `lx-tui` 既有 `LoadChatSession` 等数据库效应一致，`RefreshSessionCost` 由 `Persistence::pump` 同步读取当前打开的同一 SQLite 连接并覆写所有仍绑定该会话的窗格（无异步乱序竞争）。查询失败保留旧快照；旧 `StepCost`/`SessionCost` 路径不再对 `LxChat` 累加浮点增量，确保底栏与悬停明细恒定同源。
+- 首次加载、重连附着、SSE 缺口恢复、正常结束/手动停止、`/usage`、`/rewind`、价格回填后走同一快照赋值/失效规则。`src/db/service/chat_load.rs` 只有在会话加载被接受且 DB 查询成功时才写入新值（瞬时查询失败保留原快照）；切换会话或费用归零隐藏时同步清空该窗格的 `LxSessionCost` hover tooltip。
 - 结算先于末笔写库时，结算查询可以暂时只有前 N 笔；随后提交事件必须仍能落到已空闲窗格，最终覆盖为 N+1。反向顺序同样只计一次。重连复用账本，无需保存事件增量历史。只在金额、任一桶或覆盖率变化时请求重绘，即使显示总额的两位小数没有变化，悬浮内容也可更新。
 - 订阅建立、事件回投和后台查询必须不阻塞 UI；首次集成先验证单步提交通知能到达真实 daemon 客户端，再删除旧路径。禁止用固定延时赌写线程已完成。若现有入口不能携带实例级通知端，先在对应任务记录具体阻塞，再调整设计，不用共享全局单例绕开。
 

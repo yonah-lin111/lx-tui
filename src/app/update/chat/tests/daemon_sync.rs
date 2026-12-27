@@ -1193,8 +1193,8 @@ fn daemon_session_cost_changed_schedules_deduplicated_refresh_while_streaming() 
         "实时费用刷新不得触发整段历史重载"
     );
 
-    // D3/D4: 同一会话重复通知合并去重，不堆积重复查询。
-    assert!(on_daemon_client_event(
+    // D3/D4/P3-3: 同一会话重复通知合并去重，不堆积重复查询且不再触发多余重绘。
+    assert!(!on_daemon_client_event(
         &mut state,
         DaemonClientEvent::Events(vec![EventEnvelope {
             seq: 2,
@@ -1222,4 +1222,24 @@ fn daemon_session_cost_changed_schedules_deduplicated_refresh_while_streaming() 
             },
         }]),
     ));
+
+    // P1-2 (D7): SSE 重连 Connected 时，对未做完整重载的已绑定原生会话补刷费用。
+    state.effects.clear();
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Connected {
+            version_drift: false,
+            active: ActiveSessionsResponse {
+                seq: 3,
+                sessions: Vec::new(),
+            },
+        },
+    ));
+    assert!(
+        state.effects.iter().any(
+            |e| matches!(e, Effect::RefreshSessionCost { session_id } if session_id == "sess-live-cost")
+        ),
+        "reconnect must queue RefreshSessionCost for bound native session: {:?}",
+        state.effects
+    );
 }

@@ -60,14 +60,15 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 }) else {
                     continue;
                 };
+                let is_native = !super::web::is_ai_web_session(&sid)
+                    && !crate::app::state::is_openclaw_session(&sid);
+                let mut queued_full_load = false;
                 if state.daemon.active_sessions.contains_key(&sid) {
                     state.effects.push(Effect::RequestDaemonSessionSnapshot {
                         pane: Some(pane),
-                        session_id: sid,
+                        session_id: sid.clone(),
                     });
-                } else if !super::web::is_ai_web_session(&sid)
-                    && !crate::app::state::is_openclaw_session(&sid)
-                {
+                } else if is_native {
                     if locally_streaming {
                         if let Some(target) = state.pane_mut_anywhere(pane) {
                             target.lx.chat.request = RequestState::Idle;
@@ -81,13 +82,28 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                             pane,
                             session_id: sid.clone(),
                         });
+                        queued_full_load = true;
                         crate::app::update::mark_pane_layout_dirty(state, pane);
                         super::refresh_lx_status(state, pane);
                     }
                     state.effects.push(Effect::RequestDaemonSessionSnapshot {
                         pane: Some(pane),
-                        session_id: sid,
+                        session_id: sid.clone(),
                     });
+                }
+                // 断线窗口内可能发生子代理/BTW/压缩/标题/取消末笔入账：重连后对未做完整重载的原生会话补刷费用。
+                if is_native && !queued_full_load {
+                    let already_queued = state.effects.iter().any(|effect| {
+                        matches!(
+                            effect,
+                            Effect::RefreshSessionCost { session_id: queued } if queued == &sid
+                        )
+                    });
+                    if !already_queued {
+                        state
+                            .effects
+                            .push(Effect::RefreshSessionCost { session_id: sid });
+                    }
                 }
             }
             true
@@ -906,8 +922,10 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 state
                     .effects
                     .push(Effect::RefreshSessionCost { session_id });
+                true
+            } else {
+                false
             }
-            true
         }
         DaemonEvent::AttentionRaised {
             session_id,

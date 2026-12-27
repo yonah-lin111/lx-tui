@@ -179,10 +179,7 @@ impl Persistence {
             state.run_stats.record_touched_session(session_id);
         }
         let family_breakdown = if changed {
-            Some(
-                self.with_db(|db| db.session_family_cost_breakdown(session_id))
-                    .unwrap_or_default(),
-            )
+            self.with_db(|db| db.session_family_cost_breakdown(session_id))
         } else {
             None
         };
