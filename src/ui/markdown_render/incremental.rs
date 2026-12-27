@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use super::{
     MdLine, ParserState, PrevBlock, RenderOptions, clear_list_context, code_block, diagram,
-    fence_ticks, heading, is_indented_code, is_rule, list_code_min_indent, list_depth, list_item,
-    md_bytes, render_blocks_stateful, update_list_context, wrap_md_line,
+    fence_ticks, finish_open_code_block, heading, is_indented_code, is_rule, list_code_min_indent,
+    list_depth, list_item, md_bytes, render_blocks_stateful, update_list_context, wrap_md_line,
 };
 
 /// 单个流式 Markdown 块的增量解析状态。
@@ -93,12 +93,13 @@ impl IncrementalMarkdownState {
         }
         // 尾部用状态副本解析：不得污染已固化的解析状态。
         let mut parser = self.parser.clone();
-        let produced = render_blocks_stateful(
+        let mut produced = render_blocks_stateful(
             &source[self.committed_bytes..],
             Some(wrap_width),
             options,
             &mut parser,
         );
+        finish_open_code_block(&parser, Some(wrap_width), options, &mut produced);
         let mut tail = Vec::new();
         for line in &produced {
             wrap_md_line(line, wrap_width, &mut tail);

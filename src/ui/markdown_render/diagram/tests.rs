@@ -138,7 +138,7 @@ fn fenced_diagram_languages_unwrap_while_real_code_and_plain_logs_stay_code_bloc
         assert!(
             lines
                 .iter()
-                .any(|line| line.code == Some(CodeLineKind::Body)),
+                .any(|line| matches!(line.code, Some(CodeLineKind::Body { .. }))),
             "真实语言 `{lang}` 不得被拆壳"
         );
         assert!(extract_code_block(&src, 0).is_some());

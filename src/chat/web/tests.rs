@@ -660,9 +660,10 @@ process.stdout.write(JSON.stringify({ fullMd, finalStreamed: streamed[streamed.l
         "list continuation paragraph must stay indented at column 2: {rendered:?}"
     );
     assert!(
-        rendered
-            .iter()
-            .any(|line| line.code == Some(crate::ui::markdown_render::CodeLineKind::Body)),
+        rendered.iter().any(|line| matches!(
+            line.code,
+            Some(crate::ui::markdown_render::CodeLineKind::Body { .. })
+        )),
         "code block must render with CodeLineKind::Body: {rendered:?}"
     );
     assert!(

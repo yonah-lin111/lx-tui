@@ -1,12 +1,14 @@
-//! 面向阅读的 Markdown 代码块边框装饰、头部复制按钮布局与源码提取。
+//! 面向阅读的 Markdown 代码块完整细边框装饰、头部布局与源码提取。
 //!
-//! - 顶部独立一行铺满下 1/4 块 `▂`（[`text::CODE_BLOCK_TOP_BORDER`]），样式 [`style::md_read_rule`]；
-//! - 下一行左侧由 `▎` 边栏闭合，右侧显示右对齐的 `<lang> [❐]`（语言紧邻复制按钮左侧，按钮贴右缘无尾随空白，无边框）；
-//! - 代码正文每个视觉行（含软换行续行）首列绘制 `▎`（[`text::CODE_BLOCK_BAR`]）；制表符按 4 列展开、控制字符替换为空格。
+//! - 顶边框：`┌───...───┐`（样式 [`style::md_read_rule`]）；
+//! - 头部行：`│ <lang> ... [c] │`（语言最左、复制按钮最右、左右 1 列内边距）；
+//! - 分割线：`├───...───┤`（头部与正文之间细边框）；
+//! - 正文行：`│ <code...> │`（每个视觉行左右边框 + 1 列内边距，右对齐补齐空格）；
+//! - 底边框：`└───...───┘`（闭合围栏、缩进块末尾及流式未闭合尾部均闭合）。
 
 use std::borrow::Cow;
 
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use unicode_width::UnicodeWidthChar;
 
 use crate::ui::{style, text};
@@ -17,117 +19,236 @@ use super::{MdLine, PrevBlock, display_width, highlight, is_indented_code, list_
 pub const DEFAULT_CODE_LANG: &str = "text";
 
 /// 代码块单条渲染行的角色（仅在助手正文启用代码块边框装饰时附着于 [`MdLine`]）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeLineKind {
-    /// 顶部边框行（整行铺满 `▂`）。
+    /// 顶部边框行（`┌───...───┐`）。
     TopBorder,
-    /// 顶部边框下一行的头部：左侧 `▎` 与顶边闭合，右侧右对齐 `<lang> [❐]`，无边框。
+    /// 代码块头部行（`│ <lang> ... [c] │`）。
     Header {
         /// 当前 Markdown 文本块内的代码块序号（0-based，与 [`extract_code_block`] 一致）。
         block_index: usize,
+        /// 规范化后的语言标签（缺省 `"text"`），供快照与顶部吸附栏复用。
+        lang: String,
         /// 复制按钮在代码块行内的列区间 `[start_col, end_col)`（相对 `MdLine` 起点）。
         button_cols: (u16, u16),
     },
-    /// 代码块正文行（含软换行续行），首列固定为 `▎` 左栏。
-    Body,
+    /// 头部下方的细分割线（`├───...───┤`）。
+    Divider,
+    /// 代码块正文行（含软换行续行），左右由 `│` 包裹。
+    Body {
+        /// 可选正文相对 `MdLine` 起点的起始列（跳过左框及左内边距）。
+        content_min_col: u16,
+        /// 可选正文相对 `MdLine` 起点的结束列（不含右内边距及右框）。
+        content_max_col: u16,
+    },
+    /// 底部边框行（`└───...───┘`）。
+    BottomBorder,
 }
 
-/// 构造代码块顶部边框行（铺满整行 `▂`）。
-pub(super) fn top_border_line(width: Option<usize>) -> MdLine {
+/// 单行代码块头部布局结果（正文头部行与顶部吸附栏共用单一真源）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CodeHeaderLayout {
+    pub(crate) spans: Vec<(String, Style)>,
+    /// 复制按钮相对代码块起点的列区间 `[start, end)`。
+    pub(crate) button_cols: (u16, u16),
+}
+
+/// 根据内容总宽 `cols` 计算正文行左右装饰列宽 `(left_chrome, right_chrome)`：
+/// - `cols >= 6`: `│ ` (2) + ` │` (2)
+/// - `4..=5`:     `│` (1) + `│` (1)
+/// - `2..=3`:     `│` (1) + 0
+/// - `<= 1`:      `1` + `0`
+pub(crate) fn body_chrome_widths(cols: usize) -> (usize, usize) {
+    if cols >= 6 {
+        (2, 2)
+    } else if cols >= 4 {
+        (1, 1)
+    } else {
+        (cols.min(1), 0)
+    }
+}
+
+/// 构造水平边框行（顶边 `┌─┐` / 分割 `├─┤` / 底边 `└─┘`）。
+fn box_horizontal_line(
+    width: Option<usize>,
+    left: &str,
+    right: &str,
+    kind: CodeLineKind,
+) -> MdLine {
     let cols = width.unwrap_or(40).max(1);
+    let text_line = if cols == 1 {
+        text::CODE_BLOCK_VERTICAL.to_string()
+    } else {
+        let mut s = String::with_capacity(cols * 3);
+        s.push_str(left);
+        for _ in 0..(cols - 2) {
+            s.push_str(text::CODE_BLOCK_HORIZONTAL);
+        }
+        s.push_str(right);
+        s
+    };
     MdLine {
         indent: 0,
         hang: 0,
         cont_prefix: None,
-        spans: vec![(
-            text::CODE_BLOCK_TOP_BORDER.repeat(cols),
-            style::md_read_rule(),
-        )],
+        spans: vec![(text_line, style::md_read_rule())],
         links: Vec::new(),
         table: None,
-        code: Some(CodeLineKind::TopBorder),
+        code: Some(kind),
         hang_pad: 0,
         soft_wrap: super::SoftWrapJoin::None,
     }
 }
 
-/// 构造代码块头部：`▎ ... <lang> [❐]`（无边框；语言右对齐紧贴复制按钮左侧，按钮贴右缘无尾随空白）。
-///
-/// 左栏 `▎` 与顶边闭合；语言与左栏之间至少保留 1 列空白，语言与复制按钮之间固定 1 列空白，
-/// 复制按钮贴右缘（右侧无空白）；语言名超出可用宽度时以 `…` 截断；极窄宽度下优先保证左栏与按钮不越界。
-pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) -> MdLine {
-    let cols = width.unwrap_or(40).max(1);
+/// 构造代码块顶部边框行（`┌───...───┐`）。
+pub(super) fn top_border_line(width: Option<usize>) -> MdLine {
+    box_horizontal_line(
+        width,
+        text::CODE_BLOCK_TOP_LEFT,
+        text::CODE_BLOCK_TOP_RIGHT,
+        CodeLineKind::TopBorder,
+    )
+}
+
+/// 构造代码块头部下方分割线（`├───...───┤`）。
+pub(super) fn divider_line(width: Option<usize>) -> MdLine {
+    box_horizontal_line(
+        width,
+        text::CODE_BLOCK_DIVIDER_LEFT,
+        text::CODE_BLOCK_DIVIDER_RIGHT,
+        CodeLineKind::Divider,
+    )
+}
+
+/// 构造代码块底部边框行（`└───...───┘`）。
+pub(super) fn bottom_border_line(width: Option<usize>) -> MdLine {
+    box_horizontal_line(
+        width,
+        text::CODE_BLOCK_BOTTOM_LEFT,
+        text::CODE_BLOCK_BOTTOM_RIGHT,
+        CodeLineKind::BottomBorder,
+    )
+}
+
+/// 构造 `│ <lang> ... [c] │` 头部 Spans 与精确按钮列区间。
+/// `bg` 在正文流中为 `None`（透明底），在顶部吸附栏中传 `Some(style::chat_sticky_bg())`。
+pub(crate) fn build_header_layout(lang: &str, cols: usize, bg: Option<Color>) -> CodeHeaderLayout {
+    let cols = cols.max(1);
     let label = normalize_lang_label(lang);
     let btn = text::TEMPLATE_BUTTON_COPY;
     let btn_w = display_width(btn);
-    let bar_w = 1;
-    let left_pad = 1;
-    let lang_gap = 1;
-    let rule = style::md_read_rule();
+    let patch_bg = |s: Style| match bg {
+        Some(color) => s.bg(color),
+        None => s,
+    };
+    let rule = patch_bg(style::md_read_rule());
+    let lang_style = patch_bg(style::muted());
+    let btn_style = patch_bg(style::template_button());
+    let fill_style = patch_bg(style::md_read_body());
 
-    // 极窄兜底：左栏 `▎` + 裁剪后的按钮片段，保证总宽不超过 `cols`。
-    if cols < bar_w + btn_w {
-        let btn_display = clip_width(btn, cols.saturating_sub(bar_w));
-        let clipped_w = display_width(&btn_display);
-        let btn_start = bar_w;
-        let mut spans = vec![(text::CODE_BLOCK_BAR.to_string(), rule)];
-        if !btn_display.is_empty() {
-            spans.push((btn_display, style::template_button()));
+    // 极窄兜底（cols <= 3）：仅左框 + 裁剪按钮，不越界。
+    if cols <= 3 {
+        let clipped = clip_width(btn, cols.saturating_sub(1));
+        let clipped_w = display_width(&clipped);
+        let mut spans = vec![(text::CODE_BLOCK_VERTICAL.to_string(), rule)];
+        if !clipped.is_empty() {
+            spans.push((clipped, btn_style));
         }
-        return MdLine {
-            indent: 0,
-            hang: 0,
-            cont_prefix: None,
+        let used = 1 + clipped_w;
+        if cols > used {
+            spans.push((" ".repeat(cols - used), fill_style));
+        }
+        return CodeHeaderLayout {
             spans,
-            links: Vec::new(),
-            table: None,
-            code: Some(CodeLineKind::Header {
-                block_index,
-                button_cols: (
-                    u16::try_from(btn_start).unwrap_or(u16::MAX),
-                    u16::try_from(btn_start + clipped_w).unwrap_or(u16::MAX),
-                ),
-            }),
-            hang_pad: 0,
-            soft_wrap: super::SoftWrapJoin::None,
+            button_cols: (1, u16::try_from(1 + clipped_w).unwrap_or(u16::MAX)),
         };
     }
 
-    // 含语言时的固定开销：左栏 + 左栏后至少 1 列空白 + 语言与按钮间 1 列空白 + 按钮（贴右缘，无右空白）。
-    let fixed_with_lang = bar_w + left_pad + lang_gap + btn_w;
+    // 窄屏降级（cols in 4..=5）：左右有框但无内边距，省略语言名，按钮右对齐紧贴右框。
+    if cols < 6 {
+        let inner = cols - 2;
+        let clipped = clip_width(btn, inner);
+        let clipped_w = display_width(&clipped);
+        let pad = inner.saturating_sub(clipped_w);
+        let btn_start = 1 + pad;
+        let mut spans = Vec::with_capacity(4);
+        spans.push((text::CODE_BLOCK_VERTICAL.to_string(), rule));
+        if pad > 0 {
+            spans.push((" ".repeat(pad), fill_style));
+        }
+        spans.push((clipped, btn_style));
+        spans.push((text::CODE_BLOCK_VERTICAL.to_string(), rule));
+        return CodeHeaderLayout {
+            spans,
+            button_cols: (
+                u16::try_from(btn_start).unwrap_or(u16::MAX),
+                u16::try_from(btn_start + clipped_w).unwrap_or(u16::MAX),
+            ),
+        };
+    }
+
+    // 标准宽度（cols >= 6）：完整框 + 左右内边距；语言最左、复制按钮最右。
+    let right_pad = usize::from(cols >= 7);
+    let left_pad = 1;
+    let fixed_with_lang = 1 + left_pad + 1 + btn_w + right_pad + 1;
     let lang_budget = cols.saturating_sub(fixed_with_lang);
     let lang_display = truncate_with_ellipsis(&label, lang_budget);
     let lang_w = display_width(&lang_display);
-    let gap = if lang_display.is_empty() { 0 } else { lang_gap };
-    let fill = cols.saturating_sub(bar_w + lang_w + gap + btn_w);
-    let btn_start = cols.saturating_sub(btn_w);
-    let btn_end = cols;
 
-    let mut spans = Vec::with_capacity(5);
-    spans.push((text::CODE_BLOCK_BAR.to_string(), rule));
-    if fill > 0 {
-        spans.push((" ".repeat(fill), style::md_read_body()));
+    let btn_end = cols - 1 - right_pad;
+    let btn_start = btn_end.saturating_sub(btn_w);
+    let content_after_lang = 1 + left_pad + lang_w;
+    let fill = btn_start.saturating_sub(content_after_lang);
+
+    let mut spans = Vec::with_capacity(7);
+    spans.push((text::CODE_BLOCK_VERTICAL.to_string(), rule));
+    if left_pad > 0 && (!lang_display.is_empty() || fill > 0 || btn_start > 1) {
+        let pad_len = if !lang_display.is_empty() {
+            left_pad
+        } else {
+            btn_start.saturating_sub(1)
+        };
+        if pad_len > 0 {
+            spans.push((" ".repeat(pad_len), fill_style));
+        }
     }
     if !lang_display.is_empty() {
-        spans.push((lang_display, style::muted()));
-        spans.push((" ".to_string(), style::md_read_body()));
+        spans.push((lang_display, lang_style));
+        if fill > 0 {
+            spans.push((" ".repeat(fill), fill_style));
+        }
     }
-    spans.push((btn.to_string(), style::template_button()));
+    spans.push((btn.to_string(), btn_style));
+    if right_pad > 0 {
+        spans.push((" ".repeat(right_pad), fill_style));
+    }
+    spans.push((text::CODE_BLOCK_VERTICAL.to_string(), rule));
 
-    let button_cols = (
-        u16::try_from(btn_start).unwrap_or(u16::MAX),
-        u16::try_from(btn_end).unwrap_or(u16::MAX),
-    );
+    CodeHeaderLayout {
+        spans,
+        button_cols: (
+            u16::try_from(btn_start).unwrap_or(u16::MAX),
+            u16::try_from(btn_end).unwrap_or(u16::MAX),
+        ),
+    }
+}
+
+/// 构造代码块头部行：`│ <lang> ... [c] │`。
+pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) -> MdLine {
+    let cols = width.unwrap_or(40).max(1);
+    let label = normalize_lang_label(lang).into_owned();
+    let layout = build_header_layout(&label, cols, None);
     MdLine {
         indent: 0,
         hang: 0,
         cont_prefix: None,
-        spans,
+        spans: layout.spans,
         links: Vec::new(),
         table: None,
         code: Some(CodeLineKind::Header {
             block_index,
-            button_cols,
+            lang: label,
+            button_cols: layout.button_cols,
         }),
         hang_pad: 0,
         soft_wrap: super::SoftWrapJoin::None,
@@ -135,7 +256,7 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
 }
 
 /// 渲染代码块中的单行代码正文（`code_chrome = true` 时标记为 [`CodeLineKind::Body`]，
-/// 由 `wrap_md_line` 折行时在每个视觉行首列统一前置 `▎`）。
+/// 由 `wrap_md_line` 折行后统一包裹左右边框与内边距）。
 pub(super) fn render_code_line(
     line: &str,
     lang: Option<&str>,
@@ -152,7 +273,10 @@ pub(super) fn render_code_line(
         spans,
         links: Vec::new(),
         table: None,
-        code: code_chrome.then_some(CodeLineKind::Body),
+        code: code_chrome.then_some(CodeLineKind::Body {
+            content_min_col: 0,
+            content_max_col: 0,
+        }),
         hang_pad: 0,
         soft_wrap: super::SoftWrapJoin::None,
     });
@@ -195,17 +319,25 @@ pub(super) fn sanitize_code_line(line: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// 为折行后的单个代码块正文视觉行前置左侧栏 `▎`，并裁剪到 `width` 列内。
-pub(super) fn prepend_body_bar(
+/// 为折行后的单个代码块正文视觉行包裹左右边框与内边距（`│ <code...> │`），
+/// 返回 `(spans, content_min_col, content_max_col)`，保证总宽恰好不超过 `cols` 且右框笔直对齐。
+pub(super) fn frame_body_line(
     mut spans: Vec<(String, Style)>,
-    width: usize,
-) -> Vec<(String, Style)> {
-    if width == 0 {
-        return spans;
+    cols: usize,
+) -> (Vec<(String, Style)>, u16, u16) {
+    if cols == 0 {
+        return (spans, 0, 0);
     }
-    let max_body = width.saturating_sub(1);
-    let mut out = Vec::with_capacity(spans.len() + 1);
-    out.push((text::CODE_BLOCK_BAR.to_string(), style::md_read_rule()));
+    let (left_c, right_c) = body_chrome_widths(cols);
+    let max_body = cols.saturating_sub(left_c + right_c);
+    let rule = style::md_read_rule();
+    let mut out = Vec::with_capacity(spans.len() + 4);
+    if left_c >= 1 {
+        out.push((text::CODE_BLOCK_VERTICAL.to_string(), rule));
+    }
+    if left_c >= 2 {
+        out.push((" ".to_string(), style::md_read_body()));
+    }
     let mut used = 0usize;
     'spans: for (value, span_style) in spans.drain(..) {
         let mut kept = String::new();
@@ -224,7 +356,18 @@ pub(super) fn prepend_body_bar(
             break;
         }
     }
-    out
+    if right_c >= 1 {
+        let pad = max_body
+            .saturating_sub(used)
+            .saturating_add(usize::from(right_c >= 2));
+        if pad > 0 {
+            out.push((" ".repeat(pad), style::md_read_body()));
+        }
+        out.push((text::CODE_BLOCK_VERTICAL.to_string(), rule));
+    }
+    let min_col = u16::try_from(left_c).unwrap_or(u16::MAX);
+    let max_col = u16::try_from(left_c + max_body).unwrap_or(u16::MAX);
+    (out, min_col, max_col)
 }
 
 /// 规范化语言名：空白或未指定时回退为 `"text"`；控制字符（含 `\t`）替换为空格，
@@ -348,9 +491,13 @@ pub(super) fn indented_code(
     if code_chrome {
         lines.push(top_border_line(width));
         lines.push(header_line("", block_index, width));
+        lines.push(divider_line(width));
     }
     for line in &body {
         render_code_line(line, None, code_chrome, lines);
+    }
+    if code_chrome {
+        lines.push(bottom_border_line(width));
     }
     index
 }

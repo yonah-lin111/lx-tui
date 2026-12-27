@@ -623,10 +623,13 @@ pub(crate) fn code_copy_at_source(
             let Some(crate::ui::markdown_render::CodeLineKind::Header {
                 block_index,
                 button_cols: (c0, c1),
-            }) = line.code
+                ..
+            }) = &line.code
             else {
                 return None;
             };
+            let block_index = *block_index;
+            let (c0, c1) = (*c0, *c1);
             let base = history::STEP_GUTTER.saturating_add(line.indent);
             let start_col = base.saturating_add(c0);
             let end_col = base.saturating_add(c1).min(width);

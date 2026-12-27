@@ -1050,15 +1050,22 @@ fn draw_markdown(
                 grid.set_link_span(start_x, y, end_x - start_x, &link.url);
             }
         }
-        if let Some(code_kind) = line.code {
+        if let Some(code_kind) = &line.code {
             let code_row = match code_kind {
                 crate::ui::markdown_render::CodeLineKind::TopBorder
-                | crate::ui::markdown_render::CodeLineKind::Header { .. } => {
+                | crate::ui::markdown_render::CodeLineKind::Header { .. }
+                | crate::ui::markdown_render::CodeLineKind::Divider
+                | crate::ui::markdown_render::CodeLineKind::BottomBorder => {
                     super::super::grid::GridCodeRow::Chrome
                 }
-                crate::ui::markdown_render::CodeLineKind::Body => {
+                crate::ui::markdown_render::CodeLineKind::Body {
+                    content_min_col,
+                    content_max_col,
+                } => {
+                    let base = cx.saturating_sub(grid.area().x);
                     super::super::grid::GridCodeRow::Body {
-                        bar_col: cx.saturating_sub(grid.area().x),
+                        content_min_col: base.saturating_add(*content_min_col),
+                        content_max_col: base.saturating_add(*content_max_col),
                     }
                 }
             };

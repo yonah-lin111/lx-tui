@@ -270,7 +270,7 @@ fn box_frames_fenced_code_blocks_and_inline_arrows_are_not_affected() {
     let code_lines = render_wrapped_code_blocks(code, 32);
     let body_lines: Vec<&MdLine> = code_lines
         .iter()
-        .filter(|l| l.code == Some(CodeLineKind::Body))
+        .filter(|l| matches!(l.code, Some(CodeLineKind::Body { .. })))
         .collect();
     assert!(body_lines.len() >= 2, "{code_lines:#?}");
     assert!(

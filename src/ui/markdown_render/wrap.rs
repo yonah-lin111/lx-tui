@@ -33,35 +33,50 @@ pub(crate) fn md_bytes(lines: &[MdLine]) -> usize {
 pub(super) fn wrap_md_line(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
     if matches!(
         line.code,
-        Some(CodeLineKind::TopBorder | CodeLineKind::Header { .. })
+        Some(
+            CodeLineKind::TopBorder
+                | CodeLineKind::Header { .. }
+                | CodeLineKind::Divider
+                | CodeLineKind::BottomBorder
+        )
     ) {
         out.push(line.clone());
         return;
     }
-    if line.code == Some(CodeLineKind::Body) {
-        // 宽度 1：只能显示左栏，禁止按字符拆成大量 `▎` 行。
-        if width <= 1 {
+    if matches!(line.code, Some(CodeLineKind::Body { .. })) {
+        let (left_c, right_c) = code_block::body_chrome_widths(width);
+        let body_width = width.saturating_sub(left_c + right_c);
+        // 宽度过窄（无法容纳正文内容列）：每逻辑行仅画 1 行边框，禁止按字符拆成大量空框行。
+        if body_width == 0 {
+            let (spans, content_min_col, content_max_col) =
+                code_block::frame_body_line(Vec::new(), width);
             out.push(MdLine {
                 indent: 0,
                 hang: 0,
                 cont_prefix: None,
-                spans: code_block::prepend_body_bar(Vec::new(), width),
+                spans,
                 links: Vec::new(),
                 table: None,
-                code: Some(CodeLineKind::Body),
+                code: Some(CodeLineKind::Body {
+                    content_min_col,
+                    content_max_col,
+                }),
                 hang_pad: 0,
                 soft_wrap: SoftWrapJoin::None,
             });
             return;
         }
-        // 扣掉左侧 `▎` 的 1 列。
-        let body_width = width.saturating_sub(1).max(1);
         let start_len = out.len();
         wrap_md_line_inner(line, body_width, out);
         for wrapped in &mut out[start_len..] {
             let spans = std::mem::take(&mut wrapped.spans);
-            wrapped.spans = code_block::prepend_body_bar(spans, width);
-            wrapped.code = Some(CodeLineKind::Body);
+            let (framed, content_min_col, content_max_col) =
+                code_block::frame_body_line(spans, width);
+            wrapped.spans = framed;
+            wrapped.code = Some(CodeLineKind::Body {
+                content_min_col,
+                content_max_col,
+            });
             // 代码块保留自身缩进与原始换行，不参与软换行合并。
             wrapped.hang_pad = 0;
             wrapped.soft_wrap = SoftWrapJoin::None;

@@ -257,7 +257,25 @@ fn render_wrapped_with_options(source: &str, width: u16, opts: RenderOptions) ->
 
 /// 块级解析：`width` 为 Some 时表格按可用宽度收缩（其余块仍按自然宽度产出，由调用方换行）。
 fn render_blocks(source: &str, width: Option<usize>, opts: RenderOptions) -> Vec<MdLine> {
-    render_blocks_stateful(source, width, opts, &mut ParserState::default())
+    let mut state = ParserState::default();
+    let mut lines = render_blocks_stateful(source, width, opts, &mut state);
+    finish_open_code_block(&state, width, opts, &mut lines);
+    lines
+}
+
+/// 文本末尾若仍存在未闭合围栏代码块，在 `code_chrome = true` 时补齐底边框 `└───┘`。
+///
+/// 供全量渲染与流式增量渲染的活跃尾部 `tail` 共用，绝不在增量固化前缀中调用，
+/// 确保 `stable_lines + tail` 与全量渲染逐行相等。
+fn finish_open_code_block(
+    state: &ParserState,
+    width: Option<usize>,
+    opts: RenderOptions,
+    lines: &mut Vec<MdLine>,
+) {
+    if opts.code_chrome && state.open_fence_lang.is_some() {
+        lines.push(code_block::bottom_border_line(width));
+    }
 }
 
 /// 列表项种类：用于区分无序、有序与任务列表，同级切换列表类型时视作新列表。
@@ -443,6 +461,9 @@ fn render_blocks_stateful(
         // 未闭合围栏内部：每行都是独立代码行（闭合行只推进状态）。
         if let Some(lang) = state.open_fence_lang.take() {
             if fence_ticks(line).is_some_and(|ticks| ticks >= state.open_fence_ticks) {
+                if opts.code_chrome {
+                    lines.push(code_block::bottom_border_line(width));
+                }
                 if opts.code_chrome || state.open_fence_emitted {
                     state.prev_block = Some(PrevBlock::CodeBlock);
                     state.saw_blank_line = false;
@@ -514,6 +535,7 @@ fn render_blocks_stateful(
                 transition_block(state, PrevBlock::CodeBlock, opts, &mut lines);
                 lines.push(code_block::top_border_line(width));
                 lines.push(code_block::header_line(lang, block_index, width));
+                lines.push(code_block::divider_line(width));
                 state.open_fence_emitted = true;
             } else {
                 // 无边框模式下延迟到首条非空代码行再推进块间距，避免空/纯空白/未闭合空围栏产生伪空行。

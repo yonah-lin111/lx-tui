@@ -23,10 +23,13 @@ pub(crate) struct GridTableRow {
 /// 网格中单行的代码块装饰元数据（列偏移相对 `Grid.area.x`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GridCodeRow {
-    /// 顶部边框行（`▂`）或下一行头部（`▎ ... <lang> [❐]`）：选区不反显且复制时整行跳过。
+    /// 顶边 `┌─┐`、头部 `│ <lang> ... [c] │`、分割线 `├─┤` 或底边 `└─┘`：选区不反显且复制时整行跳过。
     Chrome,
-    /// 代码块正文行：`bar_col` 为左侧 `▎` 单栏所在的相对列偏移（选区仅作用于 `bar_col + 1` 右侧）。
-    Body { bar_col: u16 },
+    /// 代码块正文行：仅允许选中 `[content_min_col, content_max_col)` 区间（跳过左右边框与内边距）。
+    Body {
+        content_min_col: u16,
+        content_max_col: u16,
+    },
 }
 
 /// 网格中单行的超链接热区（列偏移相对 `Grid.area.x`，左闭右开 `start_col..end_col`）。
@@ -136,10 +139,13 @@ impl Grid {
                     selectable: false,
                     ..GridRowMeta::default()
                 },
-                GridCodeRow::Body { bar_col } => GridRowMeta {
-                    content_min_col: bar_col.saturating_add(1),
-                    content_max_col: None,
-                    selectable: true,
+                GridCodeRow::Body {
+                    content_min_col,
+                    content_max_col,
+                } => GridRowMeta {
+                    content_min_col,
+                    content_max_col: Some(content_max_col),
+                    selectable: content_min_col < content_max_col,
                     soft_wrap: crate::ui::markdown_render::SoftWrapJoin::None,
                 },
             };
