@@ -1,12 +1,12 @@
 # lx 代码块边框与顶部吸附 + Web 控制台多 Agent 用量统计：详细设计方案
 
-> 状态：**已实现并完成 Review 修复（分支 `feat/lx-codeblock-sticky-and-external-usage`）**
+> 状态：**已完成并合并至 `dev`**
 > 日期：2026-12-27
 > 项目：`/Users/yonah/projects/agent/lx-tui`
 > 作用域：
 > - Pillar A：`src/ui/text/workspace.rs`、`src/ui/markdown_render*`、`src/ui/main_content/lx/*`、`src/app/update/chat/sticky.rs`、`src/event/mouse/hit.rs`、`docs/standards/tui-design-requirements.md`
 > - Pillar B：`src/db/mod.rs`、`src/db/migration/*`、`src/db/usage/*`、`src/usage_external/*`（新增）、`src/settings/service/{mod,usage,home}.rs`、`assets/{web.html,usage.js,usage.css,theme.css,i18n_dict.js}`、`docs/standards/html-assets.md`
-> 配套文档：[task.md](./task.md)
+> 配套文档：[task.md](./task.md) | [review.md](./review.md)
 
 ---
 

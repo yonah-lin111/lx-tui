@@ -3,6 +3,7 @@
 > 评审范围：`dev..HEAD`（分支 `feat/lx-codeblock-sticky-and-external-usage`，工作区 `.worktrees/lx-codeblock-sticky-and-external-usage`）
 > 评审方式：3 路并行只读 `explorer` 分模块审查（Pillar A `lx` TUI / Pillar B 数据库与外部用量后端 / Web 前端与 Feature 文档）
 > 日期：2026-12-27
+> 状态：**全部 P0–P2 问题已修复并验证，已合并至 `dev`**
 
 ---
 
