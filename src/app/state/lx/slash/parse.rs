@@ -58,8 +58,8 @@ pub fn slash_trigger(input: &str, cursor: usize) -> Option<String> {
     if crate::app::prompt::list::in_fence(input, cursor) {
         return None;
     }
-    // lx 聊天斜杠命令只认全文首行首词；光标前存在换行即处于第 2+ 行，永不触发 `/` 候选面板。
-    if before.contains('\n') {
+    // lx 聊天斜杠命令只认全文首行首词；光标前存在换行（含裸 `\r`）即处于第 2+ 行，永不触发 `/` 候选面板。
+    if before.contains('\n') || before.contains('\r') {
         return None;
     }
     // 行首前导空白（空格或 Tab）后必须是 `/`，且命令词内部不含空白（输入空格即进入命令参数区，关闭候选面板）。

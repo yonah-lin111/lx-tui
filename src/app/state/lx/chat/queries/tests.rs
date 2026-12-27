@@ -1036,9 +1036,9 @@ fn toggle_summary_group_write_clears_inner_thinking_toggled_on_collapse() {
 }
 
 #[test]
-fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
+fn scan_summary_group_never_absorbs_visible_text_between_tools() {
     let mut chat = LxChat::new();
-    // 1. 首句方向说明保持独立；夹在可折叠工具之间的短独白并入同一摘要组；末尾简短最终回复保持独立。
+    // 任意非空正文（无论长短或是否含 Markdown）均截断摘要组，防止流式先露出再被吸回造成闪现。
     chat.messages.push(assistant_message(
         "m_short",
         0,
@@ -1055,15 +1055,26 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
         chat.scan_summary_group_in(0, &chat.messages[0], 1),
         Some(SummaryGroupSpan {
             start: 1,
-            end: 4,
+            end: 2,
             anchor_step: 1,
             anchor_call_id: "c1".into(),
             expanded: false,
         })
     );
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 2), None);
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 3),
+        Some(SummaryGroupSpan {
+            start: 3,
+            end: 4,
+            anchor_step: 3,
+            anchor_call_id: "c2".into(),
+            expanded: false,
+        })
+    );
     assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 4), None);
 
-    // 2. 紧邻非折叠工具（ask / edit）前的短正文（即使中间夹着思考）绝不被前一组误吸。
+    // 紧邻非折叠工具（ask）前的短正文与思考同样不会被前一组吸收。
     chat.messages.push(assistant_message(
         "m_before_non_collapsible",
         1,
@@ -1086,88 +1097,30 @@ fn scan_summary_group_absorbs_short_commentary_and_protects_key_findings() {
     );
     assert_eq!(chat.scan_summary_group_in(1, &chat.messages[1], 1), None);
 
-    // 3. 多行/结构化关键发现在两次可折叠工具之间截断摘要组，保持独立可见。
+    // 仅含空白字符的不可见正文仍作为桥接透传，不拆分相邻工具。
     chat.messages.push(assistant_message(
-        "m_key_finding",
+        "m_whitespace_bridge",
         2,
         vec![
-            tool_step(0, "c_r2", "read"),
-            text_step(
-                1,
-                "已核实关键现状：\n- 大折叠被中间正文切碎\n- 需保留关键发现",
-            ),
-            tool_step(2, "c_s2", "search"),
+            tool_step(0, "c_w1", "read"),
+            text_step(1, "   \n  "),
+            tool_step(2, "c_w2", "search"),
         ],
     ));
     assert_eq!(
         chat.scan_summary_group_in(2, &chat.messages[2], 0),
         Some(SummaryGroupSpan {
             start: 0,
-            end: 1,
-            anchor_step: 0,
-            anchor_call_id: "c_r2".into(),
-            expanded: false,
-        })
-    );
-    assert_eq!(chat.scan_summary_group_in(2, &chat.messages[2], 1), None);
-    assert_eq!(
-        chat.scan_summary_group_in(2, &chat.messages[2], 2),
-        Some(SummaryGroupSpan {
-            start: 2,
             end: 3,
-            anchor_step: 2,
-            anchor_call_id: "c_s2".into(),
-            expanded: false,
-        })
-    );
-
-    // 4. 流式输出中的末尾短正文不被吸收。
-    let mut streaming_msg = assistant_message(
-        "m_streaming",
-        3,
-        vec![tool_step(0, "c_r3", "read"), text_step(1, "正在整理结果")],
-    );
-    streaming_msg.status = "streaming".into();
-    chat.messages.push(streaming_msg);
-    assert_eq!(
-        chat.scan_summary_group_in(3, &chat.messages[3], 0),
-        Some(SummaryGroupSpan {
-            start: 0,
-            end: 1,
             anchor_step: 0,
-            anchor_call_id: "c_r3".into(),
+            anchor_call_id: "c_w1".into(),
             expanded: false,
         })
     );
-    assert!(!is_absorbable_commentary_step(&chat.messages[3], 1));
-
-    // 5. 结构化短块（缩进代码块、2 行表格、无空格引用、水平线、2 行框图）绝不误吸。
-    for structured in [
-        "Checking:\n\n    let x = 1;",
-        "| A | B |\n| 1 | 2 |",
-        "| Key | Val |\n|:---|---:|",
-        ">Critical finding",
-        "---",
-        "┌───┐\n└───┘",
-    ] {
-        let msg = assistant_message(
-            "m_structured",
-            4,
-            vec![
-                tool_step(0, "c_s1", "read"),
-                text_step(1, structured),
-                tool_step(2, "c_s2", "search"),
-            ],
-        );
-        assert!(
-            !is_absorbable_commentary_step(&msg, 1),
-            "结构化 Markdown 不应被误判为短独白: {structured:?}"
-        );
-    }
 }
 
 #[test]
-fn toggle_summary_group_cleans_slots_and_thinking_across_short_commentary() {
+fn toggle_summary_group_stops_at_visible_text_boundary() {
     use crate::app::state::CardSection;
 
     let mut chat = LxChat::new();
@@ -1191,16 +1144,16 @@ fn toggle_summary_group_cleans_slots_and_thinking_across_short_commentary() {
         true,
     ));
 
-    // 展开 c1：跨短独白清理右侧孤儿 summary:c2 槽位。
+    // 展开 c1：停在可见正文 step 2 之前，不触碰右侧独立组 c2。
     assert!(chat.toggle_summary_group("m_toggle", "c1"));
     assert!(chat.summary_is_expanded("m_toggle", "c1"));
-    assert!(!chat.summary_is_expanded("m_toggle", "c2"));
+    assert!(chat.summary_is_expanded("m_toggle", "c2"));
 
-    // 收起 c1：跨短独白清理前导 step 0 与中间 step 3 的手动思考展开记录。
+    // 收起 c1：只清理本组前导 step 0，不清理正文之后的 step 3。
     assert!(chat.toggle_summary_group("m_toggle", "c1"));
     assert!(!chat.summary_is_expanded("m_toggle", "c1"));
     assert!(!chat.reasoning_expanded(0, 0));
-    assert!(!chat.reasoning_expanded(0, 3));
+    assert!(chat.reasoning_expanded(0, 3));
 }
 
 #[test]

@@ -1297,10 +1297,14 @@ fn add_todo_chooser_highlights_builtin_and_custom_type_prefixes() {
             .modifier
             .contains(Modifier::CROSSED_OUT)
     );
-    let (checkbox_x, _) = find_row("[x]");
-    assert!(
-        !buf[(checkbox_x, done_y)]
-            .modifier
-            .contains(Modifier::CROSSED_OUT)
-    );
+    let (checkbox_x, checkbox_y) = find_row("[x]");
+    assert_eq!(checkbox_y, done_y);
+    for dx in 0..3u16 {
+        assert!(
+            !buf[(checkbox_x + dx, done_y)]
+                .modifier
+                .contains(Modifier::CROSSED_OUT),
+            "checkbox col {dx} must not have strikethrough"
+        );
+    }
 }

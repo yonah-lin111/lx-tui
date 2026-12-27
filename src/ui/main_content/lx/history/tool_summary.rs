@@ -91,7 +91,6 @@ pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
 /// 组内统计快照（对齐 `opencode-v2` `activity_summary`：仅对已完成项单调计数，避免标题宽度频繁跳动）。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SummaryStats {
-    has_writes: bool,
     thought_done: usize,
     skill_done: usize,
     read_done: usize,
@@ -125,6 +124,19 @@ fn push_named_count(buckets: &mut Vec<(String, usize)>, key: String) {
     }
 }
 
+/// 累计写工具增删行数；仅在成功完成态标记 `counts_unknown`，避免失败/中断写调用拖出 `(?）`。
+fn accumulate_write_diff(stats: &mut SummaryStats, call: &ToolCallView, status: ToolStatus) {
+    let Some(s) = call.summary.as_deref() else {
+        return;
+    };
+    if s.counts_known {
+        stats.added_lines = stats.added_lines.saturating_add(s.added.unwrap_or(0));
+        stats.removed_lines = stats.removed_lines.saturating_add(s.removed.unwrap_or(0));
+    } else if status == ToolStatus::Completed {
+        stats.counts_unknown = true;
+    }
+}
+
 fn collect_stats(
     source: HistorySource<'_>,
     message_index: usize,
@@ -154,9 +166,6 @@ fn collect_stats(
                 }
             }
             AssistantStepView::Tool { call, .. } => {
-                if crate::app::state::lx::chat::is_write_tool_name(&call.name) {
-                    stats.has_writes = true;
-                }
                 stats.hook_count += message
                     .visible_tool_hooks(&call.call_id)
                     .into_iter()
@@ -218,29 +227,11 @@ fn collect_stats(
                         "curr_time" => stats.curr_time_done += 1,
                         "edit" | "apply_patch" => {
                             stats.edit_done += 1;
-                            if let Some(s) = call.summary.as_deref() {
-                                if s.counts_known {
-                                    stats.added_lines =
-                                        stats.added_lines.saturating_add(s.added.unwrap_or(0));
-                                    stats.removed_lines =
-                                        stats.removed_lines.saturating_add(s.removed.unwrap_or(0));
-                                } else {
-                                    stats.counts_unknown = true;
-                                }
-                            }
+                            accumulate_write_diff(&mut stats, call, status);
                         }
                         "write" => {
                             stats.write_done += 1;
-                            if let Some(s) = call.summary.as_deref() {
-                                if s.counts_known {
-                                    stats.added_lines =
-                                        stats.added_lines.saturating_add(s.added.unwrap_or(0));
-                                    stats.removed_lines =
-                                        stats.removed_lines.saturating_add(s.removed.unwrap_or(0));
-                                } else {
-                                    stats.counts_unknown = true;
-                                }
-                            }
+                            accumulate_write_diff(&mut stats, call, status);
                         }
                         name if crate::mcp::is_mcp_or_resource_tool(name) => {
                             push_named_count(&mut stats.mcp_servers, mcp_server_name(call));
@@ -402,9 +393,7 @@ fn build_parts(
         animated && source.animating,
     );
     let mut tail = Vec::new();
-    if stats.has_writes
-        && (stats.added_lines > 0 || stats.removed_lines > 0 || stats.counts_unknown)
-    {
+    if stats.added_lines > 0 || stats.removed_lines > 0 || stats.counts_unknown {
         if stats.added_lines > 0 || stats.removed_lines > 0 {
             tail.push(Segment::new(" ", style::muted()));
             tail.push(Segment::new(

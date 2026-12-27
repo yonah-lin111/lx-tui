@@ -637,8 +637,9 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
         )
 }
 
-/// 提前消费 `PersistWorkMode` / `ResolveBuildReview`：在 `DaemonBridge` 与 `Persistence::pump` 之前执行，
-/// 保证批准 Build 审批时新产生的 `BeginChatTurn` 在同一事件循环周期立即提交给 Daemon（零延迟且不被持久化泵吞掉）。
+/// 提前消费 `PersistWorkMode` / `ResolveBuildReview` / `CompactAndBuildFromPlanContext`：
+/// 在 `DaemonBridge` 与 `Persistence::pump` 之前执行，保证批准/切换 Build 时新产生的 `BeginChatTurn`
+/// 在同一事件循环周期立即提交给 Daemon（零延迟且不被持久化泵吞掉）。
 pub fn pump_work_mode_effects(state: &mut AppState, persistence: &Persistence) -> bool {
     let mut work_mode_effects = Vec::new();
     let mut remaining = Vec::with_capacity(state.effects.len());

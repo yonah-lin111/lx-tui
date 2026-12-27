@@ -52,8 +52,11 @@ pub(super) fn persist_work_mode(
         }
         Err(err) => {
             tracing::warn!(%err, session_id, ?mode, "persist_work_mode failed");
-            // 落库失败必须按 DB 权威状态回滚乐观内存修改，避免 UI 显示与真实模式分裂。
+            // 落库失败必须按 DB 权威状态回滚乐观内存修改，避免 UI 显示与真实模式分裂；
+            // 若同 tick 已为乐观切换入队 BeginChatTurn（如 BuildFromPlanContext），一并撤回并复位 Committing。
+            let mut rolled_back_different = true;
             if let Ok(authoritative) = db.session_work_mode(session_id) {
+                rolled_back_different = authoritative.mode != mode;
                 update::work_mode::sync_work_mode_across_panes(
                     state,
                     session_id,
@@ -64,6 +67,27 @@ pub(super) fn persist_work_mode(
                     Some(authoritative.bound_docs),
                     authoritative.pending_review,
                 );
+            }
+            if rolled_back_different {
+                state.effects.retain(|eff| {
+                    !matches!(
+                        eff,
+                        crate::app::effects::Effect::BeginChatTurn {
+                            pane: p,
+                            session_id: Some(sid),
+                            ..
+                        } if *p == pane && sid == session_id
+                    )
+                });
+                if let Some(target) = state.pane_mut_anywhere(pane)
+                    && target.lx.chat.session_id.as_deref() == Some(session_id)
+                    && matches!(
+                        target.lx.chat.request,
+                        crate::app::state::RequestState::Committing { .. }
+                    )
+                {
+                    target.lx.chat.request = crate::app::state::RequestState::Idle;
+                }
             }
             update::show_lx_toast(
                 state,
@@ -375,21 +399,10 @@ pub(super) fn finalize_direct_build_from_plan(
         return true;
     }
 
-    let toast_text = if from_compact {
-        txt::LX_WORK_MODE_COMPACT_SWITCHED_BUILD
-    } else {
-        txt::LX_WORK_MODE_SWITCHED_BUILD_FROM_PLAN
-    };
-    update::show_lx_toast(
-        state,
-        pane,
-        Toast::new(ToastKind::Default, toast_text, Some(pane), Instant::now()),
-    );
-
     let prompt =
         build_plan_context_execution_prompt(bound_docs, custom_message.as_deref(), from_compact);
-    let saved_draft = state.pane_mut_anywhere(pane).map(|target| {
-        let draft = target.lx.input.clone();
+    let saved_draft = state.pane_mut_anywhere(pane).and_then(|target| {
+        let draft = (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
         target.lx.clear();
         target.lx.import_full_text(&prompt);
         draft
@@ -410,6 +423,29 @@ pub(super) fn finalize_direct_build_from_plan(
         {
             target.lx.import_full_text(&draft);
         }
+    }
+    if dispatched {
+        let toast_text = if from_compact {
+            txt::LX_WORK_MODE_COMPACT_SWITCHED_BUILD
+        } else {
+            txt::LX_WORK_MODE_SWITCHED_BUILD_FROM_PLAN
+        };
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(ToastKind::Default, toast_text, Some(pane), Instant::now()),
+        );
+    } else {
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Warning,
+                "Switched to Build mode, but could not start turn",
+                Some(pane),
+                Instant::now(),
+            ),
+        );
     }
     true
 }
@@ -541,14 +577,7 @@ pub(super) fn finalize_approve_and_build(
 ) -> bool {
     let from_compact = review_snapshot.is_some() || compacted;
     let Some(db) = persistence.database() else {
-        if from_compact {
-            restore_frozen_custom_message_if_empty(
-                state,
-                pane,
-                session_id,
-                custom_message.as_deref(),
-            );
-        }
+        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
         return false;
     };
     let Some(verified_pending) = verify_pending_review_for_approval(
@@ -560,14 +589,7 @@ pub(super) fn finalize_approve_and_build(
         epoch,
         content_version,
     ) else {
-        if from_compact {
-            restore_frozen_custom_message_if_empty(
-                state,
-                pane,
-                session_id,
-                custom_message.as_deref(),
-            );
-        }
+        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
         return true;
     };
     let plan_meta = Some((verified_pending.title, verified_pending.body)).or(review_snapshot);
@@ -638,7 +660,7 @@ pub(super) fn finalize_approve_and_build(
                     target.lx.import_full_text(&draft);
                 }
             }
-            if !dispatched && from_compact {
+            if !dispatched {
                 restore_frozen_custom_message_if_empty(
                     state,
                     pane,
@@ -649,14 +671,12 @@ pub(super) fn finalize_approve_and_build(
             true
         }
         Ok(ApproveReviewOutcome::AlreadyConsumed) => {
-            if from_compact {
-                restore_frozen_custom_message_if_empty(
-                    state,
-                    pane,
-                    session_id,
-                    custom_message.as_deref(),
-                );
-            }
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+            );
             update::show_lx_toast(
                 state,
                 pane,
@@ -670,14 +690,12 @@ pub(super) fn finalize_approve_and_build(
             true
         }
         Ok(ApproveReviewOutcome::Stale) => {
-            if from_compact {
-                restore_frozen_custom_message_if_empty(
-                    state,
-                    pane,
-                    session_id,
-                    custom_message.as_deref(),
-                );
-            }
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+            );
             update::show_lx_toast(
                 state,
                 pane,
@@ -691,14 +709,12 @@ pub(super) fn finalize_approve_and_build(
             true
         }
         Err(err) => {
-            if from_compact {
-                restore_frozen_custom_message_if_empty(
-                    state,
-                    pane,
-                    session_id,
-                    custom_message.as_deref(),
-                );
-            }
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+            );
             tracing::warn!(%err, session_id, request_id, "approve_build_review failed");
             update::show_lx_toast(
                 state,

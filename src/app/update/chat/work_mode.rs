@@ -60,6 +60,31 @@ pub fn busy_plan_entry_blocker(state: &AppState, pane: PaneId) -> Option<&'stati
     None
 }
 
+/// 检查从 Plan 切回/启动 Build 时本窗格或同会话其他窗格是否繁忙（含主轮、压缩、命令、子代理、队列）。
+fn is_session_busy_for_build(state: &AppState, pane: PaneId) -> bool {
+    if busy_plan_entry_blocker(state, pane).is_some() {
+        return true;
+    }
+    let session_id = state
+        .pane_anywhere(pane)
+        .and_then(|t| t.lx.chat.session_id.as_deref());
+    let Some(sid) = session_id else {
+        return false;
+    };
+    state.all_pane_ids().into_iter().any(|other_id| {
+        other_id != pane
+            && state.pane_anywhere(other_id).is_some_and(|t| {
+                t.lx.chat.session_id.as_deref() == Some(sid)
+                    && (t.lx.chat.request.is_busy()
+                        || t.lx.chat.status.streaming
+                        || t.lx.compact.is_running()
+                        || t.lx.chat.has_running_shell()
+                        || t.lx.chat.has_running_exec_command()
+                        || !t.lx.pending_actions.is_empty())
+            })
+    })
+}
+
 /// 拦截直接敲入的 `/plan [task]` 或 `/build [note]`（首行首词触发，支持多行正文；在排队/steer 之前执行，确保忙时拒绝而不被误发）。
 pub fn try_submit_work_mode_command(state: &mut AppState, pane: PaneId) -> bool {
     let raw = {
@@ -303,8 +328,14 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
         let Some(SlashPanel::BuildReview(panel)) = target.lx.slash.as_ref() else {
             return false;
         };
-        let draft = target.lx.input.trim();
-        let custom_message = (!draft.is_empty()).then(|| draft.to_string());
+        let custom_message = if let Some(note) =
+            crate::app::state::lx::slash::parse_build_command(&target.lx.input)
+        {
+            note.map(str::to_string)
+        } else {
+            let draft = target.lx.input.trim();
+            (!draft.is_empty()).then(|| draft.to_string())
+        };
         (
             panel.clone(),
             target.lx.chat.session_id.clone(),
@@ -330,6 +361,19 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             true
         }
         BuildReviewOptionKind::ReturnToBuildEmpty => {
+            if is_session_busy_for_build(state, pane) {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        txt::LX_WORK_MODE_BUSY_BUILD,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            }
             let next_epoch = {
                 let Some(t) = state.pane_mut_anywhere(pane) else {
                     return false;
@@ -401,13 +445,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             let Some(req) = panel.request else {
                 return true;
             };
-            let busy = state.pane_anywhere(pane).is_some_and(|t| {
-                t.lx.chat.request.is_busy()
-                    || t.lx.compact.is_running()
-                    || t.lx.chat.has_running_shell()
-                    || !t.lx.pending_actions.is_empty()
-            });
-            if busy {
+            if is_session_busy_for_build(state, pane) {
                 crate::app::update::show_lx_toast(
                     state,
                     pane,
@@ -437,12 +475,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             true
         }
         BuildReviewOptionKind::BuildFromPlanContext => {
-            let busy = state.pane_anywhere(pane).is_some_and(|t| {
-                t.lx.chat.request.is_busy()
-                    || t.lx.compact.is_running()
-                    || !t.lx.pending_actions.is_empty()
-            });
-            if busy {
+            if is_session_busy_for_build(state, pane) {
                 crate::app::update::show_lx_toast(
                     state,
                     pane,
@@ -486,16 +519,6 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                     record_switch: true,
                 });
             }
-            crate::app::update::show_lx_toast(
-                state,
-                pane,
-                Toast::new(
-                    ToastKind::Default,
-                    txt::LX_WORK_MODE_SWITCHED_BUILD_FROM_PLAN,
-                    Some(pane),
-                    Instant::now(),
-                ),
-            );
             let prompt = crate::chat::work_mode::build_plan_context_execution_prompt(
                 &bound_docs,
                 custom_message.as_deref(),
@@ -506,22 +529,39 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 t.lx.import_full_text(&prompt);
             }
             let dispatched = super::try_send_synthetic(state, pane);
-            if !dispatched && let Some(t) = state.pane_mut_anywhere(pane) {
-                t.lx.clear();
-                if let Some(draft) = custom_message {
-                    t.lx.import_full_text(&draft);
+            if dispatched {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Default,
+                        txt::LX_WORK_MODE_SWITCHED_BUILD_FROM_PLAN,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+            } else {
+                if let Some(t) = state.pane_mut_anywhere(pane) {
+                    t.lx.clear();
+                    if let Some(draft) = custom_message {
+                        t.lx.import_full_text(&draft);
+                    }
                 }
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        "Switched to Build mode, but could not start turn",
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
             }
             true
         }
         BuildReviewOptionKind::CompactAndBuildFromPlanContext => {
-            let busy = state.pane_anywhere(pane).is_some_and(|t| {
-                t.lx.chat.request.is_busy()
-                    || t.lx.compact.is_running()
-                    || t.lx.chat.has_running_shell()
-                    || !t.lx.pending_actions.is_empty()
-            });
-            if busy {
+            if is_session_busy_for_build(state, pane) {
                 crate::app::update::show_lx_toast(
                     state,
                     pane,
@@ -535,6 +575,16 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 return true;
             }
             let Some(sid) = session_id else {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        crate::ui::text::LX_COMPACT_NO_SESSION,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
                 return true;
             };
             state.effects.push(Effect::CompactAndBuildFromPlanContext {
@@ -571,7 +621,13 @@ pub fn sync_work_mode_across_panes(
             }
             target.lx.pending_build_review = pending_review.clone();
             if snapshot.mode == WorkMode::Build {
-                target.lx.pending_build_after_compact = None;
+                if let Some(pending) = target.lx.pending_build_after_compact.take()
+                    && let Some(draft) = pending.custom_message
+                    && !draft.trim().is_empty()
+                    && target.lx.input.trim().is_empty()
+                {
+                    target.lx.import_full_text(&draft);
+                }
                 target.lx.superseded_build_review_title = None;
                 if matches!(target.lx.slash, Some(SlashPanel::BuildReview(_))) {
                     target.lx.slash = None;

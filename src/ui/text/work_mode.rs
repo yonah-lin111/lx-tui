@@ -19,8 +19,6 @@ pub const LX_WORK_MODE_COMPACT_FAILED_STAY_PLAN: &str = "Compaction failed — s
 pub const LX_WORK_MODE_REVIEW_STALE: &str =
     "Build review is stale or documents changed; please request review again";
 pub const LX_WORK_MODE_REVIEW_ALREADY_CONSUMED: &str = "Build approval already applied";
-pub const LX_WORK_MODE_REVIEW_MISSING_DOCS: &str =
-    "Bound plan documents have not been submitted for review yet";
 
 pub const LX_WORK_MODE_BUSY_MAIN: &str = "Cannot enter Plan mode while a turn is running";
 pub const LX_WORK_MODE_BUSY_BUILD: &str = "Cannot start Build while a turn or compact is running";

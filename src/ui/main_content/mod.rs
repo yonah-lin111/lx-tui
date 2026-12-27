@@ -138,6 +138,9 @@ fn cell_style(cell: &Cell) -> Style {
     if flags.contains(Flags::UNDERLINE) {
         style = style.add_modifier(Modifier::UNDERLINED);
     }
+    if flags.contains(Flags::STRIKEOUT) && !flags.contains(Flags::HIDDEN) {
+        style = style.add_modifier(Modifier::CROSSED_OUT);
+    }
     if flags.contains(Flags::INVERSE) {
         style = style.add_modifier(Modifier::REVERSED);
     }

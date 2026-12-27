@@ -183,21 +183,23 @@ fn qa_colors_use_wheat_gold_question_and_slate_answer_hierarchy() {
     draw(&mut grid, rect, 0, &mut row, &call, 0, false, false);
 
     // 树前缀占 5 列（`  ├─ ` / `  │  ` / `  └─ ` / `     `）：
-    // Row 1: `Q1: Which layout?` -> Q1: 深麦黄加粗，题干柔麦黄
+    // Row 1: `Q1: Which layout?` -> Q1: 与题干统一深麦黄，前缀加粗、题干不加粗
     assert_eq!(grid.cell(5, 1).ch, 'Q');
     assert_eq!(grid.cell(5, 1).style, style::chat_ask_question_prefix());
     assert!(grid.cell(5, 1).style.add_modifier.contains(Modifier::BOLD));
     assert_eq!(grid.cell(9, 1).ch, 'W');
     assert_eq!(grid.cell(9, 1).style, style::chat_ask_question_text());
-    assert_ne!(grid.cell(5, 1).style.fg, grid.cell(9, 1).style.fg);
+    assert!(!grid.cell(9, 1).style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(grid.cell(5, 1).style.fg, grid.cell(9, 1).style.fg);
 
-    // Row 2: `A1: Split` -> A1: 深岩灰加粗，回答亮冷岩板灰
+    // Row 2: `A1: Split` -> A1: 与回答统一深岩灰，前缀加粗、回答不加粗
     assert_eq!(grid.cell(5, 2).ch, 'A');
     assert_eq!(grid.cell(5, 2).style, style::chat_ask_answer_prefix());
     assert!(grid.cell(5, 2).style.add_modifier.contains(Modifier::BOLD));
     assert_eq!(grid.cell(9, 2).ch, 'S');
     assert_eq!(grid.cell(9, 2).style, style::chat_ask_answer_text());
-    assert_ne!(grid.cell(5, 2).style.fg, grid.cell(9, 2).style.fg);
+    assert!(!grid.cell(9, 2).style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(grid.cell(5, 2).style.fg, grid.cell(9, 2).style.fg);
 
     // Row 4: `A2: (no answer)` -> A2: 深岩灰加粗，(no answer) 压暗 muted()
     assert_eq!(grid.cell(5, 4).ch, 'A');
