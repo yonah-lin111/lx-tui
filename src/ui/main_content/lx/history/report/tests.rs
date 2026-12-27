@@ -218,4 +218,31 @@ fn shell_report_renders_shell_verb_and_command_line() {
         trunc_header.contains(text::agent::REPORT_OUTPUT_TRUNCATED),
         "{trunc_header}"
     );
+
+    // 命令非零退出时，`▲ Shell report` 保持工具绿，右侧以红色 `command failed` 标识注明。
+    let failed_shell = SubagentReportView::shell_report(
+        43,
+        "cargo test (exit 101)".into(),
+        "failed".into(),
+        Some(1500),
+        "test result: FAILED.".into(),
+        2,
+    );
+    let segs = header_segments(&failed_shell, 80);
+    assert_eq!(
+        segs[0].style,
+        style::chat_tool_verb(),
+        "三角标记应保持工具绿"
+    );
+    assert_eq!(
+        segs[1].style,
+        style::chat_tool_verb(),
+        "Shell report 动词应保持工具绿"
+    );
+    assert!(
+        segs.iter()
+            .any(|seg| seg.text == text::agent::REPORT_SHELL_COMMAND_FAILED
+                && seg.style == style::agent_fail()),
+        "命令失败应在右侧以红色 command failed 标识注明：{segs:?}"
+    );
 }
