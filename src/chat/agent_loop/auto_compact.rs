@@ -146,6 +146,79 @@ pub(crate) enum PackChunkResult {
     UnitExceedsBudget,
 }
 
+/// 分级动态压缩阈值（设计 C §7.2）：统一供 Micro-Compact 与 Auto-Compact 共享。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AutoCompactThresholds {
+    pub window: u64,
+    /// M：轻量清理普通压力候选线。
+    pub micro_soft: u64,
+    /// T：普通自动摘要线。
+    pub normal_compact: u64,
+    /// D：高命中缓存延迟上限（`T <= D <= H`）。
+    pub defer_until: u64,
+    /// H：强制处理线（绕过软防抖与失败退避；与 `no_room` 分离）。
+    pub force_at: u64,
+    /// 是否启用了分级动态阈值策略（仅 Native 主会话且已知窗口启用）。
+    pub dynamic_enabled: bool,
+}
+
+/// 按设计 C §7.2 计算四条线（全整数向下取整，跨档单调不降）。
+pub(crate) fn compute_auto_compact_thresholds(
+    context_limit: Option<u64>,
+    dynamic_enabled: bool,
+) -> AutoCompactThresholds {
+    let Some(raw_w) = context_limit.filter(|&w| w > 0) else {
+        let window = FALLBACK_CONTEXT_LIMIT_TOKENS;
+        let micro_soft = (window.saturating_mul(65) / 100).min(200_000);
+        let normal_compact = (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100)
+            .min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
+        return AutoCompactThresholds {
+            window,
+            micro_soft,
+            normal_compact,
+            defer_until: normal_compact,
+            force_at: window,
+            dynamic_enabled: false,
+        };
+    };
+    if !dynamic_enabled {
+        let window = raw_w;
+        let micro_soft = (window.saturating_mul(65) / 100).min(200_000);
+        let normal_compact = (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100)
+            .min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
+        return AutoCompactThresholds {
+            window,
+            micro_soft,
+            normal_compact,
+            defer_until: normal_compact,
+            force_at: window,
+            dynamic_enabled: false,
+        };
+    }
+    let w = raw_w;
+    let micro_soft = (w.saturating_mul(65) / 100).min(200_000_u64.max(w.saturating_mul(40) / 100));
+    // 分档且跨档取上一档终点 T 的较大值，保证 W 增大时 T 单调不降。
+    let normal_compact = if w <= 262_144 {
+        w.saturating_mul(90) / 100
+    } else if w <= 524_288 {
+        (w.saturating_mul(80) / 100).max(235_929)
+    } else if w <= 1_048_576 {
+        (w.saturating_mul(70) / 100).max(419_430)
+    } else {
+        (w.saturating_mul(60) / 100).max(734_003)
+    };
+    let force_at = w.saturating_mul(90) / 100;
+    let defer_until = normal_compact.saturating_add(w / 10).min(force_at);
+    AutoCompactThresholds {
+        window: w,
+        micro_soft,
+        normal_compact,
+        defer_until,
+        force_at,
+        dynamic_enabled: true,
+    }
+}
+
 impl ModelContext {
     /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token，含工具 schema）。
     pub(crate) fn estimated_tokens(&self) -> u64 {
@@ -178,20 +251,30 @@ impl ModelContext {
         self.estimated_tokens()
     }
 
+    /// 获取本轮冻结的四档压缩阈值（未启用设计 C 或子 agent 时保持旧 200k/360k 封顶）。
+    pub(crate) fn auto_compact_thresholds(&self) -> AutoCompactThresholds {
+        let enable_dynamic = self.native_main_dynamic_thresholds && !self.is_subagent();
+        compute_auto_compact_thresholds(self.context_limit, enable_dynamic)
+    }
+
+    /// 判断下一次普通请求是否已无安全输出预留空间（`P + output_reserve >= W`）。
+    pub(crate) fn has_no_room_for_next_request(&self) -> bool {
+        let thresholds = self.auto_compact_thresholds();
+        let reserve = self.output_reserve_tokens.min(thresholds.window / 2);
+        let predicted = self.predicted_next_tokens();
+        predicted.saturating_add(reserve) >= thresholds.window
+    }
+
     /// 计算是否达到自动压缩触发条件：返回 `(due, predicted, window)`。
     ///
-    /// 触发规则：`predicted >= min(window * 90%, 360K) || predicted + reserve >= window`。
+    /// 触发规则：`predicted >= T || predicted + reserve >= W`。
     pub(crate) fn auto_compact_trigger_state(&self) -> (bool, u64, u64) {
-        let window = self
-            .context_limit
-            .unwrap_or(FALLBACK_CONTEXT_LIMIT_TOKENS)
-            .max(1);
-        let pct_threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
-        let threshold = pct_threshold.min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
-        let reserve = self.output_reserve_tokens.min(window / 2);
+        let thresholds = self.auto_compact_thresholds();
+        let reserve = self.output_reserve_tokens.min(thresholds.window / 2);
         let predicted = self.predicted_next_tokens();
-        let due = predicted >= threshold || predicted.saturating_add(reserve) >= window;
-        (due, predicted, window)
+        let due = predicted >= thresholds.normal_compact
+            || predicted.saturating_add(reserve) >= thresholds.window;
+        (due, predicted, thresholds.window)
     }
 
     /// 将当前 items 拆分为不超过 `MAX_TRANSCRIPT_CHARS` 的连续分块（保护 tool call/result 对），
@@ -422,6 +505,11 @@ where
     F: Future<Output = StreamOutcome>,
 {
     if context.items.len() <= 1 || !has_compactable_prefix(&context.items) {
+        if !context.is_subagent() && context.has_no_room_for_next_request() {
+            return Err(HostError::Failed {
+                code: "context_limit_exceeded".to_string(),
+            });
+        }
         return Ok(());
     }
     let (due, _, _) = context.auto_compact_trigger_state();
@@ -437,14 +525,22 @@ where
             return Ok(());
         }
     }
-    let (_, predicted, window) = context.auto_compact_trigger_state();
-    // 连续无效压缩防抖熔断：软阈值下暂停自动摘要，仅保留硬超限兜底。
-    if context.auto_compact_thrashing && predicted < window {
+    let thresholds = context.auto_compact_thresholds();
+    let window = thresholds.window;
+    let threshold = thresholds.normal_compact;
+    let reserve = context.output_reserve_tokens.min(window / 2);
+    let predicted = context.predicted_next_tokens();
+    let no_room = predicted.saturating_add(reserve) >= window;
+    let forced = no_room
+        || (thresholds.dynamic_enabled && predicted >= thresholds.force_at)
+        || (!thresholds.dynamic_enabled && predicted >= window);
+    // 连续无效压缩防抖熔断：未触达强制线 H 且仍有安全预留时暂停自动摘要。
+    if context.auto_compact_thrashing && !forced {
         return Ok(());
     }
-    // 软阈值压缩失败后实施实质退避：在未触达硬窗口且增量不足 5% 窗口前不原地反复请求摘要模型。
+    // 软阈值压缩失败后实施实质退避：未触达强制线 H 且仍有安全预留时，增量不足 5% 窗口不重试。
     if let Some(failed_at) = context.last_failed_compact_tokens
-        && predicted < window
+        && !forced
     {
         let retry_step = (window / 20).max(4_096);
         if predicted < failed_at.saturating_add(retry_step) {
@@ -452,6 +548,11 @@ where
         }
     }
     if context.items().is_empty() {
+        if !context.is_subagent() && no_room {
+            return Err(HostError::Failed {
+                code: "context_limit_exceeded".to_string(),
+            });
+        }
         return Ok(());
     }
     let pre = host
@@ -463,14 +564,17 @@ where
         tracing::info!(
             target: "lx::hooks",
             reason = ?pre.stop_reason,
+            no_room,
             "auto compact cancelled by PreCompact hook"
         );
+        if !context.is_subagent() && no_room {
+            return Err(HostError::Failed {
+                code: "context_limit_exceeded".to_string(),
+            });
+        }
         return Ok(());
     }
 
-    let threshold =
-        (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100).min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
-    let reserve = context.output_reserve_tokens.min(window / 2);
     let initial_budget = compute_summary_input_budget(
         context.context_limit,
         context.raw_output_limit,
@@ -943,21 +1047,25 @@ fn prefix_requires_lossy_truncation(
 }
 
 /// 压缩失败降级策略：
-/// - 子 agent 保持既有预算收缩兼容行为；
-/// - 主会话绝不静默删旧轮：软阈值下抑制同长度重试并继续，硬窗口不足时明确报错。
+/// - 子 agent 保持既有旧 360k 封顶预算收缩兼容行为；
+/// - 主会话绝不静默删旧轮：只要仍有安全输出预留空间（`!no_room`）则抑制同长度重试并继续，
+///   不把强制线 H 误判为硬上限；若 `predicted + output_reserve >= window`（无安全发送空间）则明确报错。
 fn handle_compact_failure(
     context: &mut ModelContext,
     predicted: u64,
     window: u64,
-    threshold: u64,
+    _threshold: u64,
 ) -> Result<(), HostError> {
     if context.is_subagent() {
-        context.shrink_uncompressed_to_budget(threshold.max(1));
+        let legacy_threshold = (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100)
+            .min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
+        context.shrink_uncompressed_to_budget(legacy_threshold.max(1));
         context.last_failed_compact_tokens = Some(predicted);
         return Ok(());
     }
     context.last_failed_compact_tokens = Some(predicted);
-    if predicted >= window {
+    let reserve = context.output_reserve_tokens.min(window / 2);
+    if predicted.saturating_add(reserve) >= window {
         return Err(HostError::Failed {
             code: "context_limit_exceeded".to_string(),
         });
@@ -968,7 +1076,8 @@ fn handle_compact_failure(
             target: "lx::agent",
             predicted,
             window,
-            "auto compact failed below hard context limit; backing off retry until further growth"
+            reserve,
+            "auto compact failed with remaining output headroom; backing off retry until further growth"
         );
     }
     Ok(())

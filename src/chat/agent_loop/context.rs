@@ -69,6 +69,8 @@ pub struct ModelContext {
     pub(super) raw_output_limit: Option<u64>,
     /// 是否为已验证的 Native 主会话启用动态大窗口摘要输入预算（默认 false 保持子 agent / CLI / 旧测试兼容）。
     pub(super) native_main_summary_budget: bool,
+    /// 是否为已验证的 Native 主会话启用分级动态压缩阈值（设计 C，默认 false 保持旧 200k/360k 兼容）。
+    pub(super) native_main_dynamic_thresholds: bool,
     /// 连续净回收不足 10% 的自动压缩次数（满 3 次触发防抖熔断）。
     pub(super) consecutive_ineffective_compacts: u8,
     /// 触发防抖熔断后暂停软阈值自动压缩，仅保留硬超限兜底。
@@ -115,6 +117,7 @@ impl ModelContext {
             output_reserve_tokens: 0,
             raw_output_limit: None,
             native_main_summary_budget: false,
+            native_main_dynamic_thresholds: false,
             consecutive_ineffective_compacts: 0,
             auto_compact_thrashing: false,
             idle_cache_ttl_override_ms: None,
@@ -166,6 +169,12 @@ impl ModelContext {
     /// 启用或停用 Native 主会话的动态大窗口摘要预算（设计 B）。
     pub fn with_native_main_summary_budget(mut self, enabled: bool) -> Self {
         self.native_main_summary_budget = enabled;
+        self
+    }
+
+    /// 启用或停用 Native 主会话的分级动态压缩阈值（设计 C）。
+    pub fn with_native_main_dynamic_thresholds(mut self, enabled: bool) -> Self {
+        self.native_main_dynamic_thresholds = enabled;
         self
     }
 

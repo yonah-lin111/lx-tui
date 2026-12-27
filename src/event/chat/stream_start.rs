@@ -567,6 +567,7 @@ pub(super) fn start_stream(
         .with_context_limit(frozen.context_limit)
         .with_output_reserve(frozen.output_limit)
         .with_native_main_summary_budget(is_native_main && frozen.context_limit.is_some())
+        .with_native_main_dynamic_thresholds(is_native_main && frozen.context_limit.is_some())
         .with_idle_cache_ttl_ms(idle_ttl_ms);
     if let Some(pane) = state.pane_anywhere(key.pane) {
         prepared.context = prepared

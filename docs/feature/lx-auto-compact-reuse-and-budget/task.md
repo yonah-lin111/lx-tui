@@ -166,10 +166,10 @@ WHERE session_id = 'sess-18f51215ce1dd928-0';
 
 ### C0. 冻结旧行为，分离触发和装箱
 
-- [ ] `src/chat/agent_loop/tests/auto_compact.rs` 保留旧 `one_million_window_caps_auto_compact_trigger_at_360k` 的兼容覆盖，明确验证未启用 C 的路径。另加启用 C 的表驱动测试；事故样本约 389k 时不触发普通摘要，不能把原因归给单次 93.16% 命中。
-- [ ] `src/chat/agent_loop/auto_compact.rs` 与 `src/chat/agent_loop/micro_compact.rs` 共享同一轮冻结的窗口参数。在 `auto_compact_trigger_state`、清理后复判、失败回退和防抖处使用一致策略，不能在触发后又用旧 360k 封顶计算是否超限。保留微清理候选保护和最低收益门槛。
-- [ ] 针对设计 §7.2 的精确数值逐项校验，覆盖每条线 `−1 / 等于 / +1`、窗口跨档前后、极小值与未知限制。验证 `M ≤ T ≤ D ≤ H`，各线随 W 增大不下降，输出预留可提前触发保护。
-- [ ] `src/chat/agent_loop/auto_compact.rs:301–346,499–526` 的无前缀、退避/防抖、Hook 拒绝、摘要失败分支及压后仍超限都须测试。Native 主路径在 `mod.rs:749–780` 的普通请求发送前再校验 `P + output_reserve >= W`，不循环重压；子 agent 原有降级预算仍用原阈值。
+- [x] `src/chat/agent_loop/tests/auto_compact.rs` 保留旧 `one_million_window_caps_auto_compact_trigger_at_360k` 的兼容覆盖，明确验证未启用 C 的路径。另加启用 C 的表驱动测试；事故样本约 389k 时不触发普通摘要，不能把原因归给单次 93.16% 命中。
+- [x] `src/chat/agent_loop/auto_compact.rs` 与 `src/chat/agent_loop/micro_compact.rs` 共享同一轮冻结的窗口参数。在 `auto_compact_trigger_state`、清理后复判、失败回退和防抖处使用一致策略，不能在触发后又用旧 360k 封顶计算是否超限。保留微清理候选保护和最低收益门槛。
+- [x] 针对设计 §7.2 的精确数值逐项校验，覆盖每条线 `−1 / 等于 / +1`、窗口跨档前后、极小值与未知限制。验证 `M ≤ T ≤ D ≤ H`，各线随 W 增大不下降，输出预留可提前触发保护。
+- [x] `src/chat/agent_loop/auto_compact.rs:301–346,499–526` 的无前缀、退避/防抖、Hook 拒绝、摘要失败分支及压后仍超限都须测试。Native 主路径在 `mod.rs:749–780` 的普通请求发送前再校验 `P + output_reserve >= W`，不循环重压；子 agent 原有降级预算仍用原阈值。
 
 ### C1. 缓存证据只来自当前普通采样
 

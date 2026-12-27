@@ -273,7 +273,7 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
         return false;
     }
     let predicted = context.predicted_next_tokens();
-    let soft_limit = soft_threshold_tokens(context.context_limit);
+    let soft_limit = context.auto_compact_thresholds().micro_soft;
     let idle_expired = idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms);
     let under_pressure = force_pressure_check || predicted >= soft_limit;
     if !idle_expired && !under_pressure {

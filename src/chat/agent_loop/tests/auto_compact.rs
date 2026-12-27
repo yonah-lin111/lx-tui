@@ -2057,14 +2057,14 @@ async fn b1_reliable_overflow_shrinks_once_from_confirmed_cursor_and_rejects_amb
             true,
         ),
     ] {
-        let mut c2 = main_context(64_000, Some(8_192)).with_native_main_summary_budget(true);
+        let mut c2 = main_context(100_000, Some(8_192)).with_native_main_summary_budget(true);
         *c2.items_mut() = vec![
             ModelItem::UserText("u".into()),
             ModelItem::AssistantText("b".repeat(20_000)),
             ModelItem::AssistantText("c".repeat(20_000)),
         ];
         c2.record_measured_step(Usage {
-            input: Some(58_000),
+            input: Some(90_500),
             output: Some(100),
             ..Default::default()
         });
@@ -2110,6 +2110,289 @@ async fn b1_reliable_overflow_shrinks_once_from_confirmed_cursor_and_rejects_amb
             "{label} 失败时绝不发布检查点通知"
         );
     }
+}
+
+/// C0 / C-04 / C-05：表驱动校验设计 C §7.2 六档精确阈值、跨档单调性、`M <= T <= D <= H`、
+/// 每条线 -1/等于/+1、事故样本 ~389k 在 1M 动态阈值下不触发摘要，以及子 agent/未知窗口保持旧封顶。
+#[test]
+fn c0_tiered_thresholds_match_design_table_monotonicity_and_legacy_isolation() {
+    use crate::chat::agent_loop::auto_compact::compute_auto_compact_thresholds;
+
+    let table = [
+        (
+            128_000_u64,
+            83_200_u64,
+            115_200_u64,
+            115_200_u64,
+            115_200_u64,
+        ),
+        (200_000, 130_000, 180_000, 180_000, 180_000),
+        (262_144, 170_393, 235_929, 235_929, 235_929),
+        (524_288, 209_715, 419_430, 471_858, 471_859),
+        (1_048_576, 419_430, 734_003, 838_860, 943_718),
+        (2_097_152, 838_860, 1_258_291, 1_468_006, 1_887_436),
+    ];
+    for (w, m, t, d, h) in table {
+        let got = compute_auto_compact_thresholds(Some(w), true);
+        assert!(got.dynamic_enabled);
+        assert_eq!(
+            (
+                got.micro_soft,
+                got.normal_compact,
+                got.defer_until,
+                got.force_at
+            ),
+            (m, t, d, h),
+            "W={w}"
+        );
+        assert!(got.micro_soft <= got.normal_compact);
+        assert!(got.normal_compact <= got.defer_until);
+        assert!(got.defer_until <= got.force_at);
+    }
+
+    // 跨档单调不降校验（+1 窗口绝不骤降触发线）
+    for boundary in [262_144_u64, 524_288, 1_048_576] {
+        let lo = compute_auto_compact_thresholds(Some(boundary), true);
+        let hi = compute_auto_compact_thresholds(Some(boundary + 1), true);
+        assert!(
+            hi.micro_soft >= lo.micro_soft,
+            "M monotonicity at {boundary}"
+        );
+        assert!(
+            hi.normal_compact >= lo.normal_compact,
+            "T monotonicity at {boundary}"
+        );
+        assert!(
+            hi.defer_until >= lo.defer_until,
+            "D monotonicity at {boundary}"
+        );
+        assert!(hi.force_at >= lo.force_at, "H monotonicity at {boundary}");
+    }
+    assert_eq!(
+        compute_auto_compact_thresholds(Some(262_145), true).normal_compact,
+        235_929
+    );
+
+    // 极小窗口与未知窗口
+    let tiny = compute_auto_compact_thresholds(Some(1_000), true);
+    assert!(
+        tiny.micro_soft <= tiny.normal_compact
+            && tiny.normal_compact <= tiny.defer_until
+            && tiny.defer_until <= tiny.force_at
+    );
+    let unknown = compute_auto_compact_thresholds(None, true);
+    assert!(!unknown.dynamic_enabled);
+    assert_eq!(
+        (unknown.window, unknown.micro_soft, unknown.normal_compact),
+        (200_000, 130_000, 180_000)
+    );
+
+    // 1M 窗口动态阈值 -1 / 等于 / +1 与事故样本 389k（零缓存也不触发普通摘要）
+    let mut ctx_1m =
+        main_context(1_048_576, Some(65_536)).with_native_main_dynamic_thresholds(true);
+    ctx_1m.record_measured_step(Usage {
+        input: Some(388_537),
+        output: Some(240),
+        cache_read: Some(0),
+        ..Default::default()
+    });
+    assert!(
+        !ctx_1m.auto_compact_trigger_state().0,
+        "1M 动态阈值下 389k 即使零缓存也不得过早触发摘要"
+    );
+    ctx_1m.record_measured_step(Usage {
+        input: Some(734_002),
+        output: Some(0),
+        ..Default::default()
+    });
+    assert!(!ctx_1m.auto_compact_trigger_state().0, "T-1 不触发");
+    ctx_1m.record_measured_step(Usage {
+        input: Some(734_003),
+        output: Some(0),
+        ..Default::default()
+    });
+    assert!(ctx_1m.auto_compact_trigger_state().0, "T 精确触发");
+
+    // C-05：子 agent 即使开启标志也必须隔离，维持旧 360k 封顶。
+    let mut sub_req = ctx_1m.next_request();
+    sub_req.purpose = RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer);
+    let mut sub_ctx = ModelContext::new(sub_req, std::env::temp_dir())
+        .with_context_limit(Some(1_048_576))
+        .with_output_reserve(Some(65_536))
+        .with_native_main_dynamic_thresholds(true);
+    assert!(!sub_ctx.auto_compact_thresholds().dynamic_enabled);
+    assert_eq!(sub_ctx.auto_compact_thresholds().normal_compact, 360_000);
+    sub_ctx.record_measured_step(Usage {
+        input: Some(360_000),
+        output: Some(100),
+        ..Default::default()
+    });
+    assert!(sub_ctx.auto_compact_trigger_state().0);
+}
+
+/// C-03 / C-08：关闭 4 处 `no_room = P + output_reserve >= W` 绕过路径（无前缀、Hook 拦截、
+/// 摘要失败与发送前最终检查），且区分强制线 H（绕过软退避/防抖）与硬空间不足（不把 H 误判为硬上限）。
+#[tokio::test]
+async fn c0_no_room_closes_all_bypass_paths_and_separates_force_line_h_from_hard_limit() {
+    let (_tx, cancel) = watch::channel(false);
+
+    // 1. 无可压缩前缀且 P < W 但 P + reserve >= W：必须报 context_limit_exceeded，普通请求数为 0。
+    let mut no_prefix = main_context(20_000, Some(8_192)).with_native_main_dynamic_thresholds(true);
+    no_prefix.record_measured_step(Usage {
+        input: Some(15_000),
+        output: Some(0),
+        ..Default::default()
+    });
+    let mut host = RecordingHost::default();
+    let err = auto_compact::maybe_auto_compact(
+        &mut no_prefix,
+        &mut host,
+        &|_req, _c| async { unreachable!("no prefix should not call summarizer") },
+        &cancel,
+    )
+    .await
+    .expect_err("no_room without compactable prefix must fail");
+    assert!(matches!(err, HostError::Failed { code } if code == "context_limit_exceeded"));
+
+    // 2. PreCompact Hook 阻止且 no_room 为真：尊重 Hook（不调摘要）且阻止普通发包。
+    struct StopPreCompactHost;
+    impl AgentHost for StopPreCompactHost {
+        fn send(&mut self, _request: AgentHostRequest) {}
+        fn run_hook(
+            &mut self,
+            request: crate::chat::hooks::HookDispatchRequest,
+        ) -> impl std::future::Future<Output = crate::chat::hooks::HookDispatchResponse> + Send
+        {
+            let stop = matches!(
+                request,
+                crate::chat::hooks::HookDispatchRequest::PreCompact { .. }
+            );
+            async move {
+                crate::chat::hooks::HookDispatchResponse {
+                    should_stop: stop,
+                    stop_reason: stop.then(|| "blocked".into()),
+                    ..Default::default()
+                }
+            }
+        }
+    }
+    let mut hook_ctx = main_context(20_000, Some(8_192)).with_native_main_dynamic_thresholds(true);
+    hook_ctx.push_response("old reply".into(), &[]);
+    hook_ctx.record_measured_step(Usage {
+        input: Some(15_000),
+        output: Some(0),
+        ..Default::default()
+    });
+    let mut stop_host = StopPreCompactHost;
+    let err = auto_compact::maybe_auto_compact(
+        &mut hook_ctx,
+        &mut stop_host,
+        &|_req, _c| async { unreachable!("PreCompact stop must not be bypassed") },
+        &cancel,
+    )
+    .await
+    .expect_err("PreCompact stop with no_room must fail");
+    assert!(matches!(err, HostError::Failed { code } if code == "context_limit_exceeded"));
+
+    // 3. 1M 下 P = 950,000（已过 H=943,718，但 950k + 8192 < 1,048,576 仍有安全预留）：
+    //    必须绕过软防抖/退避尝试摘要；若摘要失败，因 !no_room 仍可安全退避而不误判硬上限。
+    let mut h_ctx = main_context(1_048_576, Some(65_536)).with_native_main_dynamic_thresholds(true);
+    h_ctx.push_response("old reply".into(), &[]);
+    h_ctx.auto_compact_thrashing = true;
+    h_ctx.last_failed_compact_tokens = Some(949_000);
+    h_ctx.record_measured_step(Usage {
+        input: Some(950_000),
+        output: Some(0),
+        ..Default::default()
+    });
+    let h_calls = Arc::new(Mutex::new(0usize));
+    let h_calls_ref = Arc::clone(&h_calls);
+    auto_compact::maybe_auto_compact(
+        &mut h_ctx,
+        &mut host,
+        &|_req, _c| {
+            let c = Arc::clone(&h_calls_ref);
+            async move {
+                *c.lock().expect("lock") += 1;
+                StreamOutcome {
+                    deltas: Vec::new(),
+                    stop: StopReason::Failed {
+                        code: "timeout".into(),
+                    },
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("at H with remaining output headroom, failure should not falsely hard-fail");
+    assert_eq!(
+        *h_calls.lock().expect("lock"),
+        1,
+        "达到强制线 H 必须绕过软防抖和失败退避尝试一次压缩"
+    );
+
+    // 4. P = 1,042,000（P < W 但 P + 8192 >= 1,048,576，no_room 为真）：摘要失败必须报 context_limit_exceeded。
+    h_ctx.record_measured_step(Usage {
+        input: Some(1_042_000),
+        output: Some(0),
+        ..Default::default()
+    });
+    let err = auto_compact::maybe_auto_compact(
+        &mut h_ctx,
+        &mut host,
+        &|_req, _c| async {
+            StreamOutcome {
+                deltas: Vec::new(),
+                stop: StopReason::Failed {
+                    code: "timeout".into(),
+                },
+                metrics: Default::default(),
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect_err("no_room failure must stop with context_limit_exceeded");
+    assert!(matches!(err, HostError::Failed { code } if code == "context_limit_exceeded"));
+
+    // 5. run_agent_turn 发送前最后一道检查：无前缀且 no_room 时发出 0 次普通请求并返回 context_limit_exceeded。
+    let mut loop_ctx = main_context(20_000, Some(8_192)).with_native_main_dynamic_thresholds(true);
+    loop_ctx.record_measured_step(Usage {
+        input: Some(15_000),
+        output: Some(0),
+        ..Default::default()
+    });
+    let model_calls = Arc::new(Mutex::new(0usize));
+    let mc_ref = Arc::clone(&model_calls);
+    let summary = run_agent_turn(
+        loop_ctx,
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        move |_req, _c| {
+            let mc = Arc::clone(&mc_ref);
+            async move {
+                *mc.lock().expect("lock") += 1;
+                StreamOutcome {
+                    deltas: Vec::new(),
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        *model_calls.lock().expect("lock"),
+        0,
+        "no_room 为真时普通请求数必须为 0"
+    );
+    assert!(matches!(
+        summary.outcome,
+        TurnOutcome::Failed { ref code } if code == "context_limit_exceeded"
+    ));
 }
 
 #[test]

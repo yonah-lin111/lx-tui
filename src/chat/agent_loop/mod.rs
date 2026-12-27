@@ -764,6 +764,16 @@ where
                 }
             }
         }
+        // 最后一道发送前空间保护：吸收 steer 与压缩后，若主会话仍无安全输出预留空间，
+        // 绝不向供应商发出已知超限的普通请求，也不再原地循环重压。
+        if !context.is_subagent() && context.has_no_room_for_next_request() {
+            return failed_turn(
+                "context_limit_exceeded".to_string(),
+                usage,
+                billing,
+                throughput,
+            );
+        }
         model_attempt_number = model_attempt_number.saturating_add(1);
         let request_id = crate::logging::new_request_id();
         if hooks::pre_model_request(
