@@ -104,6 +104,12 @@ pub(crate) fn status_activity_hit(
     status::status_activity_hit(lay.bottom_bar?, lx, column, row)
 }
 
+/// 底部状态行右侧会话费用金额的精确屏幕矩形（供 hover tooltip 命中与锚点定位共用）。
+pub(crate) fn status_cost_rect(area: Rect, lx: &Lx) -> Option<Rect> {
+    let lay = layout(area, lx);
+    status::status_cost_rect(lay.bottom_bar?, lx)
+}
+
 use grid::{CONTINUATION, Grid};
 
 #[cfg(test)]

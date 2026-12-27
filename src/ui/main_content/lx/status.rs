@@ -529,18 +529,26 @@ fn activity_text_with_blocked(
     Some(out)
 }
 
-/// 底栏费用展示文本：有请求覆盖率数据时走 `session_cost_coverage_label`（区分 `Unpriced` / `(partial)`），
-/// 否则按纯金额展示兼容直构状态。
+/// 底栏费用展示文本：仅显示纯金额（`<$0.01` / `$n.mm`）；无正金额（含全未知或零消耗）时隐藏。
+/// 详细来源构成与定价覆盖率移至 hover tooltip 展示。
 fn status_cost_text(status: &ChatStatus) -> Option<String> {
-    if status.session_cost_total_requests > 0 {
-        crate::ui::text::chat::session_cost_coverage_label(
-            status.session_cost_micro_usd,
-            status.session_cost_total_requests,
-            status.session_cost_priced_requests,
-        )
-    } else {
-        crate::ui::text::chat::session_cost_label(status.session_cost_micro_usd)
+    crate::ui::text::chat::session_cost_label(status.session_cost_micro_usd)
+}
+
+/// 底部状态行右侧费用金额的精确字符矩形（渲染与 hover tooltip 命中共用同一布局计算）。
+pub(super) fn status_cost_rect(bar: Rect, lx: &Lx) -> Option<Rect> {
+    if bar.width == 0
+        || bar.height == 0
+        || lx.entry == crate::app::state::LxEntry::Automation
+        || lx.task.is_some()
+    {
+        return None;
     }
+    let tasks = lx.background_tasks;
+    let subagents = lx.agents.running_count();
+    let externals = lx.external_agents.running_count();
+    let lay = layout(bar, &lx.chat.status, tasks, subagents, externals);
+    (lay.cost.width > 0 && lay.cost.height > 0).then_some(lay.cost)
 }
 
 /// 上下文占用文字（`当前用量(百分比)`，用量用一位小数的 token 短格式）；

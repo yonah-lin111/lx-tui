@@ -147,10 +147,10 @@ ORDER BY m.turn_index, t.position;
 
 **依赖 T4 的同一份来源快照。** 布局单测可先用静态夹具，集成验收必须接真实投影。
 
-- [ ] `src/ui/main_content/lx/tests/bottom_bar.rs` 先构造部分计价、未定价、极小正数和宽度边界的失败用例。测试字符矩形而非只比字符串。
-- [ ] `src/ui/main_content/lx/status.rs:125–158,394–397,534–544`：测宽与绘制都用纯金额文案，复用 `StatusLayout.cost`；`src/ui/main_content/lx.rs` 暴露锚点，禁止按字符串长度反算位置。
-- [ ] `src/app/tooltip.rs`、`src/ui/tooltip.rs`、`src/ui/text/tooltip.rs`：目标绑定 `PaneId`，复用 400 ms 生命周期、遮挡和清底，增加英文多行动态内容。费用无点击动作，不改变既有按钮提示。
-- [ ] 更新 `docs/standards/tui-design-requirements.md` 的右下角费用规则和交互说明。必要时同步目录职责说明。复核所有新英文文案集中管理。
+- [x] `src/ui/main_content/lx/tests/bottom_bar.rs` 先构造部分计价、未定价、极小正数和宽度边界的失败用例。测试字符矩形而非只比字符串。
+- [x] `src/ui/main_content/lx/status.rs:125–158,394–397,534–544`：测宽与绘制都用纯金额文案，复用 `StatusLayout.cost`；`src/ui/main_content/lx.rs` 暴露锚点，禁止按字符串长度反算位置。
+- [x] `src/app/tooltip.rs`、`src/ui/tooltip.rs`、`src/ui/text/tooltip.rs`：目标绑定 `PaneId`，复用 400 ms 生命周期、遮挡和清底，增加英文多行动态内容。费用无点击动作，不改变既有按钮提示。
+- [x] 更新 `docs/standards/tui-design-requirements.md` 的右下角费用规则和交互说明。必要时同步目录职责说明。复核所有新英文文案集中管理。
 
 | 编号 | 输入 | 预期 |
 | --- | --- | --- |

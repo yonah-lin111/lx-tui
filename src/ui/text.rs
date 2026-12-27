@@ -48,7 +48,7 @@ pub use remote::*;
 pub use sandbox::*;
 pub use steer::*;
 pub use todo::*;
-pub use tooltip::{TOOLTIP_TITLE, block_command_text, tooltip_hint};
+pub use tooltip::{TOOLTIP_TITLE, block_command_text, session_cost_tooltip_lines, tooltip_hint};
 pub use web::*;
 pub use workspace::*;
 

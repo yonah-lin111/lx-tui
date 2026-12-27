@@ -260,6 +260,120 @@ fn referenced_menu_has_no_tooltip_targets_and_search_copy_path_arms() {
 }
 
 #[test]
+fn lx_session_cost_tooltip_hits_exact_amount_rect_and_renders_source_breakdown() {
+    use crate::app::tooltip::{TOOLTIP_DELAY, Tooltip};
+    use crate::db::chat::{SessionCostBreakdown, SessionFamilyCostCoverage};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut state = AppState::standalone_lx();
+    let pane_id = state.standalone_pane_id().expect("standalone pane");
+    let breakdown = SessionCostBreakdown {
+        main: SessionFamilyCostCoverage {
+            total_cost_usd: 29.113_998,
+            total_requests: 393,
+            priced_requests: 393,
+        },
+        subagents: SessionFamilyCostCoverage {
+            total_cost_usd: 0.0,
+            total_requests: 60,
+            priced_requests: 0,
+        },
+        btw: SessionFamilyCostCoverage::default(),
+    };
+    state
+        .pane_mut_anywhere(pane_id)
+        .expect("pane")
+        .lx
+        .chat
+        .set_session_cost_breakdown(breakdown);
+
+    let screen = Rect::new(0, 0, 100, 24);
+    let view = ui::standalone::view(screen);
+    let cost_rect = ui::main_content::lx::status_cost_rect(
+        view.main_content,
+        &state.pane_anywhere(pane_id).expect("pane").lx,
+    )
+    .expect("cost rect");
+    // E3: 金额字符首尾命中，前一列空白不命中。
+    assert_eq!(
+        target_at(&view, &state, screen, cost_rect.x, cost_rect.y),
+        Some(TooltipTarget::LxSessionCost(pane_id))
+    );
+    assert_eq!(
+        target_at(&view, &state, screen, cost_rect.right() - 1, cost_rect.y),
+        Some(TooltipTarget::LxSessionCost(pane_id))
+    );
+    assert_eq!(
+        target_at(
+            &view,
+            &state,
+            screen,
+            cost_rect.x.saturating_sub(1),
+            cost_rect.y
+        ),
+        None
+    );
+
+    // E1/E4: 400 ms 后渲染完整 Main / Subagents / BTW / Total 明细，位于金额正上方且贴右缘。
+    let now = Instant::now();
+    let mut tip = Tooltip::new(TooltipTarget::LxSessionCost(pane_id), now);
+    assert!(!tip.reveal(now + TOOLTIP_DELAY - std::time::Duration::from_millis(1)));
+    assert!(tip.reveal(now + TOOLTIP_DELAY));
+    state.tooltip = Some(tip);
+
+    let backend = TestBackend::new(screen.width, screen.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    let mut box_area = None;
+    terminal
+        .draw(|frame| {
+            box_area = render(frame, screen, &state, &view);
+        })
+        .expect("draw");
+    let area = box_area.expect("tooltip box rendered");
+    assert!(
+        area.bottom() <= cost_rect.y,
+        "tooltip 应位于金额正上方：{area:?} vs {cost_rect:?}"
+    );
+    assert_eq!(area.right(), cost_rect.right());
+
+    let buf = terminal.backend().buffer();
+    let mut rendered = String::new();
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            rendered.push_str(buf[(x, y)].symbol());
+        }
+        rendered.push('\n');
+    }
+    assert!(rendered.contains("Session cost"), "{rendered}");
+    assert!(rendered.contains("$29.11"), "{rendered}");
+    assert!(
+        rendered.contains("Main") && rendered.contains("393/393 priced"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Subagents")
+            && rendered.contains("Unpriced")
+            && rendered.contains("0/60 priced"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("BTW") && rendered.contains("No requests"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Total") && rendered.contains("393/453 priced"),
+        "{rendered}"
+    );
+
+    // E6: 极窄屏无法容纳完整金额时自动隐藏，绝不截断成错误金额。
+    assert!(
+        text::session_cost_tooltip_lines(&state, pane_id, 10).is_none(),
+        "极窄屏应隐藏 tooltip 而非截断金额"
+    );
+}
+
+#[test]
 fn render_skips_while_overlay_open() {
     let mut state = AppState::demo();
     let now = Instant::now();

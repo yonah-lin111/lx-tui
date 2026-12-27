@@ -731,23 +731,40 @@ fn activity_renders_running_external_agent_counts_in_order() {
 }
 
 #[test]
-fn status_renders_unpriced_and_partial_pricing_coverage_labels() {
+fn status_renders_pure_amount_only_and_hides_unpriced_or_zero() {
+    // E2: 全未知价（总费用为 0）底栏隐藏，不显示 Unpriced。
     let mut unpriced = status(Some("M"), Some("P"), Some(1_000), Some(200), false);
     unpriced.session_cost_total_requests = 4;
     unpriced.session_cost_priced_requests = 0;
     let line_unpriced = render_bar(&lx_with_status(unpriced), 80);
     assert!(
-        line_unpriced.contains("Unpriced"),
-        "全部缺价应展示 Unpriced：{line_unpriced:?}"
+        !line_unpriced.contains("Unpriced") && !line_unpriced.contains('$'),
+        "全未知价底栏应隐藏费用：{line_unpriced:?}"
     );
 
+    // E1: 部分缺价底栏仅显示纯金额 `$29.11`，不拼接 `(partial · 393/453 priced)`。
     let mut partial = status(Some("M"), Some("P"), Some(1_000), Some(200), false);
-    partial.session_cost_micro_usd = 250_000;
-    partial.session_cost_total_requests = 5;
-    partial.session_cost_priced_requests = 3;
+    partial.session_cost_micro_usd = 29_113_998;
+    partial.session_cost_total_requests = 453;
+    partial.session_cost_priced_requests = 393;
     let line_partial = render_bar(&lx_with_status(partial), 80);
     assert!(
-        line_partial.contains("$0.25 (partial · 3/5 priced)"),
-        "部分缺价应展示覆盖率：{line_partial:?}"
+        line_partial.contains("$29.11"),
+        "底栏应显示纯金额：{line_partial:?}"
+    );
+    assert!(
+        !line_partial.contains("partial") && !line_partial.contains("priced"),
+        "覆盖率明细应移至 tooltip 而非底栏：{line_partial:?}"
+    );
+
+    // E2: 极小正金额显示 `<$0.01`。
+    let mut tiny = status(Some("M"), Some("P"), Some(1_000), Some(200), false);
+    tiny.session_cost_micro_usd = 9_000;
+    tiny.session_cost_total_requests = 1;
+    tiny.session_cost_priced_requests = 1;
+    let line_tiny = render_bar(&lx_with_status(tiny), 80);
+    assert!(
+        line_tiny.contains("<$0.01"),
+        "极小正金额应显示 <$0.01：{line_tiny:?}"
     );
 }
