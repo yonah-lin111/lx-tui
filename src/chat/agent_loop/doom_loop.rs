@@ -256,12 +256,13 @@ impl DoomLoopDetector {
             }
         }
 
-        // 高上下文区连续单发排错/探测微循环软提醒（仅提醒一次，不熔断，且不与死循环/重复读告警同歩双发）。
+        // 高上下文区连续单发排错/探测微循环软提醒（仅提醒一次，不熔断，且不与死循环/重复读告警同步双发）。
+        // 已证实只读的 MCP 调用同样计入单发探测，避免穿插代码图查询反复清零计数器。
         let is_single_probe = calls.len() == 1
-            && matches!(
+            && (matches!(
                 calls[0].name.as_str(),
                 "exec_command" | "read" | "search" | "glob"
-            );
+            ) || is_confirmed_read_only_mcp_call(&calls[0], live_mcp));
         if is_single_probe && context.predicted_next_tokens() >= HIGH_CONTEXT_MICRO_LOOP_TOKENS {
             self.high_ctx_single_probe_streak = self.high_ctx_single_probe_streak.saturating_add(1);
             if !had_warning
@@ -366,9 +367,15 @@ impl DoomLoopDetector {
                     self.read_phase = ReadRepeatPhase::Warned {
                         window: Vec::with_capacity(REPEATED_READ_PAUSE_WINDOW),
                     };
+                    let top_files = top_repeated_read_filenames(&self.recent_reads, 2);
+                    let files_clause = if top_files.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (most repeated: {})", top_files.join(", "))
+                    };
                     let msg = format!(
-                        "{repeats} of your last {REPEATED_READ_WARN_WINDOW} reads substantially overlap earlier reads of the same file versions. \
-                         Use the evidence already gathered, take the next concrete action, or explain the blocker. \
+                        "{repeats} of your last {REPEATED_READ_WARN_WINDOW} reads substantially overlap earlier reads of the same file versions{files_clause}. \
+                         Stop re-reading these files; use the evidence already gathered, take the next concrete action, or explain the blocker. \
                          Continued overlap may pause this turn."
                     );
                     context.push_user_context(crate::chat::agent::wrap_system_update(&msg));
@@ -423,6 +430,32 @@ impl DoomLoopDetector {
 enum RepeatedReadOutcome {
     Warned,
     Pause,
+}
+
+/// 从近期有效读取窗口中挑出重复次数最多的前 `limit` 个文件名（仅取 `file_name`，不泄露绝对路径）。
+fn top_repeated_read_filenames(reads: &VecDeque<ReadObservation>, limit: usize) -> Vec<String> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for obs in reads {
+        let name = obs
+            .path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(name) = name {
+            *counts.entry(name).or_insert(0) += 1;
+        }
+    }
+    let mut ranked: Vec<(String, usize)> = counts
+        .into_iter()
+        .filter(|(_, count)| *count >= 2)
+        .collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    ranked
+        .into_iter()
+        .take(limit)
+        .map(|(name, _)| name)
+        .collect()
 }
 
 /// 计算 `prior` 中所有闭区间与 `[start, end]` 交集的并集总行数（排序合并，零按行分配）。

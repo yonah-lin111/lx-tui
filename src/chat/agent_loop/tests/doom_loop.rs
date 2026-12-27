@@ -386,6 +386,10 @@ fn repeated_read_two_stage_warn_then_pause_and_reset_boundaries() {
         .find(|t| t.contains("substantially overlap earlier reads"))
         .expect("expected repeated-read warning");
     assert!(warn_text.contains("6 of your last 12 reads"), "{warn_text}");
+    assert!(
+        warn_text.contains("(most repeated: f0.rs, f1.rs)"),
+        "expected top repeated file names in warning: {warn_text}"
+    );
 
     // C5: 提示后再读 7 次（即使全重叠）不暂停；第 8 次累计 5/8 重叠 -> 暂停！
     for i in 0..7 {
@@ -490,4 +494,66 @@ fn repeated_read_respects_scope_version_and_readonly_mcp() {
             StepObservation::Continue
         );
     }
+}
+
+#[test]
+fn high_context_nudge_counts_confirmed_readonly_mcp_calls() {
+    use crate::mcp::{McpToolEntry, McpToolSnapshot};
+
+    let fixture = Fixture::new("high-ctx-readonly-mcp");
+    let mut ctx = context(fixture.path());
+    ctx.subagent_depth = 0;
+    ctx.request.purpose = crate::chat::events::RequestPurpose::Chat;
+    ctx.items_mut()
+        .push(ModelItem::AssistantText("x".repeat(220_000)));
+    let snap = McpToolSnapshot::for_test(vec![McpToolEntry {
+        server: "codegraph".into(),
+        raw_name: "codegraph_explore".into(),
+        qualified: "mcp__codegraph__codegraph_explore".into(),
+        description: "explore".into(),
+        parameters: serde_json::json!({"type": "object"}),
+        read_only_hint: true,
+        destructive_hint: false,
+    }]);
+
+    let mut detector = DoomLoopDetector::new();
+    let initial_len = ctx.items().len();
+    for i in 0..6 {
+        let call = if i == 2 || i == 4 {
+            ReadyToolCall {
+                call_id: format!("m-{i}"),
+                name: "mcp_call".into(),
+                arguments_json: format!(
+                    r#"{{"tool":"codegraph:codegraph_explore","arguments":{{"query":"sym_{i}"}}}}"#
+                ),
+                ordinal: 0,
+                provider_metadata_json: None,
+            }
+        } else {
+            ReadyToolCall {
+                call_id: format!("s-{i}"),
+                name: "search".into(),
+                arguments_json: format!(r#"{{"pattern":"needle_{i}"}}"#),
+                ordinal: 0,
+                provider_metadata_json: None,
+            }
+        };
+        assert_eq!(
+            detector.observe_step(&[call], &mut ctx, Some(&snap)),
+            StepObservation::Continue
+        );
+    }
+    assert_eq!(
+        ctx.items().len(),
+        initial_len + 1,
+        "confirmed read-only MCP calls must not reset the 6-step single-probe streak"
+    );
+    let last_text = match ctx.items().last() {
+        Some(ModelItem::UserText(t)) => t.as_str(),
+        other => panic!("expected efficiency nudge, got {other:?}"),
+    };
+    assert!(
+        last_text.contains("High-context efficiency note"),
+        "{last_text}"
+    );
 }
