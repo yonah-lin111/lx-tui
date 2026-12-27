@@ -21,6 +21,7 @@ use super::transport::{self, TransportRequest};
 
 mod headers;
 mod retry;
+pub(crate) use retry::is_reliable_context_overflow_code;
 
 /// 一次流式请求的最终结果（恰好一个终态）。
 #[derive(Debug, Clone, PartialEq)]

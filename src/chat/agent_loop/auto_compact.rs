@@ -26,6 +26,126 @@ pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 360_000;
 /// 连续净回收 <10% 触发防抖熔断的次数上限（参考 Claude Code 3 次防抖）。
 const MAX_CONSECUTIVE_INEFFECTIVE_COMPACTS: u8 = 3;
 
+/// 摘要请求协议固定余量（设计 B §6.1）。
+pub(crate) const SUMMARY_PROTOCOL_OVERHEAD_TOKENS: u64 = 1_024;
+/// 摘要安全余量下限（设计 B §6.1：`max(8,192, ceil(W / 10))`）。
+const SUMMARY_SAFETY_MARGIN_MIN_TOKENS: u64 = 8_192;
+
+/// 摘要装箱预算规划（设计 B §6.1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SummaryBudgetPlan {
+    /// 是否允许超过旧 120,000 字符限制按可用 token 预算装箱。
+    pub enlarged: bool,
+    /// 可用总输入 token 预算 `B`（`None` 表示未知窗口/输出仅按字符限制；`Some(0)` 表示已知无可用空间）。
+    pub token_budget: Option<u64>,
+    /// 字符上限（保守路径及缩块回退时生效，与 `token_budget` 分开校验）。
+    pub max_chars: Option<usize>,
+}
+
+/// 计算摘要请求的总输入 token 预算 `B = min(W - R - S, floor(W / 2))`。
+pub(crate) fn compute_summary_input_budget(
+    context_limit: Option<u64>,
+    raw_output_limit: Option<u64>,
+    enlarge_enabled: bool,
+) -> SummaryBudgetPlan {
+    if !enlarge_enabled {
+        return SummaryBudgetPlan {
+            enlarged: false,
+            token_budget: None,
+            max_chars: Some(MAX_TRANSCRIPT_CHARS),
+        };
+    }
+    let (Some(w), Some(r)) = (
+        context_limit.filter(|&v| v > 0),
+        raw_output_limit.filter(|&v| v > 0),
+    ) else {
+        // W 或 R 未知（含 0）时禁用放大，回落旧字符上限。
+        return SummaryBudgetPlan {
+            enlarged: false,
+            token_budget: None,
+            max_chars: Some(MAX_TRANSCRIPT_CHARS),
+        };
+    };
+    let safety = SUMMARY_SAFETY_MARGIN_MIN_TOKENS.max(w.div_ceil(10));
+    let available = w.saturating_sub(r).saturating_sub(safety);
+    let b = available.min(w / 2);
+    if available == 0 || b <= SUMMARY_PROTOCOL_OVERHEAD_TOKENS {
+        // 已知 W <= R + S 或不足协议余量：返回已知零/极小预算，禁止用 120k 字符覆盖。
+        return SummaryBudgetPlan {
+            enlarged: false,
+            token_budget: Some(b),
+            max_chars: Some(MAX_TRANSCRIPT_CHARS),
+        };
+    }
+    SummaryBudgetPlan {
+        enlarged: true,
+        token_budget: Some(b),
+        max_chars: None,
+    }
+}
+
+/// 按设计 B §6.1 估算待发送摘要文本的输入 token：`ceil(UTF-8 字节数 / 2) + 1,024`。
+pub(crate) fn estimate_summary_text_tokens(total_utf8_bytes: usize) -> u64 {
+    (total_utf8_bytes as u64)
+        .div_ceil(2)
+        .saturating_add(SUMMARY_PROTOCOL_OVERHEAD_TOKENS)
+}
+
+/// 统计摘要请求实际发送视图（`system_prompt` + `items`，绝不重复计入 `turns`）的 UTF-8 字节总数。
+pub(crate) fn summary_request_utf8_bytes(request: &ChatRequest) -> usize {
+    let mut bytes = request.system_prompt.as_deref().map_or(0usize, str::len);
+    for item in &request.items {
+        let len = match item {
+            ModelItem::UserText(t)
+            | ModelItem::AssistantText(t)
+            | ModelItem::AssistantSignedText { text: t, .. }
+            | ModelItem::AssistantReasoning { text: t, .. } => t.len(),
+            ModelItem::UserContent { text, .. } => text.len(),
+            ModelItem::AssistantToolCall {
+                call_id,
+                name,
+                input,
+                ..
+            } => call_id.len() + name.len() + input.to_string().len(),
+            ModelItem::ToolResult {
+                call_id, content, ..
+            } => call_id.len() + content.len(),
+        };
+        bytes = bytes.saturating_add(len);
+    }
+    bytes
+}
+
+/// 按实际发送视图估算摘要请求输入 token。
+pub(crate) fn estimate_summary_request_tokens(request: &ChatRequest) -> u64 {
+    estimate_summary_text_tokens(summary_request_utf8_bytes(request))
+}
+
+/// 摘要响应中是否已出现任何可见正文、思考或工具调用增量（有输出则禁止缩块重发）。
+fn has_visible_or_tool_delta(deltas: &[ChatDelta]) -> bool {
+    deltas.iter().any(|delta| match delta {
+        ChatDelta::Part(part) => !part.text.is_empty(),
+        ChatDelta::ToolInputStarted { .. }
+        | ChatDelta::ToolInputDelta { .. }
+        | ChatDelta::ToolInputEnded { .. } => true,
+        _ => false,
+    })
+}
+
+/// 装箱结果：显式区分正常块、纯空余项和单原子单元超预算。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PackChunkResult {
+    Chunk {
+        body: String,
+        item_count: usize,
+        next_index: usize,
+    },
+    AllEmpty {
+        next_index: usize,
+    },
+    UnitExceedsBudget,
+}
+
 impl ModelContext {
     /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token，含工具 schema）。
     pub(crate) fn estimated_tokens(&self) -> u64 {
@@ -351,7 +471,13 @@ where
     let threshold =
         (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100).min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
     let reserve = context.output_reserve_tokens.min(window / 2);
-    let selected_plan = select_completed_prefix_plan(context, threshold, window, reserve);
+    let initial_budget = compute_summary_input_budget(
+        context.context_limit,
+        context.raw_output_limit,
+        context.native_main_summary_budget && !context.is_subagent(),
+    );
+    let selected_plan =
+        select_completed_prefix_plan(context, threshold, window, reserve, initial_budget);
     let (total_items, mut rolling_summary, formal_operation_id) = match &selected_plan {
         Some(plan) => {
             let op_id = crate::db::new_external_id("autocompact");
@@ -365,25 +491,120 @@ where
         }
         None => (context.items().len(), context.compact_summary.clone(), None),
     };
+    let scope_label = if selected_plan.is_some() {
+        "completed_prefix"
+    } else {
+        "in_turn"
+    };
+    let trace_op_id = formal_operation_id
+        .as_deref()
+        .unwrap_or("in_turn")
+        .to_string();
+    let trace_base_cp = selected_plan
+        .as_ref()
+        .and_then(|plan| plan.base_checkpoint_id.as_deref())
+        .unwrap_or("-")
+        .to_string();
+    let trace_end_seq = selected_plan.as_ref().map(|plan| plan.end_sequence);
     let slice = &context.items()[..total_items];
+    let mut active_budget = initial_budget;
+    let mut shrunk_once = false;
+    let mut retry_prev_span: Option<(usize, usize)> = None;
     let mut cursor = 0usize;
     let mut chunk_idx = 0usize;
+    let mut completed_chunks = 0usize;
     while cursor < total_items {
         let mut header = String::new();
         if let Some(prev) = rolling_summary.as_deref() {
             header.push_str(&format!("### Earlier compact summary\n{prev}\n\n"));
         }
-        // 预先扣除前续 rolling_summary 与分段标题的真实字符数，再按完整历史单元装填，
-        // 放不下的完整项顺延至下一块，绝不静默截断块尾却仍把游标推进为已覆盖。
         let chunk_header_reserve = 32usize;
-        let remaining_budget = MAX_TRANSCRIPT_CHARS
-            .saturating_sub(header.chars().count().saturating_add(chunk_header_reserve))
-            .max(4_096);
-        let Some((chunk_body, chunk_items, next_cursor)) =
-            pack_next_compact_chunk(slice, cursor, remaining_budget)
-        else {
-            break;
+        let remaining_chars = active_budget.max_chars.map(|cap| {
+            let rem =
+                cap.saturating_sub(header.chars().count().saturating_add(chunk_header_reserve));
+            if shrunk_once { rem } else { rem.max(4_096) }
+        });
+        let remaining_bytes = active_budget.token_budget.map(|token_budget| {
+            let max_total_bytes = token_budget
+                .saturating_sub(SUMMARY_PROTOCOL_OVERHEAD_TOKENS)
+                .saturating_mul(2);
+            let probe = crate::chat::compact::summary_request_from_transcript(
+                &header,
+                i64::try_from(cursor).unwrap_or(i64::MAX),
+                i64::try_from(total_items.saturating_sub(1)).unwrap_or(i64::MAX),
+                total_items,
+                0,
+                &context.request.model,
+                None,
+            );
+            // 预留分块标题（`### Chunk N\n`）及序号数字变动余量，避免最终实际发包超出预算。
+            let fixed_bytes =
+                summary_request_utf8_bytes(&probe).saturating_add(chunk_header_reserve);
+            usize::try_from(max_total_bytes)
+                .unwrap_or(usize::MAX)
+                .saturating_sub(fixed_bytes)
+        });
+        if remaining_chars == Some(0) || remaining_bytes == Some(0) {
+            tracing::warn!(
+                target: "lx::agent",
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                chunk_index = chunk_idx,
+                item_start = cursor,
+                budget = ?active_budget.token_budget,
+                fallback_reason = "budget_exhausted",
+                "auto compact chunk budget exhausted before packing"
+            );
+            return handle_compact_failure(context, predicted, window, threshold);
+        }
+        // 正式前缀路径与缩块回退均不允许单原子单元有损截断。
+        let allow_lossy = selected_plan.is_none() && !shrunk_once;
+        let (chunk_body, chunk_items, next_cursor) = match pack_next_compact_chunk_with_budget(
+            slice,
+            cursor,
+            remaining_chars,
+            remaining_bytes,
+            allow_lossy,
+        ) {
+            PackChunkResult::Chunk {
+                body,
+                item_count,
+                next_index,
+            } => (body, item_count, next_index),
+            PackChunkResult::AllEmpty { next_index } => {
+                cursor = next_index;
+                break;
+            }
+            PackChunkResult::UnitExceedsBudget => {
+                tracing::warn!(
+                    target: "lx::agent",
+                    operation_id = %trace_op_id,
+                    scope = scope_label,
+                    chunk_index = chunk_idx,
+                    item_start = cursor,
+                    budget = ?active_budget.token_budget,
+                    fallback_reason = "unit_exceeds_budget",
+                    "auto compact atomic unit exceeds available budget"
+                );
+                return handle_compact_failure(context, predicted, window, threshold);
+            }
         };
+        if let Some((prev_bytes, prev_chars)) = retry_prev_span.take() {
+            let strictly_shorter =
+                chunk_body.len() < prev_bytes || chunk_body.chars().count() < prev_chars;
+            if !strictly_shorter || chunk_items == 0 {
+                tracing::warn!(
+                    target: "lx::agent",
+                    operation_id = %trace_op_id,
+                    scope = scope_label,
+                    chunk_index = chunk_idx,
+                    item_start = cursor,
+                    fallback_reason = "shrink_no_progress",
+                    "auto compact shrink fallback did not shorten failed chunk"
+                );
+                return handle_compact_failure(context, predicted, window, threshold);
+            }
+        }
         let is_multi_chunk = chunk_idx > 0 || next_cursor < total_items;
         let mut transcript = header;
         if is_multi_chunk {
@@ -401,16 +622,80 @@ where
             &context.request.model,
             context.request.variant_params.clone(),
         );
-        cursor = next_cursor;
-        chunk_idx += 1;
+        let estimated_input = estimate_summary_request_tokens(&request);
+        if let Some(token_budget) = active_budget.token_budget
+            && estimated_input > token_budget
+        {
+            tracing::warn!(
+                target: "lx::agent",
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                chunk_index = chunk_idx,
+                item_start = cursor,
+                item_end_exclusive = next_cursor,
+                estimated_input,
+                budget = token_budget,
+                fallback_reason = "post_pack_budget_exceeded",
+                "assembled summary request exceeded token budget"
+            );
+            return handle_compact_failure(context, predicted, window, threshold);
+        }
+        tracing::info!(
+            target: "lx::agent",
+            operation_id = %trace_op_id,
+            scope = scope_label,
+            base_checkpoint_id = %trace_base_cp,
+            end_sequence = ?trace_end_seq,
+            chunk_index = chunk_idx,
+            item_start = cursor,
+            item_end_exclusive = next_cursor,
+            estimated_input,
+            budget = ?active_budget.token_budget,
+            enlarged = active_budget.enlarged,
+            shrunk_once,
+            "dispatching auto compact summary chunk"
+        );
         let outcome = stream_one(request, cancel.clone()).await;
         if *cancel.borrow() {
             return Err(HostError::Cancelled);
         }
         if let StopReason::Failed { code } = &outcome.stop {
+            if !shrunk_once
+                && !has_visible_or_tool_delta(&outcome.deltas)
+                && crate::chat::client::is_reliable_context_overflow_code(code)
+            {
+                let half_failed = estimated_input / 2;
+                let b_retry = active_budget
+                    .token_budget
+                    .map_or(half_failed, |b| b.min(half_failed));
+                tracing::warn!(
+                    target: "lx::agent",
+                    operation_id = %trace_op_id,
+                    scope = scope_label,
+                    chunk_index = chunk_idx,
+                    item_start = cursor,
+                    estimated_input,
+                    retry_budget = b_retry,
+                    fallback_reason = "context_overflow_shrink_retry",
+                    "auto compact chunk hit reliable context overflow; retrying once with tighter budget"
+                );
+                active_budget = SummaryBudgetPlan {
+                    enlarged: false,
+                    token_budget: Some(b_retry),
+                    max_chars: Some(MAX_TRANSCRIPT_CHARS),
+                };
+                shrunk_once = true;
+                retry_prev_span = Some((chunk_body.len(), chunk_body.chars().count()));
+                // 不推进 cursor，保留已确认滚动摘要从 cursor 重新装箱。
+                continue;
+            }
             tracing::warn!(
                 target: "lx::agent",
                 %code,
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                chunk_index = chunk_idx,
+                item_start = cursor,
                 is_subagent = context.is_subagent(),
                 "auto compact request failed"
             );
@@ -429,6 +714,8 @@ where
                 | ChatDelta::ToolInputEnded { .. } => {
                     tracing::warn!(
                         target: "lx::agent",
+                        operation_id = %trace_op_id,
+                        chunk_index = chunk_idx,
                         "auto compact returned tool calls; aborting summary"
                     );
                     return handle_compact_failure(context, predicted, window, threshold);
@@ -437,11 +724,18 @@ where
             }
         }
         match validate_summary(&text) {
-            Ok(summary) => rolling_summary = Some(summary),
+            Ok(summary) => {
+                rolling_summary = Some(summary);
+                cursor = next_cursor;
+                chunk_idx += 1;
+                completed_chunks += 1;
+            }
             Err(message) => {
                 tracing::warn!(
                     target: "lx::agent",
                     %message,
+                    operation_id = %trace_op_id,
+                    chunk_index = chunk_idx,
                     "auto compact summary invalid"
                 );
                 return handle_compact_failure(context, predicted, window, threshold);
@@ -449,7 +743,7 @@ where
         }
     }
 
-    if cursor != total_items {
+    if cursor != total_items || completed_chunks == 0 {
         return handle_compact_failure(context, predicted, window, threshold);
     }
     let Some(summary) = rolling_summary else {
@@ -479,6 +773,16 @@ where
     // 必须先持久化检查点/临时游标成功，再替换内存；持久化失败保留原未压缩历史。
     match host.notify_auto_compact(&notice).await {
         Ok(()) => {
+            tracing::info!(
+                target: "lx::agent",
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                base_checkpoint_id = %trace_base_cp,
+                end_sequence = ?trace_end_seq,
+                chunks = completed_chunks,
+                persisted = true,
+                "auto compact persisted and applied"
+            );
             let summary_chars = notice.summary.chars().count();
             // 防抖前后统一使用 `estimated_tokens()` 同一口径，避免 `measured_anchor` 与 `chars/4` 混比误判。
             let before_est = context.estimated_tokens();
@@ -533,6 +837,9 @@ where
             tracing::warn!(
                 target: "lx::agent",
                 %code,
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                persisted = false,
                 is_subagent = context.is_subagent(),
                 "auto compact persistence failed"
             );
@@ -547,6 +854,7 @@ fn select_completed_prefix_plan(
     threshold: u64,
     window: u64,
     reserve: u64,
+    budget: SummaryBudgetPlan,
 ) -> Option<crate::chat::context::CompletedPrefixPlan> {
     if context.is_subagent() {
         return None;
@@ -561,11 +869,26 @@ fn select_completed_prefix_plan(
     if suffix_est >= threshold || suffix_est.saturating_add(reserve) >= window {
         return None;
     }
-    // 正式路径提交前不允许有损截断：若前缀内存在单原子单元超出字符上限，降级到轮内临时路径。
-    let safe_unit_budget = MAX_TRANSCRIPT_CHARS
-        .saturating_sub(crate::chat::compact::MAX_SUMMARY_CHARS + 64)
-        .max(4_096);
-    if prefix_requires_lossy_truncation(&context.items[..plan.item_cut], safe_unit_budget) {
+    // 正式路径提交前不允许有损截断：检查前缀内是否存在单原子单元超出当前预算。
+    let max_unit_chars = budget.max_chars.map(|cap| {
+        cap.saturating_sub(crate::chat::compact::MAX_SUMMARY_CHARS + 64)
+            .max(4_096)
+    });
+    let max_unit_bytes = budget.token_budget.map(|token_budget| {
+        let max_total = token_budget
+            .saturating_sub(SUMMARY_PROTOCOL_OVERHEAD_TOKENS)
+            .saturating_mul(2);
+        // 预留摘要提示包装与前块滚动摘要开销。
+        let reserve_bytes = (crate::chat::compact::MAX_SUMMARY_CHARS * 2) + 8_192;
+        usize::try_from(max_total)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(reserve_bytes)
+    });
+    if prefix_requires_lossy_truncation(
+        &context.items[..plan.item_cut],
+        max_unit_chars,
+        max_unit_bytes,
+    ) {
         return None;
     }
     Some(plan)
@@ -591,22 +914,27 @@ fn estimate_suffix_plus_worst_summary_tokens(context: &ModelContext, item_cut: u
 }
 
 /// 检查待正式覆盖前缀内是否存在单个原子单元超限（需要有损省略）。
-fn prefix_requires_lossy_truncation(prefix: &[ModelItem], max_unit_chars: usize) -> bool {
+fn prefix_requires_lossy_truncation(
+    prefix: &[ModelItem],
+    max_unit_chars: Option<usize>,
+    max_unit_bytes: Option<usize>,
+) -> bool {
     let mut cursor = 0usize;
     while cursor < prefix.len() {
         let unit_end = atomic_compact_unit_end(prefix, cursor);
         let mut unit_chars = 0usize;
+        let mut unit_bytes = 0usize;
         for item in &prefix[cursor..unit_end] {
             let rendered = render_item_for_compact(item);
             if rendered.is_empty() {
                 continue;
             }
-            if unit_chars > 0 {
-                unit_chars = unit_chars.saturating_add(2);
-            }
             unit_chars = unit_chars.saturating_add(rendered.chars().count());
+            unit_bytes = unit_bytes.saturating_add(rendered.len());
         }
-        if unit_chars > max_unit_chars {
+        if max_unit_chars.is_some_and(|cap| unit_chars > cap)
+            || max_unit_bytes.is_some_and(|cap| unit_bytes > cap)
+        {
             return true;
         }
         cursor = unit_end;
@@ -700,6 +1028,101 @@ fn truncate_oversized_unit(rendered: &str, budget: usize) -> String {
     }
 }
 
+/// 按字符与 UTF-8 字节双重预算截断超限原子单元（头 2/3 + 尾 1/3，严格落在 UTF-8 字符边界）。
+fn truncate_oversized_unit_bounded(
+    rendered: &str,
+    max_chars: Option<usize>,
+    max_bytes: Option<usize>,
+) -> String {
+    let mut out = if let Some(cap) = max_chars {
+        truncate_oversized_unit(rendered, cap)
+    } else {
+        rendered.to_string()
+    };
+    if let Some(byte_cap) = max_bytes
+        && out.len() > byte_cap
+    {
+        // 按 UTF-8 字节上限估算等效字符预算后复用头尾投影，再做末位字符边界兜底。
+        let approx_chars = byte_cap / 2;
+        out = truncate_oversized_unit(&out, approx_chars.max(1));
+        if out.len() > byte_cap {
+            let mut end = byte_cap;
+            while end > 0 && !out.is_char_boundary(end) {
+                end -= 1;
+            }
+            out.truncate(end);
+        }
+    }
+    out
+}
+
+/// 按给定字符预算与字节预算（分开校验，不混单位）从 `start` 起装填完整历史单元。
+pub(crate) fn pack_next_compact_chunk_with_budget(
+    items: &[ModelItem],
+    start: usize,
+    max_chars: Option<usize>,
+    max_bytes: Option<usize>,
+    allow_lossy_single_unit: bool,
+) -> PackChunkResult {
+    if start >= items.len() {
+        return PackChunkResult::AllEmpty {
+            next_index: items.len(),
+        };
+    }
+    let mut cur = String::new();
+    let mut cur_chars = 0usize;
+    let mut cur_bytes = 0usize;
+    let mut has_non_empty = false;
+    let mut idx = start;
+    while idx < items.len() {
+        let unit_end = atomic_compact_unit_end(items, idx);
+        let mut rendered = String::new();
+        for item in &items[idx..unit_end] {
+            rendered.push_str(&render_item_for_compact(item));
+        }
+        if rendered.is_empty() {
+            // 空推理等不可转写项推进游标，绝不单独产生空摘要请求。
+            idx = unit_end;
+            continue;
+        }
+        let chars = rendered.chars().count();
+        let bytes = rendered.len();
+        let exceeds_chars = max_chars.is_some_and(|cap| cur_chars.saturating_add(chars) > cap);
+        let exceeds_bytes = max_bytes.is_some_and(|cap| cur_bytes.saturating_add(bytes) > cap);
+        if has_non_empty && (exceeds_chars || exceeds_bytes) {
+            break;
+        }
+        let unit_exceeds =
+            max_chars.is_some_and(|cap| chars > cap) || max_bytes.is_some_and(|cap| bytes > cap);
+        if unit_exceeds {
+            if !allow_lossy_single_unit {
+                return PackChunkResult::UnitExceedsBudget;
+            }
+            let bounded = truncate_oversized_unit_bounded(&rendered, max_chars, max_bytes);
+            if bounded.is_empty() {
+                return PackChunkResult::UnitExceedsBudget;
+            }
+            cur.push_str(&bounded);
+            has_non_empty = true;
+            idx = unit_end;
+            break;
+        }
+        cur.push_str(&rendered);
+        cur_chars = cur_chars.saturating_add(chars);
+        cur_bytes = cur_bytes.saturating_add(bytes);
+        has_non_empty = true;
+        idx = unit_end;
+    }
+    if !has_non_empty {
+        return PackChunkResult::AllEmpty { next_index: idx };
+    }
+    PackChunkResult::Chunk {
+        body: cur,
+        item_count: idx.saturating_sub(start),
+        next_index: idx,
+    }
+}
+
 /// 按给定字符预算从 `start` 起装填完整历史单元，返回 `(body, item_count, next_index)`。
 ///
 /// 保持 `AssistantToolCall` 与其匹配 `ToolResult` 原子成组不跨块；
@@ -710,33 +1133,20 @@ pub(crate) fn pack_next_compact_chunk(
     start: usize,
     max_chunk_chars: usize,
 ) -> Option<(String, usize, usize)> {
-    if start >= items.len() {
-        return None;
+    match pack_next_compact_chunk_with_budget(
+        items,
+        start,
+        Some(max_chunk_chars.max(1)),
+        None,
+        true,
+    ) {
+        PackChunkResult::Chunk {
+            body,
+            item_count,
+            next_index,
+        } => Some((body, item_count, next_index)),
+        PackChunkResult::AllEmpty { .. } | PackChunkResult::UnitExceedsBudget => None,
     }
-    let budget = max_chunk_chars.max(1);
-    let mut cur = String::new();
-    let mut cur_chars = 0usize;
-    let mut idx = start;
-    while idx < items.len() {
-        let unit_end = atomic_compact_unit_end(items, idx);
-        let mut rendered = String::new();
-        for item in &items[idx..unit_end] {
-            rendered.push_str(&render_item_for_compact(item));
-        }
-        let chars = rendered.chars().count();
-        if idx > start && cur_chars.saturating_add(chars) > budget {
-            break;
-        }
-        if chars > budget {
-            cur.push_str(&truncate_oversized_unit(&rendered, budget));
-            idx = unit_end;
-            break;
-        }
-        cur.push_str(&rendered);
-        cur_chars = cur_chars.saturating_add(chars);
-        idx = unit_end;
-    }
-    Some((cur, idx.saturating_sub(start), idx))
 }
 
 /// 估算已声明工具列表的序列化字符数（用于无实测锚点时的上下文占用回退估算）。

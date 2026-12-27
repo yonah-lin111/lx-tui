@@ -65,6 +65,10 @@ pub struct ModelContext {
     pub(super) measured_anchor: Option<MeasuredContextAnchor>,
     /// 为下一请求预留的输出与包络预算（默认 0 兼容旧测试，生产入口按 `min(output_limit, 8192)` 注入）。
     pub(super) output_reserve_tokens: u64,
+    /// 模型冻结的原始输出上限（未夹取到 8,192，缺失或为 0 时为 `None`；供设计 B 摘要预算规划使用）。
+    pub(super) raw_output_limit: Option<u64>,
+    /// 是否为已验证的 Native 主会话启用动态大窗口摘要输入预算（默认 false 保持子 agent / CLI / 旧测试兼容）。
+    pub(super) native_main_summary_budget: bool,
     /// 连续净回收不足 10% 的自动压缩次数（满 3 次触发防抖熔断）。
     pub(super) consecutive_ineffective_compacts: u8,
     /// 触发防抖熔断后暂停软阈值自动压缩，仅保留硬超限兜底。
@@ -109,6 +113,8 @@ impl ModelContext {
             tools_explicitly_disabled: false,
             measured_anchor: None,
             output_reserve_tokens: 0,
+            raw_output_limit: None,
+            native_main_summary_budget: false,
             consecutive_ineffective_compacts: 0,
             auto_compact_thrashing: false,
             idle_cache_ttl_override_ms: None,
@@ -144,9 +150,22 @@ impl ModelContext {
         std::mem::take(&mut self.step_failed_calls)
     }
 
-    /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`；未知时为 0）。
+    /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`；未知时为 0），
+    /// 并在夹取前保留原始正整数 `output_limit` 供自动摘要输入预算使用。
     pub fn with_output_reserve(mut self, output_limit: Option<u64>) -> Self {
+        self.raw_output_limit = output_limit.filter(|&limit| limit > 0);
         self.output_reserve_tokens = output_limit.unwrap_or(0).min(8_192);
+        self
+    }
+
+    /// 读取夹取前保留的原始模型输出上限（`None` 表示未知或配置为 0）。
+    pub fn raw_output_limit(&self) -> Option<u64> {
+        self.raw_output_limit
+    }
+
+    /// 启用或停用 Native 主会话的动态大窗口摘要预算（设计 B）。
+    pub fn with_native_main_summary_budget(mut self, enabled: bool) -> Self {
+        self.native_main_summary_budget = enabled;
         self
     }
 

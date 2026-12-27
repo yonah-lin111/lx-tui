@@ -556,6 +556,7 @@ pub(super) fn start_stream(
         fail_turn(sender, key, "workspace path unavailable");
         return true;
     };
+    let is_native_main = request.purpose == crate::chat::events::RequestPurpose::Chat;
     let mut prepared = prepare_turn(request, cwd);
     let idle_ttl_ms =
         crate::chat::agent_loop::micro_compact::idle_cache_ttl_ms(&frozen.transport, false);
@@ -565,6 +566,7 @@ pub(super) fn start_stream(
         .with_completed_prefix_plan(completed_prefix_plan)
         .with_context_limit(frozen.context_limit)
         .with_output_reserve(frozen.output_limit)
+        .with_native_main_summary_budget(is_native_main && frozen.context_limit.is_some())
         .with_idle_cache_ttl_ms(idle_ttl_ms);
     if let Some(pane) = state.pane_anywhere(key.pane) {
         prepared.context = prepared

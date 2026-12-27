@@ -1770,6 +1770,348 @@ async fn b0_legacy_120k_char_baseline_produces_8_chunks_with_complete_ordered_co
     assert!(joined.contains("TAIL_VERIFIED_FACT=all_24_cases_green"));
 }
 
+/// B-01 / B-05：1M 窗口 + 原始 65,536 输出上限不被误夹为 8,192，候选 B=524,288；
+/// B0 同款 8 块夹具在 Native 大窗口路径下恰好 1 次摘要请求完成、无虚假 Chunk 1 标题、无额外合并请求。
+#[tokio::test]
+async fn b1_large_window_fits_b0_fixture_in_single_summary_request_and_preserves_raw_output_limit()
+{
+    use crate::chat::agent_loop::auto_compact::{
+        compute_summary_input_budget, estimate_summary_text_tokens,
+    };
+
+    // B-05 精确数值校验
+    let ctx_raw = main_context(1_048_576, Some(65_536));
+    assert_eq!(ctx_raw.raw_output_limit(), Some(65_536));
+    assert_eq!(main_context(1_048_576, None).raw_output_limit(), None);
+    assert_eq!(main_context(1_048_576, Some(0)).raw_output_limit(), None);
+
+    let budget_1m = compute_summary_input_budget(Some(1_048_576), Some(65_536), true);
+    assert!(budget_1m.enlarged);
+    assert_eq!(budget_1m.token_budget, Some(524_288));
+    assert_eq!(budget_1m.max_chars, None);
+    assert_eq!(estimate_summary_text_tokens(900_000), 451_024);
+    assert_eq!(estimate_summary_text_tokens(1_200_000), 601_024);
+
+    // E = B - 1 / B / B + 1 边界
+    let b = 2_000u64;
+    let max_bytes = ((b - 1_024) * 2) as usize; // 1952
+    assert_eq!(estimate_summary_text_tokens(max_bytes - 2), b - 1);
+    assert_eq!(estimate_summary_text_tokens(max_bytes), b);
+    assert_eq!(estimate_summary_text_tokens(max_bytes + 1), b + 1);
+
+    // B-01：用与 B0 完全相同的 8 块合成历史在 1M 放大路径下执行
+    let items = build_b0_eight_chunk_fixture();
+    let mut ctx = main_context(1_048_576, Some(65_536)).with_native_main_summary_budget(true);
+    *ctx.items_mut() = items;
+    ctx.record_measured_step(Usage {
+        input: Some(365_000),
+        output: Some(500),
+        ..Default::default()
+    });
+    let mut host = RecordingHost::default();
+    let (_tx, cancel) = watch::channel(false);
+    let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+    let cap_ref = Arc::clone(&captured);
+
+    auto_compact::maybe_auto_compact(
+        &mut ctx,
+        &mut host,
+        &|req, _c| {
+            let cap_ref = Arc::clone(&cap_ref);
+            async move {
+                let prompt = req
+                    .items
+                    .iter()
+                    .filter_map(|it| match it {
+                        ModelItem::UserText(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                cap_ref.lock().expect("lock").push(prompt);
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "single-pass summary covering all 16 units".into(),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("single-pass auto compact ok");
+
+    let prompts = captured.lock().expect("lock");
+    assert_eq!(
+        prompts.len(),
+        1,
+        "B0 夹具在 1M 候选预算 B=524,288 下必须恰好 1 次摘要请求完成"
+    );
+    assert!(
+        !prompts[0].contains("### Chunk 1"),
+        "单次摘要不得带有虚假 Chunk 1 标题"
+    );
+    assert!(prompts[0].contains("HEAD_CONSTRAINT: keep strict edit matching"));
+    assert!(prompts[0].contains("MID_FAILURE_CODE=patch_context_mismatch"));
+    assert!(prompts[0].contains("TAIL_VERIFIED_FACT=all_24_cases_green"));
+    for p in 1..=4 {
+        assert!(prompts[0].contains(&format!("UNIT-010-PAR-{p}")));
+    }
+}
+
+/// B-02 / B-03：未知窗口/输出不放大、已知 W <= R+S 不回退 120k 覆盖零预算、小已知窗口遵守更小 token 预算；
+/// 超预算时严格串行在原子边界切分且全覆盖，纯空推理项不死循环、不发空请求。
+#[tokio::test]
+async fn b1_budget_edge_cases_unknown_small_zero_and_serial_multi_chunk() {
+    use crate::chat::agent_loop::auto_compact::compute_summary_input_budget;
+
+    // 1. 未知窗口/未知输出禁用放大，维持 120k 字符上限。
+    let unk_w = compute_summary_input_budget(None, Some(65_536), true);
+    assert!(!unk_w.enlarged && unk_w.token_budget.is_none() && unk_w.max_chars.is_some());
+    let unk_r = compute_summary_input_budget(Some(1_048_576), None, true);
+    assert!(!unk_r.enlarged && unk_r.token_budget.is_none() && unk_r.max_chars.is_some());
+
+    // 2. W <= R + S（已知零可用空间）：返回 Some(0)，绝不用 120k 字符覆盖。
+    let zero = compute_summary_input_budget(Some(10_000), Some(4_096), true);
+    assert!(!zero.enlarged);
+    assert_eq!(zero.token_budget, Some(0));
+
+    // 3. 小已知窗口（W=32,000, R=8,192 -> S=8,192, B=15,616）：遵守更小 token 预算，多块串行切分。
+    let small = compute_summary_input_budget(Some(32_000), Some(8_192), true);
+    assert_eq!(small.token_budget, Some(15_616));
+
+    let mut ctx = main_context(32_000, Some(8_192)).with_native_main_summary_budget(true);
+    let mut items = Vec::new();
+    for i in 1..=6 {
+        items.push(ModelItem::AssistantText(format!(
+            "SMALL-UNIT-{i} {}",
+            "x".repeat(10_000)
+        )));
+    }
+    // 尾部追加纯空推理项，验证不发空块、不死循环。
+    items.push(ModelItem::AssistantReasoning {
+        text: "   ".into(),
+        provider_metadata_json: None,
+    });
+    *ctx.items_mut() = items;
+    ctx.record_measured_step(Usage {
+        input: Some(29_000),
+        output: Some(200),
+        ..Default::default()
+    });
+    let mut host = RecordingHost::default();
+    let (_tx, cancel) = watch::channel(false);
+    let prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+    let p_ref = Arc::clone(&prompts);
+    auto_compact::maybe_auto_compact(
+        &mut ctx,
+        &mut host,
+        &|req, _c| {
+            let p_ref = Arc::clone(&p_ref);
+            async move {
+                let est =
+                    crate::chat::agent_loop::auto_compact::estimate_summary_request_tokens(&req);
+                assert!(
+                    est <= 15_616,
+                    "每块实际估算 {est} 不得超过小窗口预算 15,616"
+                );
+                let prompt = req
+                    .items
+                    .iter()
+                    .filter_map(|it| match it {
+                        ModelItem::UserText(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                p_ref.lock().expect("lock").push(prompt);
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: format!("rolling-small {}", "s".repeat(2_000)),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("small window multi-chunk ok");
+
+    let captured = prompts.lock().expect("lock");
+    assert!(
+        captured.len() >= 3,
+        "小已知窗口必须按更小 token 预算切分多块"
+    );
+    for i in 1..=6 {
+        let marker = format!("SMALL-UNIT-{i}");
+        let hits = captured.iter().filter(|p| p.contains(&marker)).count();
+        assert_eq!(hits, 1, "{marker} 必须恰好转写一次");
+    }
+}
+
+/// B-04：第 2 块明确输入超限且零输出时仅缩块重试一次、从已确认游标继续且绝不重发第 1 块；
+/// 通用 http 400 / 部分输出后失败绝不触发缩块重试，且不发布部分检查点。
+#[tokio::test]
+async fn b1_reliable_overflow_shrinks_once_from_confirmed_cursor_and_rejects_ambiguous_or_partial()
+{
+    let (_tx, cancel) = watch::channel(false);
+
+    // 1. 正常第 1 块成功、第 2 块零输出 context_length_exceeded -> 从第 2 块起点缩块重试一次并成功。
+    let mut ctx = main_context(64_000, Some(8_192)).with_native_main_summary_budget(true);
+    let mut items = Vec::new();
+    for i in 1..=8 {
+        items.push(ModelItem::AssistantText(format!(
+            "CHUNK-UNIT-{i} {}",
+            "a".repeat(16_000)
+        )));
+    }
+    *ctx.items_mut() = items;
+    ctx.record_measured_step(Usage {
+        input: Some(58_000),
+        output: Some(200),
+        ..Default::default()
+    });
+    let mut host = RecordingHost::default();
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_ref = Arc::clone(&seen);
+    let call_no = Arc::new(Mutex::new(0usize));
+    let call_no_ref = Arc::clone(&call_no);
+    auto_compact::maybe_auto_compact(
+        &mut ctx,
+        &mut host,
+        &|req, _c| {
+            let seen_ref = Arc::clone(&seen_ref);
+            let call_no_ref = Arc::clone(&call_no_ref);
+            async move {
+                let n = {
+                    let mut g = call_no_ref.lock().expect("lock");
+                    *g += 1;
+                    *g
+                };
+                let prompt = req
+                    .items
+                    .iter()
+                    .filter_map(|it| match it {
+                        ModelItem::UserText(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                seen_ref.lock().expect("lock").push(prompt);
+                if n == 2 {
+                    return StreamOutcome {
+                        deltas: Vec::new(),
+                        stop: StopReason::Failed {
+                            code: "http 400 · context_length_exceeded".into(),
+                        },
+                        metrics: Default::default(),
+                    };
+                }
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: format!("summary-after-call-{n}"),
+                        metadata: None,
+                    })],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        },
+        &cancel,
+    )
+    .await
+    .expect("shrink fallback recovers from chunk 2 overflow");
+
+    let calls = seen.lock().expect("lock");
+    assert!(calls.len() >= 3, "第 2 块超限后缩块继续应至少 3 次调用");
+    // 第 1 块内容（CHUNK-UNIT-1）绝不在后续重试块中被重新转写。
+    assert!(calls[0].contains("CHUNK-UNIT-1"));
+    assert!(
+        calls[1..].iter().all(|p| !p.contains("CHUNK-UNIT-1")),
+        "已确认的第 1 块不得在缩块重试时重发"
+    );
+    // 重试块（calls[2]）必须携带第 1 块滚动摘要且严格短于失败的第 2 块（calls[1]）。
+    assert!(calls[2].contains("summary-after-call-1"));
+    assert!(
+        calls[2].len() < calls[1].len(),
+        "缩块重试正文必须严格缩短：{} vs {}",
+        calls[2].len(),
+        calls[1].len()
+    );
+
+    // 2. 模糊 http 400 或已产部分输出后的超限错误：绝不触发缩块重试，且不发布检查点。
+    for (label, code, partial_delta) in [
+        ("generic_400", "http 400 · bad request", false),
+        (
+            "partial_output_overflow",
+            "http 400 · context_length_exceeded",
+            true,
+        ),
+    ] {
+        let mut c2 = main_context(64_000, Some(8_192)).with_native_main_summary_budget(true);
+        *c2.items_mut() = vec![
+            ModelItem::UserText("u".into()),
+            ModelItem::AssistantText("b".repeat(20_000)),
+            ModelItem::AssistantText("c".repeat(20_000)),
+        ];
+        c2.record_measured_step(Usage {
+            input: Some(58_000),
+            output: Some(100),
+            ..Default::default()
+        });
+        let mut h2 = RecordingHost::default();
+        let cnt = Arc::new(Mutex::new(0usize));
+        let cnt_ref = Arc::clone(&cnt);
+        let code_owned = code.to_string();
+        auto_compact::maybe_auto_compact(
+            &mut c2,
+            &mut h2,
+            &|_req, _c| {
+                let cnt_ref = Arc::clone(&cnt_ref);
+                let code_owned = code_owned.clone();
+                async move {
+                    *cnt_ref.lock().expect("lock") += 1;
+                    let deltas = if partial_delta {
+                        vec![ChatDelta::Part(PartDelta {
+                            kind: PartKind::Text,
+                            text: "partial".into(),
+                            metadata: None,
+                        })]
+                    } else {
+                        Vec::new()
+                    };
+                    StreamOutcome {
+                        deltas,
+                        stop: StopReason::Failed { code: code_owned },
+                        metrics: Default::default(),
+                    }
+                }
+            },
+            &cancel,
+        )
+        .await
+        .expect("soft failure backs off");
+        assert_eq!(
+            *cnt.lock().expect("lock"),
+            1,
+            "{label} 绝不允许触发缩块重发"
+        );
+        assert!(
+            h2.steer_trace.lock().expect("lock").is_empty(),
+            "{label} 失败时绝不发布检查点通知"
+        );
+    }
+}
+
 #[test]
 fn a1_completed_prefix_plan_invalidation_and_apply_preserve_suffix_and_shift_indices() {
     let req = ChatRequest {
