@@ -446,6 +446,7 @@ impl Database {
                 changed_paths: payload.changed_paths.clone(),
                 duration_ms: payload.duration_ms,
                 body: clean_body,
+                output_truncated: false,
                 delivered_at_ms: now,
             }
             .to_json()

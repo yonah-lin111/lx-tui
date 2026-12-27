@@ -653,6 +653,11 @@ pub const WAIT_UNTIL_DONE: &str = "until done";
 pub const WAIT_REPORT: &str = "Report";
 /// 汇报块正文标题（工具卡片语法，单独一条 `└─`）。
 pub const REPORT_LABEL: &str = "Report:";
+pub const REPORT_OUTPUT_TRUNCATED: &str = "Output truncated";
+pub const REPORT_SHELL_COMMAND_FAILED: &str = "command failed";
+pub const REPORT_SHELL_TIMED_OUT: &str = "timed out";
+pub const REPORT_SHELL_INTERRUPTED: &str = "interrupted";
+pub const REPORT_SHELL_PROCESS_ERROR: &str = "process error";
 /// 展开态报告里的变更文件列表前缀。
 pub const CHANGED_FILES_LABEL: &str = "Changed files:";
 pub const AGENT_ID_LABEL: &str = "agent_id:";

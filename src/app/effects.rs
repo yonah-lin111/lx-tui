@@ -485,6 +485,8 @@ pub enum Effect {
         pane: crate::tiling::PaneId,
         session_id: String,
     },
+    /// 仅按会话 ID 从本地 DB 读取会话族按来源拆分的费用快照并刷新所有已绑定窗格（不重载聊天历史）。
+    RefreshSessionCost { session_id: String },
     /// 从当前会话的指定用户消息之前分叉出新会话并切换过去。
     ///
     /// `before = None` 表示 `Full session`（复制全部已结算消息、不回填输入框）；

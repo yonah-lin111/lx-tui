@@ -691,6 +691,67 @@ fn shell_verification_summary_distinguishes_zero_tests_compile_errors_failures_a
     let interrupted_summary =
         summarize_shell_verification("interrupted", None, "", false).expect("interrupted summary");
     assert!(interrupted_summary.contains("interrupted"));
+
+    // B1/B2: rtk 压缩输出省略 `test <name> ... FAILED`，保留 `---- <name> stdout ----` 与 `test result: FAILED.`。
+    let rtk_fail = "cargo test: 12 passed, 8833 filtered out (1 suite, 0.00s)\n\
+                    ---- ui::right_panel::todo::tests::edit_row stdout ----\n\
+                    assertion failed\n\
+                    test result: FAILED. 71 passed; 6 failed; 0 ignored; 0 measured\n";
+    let rtk_summary = summarize_shell_verification("failed", Some(101), rtk_fail, false)
+        .expect("rtk failure summary");
+    assert!(rtk_summary.contains("exit 101"), "{rtk_summary}");
+    assert!(
+        rtk_summary.contains("ui::right_panel::todo::tests::edit_row"),
+        "{rtk_summary}"
+    );
+    assert!(rtk_summary.contains("6 failed"), "{rtk_summary}");
+
+    // B3: 链接器错误（macOS ld / clang）必须明确归类为 linker error。
+    let linker_fail = "  ld: symbol(s) not found for architecture arm64\n\
+                       clang: error: linker command failed with exit code 1 (use -v to see invocation)\n";
+    let linker_summary = summarize_shell_verification("failed", Some(101), linker_fail, true)
+        .expect("linker failure summary");
+    assert!(
+        linker_summary.contains("linker error (exit 101)"),
+        "{linker_summary}"
+    );
+    assert!(
+        linker_summary.contains("ld: symbol(s) not found"),
+        "{linker_summary}"
+    );
+    assert!(
+        linker_summary.contains("exit code 1"),
+        "linker summary must preserve inner linker exit code: {linker_summary}"
+    );
+
+    // P2-6: 测试断言输出中若包含 `ld: symbol(s) not found`，必须优先归类为 test failure。
+    let test_printing_ld = "test output::tests::linker_case ... FAILED\n\
+                            ---- output::tests::linker_case stdout ----\n\
+                            ld: symbol(s) not found for architecture arm64\n\
+                            test result: FAILED. 1 passed; 1 failed; 0 ignored\n";
+    let test_over_ld = summarize_shell_verification("failed", Some(101), test_printing_ld, false)
+        .expect("test failure summary");
+    assert!(
+        test_over_ld.starts_with("test failure (exit 101)"),
+        "test failure must take precedence over linker text in stdout: {test_over_ld}"
+    );
+
+    // P2-6: 紧凑格式 `test result: FAILED. 2 passed; 1 failed`（无尾随分号）在 exit 0 下必须告警。
+    let compact_masked = "test result: FAILED. 2 passed; 1 failed\n";
+    let masked = summarize_shell_verification("completed", Some(0), compact_masked, false)
+        .expect("masked failure warning");
+    assert!(
+        masked.contains("warning: exit code 0"),
+        "compact FAILED line without trailing semicolon must warn: {masked}"
+    );
+
+    // B5: 退出码缺失时明确提示 Exit status unavailable。
+    let missing_code = summarize_shell_verification("failed", None, "partial output", false)
+        .expect("missing code");
+    assert!(
+        missing_code.contains("Exit status unavailable"),
+        "{missing_code}"
+    );
 }
 
 /// 同批次混合命中 Exa 与 Tavily：落库 `provider` 必须是 `exa+tavily`。

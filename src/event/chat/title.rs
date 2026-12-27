@@ -236,6 +236,7 @@ async fn execute_title_stream(
     let stream_log = client::StreamLog {
         kind,
         session_id,
+        on_usage_committed: cost_sender.map(super::usage_committed_notifier),
         ..client::StreamLog::default()
     };
     let idle_timeout =

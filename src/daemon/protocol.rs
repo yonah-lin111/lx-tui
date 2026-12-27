@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::ai::ModelSelection;
 
 /// 当前 Daemon 协议版本；不兼容变更时递增，用于版本漂移检查。
-pub const DAEMON_PROTOCOL_VERSION: u32 = 2;
+pub const DAEMON_PROTOCOL_VERSION: u32 = 3;
 /// 零客户端连接且零活跃任务/后台进程时的空闲自动退出时长（秒）。
 pub const DAEMON_IDLE_TIMEOUT_SECS: u64 = 120;
 /// SSE 心跳注释帧间隔（秒），与 `opencode-v2` 保持一致。
@@ -504,6 +504,8 @@ pub enum DaemonEvent {
         generation: u64,
         context_tokens: u64,
     },
+    /// 某会话族的 `usage_log` 已落库：通知客户端按绝对快照刷新底栏金额与来源构成（不传浮点增量、不改聊天 revision）。
+    SessionCostChanged { session_id: String },
     AttentionRaised {
         session_id: String,
         workspace: String,

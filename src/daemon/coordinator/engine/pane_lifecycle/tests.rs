@@ -80,6 +80,7 @@ async fn direct_drain_subagent_report_run_is_mirrored_to_coordinator_without_dra
                 changed_paths: Vec::new(),
                 duration_ms: Some(1200),
                 body: "all good".into(),
+                output_truncated: false,
                 delivered_at_ms: 1000,
             }],
             attachments: Vec::new(),

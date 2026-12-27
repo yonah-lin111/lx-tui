@@ -229,6 +229,11 @@ fn failed_and_interrupted_reasons_are_categorized_with_details() {
         "步数上限应明确说明"
     );
     assert!(
+        format_interrupted_reason(Some("repeated_read_no_progress"))
+            .contains("Paused after repeated reads without progress"),
+        "重复读取暂停应给出清晰英文提示"
+    );
+    assert!(
         format_interrupted_reason(Some("process_exited")).contains("lx exited or restarted"),
         "进程退出/重启恢复应明确说明"
     );

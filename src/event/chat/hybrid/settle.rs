@@ -227,6 +227,7 @@ fn _legacy_drain_external_reports_unused(
             changed_paths: Vec::new(),
             duration_ms: item.duration_ms,
             body: item.body,
+            output_truncated: false,
             delivered_at_ms: now,
         })
         .collect();

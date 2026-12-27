@@ -194,11 +194,40 @@ pub fn cache_hit_percent(input_tokens: i64, cache_read_tokens: i64) -> Option<f6
 }
 
 /// 会话族累计费用与定价覆盖率（区分无数据、全部未定价、部分定价与全量定价）。
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionFamilyCostCoverage {
     pub total_cost_usd: f64,
     pub total_requests: u64,
     pub priced_requests: u64,
+}
+
+/// 会话族按来源拆分的费用与覆盖率快照（Main / Subagents / BTW；总计由此三组派生）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionCostBreakdown {
+    pub main: SessionFamilyCostCoverage,
+    pub subagents: SessionFamilyCostCoverage,
+    pub btw: SessionFamilyCostCoverage,
+}
+
+impl SessionCostBreakdown {
+    /// 由三组聚合派生总计（保持与单查询完全一致，绝不对显示字符串求和）。
+    pub fn total(self) -> SessionFamilyCostCoverage {
+        SessionFamilyCostCoverage {
+            total_cost_usd: self.main.total_cost_usd
+                + self.subagents.total_cost_usd
+                + self.btw.total_cost_usd,
+            total_requests: self
+                .main
+                .total_requests
+                .saturating_add(self.subagents.total_requests)
+                .saturating_add(self.btw.total_requests),
+            priced_requests: self
+                .main
+                .priced_requests
+                .saturating_add(self.subagents.priced_requests)
+                .saturating_add(self.btw.priced_requests),
+        }
+    }
 }
 
 impl Database {
@@ -222,13 +251,13 @@ impl Database {
         )
     }
 
-    /// 查询当前会话（含递归 Subagent 与 BTW 线程）的累计总费用与定价覆盖率。
-    pub fn session_family_cost_coverage(
-        &self,
-        session_id: &str,
-    ) -> Result<SessionFamilyCostCoverage> {
+    /// 查询当前会话（含递归 Subagent 与 BTW 线程）按来源拆分的累计费用与定价覆盖率。
+    ///
+    /// 同一条 `usage_log` 行只归属一个来源（优先级：Main > Subagents > BTW），总计由三组求和派生。
+    pub fn session_family_cost_breakdown(&self, session_id: &str) -> Result<SessionCostBreakdown> {
         let (_, sub_ids) = load_subagent_tree(&self.conn, session_id)?;
         let (_, btw_ids) = load_btw_summary(&self.conn, session_id)?;
+        let sub_set: HashSet<&str> = sub_ids.iter().map(String::as_str).collect();
         let mut all_ids: Vec<&str> = Vec::with_capacity(1 + sub_ids.len() + btw_ids.len());
         let mut seen: HashSet<&str> = HashSet::with_capacity(1 + sub_ids.len() + btw_ids.len());
         push_unique_session(&mut all_ids, &mut seen, session_id);
@@ -238,31 +267,102 @@ impl Database {
         for id in &btw_ids {
             push_unique_session(&mut all_ids, &mut seen, id.as_str());
         }
-        let mut cov = SessionFamilyCostCoverage::default();
+        let mut breakdown = SessionCostBreakdown::default();
         for chunk in all_ids.chunks(IN_CHUNK_SIZE) {
             let placeholders = sql_placeholders(chunk.len());
             let sql = format!(
-                "SELECT COALESCE(SUM(total_cost_usd), 0.0), \
+                "SELECT session_id, \
+                        COALESCE(SUM(total_cost_usd), 0.0), \
                         COUNT(*), \
-                        COALESCE(SUM(CASE WHEN total_cost_usd IS NOT NULL THEN 1 ELSE 0 END), 0) \
-                 FROM usage_log WHERE session_id IN ({placeholders})"
+                        COUNT(total_cost_usd) \
+                 FROM usage_log \
+                 WHERE session_id IN ({placeholders}) \
+                 GROUP BY session_id"
             );
-            let (sum, reqs, priced): (f64, i64, i64) =
-                self.conn
-                    .query_row(&sql, params_from_iter(chunk.iter().copied()), |row| {
-                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                    })?;
-            if sum.is_finite() && sum > 0.0 {
-                cov.total_cost_usd += sum;
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(chunk.iter().copied()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, f64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (row_sid, sum, reqs, priced) = row?;
+                let bucket = if row_sid == session_id {
+                    &mut breakdown.main
+                } else if sub_set.contains(row_sid.as_str()) {
+                    &mut breakdown.subagents
+                } else {
+                    &mut breakdown.btw
+                };
+                if sum.is_finite() && sum > 0.0 {
+                    bucket.total_cost_usd += sum;
+                }
+                bucket.total_requests = bucket
+                    .total_requests
+                    .saturating_add(u64::try_from(reqs).unwrap_or(0));
+                bucket.priced_requests = bucket
+                    .priced_requests
+                    .saturating_add(u64::try_from(priced).unwrap_or(0));
             }
-            cov.total_requests = cov
-                .total_requests
-                .saturating_add(u64::try_from(reqs).unwrap_or(0));
-            cov.priced_requests = cov
-                .priced_requests
-                .saturating_add(u64::try_from(priced).unwrap_or(0));
         }
-        Ok(cov)
+        Ok(breakdown)
+    }
+
+    /// 给定一条 `usage_log.session_id`，向上反查所有费用受其影响的会话 ID（含自身、祖先子代理父会话与直接 BTW 父会话）。
+    pub fn affected_root_sessions_for_usage(&self, session_id: &str) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut queue = std::collections::VecDeque::new();
+        if seen.insert(session_id.to_string()) {
+            out.push(session_id.to_string());
+            queue.push_back((session_id.to_string(), 0usize));
+        }
+
+        // 先检查直接 BTW 父会话（与正向 `load_btw_summary` 单层语义对齐，若父会话也是子代理再继续向上）。
+        {
+            let mut btw_stmt = self.conn.prepare(
+                "SELECT parent_session_id FROM agent_btw_thread WHERE child_session_id = ?1",
+            )?;
+            let btw_parents =
+                btw_stmt.query_map(params![session_id], |row| row.get::<_, String>(0))?;
+            for parent in btw_parents {
+                let parent = parent?;
+                if seen.insert(parent.clone()) {
+                    out.push(parent.clone());
+                    queue.push_back((parent, 0));
+                }
+            }
+        }
+
+        // 递归沿 `agent_subagent.parent_session_id` 向上追溯，防环且深度上限 32（与 `load_subagent_tree` 一致）。
+        let mut sub_stmt = self
+            .conn
+            .prepare("SELECT parent_session_id FROM agent_subagent WHERE child_session_id = ?1")?;
+        while let Some((cur, depth)) = queue.pop_front() {
+            if depth >= 32 {
+                continue;
+            }
+            let parents = sub_stmt.query_map(params![cur], |row| row.get::<_, String>(0))?;
+            for parent in parents {
+                let parent = parent?;
+                if seen.insert(parent.clone()) {
+                    out.push(parent.clone());
+                    queue.push_back((parent, depth + 1));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 查询当前会话（含递归 Subagent 与 BTW 线程）的累计总费用与定价覆盖率。
+    pub fn session_family_cost_coverage(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionFamilyCostCoverage> {
+        Ok(self.session_family_cost_breakdown(session_id)?.total())
     }
 
     /// 查询当前会话（含递归 Subagent 与 BTW 线程）的累计总费用（USD）。
@@ -690,7 +790,7 @@ fn load_subagent_tree(
                SELECT child_session_id, status, 1
                FROM agent_subagent
                WHERE parent_session_id = ?1
-               UNION ALL
+               UNION
                SELECT a.child_session_id, a.status, t.depth + 1
                FROM agent_subagent a
                JOIN sub_tree t ON a.parent_session_id = t.child_session_id

@@ -98,6 +98,7 @@ fn apply_provider_headers_uses_parent_session_as_affinity_for_subagents() {
     let log = StreamLog {
         session_id: Some("ses_child_456".into()),
         parent_session: Some("ses_parent_123".into()),
+        on_usage_committed: None,
         ..StreamLog::default()
     };
 
@@ -133,6 +134,7 @@ fn apply_provider_headers_falls_back_to_request_id_for_stateless_calls() {
     let log = StreamLog {
         session_id: Some("   ".into()),
         parent_session: Some("".into()),
+        on_usage_committed: None,
         ..StreamLog::default()
     };
 
@@ -339,6 +341,7 @@ async fn opencode_go_responses_subagent_sends_parent_session_affinity() {
         kind: "subagent",
         session_id: Some("ses_go_child".into()),
         parent_session: Some("ses_go_parent".into()),
+        on_usage_committed: None,
         ..StreamLog::default()
     };
 

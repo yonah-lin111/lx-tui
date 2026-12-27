@@ -137,7 +137,101 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
             BlockButtonKind::Clean => "clean block",
             BlockButtonKind::Delete => "delete block",
         },
+        TooltipTarget::LxSessionCost(_) => "Session cost",
     }
+}
+
+/// 将已定价的微美元金额格式化为英文展示串（`$0.00` / `<$0.01` / `$n.mm`）。
+fn format_micro_usd_amount(micro_usd: u64) -> String {
+    if micro_usd == 0 {
+        "$0.00".to_string()
+    } else if micro_usd < 10_000 {
+        "<$0.01".to_string()
+    } else {
+        format!("${:.2}", micro_usd as f64 / 1_000_000.0)
+    }
+}
+
+/// 格式化单个费用来源桶（Main / Subagents / BTW）的金额与覆盖率文案（英文）。
+fn format_cost_bucket(bucket: crate::app::state::lx::chat::CostBucketStatus) -> (String, String) {
+    if bucket.total_requests == 0 {
+        return ("—".to_string(), "No requests".to_string());
+    }
+    let coverage = format!(
+        "{}/{} priced",
+        bucket.priced_requests, bucket.total_requests
+    );
+    if bucket.priced_requests == 0 {
+        return ("Unpriced".to_string(), coverage);
+    }
+    (format_micro_usd_amount(bucket.cost_micro_usd), coverage)
+}
+
+/// 生成 lx 右下角会话费用 hover tooltip 的多行英文明细（按 Main / Subagents / BTW 拆分）。
+///
+/// 窄屏下自动降级为紧凑格式；连紧凑格式都放不下完整金额时返回 `None`（宁隐不截断错误金额）。
+pub fn session_cost_tooltip_lines(
+    state: &AppState,
+    pane_id: crate::tiling::PaneId,
+    max_inner_width: usize,
+) -> Option<Vec<String>> {
+    let pane = state.pane_anywhere(pane_id)?;
+    let status = &pane.lx.chat.status;
+    let total_label = super::chat::session_cost_label(status.session_cost_micro_usd)?;
+    let breakdown = status.session_cost_breakdown;
+    let total_requests = status.session_cost_total_requests;
+    let priced_requests = status.session_cost_priced_requests.min(total_requests);
+
+    let (main_amt, main_cov) = format_cost_bucket(breakdown.main);
+    let (sub_amt, sub_cov) = format_cost_bucket(breakdown.subagents);
+    let (btw_amt, btw_cov) = format_cost_bucket(breakdown.btw);
+    let total_cov = if total_requests == 0 {
+        "No requests".to_string()
+    } else {
+        format!("{priced_requests}/{total_requests} priced")
+    };
+
+    // 标准对齐表：39 列左右，清晰对齐金额与覆盖率列。
+    let wide = vec![
+        format!("{:<24}{:>15}", "Session cost", total_label),
+        format!("{:<11}{:>10}  {:>16}", "Main", main_amt, main_cov),
+        format!("{:<11}{:>10}  {:>16}", "Subagents", sub_amt, sub_cov),
+        format!("{:<11}{:>10}  {:>16}", "BTW", btw_amt, btw_cov),
+        format!("{:<11}{:>28}", "Total", total_cov),
+    ];
+    let wide_max = wide
+        .iter()
+        .map(|l| unicode_width::UnicodeWidthStr::width(l.as_str()))
+        .max()
+        .unwrap_or(0);
+    if wide_max <= max_inner_width {
+        return Some(wide);
+    }
+
+    // 窄屏紧凑格式：简化列名但保留完整金额与覆盖率。
+    let compact_bucket = |name: &str, b: crate::app::state::lx::chat::CostBucketStatus| -> String {
+        if b.total_requests == 0 {
+            format!("{name} —")
+        } else if b.priced_requests == 0 {
+            format!("{name} Unpriced (0/{})", b.total_requests)
+        } else {
+            let amt = format_micro_usd_amount(b.cost_micro_usd);
+            format!("{name} {amt} ({}/{})", b.priced_requests, b.total_requests)
+        }
+    };
+    let compact = vec![
+        format!("Session cost {total_label}"),
+        compact_bucket("Main", breakdown.main),
+        compact_bucket("Sub", breakdown.subagents),
+        compact_bucket("BTW", breakdown.btw),
+        format!("Total {total_cov}"),
+    ];
+    let compact_max = compact
+        .iter()
+        .map(|l| unicode_width::UnicodeWidthStr::width(l.as_str()))
+        .max()
+        .unwrap_or(0);
+    (compact_max <= max_inner_width).then_some(compact)
 }
 
 /// 块命令面板条目（标签、预览）；标题带级别。

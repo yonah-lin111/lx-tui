@@ -169,6 +169,7 @@ pub(crate) fn finish_subagent_with_billing(
             changed_paths: payload.changed_paths,
             duration_ms: payload.duration_ms,
             body: payload.body,
+            output_truncated: false,
             delivered_at_ms: crate::db::now_ms(),
         });
     }

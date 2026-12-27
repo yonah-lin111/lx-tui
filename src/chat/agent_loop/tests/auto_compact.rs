@@ -571,6 +571,59 @@ async fn auto_compact_preserves_tail_fact_when_prior_summary_reduces_chunk_budge
     );
 }
 
+#[tokio::test]
+async fn hot_micro_compact_protects_current_turn_reads_while_cold_cache_clears_them() {
+    let mut ctx = main_context(250_000, None);
+    let mut items = vec![ModelItem::UserText("current turn".into())];
+    // 在当前用户轮中塞入 15 次大体积 `read`（约 225K tokens，足够超过 30K 阈值与 200K 软上限）。
+    for i in 0..15 {
+        let call_id = format!("read-cur-{i}");
+        items.push(ModelItem::AssistantToolCall {
+            call_id: call_id.clone(),
+            name: "read".into(),
+            input: serde_json::json!({"path": format!("f{i}.rs")}),
+            provider_metadata_json: None,
+        });
+        items.push(ModelItem::ToolResult {
+            call_id,
+            content: "r".repeat(60_000),
+            is_error: false,
+            images: Vec::new(),
+        });
+    }
+    *ctx.items_mut() = items;
+
+    let ttl_ms = 10 * 60 * 1_000;
+    let mut host = RecordingHost::default();
+    // 1. 热缓存软压力（空闲仅 10s，非 force）：本轮 `read` 全部受保护，不触发清理。
+    let cleared_hot = super::super::micro_compact::maybe_micro_compact(
+        &mut host,
+        &mut ctx,
+        Some(10_000),
+        ttl_ms,
+        false,
+    )
+    .await;
+    assert!(
+        !cleared_hot,
+        "hot soft pressure must protect current-turn read results"
+    );
+
+    // 2. 冷缓存路径（空闲 15 分钟 >= 10m TTL）：缓存已过期，旧 `read`（除最近 10 条）应被清理。
+    let cleared_cold = super::super::micro_compact::maybe_micro_compact(
+        &mut host,
+        &mut ctx,
+        Some(15 * 60 * 1_000),
+        ttl_ms,
+        false,
+    )
+    .await;
+    assert!(
+        cleared_cold,
+        "cold cache path should still clear older reads to save tokens"
+    );
+}
+
 #[test]
 fn pack_next_compact_chunk_keeps_tool_call_and_result_paired_and_bounds_oversized_unit() {
     use crate::chat::agent_loop::auto_compact::pack_next_compact_chunk;

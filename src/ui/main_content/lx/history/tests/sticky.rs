@@ -283,6 +283,7 @@ fn snapshot_normalizes_legacy_placeholders_for_binary_search() {
         changed_paths: Vec::new(),
         duration_ms: None,
         body: String::new(),
+        output_truncated: false,
         delivered_at_ms: 0,
     }];
     let mut first = message("user", "complete", vec![text_part("first")]);

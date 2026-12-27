@@ -787,3 +787,176 @@ fn session_family_cost_coverage_and_labels_distinguish_empty_unpriced_zero_and_p
         Some("$23.29")
     );
 }
+
+#[test]
+fn session_family_cost_breakdown_splits_main_subagents_and_btw_and_traces_ancestors() {
+    let (db, ws, root) = setup();
+    let model = ModelSnapshot {
+        provider: "google".into(),
+        model: "gemini-4-neon".into(),
+        variant: None,
+    };
+    let other = db
+        .begin_turn(&ws, None, "unrelated", &model)
+        .expect("other turn");
+
+    // 挂两层子代理（root -> child -> grandchild）与一个直接 BTW 线程。
+    let child = db
+        .begin_subagent_turn(
+            &ws,
+            &root.session_id,
+            AgentRole::Explorer,
+            "turing",
+            "explore",
+            &model,
+            Some(&root.assistant_message_id),
+        )
+        .expect("child subagent");
+    let grandchild = db
+        .begin_subagent_turn(
+            &ws,
+            &child.child_session_id,
+            AgentRole::Explorer,
+            "curie",
+            "deep explore",
+            &model,
+            Some(&child.child_assistant_id),
+        )
+        .expect("grandchild subagent");
+    let btw = db
+        .accept_btw_batch(
+            &ws,
+            &root.session_id,
+            &root.user_message_id,
+            "side question",
+            "sub-btw",
+            "why?",
+            &[BtwTargetSpec {
+                target_kind: "default".to_string(),
+                target_key: "default".to_string(),
+                agent_id: None,
+                source_child_session_id: None,
+                display_nickname: "lx".to_string(),
+                role_name: None,
+                model: model.clone(),
+            }],
+        )
+        .expect("btw thread");
+
+    // Main: 2 笔已定价（含 1 笔取消），合计 $29.113998。
+    insert_usage(
+        &db,
+        &ws,
+        &root.session_id,
+        UsagePurpose::Chat,
+        "gemini-4-neon",
+        10_000,
+        0,
+        0,
+        500,
+        Some(29.0211336),
+        100,
+    );
+    insert_usage(
+        &db,
+        &ws,
+        &root.session_id,
+        UsagePurpose::Chat,
+        "gemini-4-neon",
+        1_000,
+        0,
+        0,
+        100,
+        Some(0.0928644),
+        101,
+    );
+    // Subagents: child 1 笔未定价 + grandchild 1 笔已定价 $0.00（合法零价）。
+    insert_usage(
+        &db,
+        &ws,
+        &child.child_session_id,
+        UsagePurpose::Subagent,
+        "gemini-4-helium",
+        5_000,
+        0,
+        0,
+        200,
+        None,
+        110,
+    );
+    insert_usage(
+        &db,
+        &ws,
+        &grandchild.child_session_id,
+        UsagePurpose::Subagent,
+        "gemini-4-helium",
+        3_000,
+        0,
+        0,
+        100,
+        Some(0.0),
+        111,
+    );
+    // BTW: 1 笔 $0.05；无关根会话: 1 笔 $99.00（绝不可混入）。
+    insert_usage(
+        &db,
+        &ws,
+        &btw.thread.child_session_id,
+        UsagePurpose::Chat,
+        "gemini-4-neon",
+        800,
+        0,
+        0,
+        50,
+        Some(0.05),
+        120,
+    );
+    insert_usage(
+        &db,
+        &ws,
+        &other.session_id,
+        UsagePurpose::Chat,
+        "gemini-4-neon",
+        9_000,
+        0,
+        0,
+        900,
+        Some(99.0),
+        130,
+    );
+
+    let breakdown = db
+        .session_family_cost_breakdown(&root.session_id)
+        .expect("breakdown");
+    assert_eq!(breakdown.main.total_requests, 2);
+    assert_eq!(breakdown.main.priced_requests, 2);
+    assert!((breakdown.main.total_cost_usd - 29.113998).abs() < 1e-6);
+
+    assert_eq!(breakdown.subagents.total_requests, 2);
+    assert_eq!(breakdown.subagents.priced_requests, 1);
+    assert_eq!(breakdown.subagents.total_cost_usd, 0.0);
+
+    assert_eq!(breakdown.btw.total_requests, 1);
+    assert_eq!(breakdown.btw.priced_requests, 1);
+    assert!((breakdown.btw.total_cost_usd - 0.05).abs() < 1e-9);
+
+    let total = breakdown.total();
+    assert_eq!(total.total_requests, 5);
+    assert_eq!(total.priced_requests, 4);
+    assert!((total.total_cost_usd - 29.163998).abs() < 1e-6);
+
+    // 向上追溯：孙子代理入账影响 grandchild、child 与 root；BTW 入账影响 btw 与 root。
+    let affected_gc = db
+        .affected_root_sessions_for_usage(&grandchild.child_session_id)
+        .expect("affected gc");
+    assert!(affected_gc.contains(&grandchild.child_session_id));
+    assert!(affected_gc.contains(&child.child_session_id));
+    assert!(affected_gc.contains(&root.session_id));
+    assert!(!affected_gc.contains(&other.session_id));
+
+    let affected_btw = db
+        .affected_root_sessions_for_usage(&btw.thread.child_session_id)
+        .expect("affected btw");
+    assert!(affected_btw.contains(&btw.thread.child_session_id));
+    assert!(affected_btw.contains(&root.session_id));
+}

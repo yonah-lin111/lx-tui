@@ -456,3 +456,76 @@ fn deferred_mcp_mode_schema_and_plan_admission() {
         "non-read-only mcp_call must be blocked in Plan mode"
     );
 }
+
+#[test]
+fn plan_mode_inspect_command_distinguishes_shape_errors_from_policy_denials() {
+    use crate::chat::tools::{ToolErrorCode, ToolExecutionResult};
+    use crate::config::plan_mode::PlanModeConfig;
+
+    let root = std::env::temp_dir();
+    let mcp = crate::mcp::McpToolSnapshot::default();
+    let all = crate::chat::tools::turn_tools_with_subagents_for_model(
+        crate::chat::agent::ToolSurface::Main,
+        &mcp,
+        None,
+        None,
+    );
+    let mut req = bare_request();
+    req.tools = Arc::new(all);
+    let ctx = ModelContext::new(req.clone(), &root).with_work_mode(WorkMode::Plan, 1, Vec::new());
+
+    // A1: 缺子命令 / 选项占子命令位 -> InvalidArguments（不是 PermissionDenied）。
+    for args in [json!([]), json!(["--stat", "HEAD"]), json!(["--name-only"])] {
+        let res = check_tool_admission(
+            &ctx,
+            &call("inspect_command", json!({"program": "git", "args": args})),
+            Some(&mcp),
+        );
+        match res {
+            Some(ToolExecutionResult::Failed { code, message, .. }) => {
+                assert_eq!(code, ToolErrorCode::InvalidArguments, "msg: {message}");
+                assert!(message.contains("diff"), "expected example: {message}");
+            }
+            other => panic!("expected InvalidArguments, got {other:?}"),
+        }
+    }
+
+    // A2: 非白名单 git 子命令 -> PermissionDenied。
+    let denied = check_tool_admission(
+        &ctx,
+        &call(
+            "inspect_command",
+            json!({"program": "git", "args": ["config", "--get", "remote.origin.url"]}),
+        ),
+        Some(&mcp),
+    );
+    assert!(matches!(
+        denied,
+        Some(ToolExecutionResult::Failed {
+            code: ToolErrorCode::PermissionDenied,
+            ..
+        })
+    ));
+
+    // A2: 设置禁用 inspect_command 时优先策略拒绝（即便参数形状有误）。
+    let mut disabled_cfg = PlanModeConfig::default();
+    disabled_cfg.enabled_builtin_tools.remove("inspect_command");
+    let ctx_disabled = ModelContext::new(req, &root)
+        .with_work_mode(WorkMode::Plan, 1, Vec::new())
+        .with_plan_mode_config(Arc::new(disabled_cfg));
+    let denied_disabled = check_tool_admission(
+        &ctx_disabled,
+        &call(
+            "inspect_command",
+            json!({"program": "git", "args": ["--stat", "HEAD"]}),
+        ),
+        Some(&mcp),
+    );
+    assert!(matches!(
+        denied_disabled,
+        Some(ToolExecutionResult::Failed {
+            code: ToolErrorCode::PermissionDenied,
+            ..
+        })
+    ));
+}

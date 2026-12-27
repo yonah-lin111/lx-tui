@@ -1,7 +1,8 @@
 //! 第 2 层上下文治理：缓存感知 Micro-Compaction（零 LLM 成本旧工具输出清理）。
 //!
 //! 仅在「Prompt Cache 大概率已过期（空闲 ≥ 传输层自适应 TTL）且可回收 ≥ 20K tokens」
-//! 或「上下文突破软红线 `min(window * 65%, 200K)` 且可回收 ≥ 10K tokens」时一次性执行，
+//! 或「热缓存软压力（突破 `min(window * 65%, 200K)`，保护当前轮 `read` 且可回收 ≥ 30K tokens）」
+//! 或「`auto_compact` 强压兜底（`force_pressure_check` 且可回收 ≥ 10K tokens）」时执行，
 //! 避免高频改写消息前缀击穿高命中率的 Prompt Cache。
 //!
 //! 跨轮一致性不变量：
@@ -21,8 +22,10 @@ use super::{AgentHost, FALLBACK_CONTEXT_LIMIT_TOKENS};
 pub const MICRO_COMPACT_KEEP_RECENT_TOOL_CALLS: usize = 10;
 /// 空闲缓存过期路径触发所需的最小净回收 token 数。
 pub const MICRO_COMPACT_MIN_IDLE_SAVINGS_TOKENS: u64 = 20_000;
-/// 软上限压力路径触发所需的最小净回收 token 数。
-pub const MICRO_COMPACT_MIN_PRESSURE_SAVINGS_TOKENS: u64 = 10_000;
+/// 软上限热缓存压力路径触发所需的最小净回收 token 数（避免低收益频繁打碎热缓存前缀）。
+pub const MICRO_COMPACT_MIN_PRESSURE_SAVINGS_TOKENS: u64 = 30_000;
+/// `auto_compact` 强压兜底路径（`force_pressure_check`）的最小净回收 token 数。
+pub const MICRO_COMPACT_MIN_FORCE_SAVINGS_TOKENS: u64 = 10_000;
 /// 软上限比例（%）。
 pub const MICRO_COMPACT_SOFT_PERCENT: u64 = 65;
 /// 软上限封顶（针对 1M 等大窗口模型，避免拖到 650K 才开始清理）。
@@ -107,7 +110,29 @@ struct ClearCandidate {
 }
 
 /// 规划可清理的旧工具结果列表（纯函数，便于单测）。
-fn plan_candidates(items: &[ModelItem]) -> (Vec<ClearCandidate>, u64) {
+/// 查找当前真实用户轮在 `items` 中的起始索引（跳过合成 `<system-update>` 等注入消息）。
+fn last_real_user_index(context: &ModelContext) -> Option<usize> {
+    context
+        .items()
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(idx, item)| {
+            if context.synthetic_user_indices.contains(&idx) {
+                return None;
+            }
+            matches!(item, ModelItem::UserText(_) | ModelItem::UserContent { .. }).then_some(idx)
+        })
+}
+
+/// 扫描并收集本轮待清理候选与估算可回收 token 数（纯函数，无副作用）。
+///
+/// 若 `protect_reads_from` 为 `Some(start)`（热缓存软压力路径），跳过 `idx >= start` 的 `read` 结果，
+/// 避免把当前用户轮刚读完的源码清掉引发「失忆 → 重读」正反馈。
+fn plan_candidates(
+    items: &[ModelItem],
+    protect_reads_from: Option<usize>,
+) -> (Vec<ClearCandidate>, u64) {
     // 1. 建立 call_id -> tool_name 映射，并收集所有 ToolResult 索引。
     let mut call_names: HashMap<&str, &str> = HashMap::new();
     let mut result_indices: Vec<usize> = Vec::new();
@@ -147,6 +172,12 @@ fn plan_candidates(items: &[ModelItem]) -> (Vec<ClearCandidate>, u64) {
         }
         let tool_name = call_names.get(call_id.as_str()).copied().unwrap_or("tool");
         if is_micro_compact_exempt(tool_name) {
+            continue;
+        }
+        if let Some(turn_start) = protect_reads_from
+            && idx >= turn_start
+            && tool_name == "read"
+        {
             continue;
         }
         let spilled_path = extract_spilled_path(content);
@@ -249,11 +280,19 @@ pub(crate) async fn maybe_micro_compact<H: AgentHost>(
         return false;
     }
 
-    let (candidates, saved_tokens) = plan_candidates(context.items());
+    let hot_soft_pressure = under_pressure && !idle_expired && !force_pressure_check;
+    let protect_reads_from = if hot_soft_pressure {
+        last_real_user_index(context)
+    } else {
+        None
+    };
+    let (candidates, saved_tokens) = plan_candidates(context.items(), protect_reads_from);
     if candidates.is_empty() {
         return false;
     }
-    let min_savings = if under_pressure {
+    let min_savings = if force_pressure_check {
+        MICRO_COMPACT_MIN_FORCE_SAVINGS_TOKENS
+    } else if hot_soft_pressure {
         MICRO_COMPACT_MIN_PRESSURE_SAVINGS_TOKENS
     } else {
         MICRO_COMPACT_MIN_IDLE_SAVINGS_TOKENS

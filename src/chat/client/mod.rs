@@ -63,6 +63,29 @@ pub fn uncancellable() -> (watch::Sender<bool>, watch::Receiver<bool>) {
     watch::channel(false)
 }
 
+/// 账本落库成功后的实例级轻量通知回调（仅传已入账会话 ID，绝不序列化到请求或日志）。
+#[derive(Clone)]
+pub struct UsageCommittedNotifier(std::sync::Arc<dyn Fn(&str) + Send + Sync>);
+
+impl UsageCommittedNotifier {
+    pub fn new<F>(f: F) -> Self
+    where
+        F: Fn(&str) + Send + Sync + 'static,
+    {
+        Self(std::sync::Arc::new(f))
+    }
+
+    pub fn notify(&self, session_id: &str) {
+        (self.0)(session_id);
+    }
+}
+
+impl std::fmt::Debug for UsageCommittedNotifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UsageCommittedNotifier(..)")
+    }
+}
+
 /// 网络流的关联快照；由调用点构造，供日志与 payload 使用。
 #[derive(Debug, Clone)]
 pub struct StreamLog {
@@ -73,6 +96,8 @@ pub struct StreamLog {
     pub generation: Option<u64>,
     pub agent_id: Option<String>,
     pub parent_session: Option<String>,
+    /// 单次模型请求 usage 成功写入 `usage_log` 后触发的通知回调。
+    pub on_usage_committed: Option<UsageCommittedNotifier>,
 }
 
 impl Default for StreamLog {
@@ -85,6 +110,7 @@ impl Default for StreamLog {
             generation: None,
             agent_id: None,
             parent_session: None,
+            on_usage_committed: None,
         }
     }
 }

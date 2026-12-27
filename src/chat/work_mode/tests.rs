@@ -335,4 +335,22 @@ fn render_plan_review_superseded_context_wraps_system_tag() {
     assert!(plan_ctx.contains("disabled in Plan mode"));
     assert!(plan_ctx.contains("Q&A discussion converges"));
     assert!(plan_ctx.contains("proactively call `request_build`"));
+    assert!(plan_ctx.contains(
+        "Plan mode disables `exec_command` and `write_stdin`, even for read-only commands."
+    ));
+    assert!(plan_ctx.contains("`inspect_command`"));
+
+    // 当 inspect_command 在设置中被禁用时，Allowed actions 不再推荐 inspect_command。
+    let mut cfg = crate::config::plan_mode::PlanModeConfig::default();
+    cfg.enabled_builtin_tools.remove("inspect_command");
+    let snap = crate::mcp::McpToolSnapshot::default();
+    let disabled_ctx = render_plan_mode_context_with_tools(&[], &cfg, &snap);
+    let allowed_line = disabled_ctx
+        .lines()
+        .find(|line| line.starts_with("Allowed actions:"))
+        .expect("allowed actions line");
+    assert!(
+        !allowed_line.contains("inspect_command"),
+        "disabled inspect_command must not be recommended: {allowed_line}"
+    );
 }

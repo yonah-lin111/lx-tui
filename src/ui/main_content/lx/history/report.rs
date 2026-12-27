@@ -199,9 +199,20 @@ pub(super) fn measure(
     }
 }
 
-/// 标题行分段：方块 + 动词 + 状态（宽度不够时省略状态）。
+/// 标题行分段：三角标记 + 动词 + 状态（宽度不够时省略状态）。
+///
+/// 对后台 `Shell report`：汇报工具本身已成功投递，因此 `▲ Shell report` 保持工具绿；
+/// 命令非零退出或取消改为在右侧状态标签处以 `command failed`（红）/ `cancelled`（黄）显式注明。
 fn header_segments(report: &SubagentReportView, width: u16) -> Vec<Segment> {
-    let mark = report_mark(&report.status);
+    let is_shell = matches!(
+        report.background_kind(),
+        crate::chat::background_result::BackgroundResultKind::Shell
+    );
+    let mark = if is_shell {
+        StepMark::Done
+    } else {
+        report_mark(&report.status)
+    };
     let verb = match report.background_kind() {
         crate::chat::background_result::BackgroundResultKind::Shell => {
             text::agent::VERB_TOOL_SHELL_REPORT
@@ -211,15 +222,54 @@ fn header_segments(report: &SubagentReportView, width: u16) -> Vec<Segment> {
         }
         _ => text::agent::VERB_TOOL_SUBAGENT_REPORT,
     };
-    let title_style = verb_style(&report.status);
+    let title_style = if is_shell {
+        style::chat_tool_verb()
+    } else {
+        verb_style(&report.status)
+    };
     let mut header = vec![
         Segment::new(mark.segment(StepKind::Report, 0, false), title_style),
         Segment::new(format!("{verb} "), title_style),
     ];
-    let status = format!("{}{}", text::LX_CHAT_TOOL_STATUS_SEP, report.status);
-    let status_segment = Segment::new(status, style::agent_step_detail());
-    if segments_cols(&header) + status_segment.cols() <= usize::from(width) {
-        header.push(status_segment);
+    if is_shell
+        && let Some((badge_text, badge_style)) = match report.status.as_str() {
+            "failed" => Some((
+                text::agent::REPORT_SHELL_COMMAND_FAILED,
+                style::agent_fail(),
+            )),
+            "timed_out" => Some((text::agent::REPORT_SHELL_TIMED_OUT, style::agent_fail())),
+            "interrupted" => Some((text::agent::REPORT_SHELL_INTERRUPTED, style::agent_fail())),
+            "error" => Some((text::agent::REPORT_SHELL_PROCESS_ERROR, style::agent_fail())),
+            "cancelled" => Some((report.status.as_str(), style::agent_warn())),
+            _ => None,
+        }
+    {
+        let sep = Segment::new(
+            text::LX_CHAT_TOOL_STATUS_SEP.to_string(),
+            style::agent_step_detail(),
+        );
+        let badge = Segment::new(badge_text.to_string(), badge_style);
+        if segments_cols(&header) + sep.cols() + badge.cols() <= usize::from(width) {
+            header.push(sep);
+            header.push(badge);
+        }
+    } else {
+        let status = format!("{}{}", text::LX_CHAT_TOOL_STATUS_SEP, report.status);
+        let status_segment = Segment::new(status, style::agent_step_detail());
+        if segments_cols(&header) + status_segment.cols() <= usize::from(width) {
+            header.push(status_segment);
+        }
+    }
+    if report.output_truncated {
+        let trunc = format!(
+            "{}{}",
+            text::LX_CHAT_TOOL_STATUS_SEP,
+            text::agent::REPORT_OUTPUT_TRUNCATED
+        );
+        let trunc_segment = Segment::new(trunc, style::agent_step_detail());
+        if segments_cols(&header) + trunc_segment.cols() <= usize::from(width) {
+            header.push(trunc_segment);
+        }
     }
     header
 }

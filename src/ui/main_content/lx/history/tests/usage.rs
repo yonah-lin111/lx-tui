@@ -351,6 +351,7 @@ fn usage_card_renders_on_shell_and_report_messages_and_has_history() {
             changed_paths: Vec::new(),
             duration_ms: Some(100),
             body: "done".into(),
+            output_truncated: false,
             delivered_at_ms: 1,
         });
     let mut assistant_msg = message("assistant", "complete", vec![text_part("ack")]);

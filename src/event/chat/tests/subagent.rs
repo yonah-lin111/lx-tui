@@ -235,6 +235,7 @@ async fn wait_claims_the_report_exactly_once() {
         changed_paths: Vec::new(),
         duration_ms: Some(20),
         body: "the answer".into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     };
     {
@@ -318,6 +319,7 @@ async fn idle_parent_batches_pending_reports_into_one_turn() {
             changed_paths: Vec::new(),
             duration_ms: Some(20),
             body: body.into(),
+            output_truncated: false,
             delivered_at_ms: 1,
         };
         persistence
@@ -439,6 +441,7 @@ async fn queued_user_chat_wins_before_report_drain() {
         changed_paths: Vec::new(),
         duration_ms: Some(20),
         body: "answer".into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     };
     persistence

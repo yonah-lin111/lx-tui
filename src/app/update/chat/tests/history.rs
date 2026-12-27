@@ -284,6 +284,7 @@ fn report_more_click_adds_a_batch_and_whole_click_collapses() {
             .map(|index| format!("line {index}"))
             .collect::<Vec<_>>()
             .join("\n"),
+        output_truncated: false,
         delivered_at_ms: 1,
     });
     target.lx.chat.messages = vec![message];

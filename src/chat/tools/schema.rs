@@ -632,7 +632,7 @@ fn inspect_command_parameters_for(allowed: &std::collections::BTreeSet<String>) 
                     "type": "string",
                     "maxLength": super::inspect_command::MAX_INSPECT_ARG_CHARS
                 },
-                "description": "Structured argv list (for git: status, diff, log, show, rev-parse, ls-files, blame, query-only branch, worktree list; for find: no -exec/-delete/-ok)."
+                "description": "Structured argv list. Exclude the program name. For ls use [\"-la\"]; for git put the allowed subcommand first, e.g. [\"diff\", \"--stat\", \"HEAD\"] (allowed git: status, diff, log, show, rev-parse, ls-files, blame, query-only branch, worktree list; for find: no -exec/-delete/-ok)."
             },
             "cwd": {
                 "type": "string",

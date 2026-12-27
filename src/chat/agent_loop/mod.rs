@@ -1444,8 +1444,14 @@ where
                 .with_billing(billing)
                 .with_throughput(throughput);
         }
-        if let Some(code) = doom_loop.observe_step(&ready_for_context, &mut context) {
-            return failed_turn(code, usage, billing, throughput);
+        match doom_loop.observe_step(&ready_for_context, &mut context, executor.mcp_snapshot()) {
+            doom_loop::StepObservation::Continue => {}
+            doom_loop::StepObservation::Break(code) => {
+                return failed_turn(code, usage, billing, throughput);
+            }
+            doom_loop::StepObservation::Pause(reason) => {
+                return interrupted_turn_with_reason(reason, usage, billing, throughput);
+            }
         }
         // 未耗尽时把跨过 25% / 10% 阈值的提醒注入下一轮采样。
         if let Some(reminder) = budget_reminder {

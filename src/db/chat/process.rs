@@ -52,6 +52,8 @@ pub struct ProcessFinish<'a> {
     pub snapshot: OutputSnapshot<'a>,
     /// 单调修订号（必须大于已存值）。
     pub revision: i64,
+    /// 进程真实结束时刻（UTC 毫秒）；缺省回退写入时刻，首次落库后不再被后续快照覆写。
+    pub ended_at_ms: Option<i64>,
 }
 
 /// 登记一个新建进程（`state = starting`）。
@@ -64,6 +66,8 @@ pub struct NewProcess<'a> {
     pub command: &'a str,
     pub cwd: &'a Path,
     pub tty: bool,
+    /// 进程真实启动时刻（UTC 毫秒）；缺省回退写入时刻。
+    pub started_at_ms: Option<i64>,
 }
 
 /// 一次输出快照（受控、有界）。
@@ -110,7 +114,7 @@ impl Database {
                     new.command,
                     new.cwd.display().to_string(),
                     i64::from(new.tty),
-                    now_ms(),
+                    new.started_at_ms.unwrap_or_else(now_ms),
                 ],
             )
             .map_err(classify)?;
@@ -168,15 +172,19 @@ impl Database {
             stop_reason,
             snapshot,
             revision,
+            ended_at_ms,
         } = finish.clone();
         let workspace_external = self
             .workspace_external_id(workspace)?
             .ok_or(DbError::WorkspaceMissing)?;
         let updated = self.conn.execute(
             r#"UPDATE agent_process
-               SET state = ?1, exit_code = ?2, stop_reason = ?3,
+               SET state = CASE WHEN ended_at_ms IS NULL THEN ?1 ELSE state END,
+                   exit_code = CASE WHEN ended_at_ms IS NULL THEN ?2 ELSE exit_code END,
+                   stop_reason = CASE WHEN ended_at_ms IS NULL THEN ?3 ELSE stop_reason END,
                    output_tail = ?4, output_start = ?5, output_end = ?6,
-                   dropped_bytes = ?7, revision = ?8, ended_at_ms = ?9
+                   dropped_bytes = ?7, revision = ?8,
+                   ended_at_ms = COALESCE(ended_at_ms, ?9)
                WHERE runtime_epoch = ?10 AND process_session_id = ?11
                  AND revision < ?8
                  AND chat_session_id IN (
@@ -191,7 +199,7 @@ impl Database {
                 snapshot.output_end,
                 snapshot.dropped_bytes,
                 revision,
-                now_ms(),
+                ended_at_ms.unwrap_or_else(now_ms),
                 runtime_epoch,
                 i64::try_from(process_session_id).unwrap_or(i64::MAX),
                 workspace_external,

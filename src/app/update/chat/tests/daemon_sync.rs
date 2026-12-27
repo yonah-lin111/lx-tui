@@ -1156,3 +1156,90 @@ fn daemon_async_ask_survives_turn_settle_and_resolves_across_events_and_snapshot
     );
     assert!(target.lx.toast.is_some());
 }
+
+#[test]
+fn daemon_session_cost_changed_schedules_deduplicated_refresh_while_streaming() {
+    use crate::app::effects::Effect;
+
+    let mut state = ready_state("live-cost");
+    let pane = focus_pane(&state);
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.session_id = Some("sess-live-cost".into());
+        target.lx.chat.status.streaming = true;
+    }
+
+    // D1: 轮次仍在流式运行（未收到 SessionExecutionSettled）时收到 SessionCostChanged -> 立即入队 RefreshSessionCost。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1000,
+            event: DaemonEvent::SessionCostChanged {
+                session_id: "sess-live-cost".into(),
+            },
+        }]),
+    ));
+    let refresh_count = state
+        .effects
+        .iter()
+        .filter(|e| matches!(e, Effect::RefreshSessionCost { session_id } if session_id == "sess-live-cost"))
+        .count();
+    assert_eq!(refresh_count, 1);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::LoadChatSession { .. })),
+        "实时费用刷新不得触发整段历史重载"
+    );
+
+    // D3/D4/P3-3: 同一会话重复通知合并去重，不堆积重复查询且不再触发多余重绘。
+    assert!(!on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 2,
+            timestamp_ms: 1005,
+            event: DaemonEvent::SessionCostChanged {
+                session_id: "sess-live-cost".into(),
+            },
+        }]),
+    ));
+    let refresh_count_after = state
+        .effects
+        .iter()
+        .filter(|e| matches!(e, Effect::RefreshSessionCost { session_id } if session_id == "sess-live-cost"))
+        .count();
+    assert_eq!(refresh_count_after, 1);
+
+    // D5: 未绑定到任何打开窗格的无关会话不触发刷新。
+    assert!(!on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 3,
+            timestamp_ms: 1010,
+            event: DaemonEvent::SessionCostChanged {
+                session_id: "sess-unrelated".into(),
+            },
+        }]),
+    ));
+
+    // P1-2 (D7): SSE 重连 Connected 时，对未做完整重载的已绑定原生会话补刷费用。
+    state.effects.clear();
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Connected {
+            version_drift: false,
+            active: ActiveSessionsResponse {
+                seq: 3,
+                sessions: Vec::new(),
+            },
+        },
+    ));
+    assert!(
+        state.effects.iter().any(
+            |e| matches!(e, Effect::RefreshSessionCost { session_id } if session_id == "sess-live-cost")
+        ),
+        "reconnect must queue RefreshSessionCost for bound native session: {:?}",
+        state.effects
+    );
+}

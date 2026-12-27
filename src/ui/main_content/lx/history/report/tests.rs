@@ -12,6 +12,7 @@ fn report(body: &str) -> SubagentReportView {
         changed_paths: Vec::new(),
         duration_ms: Some(14_200),
         body: body.into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     }
 }
@@ -200,5 +201,84 @@ fn shell_report_renders_shell_verb_and_command_line() {
         header.contains(text::agent::VERB_TOOL_SHELL_REPORT),
         "{header}"
     );
+    assert!(
+        !header.contains(text::agent::REPORT_OUTPUT_TRUNCATED),
+        "{header}"
+    );
     assert_eq!(agent_line(&report), "shell · cargo test (exit 0)");
+
+    // 截断标志为 true 时，标题行展示英文短标识 Output truncated，且不改变行数。
+    let truncated = report.clone().with_output_truncated(true);
+    assert_eq!(rows(&truncated, 80, false, 0), rows(&report, 80, false, 0));
+    let trunc_header: String = header_segments(&truncated, 80)
+        .into_iter()
+        .map(|seg| seg.text)
+        .collect();
+    assert!(
+        trunc_header.contains(text::agent::REPORT_OUTPUT_TRUNCATED),
+        "{trunc_header}"
+    );
+
+    // 命令非零退出时，`▲ Shell report` 保持工具绿，右侧以红色 `command failed` 标识注明。
+    let failed_shell = SubagentReportView::shell_report(
+        43,
+        "cargo test (exit 101)".into(),
+        "failed".into(),
+        Some(1500),
+        "test result: FAILED.".into(),
+        2,
+    );
+    let segs = header_segments(&failed_shell, 80);
+    assert_eq!(
+        segs[0].style,
+        style::chat_tool_verb(),
+        "三角标记应保持工具绿"
+    );
+    assert_eq!(
+        segs[1].style,
+        style::chat_tool_verb(),
+        "Shell report 动词应保持工具绿"
+    );
+    assert!(
+        segs.iter()
+            .any(|seg| seg.text == text::agent::REPORT_SHELL_COMMAND_FAILED
+                && seg.style == style::agent_fail()),
+        "命令失败应在右侧以红色 command failed 标识注明：{segs:?}"
+    );
+
+    // P2-4: `timed_out` 与 `cancelled` 保留细分徽标，不误标为 `command failed`。
+    let timed_out_shell = SubagentReportView::shell_report(
+        44,
+        "cargo test".into(),
+        "timed_out".into(),
+        Some(120_000),
+        "partial".into(),
+        3,
+    );
+    let to_segs = header_segments(&timed_out_shell, 80);
+    assert_eq!(to_segs[1].style, style::chat_tool_verb());
+    assert!(
+        to_segs
+            .iter()
+            .any(|seg| seg.text == text::agent::REPORT_SHELL_TIMED_OUT
+                && seg.style == style::agent_fail()),
+        "timed_out 应展示红色 timed out 徽标：{to_segs:?}"
+    );
+
+    let cancelled_shell = SubagentReportView::shell_report(
+        45,
+        "cargo test".into(),
+        "cancelled".into(),
+        Some(2000),
+        "".into(),
+        4,
+    );
+    let cancel_segs = header_segments(&cancelled_shell, 80);
+    assert_eq!(cancel_segs[1].style, style::chat_tool_verb());
+    assert!(
+        cancel_segs
+            .iter()
+            .any(|seg| seg.text == "cancelled" && seg.style == style::agent_warn()),
+        "cancelled 应展示黄色 cancelled 徽标：{cancel_segs:?}"
+    );
 }

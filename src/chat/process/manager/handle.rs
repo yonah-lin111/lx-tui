@@ -283,8 +283,7 @@ impl ProcessHandle {
     /// 「最早的那一段」，卡片与面板预览就此冻结在旧内容上。
     pub(super) fn tail_text(&self) -> (String, u64, u64, u64) {
         let output = lock(&self.output);
-        let from = output.end().saturating_sub(MAX_MODEL_OUTPUT_BYTES as u64);
-        let read = output.read_from(from, MAX_MODEL_OUTPUT_BYTES, true);
+        let read = output.read_tail_line_aligned(MAX_MODEL_OUTPUT_BYTES);
         // 第 2、3 项是 `tail` 在**原始字节流**中的区间：落库要写真实偏移，
         // 不能拿 `tail.len()` 冒充（文本已剥离控制序列，长度与原始流无关）。
         (read.text, read.start, read.end, output.dropped_bytes())

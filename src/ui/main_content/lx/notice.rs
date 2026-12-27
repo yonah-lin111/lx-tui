@@ -324,6 +324,9 @@ pub(crate) fn format_interrupted_reason(raw_reason: Option<&str>) -> String {
         "step_limit" => {
             "Step limit reached — stopped after reaching the exploration budget".to_string()
         }
+        "repeated_read_no_progress" => {
+            "Paused after repeated reads without progress. Send a message to continue.".to_string()
+        }
         "process_exited" | "daemon_restarted" => {
             "Session interrupted — lx exited or restarted before this turn finished".to_string()
         }

@@ -334,7 +334,7 @@ fn parse_test_result_line(line: &str) -> Option<(bool, u64, u64, u64)> {
         before.split_whitespace().last()?.parse::<u64>().ok()
     };
     let passed = parse_metric(" passed;")?;
-    let failed = parse_metric(" failed;")?;
+    let failed = parse_metric(" failed;").or_else(|| parse_metric(" failed"))?;
     let ignored = parse_metric(" ignored").unwrap_or(0);
     Some((is_ok, passed, failed, ignored))
 }
@@ -366,7 +366,12 @@ pub(crate) fn summarize_shell_verification(
                 .to_string(),
         );
     }
-    if matches!(state, "failed" | "error") && exit_code.is_none() {
+    if state == "failed" && exit_code.is_none() {
+        return Some(
+            "Exit status unavailable; inspect command output before assuming success.".to_string(),
+        );
+    }
+    if state == "error" && exit_code.is_none() {
         return Some("command failed before producing an exit code.".to_string());
     }
 
@@ -390,6 +395,15 @@ pub(crate) fn summarize_shell_verification(
             let total_failed: u64 = parsed_suites.iter().map(|(_, _, f, _)| *f).sum();
             return Some(format!(
                 "warning: exit code 0, but {failed_suites} test suite(s) reported failures ({total_passed} passed, {total_failed} failed)."
+            ));
+        }
+        if let Some(failed_line) = test_result_lines
+            .iter()
+            .rev()
+            .find(|line| line.contains("FAILED"))
+        {
+            return Some(format!(
+                "warning: exit code 0, but test output reported failures ({failed_line})."
             ));
         }
         if !truncated
@@ -439,7 +453,7 @@ pub(crate) fn summarize_shell_verification(
         return Some(format!("compile/command error (exit {code}): {clipped}"));
     }
 
-    // 2. 其次识别测试失败列表（必须排在泛化 `error:` 之前，避免 Cargo 尾行 `error: test failed` 吞掉失败用例）。
+    // 2. 其次识别测试失败列表（必须排在链接器诊断与泛化 `error:` 之前，避免测试断言打印的链接错误或 Cargo 尾行吞掉失败用例）。
     let failed_tests: Vec<&str> = output
         .lines()
         .map(str::trim)
@@ -460,6 +474,57 @@ pub(crate) fn summarize_shell_verification(
         return Some(format!(
             "test failure (exit {code}): {} ({summary_tail})",
             failed_tests.join(", ")
+        ));
+    }
+    // 2b. `rtk cargo test` 等压缩输出可能省略 `test <name> ... FAILED`，保留 `test result: FAILED.` 与 `---- <name> stdout ----`。
+    if let Some(summary_tail) = test_result_lines
+        .iter()
+        .rev()
+        .find(|line| line.contains("FAILED"))
+        .copied()
+    {
+        let stdout_failed: Vec<&str> = output
+            .lines()
+            .map(str::trim)
+            .filter_map(|line| {
+                let rest = line.strip_prefix("---- ")?;
+                let name = rest.strip_suffix(" stdout ----")?;
+                let trimmed = name.trim();
+                (!trimmed.is_empty()).then_some(trimmed)
+            })
+            .take(6)
+            .collect();
+        if !stdout_failed.is_empty() {
+            return Some(format!(
+                "test failure (exit {code}): {} ({summary_tail})",
+                stdout_failed.join(", ")
+            ));
+        }
+        return Some(format!("test failure (exit {code}): {summary_tail}"));
+    }
+
+    // 2c. 识别链接器错误（macOS `ld:` / `clang: error: linker command failed` / `rust-lld: error:` / `undefined reference to`），
+    // 最多保留 2 条关键诊断以同时呈现缺失符号与内层链接器退出码。
+    let mut linker_lines: Vec<String> = Vec::new();
+    for line in output.lines().map(str::trim) {
+        let is_linker_diag = line.starts_with("ld: symbol(s) not found")
+            || line.starts_with("clang: error: linker command failed")
+            || line.starts_with("rust-lld: error:")
+            || line.contains("undefined reference to ");
+        if is_linker_diag {
+            let clipped: String = line.chars().take(160).collect();
+            if !linker_lines.contains(&clipped) {
+                linker_lines.push(clipped);
+                if linker_lines.len() >= 2 {
+                    break;
+                }
+            }
+        }
+    }
+    if !linker_lines.is_empty() {
+        return Some(format!(
+            "linker error (exit {code}): {}",
+            linker_lines.join(" | ")
         ));
     }
 

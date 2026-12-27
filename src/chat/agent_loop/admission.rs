@@ -15,7 +15,7 @@ use crate::chat::events::RequestPurpose;
 use crate::chat::tools::{
     APPLY_PATCH_TOOL, INSPECT_COMMAND_TOOL, ToolErrorCode, ToolExecutionResult, ToolFailure,
     is_mcp_tool_allowed_in_plan, is_mcp_tool_read_only, is_read_only_mcp_arguments,
-    parse_inspect_args_in_workspace,
+    parse_inspect_args_typed,
 };
 use crate::chat::work_mode::{WorkMode, is_path_allowed_in_plan};
 
@@ -187,12 +187,12 @@ fn check_plan_mode_admission(
                     "Tool 'inspect_command' is disabled in Plan mode settings.",
                 ));
             }
-            if let Err(msg) = parse_inspect_args_in_workspace(
+            if let Err(err) = parse_inspect_args_typed(
                 &call.arguments_json,
                 Some(&plan_cfg.inspect_programs),
                 Some(&context.cwd),
             ) {
-                return Some(deny(msg));
+                return Some(err.to_tool_failure().into_result(Vec::new()));
             }
             None
         }
@@ -364,6 +364,44 @@ fn validate_patch_paths_for_plan(
         }
     }
     None
+}
+
+/// 判断某次 MCP 调用（`mcp_call` 或 `mcp__*`）是否在当前快照中明确证实为只读。
+/// 未知或缺失快照时一律返回 `false`（按可能改变状态处理，绝不按工具名猜测）。
+pub(super) fn is_confirmed_read_only_mcp_call(
+    call: &ReadyToolCall,
+    live_mcp: Option<&crate::mcp::McpToolSnapshot>,
+) -> bool {
+    let Some(snap) = live_mcp else {
+        return false;
+    };
+    if call.name == crate::chat::tools::MCP_CALL_TOOL {
+        let Some(raw_target) = extract_json_field(&call.arguments_json, "tool") else {
+            return false;
+        };
+        let Some(entry) = crate::mcp::search::resolve_mcp_call_target(snap, &raw_target) else {
+            return false;
+        };
+        if !is_mcp_tool_read_only(entry) {
+            return false;
+        }
+        let target_args_json = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+            .ok()
+            .and_then(|v| v.get("arguments").cloned())
+            .and_then(|v| serde_json::to_string(&v).ok())
+            .unwrap_or_else(|| "{}".to_string());
+        return is_read_only_mcp_arguments(&entry.server, &entry.raw_name, &target_args_json)
+            .is_ok();
+    }
+    if call.name.starts_with("mcp__") {
+        let Some(entry) = snap.tools().iter().find(|t| t.qualified == call.name) else {
+            return false;
+        };
+        return is_mcp_tool_read_only(entry)
+            && is_read_only_mcp_arguments(&entry.server, &entry.raw_name, &call.arguments_json)
+                .is_ok();
+    }
+    false
 }
 
 fn deny(message: impl Into<String>) -> ToolExecutionResult {

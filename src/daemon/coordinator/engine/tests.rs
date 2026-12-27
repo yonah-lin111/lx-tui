@@ -123,6 +123,10 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
             exit_code: Some(0),
             duration_ms: Some(1500),
             output: "ok".into(),
+            output_start: 0,
+            output_end: 0,
+            dropped_bytes: 0,
+            output_truncated: false,
             completed_at_ms: 2_000,
         });
     pane_lifecycle::cleanup_idle_virtual_panes(
@@ -347,6 +351,10 @@ async fn drain_daemon_background_reports_wakes_idle_session_with_pending_shell_r
             exit_code: Some(0),
             duration_ms: Some(120),
             output: "done".into(),
+            output_start: 0,
+            output_end: 0,
+            dropped_bytes: 0,
+            output_truncated: false,
             completed_at_ms: 1_000,
         });
     state

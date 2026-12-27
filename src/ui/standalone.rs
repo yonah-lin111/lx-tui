@@ -8,7 +8,7 @@ use ratatui::layout::Rect;
 use crate::app::state::AppState;
 use crate::config::Config;
 use crate::ui::layout::ViewLayout;
-use crate::ui::{self, main_content, overlay, toast};
+use crate::ui::{self, main_content, overlay, toast, tooltip};
 
 /// 独立 `lx` 窗口无工作区三栏外框时的最小可用尺寸。
 pub(crate) const MIN_WIDTH: u16 = 8;
@@ -77,8 +77,9 @@ pub(crate) fn render(
     .map(|(row, col)| (area.x.saturating_add(col), area.y.saturating_add(row)));
 
     // 模态浮层晚于对话页绘制；浮层打开时硬件光标归浮层输入框。
-    let overlay_cursor = overlay::render(frame, area, state);
     let view = view(area);
+    let tooltip_area = tooltip::render(frame, area, state, &view);
+    let overlay_cursor = overlay::render(frame, area, state);
     let rects = [(pane_id, area)];
     let toast_area = toast::render(frame, area, state, &view, &rects, config);
 
@@ -87,8 +88,9 @@ pub(crate) fn render(
         None => lx_cursor,
     };
     if let Some(position) = cursor.filter(|position| {
-        !toast_area
-            .iter()
+        !tooltip_area
+            .into_iter()
+            .chain(toast_area)
             .any(|box_area| box_area.contains((*position).into()))
     }) {
         frame.set_cursor_position(position);

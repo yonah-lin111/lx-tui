@@ -158,6 +158,7 @@ async fn execute_recap_stream(
     let stream_log = client::StreamLog {
         kind: "recap",
         session_id,
+        on_usage_committed: cost_sender.map(super::usage_committed_notifier),
         ..client::StreamLog::default()
     };
     let idle_timeout =

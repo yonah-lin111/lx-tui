@@ -488,6 +488,89 @@ async fn running_limit_returns_resource_limit_without_killing_services() {
     manager.shutdown().await;
 }
 
+#[test]
+fn tail_text_aligns_leading_partial_line_when_truncated() {
+    use super::handle::ProcessHandle;
+    use crate::chat::process::output::{MAX_MODEL_OUTPUT_BYTES, OutputSource};
+
+    let handle = ProcessHandle::new(
+        1,
+        "call-tail".into(),
+        "cargo test".into(),
+        "/tmp".into(),
+        false,
+        1_000,
+        None,
+    );
+    // 写入超过 50 KiB 的多行输出，保证尾部切片起点落在某一行中间。
+    let mut payload = String::new();
+    for i in 0..2_000 {
+        payload.push_str(&format!("referenced from: line-{i:04}-padding-content\n"));
+    }
+    assert!(payload.len() > MAX_MODEL_OUTPUT_BYTES + 4096);
+    handle.push_output(OutputSource::Stdout, payload.as_bytes());
+
+    let (tail, start, end, dropped) = handle.tail_text();
+    assert!(start > 0, "tail window should skip prefix bytes");
+    assert_eq!(end, payload.len() as u64);
+    assert_eq!(dropped, 0, "below 256 KiB ring capacity, dropped stays 0");
+    assert!(
+        tail.starts_with("referenced from: line-"),
+        "must not start with mid-line fragment like 'nced from:', got: {:?}",
+        tail.lines().next()
+    );
+
+    // P1-3: 超长单行末尾带空行 `\n\n` 时不得把整条 50 KiB 内容行丢弃。
+    let long_handle = ProcessHandle::new(
+        2,
+        "call-long-single".into(),
+        "echo long".into(),
+        "/tmp".into(),
+        false,
+        1_000,
+        None,
+    );
+    let mut long_line = "x".repeat(MAX_MODEL_OUTPUT_BYTES + 2048);
+    long_line.push_str("\n\n");
+    long_handle.push_output(OutputSource::Stdout, long_line.as_bytes());
+    let (long_tail, long_start, long_end, _) = long_handle.tail_text();
+    assert!(long_start > 0);
+    assert_eq!(long_end, long_line.len() as u64);
+    assert!(
+        long_tail.trim().len() > 1000,
+        "overlong single line with trailing blank line must not be dropped: len={}",
+        long_tail.len()
+    );
+
+    // P1-3: 含 ANSI 转义序列时，`start` 必须推进真实原始字节偏移而非清洗后文本下标。
+    let ansi_handle = ProcessHandle::new(
+        3,
+        "call-ansi".into(),
+        "cargo test".into(),
+        "/tmp".into(),
+        false,
+        1_000,
+        None,
+    );
+    let mut ansi_payload = String::new();
+    for i in 0..2_000 {
+        ansi_payload.push_str(&format!("\x1b[31mline-{i:04}-payload-content\x1b[0m\n"));
+    }
+    assert!(ansi_payload.len() > MAX_MODEL_OUTPUT_BYTES + 4096);
+    ansi_handle.push_output(OutputSource::Stdout, ansi_payload.as_bytes());
+    let (ansi_tail, ansi_start, ansi_end, _) = ansi_handle.tail_text();
+    assert_eq!(ansi_end, ansi_payload.len() as u64);
+    assert!(
+        ansi_payload.as_bytes()[ansi_start as usize - 1] == b'\n',
+        "raw start offset must land right after a raw newline byte"
+    );
+    assert!(
+        ansi_tail.starts_with("line-"),
+        "ansi-stripped aligned line must start cleanly, got: {:?}",
+        ansi_tail.lines().next()
+    );
+}
+
 #[tokio::test]
 async fn output_events_fire_once_per_process_until_acknowledged() {
     let dir = TempDir::new("events");

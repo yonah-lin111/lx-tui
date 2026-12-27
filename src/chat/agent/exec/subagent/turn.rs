@@ -169,6 +169,7 @@ impl ExecSubagentPool {
                     session_id: Some(child_session_id.clone()),
                     agent_id: Some(agent_id.clone()),
                     parent_session: Some(parent_session_id),
+                    on_usage_committed: None,
                     ..crate::chat::client::StreamLog::default()
                 };
                 async move {

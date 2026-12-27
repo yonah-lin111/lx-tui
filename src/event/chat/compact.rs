@@ -435,6 +435,7 @@ async fn run_compact(
         },
         pane: Some(request.pane.raw()),
         session_id: Some(request.session_id.clone()),
+        on_usage_committed: cost_sender.map(super::usage_committed_notifier),
         ..crate::chat::client::StreamLog::default()
     };
     let summary = match run_one_shot_text_stream(

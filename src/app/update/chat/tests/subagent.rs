@@ -110,6 +110,7 @@ fn set_subagent_list_is_idempotent_and_keeps_local_runs() {
                 changed_paths: Vec::new(),
                 duration_ms: Some(1_000),
                 body: "done".into(),
+                output_truncated: false,
                 delivered_at_ms: 2_000,
             }
             .to_json(),

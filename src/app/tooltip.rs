@@ -116,6 +116,8 @@ pub enum TooltipTarget {
         line: usize,
         button: BlockButtonKind,
     },
+    /// lx 底部状态行右侧会话累计费用金额（悬停展示 Main / Subagents / BTW 构成与计价覆盖率）。
+    LxSessionCost(crate::tiling::PaneId),
 }
 
 /// Todo 工具栏按钮（渲染几何与命中、tooltip 目标共用一份定义）。

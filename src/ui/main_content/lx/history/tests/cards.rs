@@ -15,6 +15,7 @@ fn lx_with_report(body: &str) -> Lx {
         changed_paths: Vec::new(),
         duration_ms: Some(1_000),
         body: body.into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     });
     lx_with(vec![message])
@@ -337,6 +338,7 @@ fn agent_link_wins_over_the_whole_card_fold_region() {
         changed_paths: Vec::new(),
         duration_ms: Some(1_000),
         body: "line one\nline two\nline three\nline four".into(),
+        output_truncated: false,
         delivered_at_ms: 1,
     };
     let mut call = finished_command("ignored", "");
