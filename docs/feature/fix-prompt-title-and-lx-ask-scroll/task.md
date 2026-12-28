@@ -1,6 +1,6 @@
 # 任务清单：修复 Prompt `/title` 生成失败链路、`lx` `ask` 面板滚轮与 Daemon 自动生成会话标题
 
-- 状态：**实施中（工作包 A、B 已完成）**
+- 状态：**已完成（工作包 A、B、C 全部实施并通过定向单测与静态检查，待合并）**
 - 对应设计文档：[`design.md`](./design.md)
 - 基线：`dev` @ `40aebf80`
 - 勾选口径：`[x]` 仅表示已实际完成并核验的事项；`[ ]` 表示待审批后实施的计划项。
@@ -83,20 +83,20 @@
 
 ### C1. 先补复现测试（Red）
 
-- [ ] **C1.1 (`src/event/chat/title/tests.rs`)**：补充以下单元测试：
+- [x] **C1.1 (`src/event/chat/title/tests.rs`)**：补充以下单元测试：
   - `handle_session_title_generated_persisted_reports_db_update_and_skips_fallback_and_manual_rename`：验证① 正常生成落库时返回 `Some(new_title)`（即使本地无匹配窗格 `changed == false` 仍返回 `Some(new_title)`）；② `title == None` 走 `initial_title` fallback 时返回 `None`；③ DB 已被手动 `/rename` 时返回 `None` 且不覆盖 DB。
-- [ ] **C1.2 (`src/daemon/coordinator/tests.rs`)**：补充单元测试：
+- [x] **C1.2 (`src/daemon/coordinator/tests.rs`)**：补充单元测试：
   - `notify_session_title_updated_updates_live_title_and_publishes_metadata_event`：验证活跃 run 的 `live.title` 更新为新标题，总线发布 `DaemonEvent::SessionMetadataChanged { title: Some(new_title), updated_at_ms: None, .. }`。
-- [ ] **C1.3 (`src/daemon/coordinator/engine/tests.rs`)**：补充单元测试：
+- [x] **C1.3 (`src/daemon/coordinator/engine/tests.rs`)**：补充单元测试：
   - `daemon_title_generated_event_persists_and_broadcasts_only_when_db_matches`：验证 `handle_app_event` 处理 `AppEvent::TitleGenerated(TitleGeneratedEvent::Session { .. })` 时，匹配初始标题则落库并广播 `SessionMetadataChanged`；若用户期间已手动重命名或生成失败（`title: None`），则不广播覆盖。
 
 ### C2. 生产代码修复
 
-- [ ] **C2.1 (`src/event/chat/title.rs`, `src/event/chat/mod.rs`)**：
+- [x] **C2.1 (`src/event/chat/title.rs`, `src/event/chat/mod.rs`)**：
   - 新增并导出 `handle_session_title_generated_persisted(...) -> (bool, Option<String>)`，保留 `handle_session_title_generated` 为薄封装。
-- [ ] **C2.2 (`src/daemon/coordinator.rs`)**：
+- [x] **C2.2 (`src/daemon/coordinator.rs`)**：
   - 在 `SessionCoordinator` 新增 `notify_session_title_updated(&self, workspace: &Path, session_id: &str, title: &str)`，同步活跃 `run.live.title` 并发布 `DaemonEvent::SessionMetadataChanged`。
-- [ ] **C2.3 (`src/daemon/coordinator/engine.rs`)**：
+- [x] **C2.3 (`src/daemon/coordinator/engine.rs`)**：
   - 在 `handle_start_turn`（`chat::pump_chat_streams` 之后）与主循环 `tick.tick()`（`chat::pump_chat_streams` 之后）调用 `chat::apply_title_effects(state, ev_tx)`。
   - 在 `AppEvent::TitleGenerated` 分支改用 `handle_session_title_generated_persisted`，仅当 `persisted_title` 为 `Some(new_title)` 时调用 `coordinator.notify_session_title_updated(&workspace, &session_id, &new_title)`。
 

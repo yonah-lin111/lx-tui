@@ -162,6 +162,43 @@ pub fn handle_title_generated(
     }
 }
 
+/// 处理新会话后台自动标题生成完成事件，同时返回是否真正通过 DB 防覆盖校验落库了新标题。
+///
+/// Daemon 仅在第二项返回 `Some(new_title)` 时向已连接终端广播 `SessionMetadataChanged`：
+/// - 即使 Daemon 侧虚拟窗格已释放，只要 DB 匹配更新成功仍能通知客户端刷新；
+/// - 若生成失败走 `initial_title` 兜底或因用户手动改名被 DB 拒写，返回 `None` 绝不广播覆盖。
+pub fn handle_session_title_generated_persisted(
+    state: &mut AppState,
+    persistence: &Persistence,
+    workspace: &Path,
+    session_id: &str,
+    initial_title: &str,
+    title: Option<&str>,
+) -> (bool, Option<String>) {
+    // 1. 内存级校验：若已不在 pending 集合中，说明用户期间手动改过名或已删除会话。
+    if !update::take_pending_session_title(state, session_id) {
+        return (false, None);
+    }
+    let Some(new_title) = title.filter(|value| !value.trim().is_empty()) else {
+        // 模型失败或拒答被过滤时，仅在本地回退使用首轮干净预览标题更新窗格顶边框胶囊，不落库也不广播。
+        let changed = title::parse_generated_title(initial_title).is_some_and(|fallback| {
+            update::apply_generated_session_title(state, session_id, &fallback)
+        });
+        return (changed, None);
+    };
+    // 2. 数据库级校验：仅当当前标题仍等于首轮初始兜底标题时更新。
+    if !persistence.rename_chat_session_if_title_matches(
+        workspace,
+        session_id,
+        initial_title,
+        new_title,
+    ) {
+        return (false, None);
+    }
+    let changed = update::apply_generated_session_title(state, session_id, new_title);
+    (changed, Some(new_title.to_string()))
+}
+
 /// 处理新会话后台自动标题生成完成事件（双重防覆盖校验后静默落库并更新 `/resume` 列表与顶边框胶囊）。
 pub fn handle_session_title_generated(
     state: &mut AppState,
@@ -171,27 +208,15 @@ pub fn handle_session_title_generated(
     initial_title: &str,
     title: Option<&str>,
 ) -> bool {
-    // 1. 内存级校验：若已不在 pending 集合中，说明用户期间手动改过名或已删除会话。
-    if !update::take_pending_session_title(state, session_id) {
-        return false;
-    }
-    let Some(new_title) = title.filter(|value| !value.trim().is_empty()) else {
-        // 模型失败或拒答被过滤时，回退使用首轮干净预览标题更新窗格顶边框胶囊。
-        if let Some(fallback) = title::parse_generated_title(initial_title) {
-            return update::apply_generated_session_title(state, session_id, &fallback);
-        }
-        return false;
-    };
-    // 2. 数据库级校验：仅当当前标题仍等于首轮初始兜底标题时更新。
-    if !persistence.rename_chat_session_if_title_matches(
+    handle_session_title_generated_persisted(
+        state,
+        persistence,
         workspace,
         session_id,
         initial_title,
-        new_title,
-    ) {
-        return false;
-    }
-    update::apply_generated_session_title(state, session_id, new_title)
+        title,
+    )
+    .0
 }
 
 /// 处理 Prompt 模板块 `/title` 生成完成事件。

@@ -771,3 +771,145 @@ fn steer_cancel_before_step_boundary_prevents_delivery() {
     assert!(delivered.is_empty(), "已撤销的 steer 绝不能被投递给模型");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn daemon_title_generated_event_persists_and_broadcasts_only_when_db_matches() {
+    use crate::daemon::bus::decode_sse_data;
+    use crate::daemon::protocol::DaemonEvent;
+
+    let dir = std::env::temp_dir().join(format!(
+        "lx-engine-title-broadcast-{}-{}",
+        std::process::id(),
+        crate::db::now_ms()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    let db_path = dir.join("test.db");
+    let db = Database::open(&db_path).expect("open db");
+    let model = crate::db::chat::ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: None,
+    };
+    let committed = db
+        .begin_turn(&dir, None, "Initial daemon session prompt", &model)
+        .expect("begin turn");
+    let mut persistence = Persistence::with_database_at(db, db_path.clone());
+    let mut state = AppState::standalone_lx();
+    let root_pane = state.active_tab().layout.focus();
+    let mut streams = ChatStreams::default();
+    let (ev_tx, _ev_rx) = mpsc::unbounded_channel();
+    let coordinator = SessionCoordinator::new(
+        db_path.clone(),
+        crate::daemon::bus::EventFeed::with_capacity(32),
+    );
+    let (mut sub, _) = coordinator.bus().subscribe(1, "fp");
+    let mut session_panes = HashMap::new();
+    let mut steer_rxs = HashMap::new();
+
+    // 1. 匹配初始标题：落库并广播 SessionMetadataChanged
+    state
+        .pending_session_titles
+        .insert(committed.session_id.clone());
+    handle_engine_event(
+        &mut state,
+        &mut streams,
+        &mut persistence,
+        &ev_tx,
+        &coordinator,
+        &mut session_panes,
+        &mut steer_rxs,
+        root_pane,
+        AppEvent::TitleGenerated(chat::TitleGeneratedEvent::Session {
+            workspace: dir.clone(),
+            session_id: committed.session_id.clone(),
+            initial_title: "Initial daemon session prompt".into(),
+            title: Some("Daemon Generated Title".into()),
+        }),
+    );
+    let frame = sub.recv().await.expect("metadata frame");
+    let env = decode_sse_data(frame.trim()).expect("metadata env");
+    assert!(matches!(
+        env.event,
+        DaemonEvent::SessionMetadataChanged {
+            ref session_id,
+            title: Some(ref t),
+            updated_at_ms: None,
+            ..
+        } if session_id == &committed.session_id && t == "Daemon Generated Title"
+    ));
+
+    // 2. 生成失败（title: None）：不广播
+    let seq_after_first = coordinator.bus().current_seq();
+    let committed2 = persistence
+        .database()
+        .expect("db")
+        .begin_turn(&dir, None, "Second session prompt", &model)
+        .expect("begin turn 2");
+    state
+        .pending_session_titles
+        .insert(committed2.session_id.clone());
+    handle_engine_event(
+        &mut state,
+        &mut streams,
+        &mut persistence,
+        &ev_tx,
+        &coordinator,
+        &mut session_panes,
+        &mut steer_rxs,
+        root_pane,
+        AppEvent::TitleGenerated(chat::TitleGeneratedEvent::Session {
+            workspace: dir.clone(),
+            session_id: committed2.session_id.clone(),
+            initial_title: "Second session prompt".into(),
+            title: None,
+        }),
+    );
+    assert_eq!(
+        coordinator.bus().current_seq(),
+        seq_after_first,
+        "生成失败（title: None）不得广播 SessionMetadataChanged"
+    );
+
+    // 3. 用户期间已手动重命名：不覆盖 DB 且不广播
+    persistence
+        .database()
+        .expect("db")
+        .rename_chat_session(&dir, &committed2.session_id, "User Renamed")
+        .expect("manual rename");
+    state
+        .pending_session_titles
+        .insert(committed2.session_id.clone());
+    handle_engine_event(
+        &mut state,
+        &mut streams,
+        &mut persistence,
+        &ev_tx,
+        &coordinator,
+        &mut session_panes,
+        &mut steer_rxs,
+        root_pane,
+        AppEvent::TitleGenerated(chat::TitleGeneratedEvent::Session {
+            workspace: dir.clone(),
+            session_id: committed2.session_id.clone(),
+            initial_title: "Second session prompt".into(),
+            title: Some("Stale Auto Title".into()),
+        }),
+    );
+    assert_eq!(
+        coordinator.bus().current_seq(),
+        seq_after_first,
+        "手动重命名后后台标题返回不得广播覆盖"
+    );
+    let sessions = persistence
+        .database()
+        .expect("db")
+        .list_chat_sessions(&dir, 0, 10)
+        .expect("list");
+    let target = sessions
+        .iter()
+        .find(|s| s.external_id == committed2.session_id)
+        .expect("session2");
+    assert_eq!(target.title, "User Renamed");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

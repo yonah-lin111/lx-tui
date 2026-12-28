@@ -667,6 +667,27 @@ impl SessionCoordinator {
         }
     }
 
+    /// 后台自动标题落库成功后同步活跃 run 的内存标题并广播 `SessionMetadataChanged`（不刷新 `updated_at_ms`）。
+    pub fn notify_session_title_updated(&self, workspace: &Path, session_id: &str, title: &str) {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Ok(mut st) = self.inner.state.lock()
+            && let Some(run) = st.active.get_mut(session_id)
+        {
+            run.live.title = trimmed.to_string();
+        }
+        let _ = self.inner.bus.publish(DaemonEvent::SessionMetadataChanged {
+            session_id: session_id.to_string(),
+            workspace: workspace.to_string_lossy().into_owned(),
+            title: Some(trimmed.to_string()),
+            is_favorite: None,
+            favorited_at_ms: None,
+            updated_at_ms: None,
+        });
+    }
+
     /// 广播自动压缩或轻量工具清理卡片更新，供已附着 TUI 实时展示并同步 revision / 上下文占用。
     pub fn emit_compact_notice_updated(
         &self,
