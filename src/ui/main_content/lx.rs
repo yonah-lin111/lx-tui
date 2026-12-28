@@ -381,7 +381,7 @@ pub(crate) fn ask_hit(
     ask::hit(area, lx, column, row)
 }
 
-/// `ask` 面板滚轮分区；指针在面板外为 None（事件层据此决定是否吞掉）。
+/// `ask` 面板滚轮分区；指针在面板外为 None（事件层按区域继续路由到可见历史区，仍阻断穿透到底部隐藏输入框）。
 pub(crate) fn ask_wheel_zone(
     area: Rect,
     lx: &Lx,

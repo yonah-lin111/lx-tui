@@ -298,3 +298,83 @@ async fn async_ask_broadcasts_and_hydrates_snapshot() {
 
     let _ = std::fs::remove_dir_all(db_path.parent().expect("parent"));
 }
+
+#[tokio::test]
+async fn notify_session_title_updated_updates_live_title_and_publishes_metadata_event() {
+    let db_path = temp_db_path("notify_title");
+    let coord = SessionCoordinator::new(db_path.clone(), EventFeed::default());
+    let (mut sub, _) = coord.bus().subscribe(1, "fp");
+    let ws = Path::new("/tmp/ws-notify-title");
+
+    // 启动活跃 run，验证 live.title 同步刷新
+    let _ = coord
+        .begin_run_with_reports(
+            "sess-title".into(),
+            ws.to_string_lossy().into_owned(),
+            "Initial fallback".into(),
+            "u1".into(),
+            "hello".into(),
+            Vec::new(),
+            None,
+            None,
+            "a1".into(),
+            1,
+            None,
+            1000,
+            crate::daemon::protocol::ClientTurnEnv {
+                workspace: ws.to_path_buf(),
+                cwd: ws.to_path_buf(),
+                entry_mode: "native".into(),
+                sandbox_allow_all: false,
+                work_mode: crate::chat::work_mode::WorkMode::Build,
+                ..Default::default()
+            },
+            false,
+        )
+        .expect("begin run");
+    // 消耗 SessionExecutionStarted 帧
+    let _ = sub.recv().await.expect("started frame");
+
+    coord.notify_session_title_updated(ws, "sess-title", "Generated Title");
+
+    let snap = coord.session_snapshot("sess-title");
+    assert_eq!(
+        snap.live.as_ref().map(|l| l.title.as_str()),
+        Some("Generated Title"),
+        "活跃 run 的 live.title 应同步更新"
+    );
+
+    let frame = sub.recv().await.expect("metadata frame");
+    let env = decode_sse_data(frame.trim()).expect("metadata env");
+    assert!(matches!(
+        env.event,
+        DaemonEvent::SessionMetadataChanged {
+            ref session_id,
+            title: Some(ref t),
+            updated_at_ms: None,
+            ..
+        } if session_id == "sess-title" && t == "Generated Title"
+    ));
+
+    // 并发 /rename 后 DB 标题已变更：notify_session_title_updated 必须放弃过期覆写与广播
+    let db = Database::open(&db_path).expect("open db");
+    let model = ModelSnapshot {
+        provider: "p".into(),
+        model: "m".into(),
+        variant: None,
+    };
+    let committed = db
+        .begin_turn(ws, None, "Initial prompt", &model)
+        .expect("begin turn");
+    db.rename_chat_session(ws, &committed.session_id, "Manual Winner")
+        .expect("manual rename");
+    let seq_before = coord.bus().current_seq();
+    coord.notify_session_title_updated(ws, &committed.session_id, "Stale Auto Title");
+    assert_eq!(
+        coord.bus().current_seq(),
+        seq_before,
+        "DB 已被并发 /rename 覆写时，notify_session_title_updated 不得再广播过期自动标题"
+    );
+
+    let _ = std::fs::remove_dir_all(db_path.parent().expect("parent"));
+}

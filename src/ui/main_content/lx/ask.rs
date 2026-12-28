@@ -546,7 +546,7 @@ fn preview_window_from_layout(lay: &AskLayout) -> Option<(usize, usize, usize)> 
 }
 
 /// 滚轮分区：落在独立预览区返回 [`AskWheelZone::Preview`]，其余面板内区域返回
-/// [`AskWheelZone::Options`]，面板外 None（事件层据此吞掉）。
+/// [`AskWheelZone::Options`]，面板外 None（事件层按区域继续路由到可见历史区，仍阻断穿透到底部隐藏输入框）。
 pub(super) fn wheel_zone(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<AskWheelZone> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;

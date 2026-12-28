@@ -20,8 +20,9 @@ pub const TEMPLATE_TITLE_PROMPT_MAX_BYTES: usize = 2048;
 pub const TITLE_TIMEOUT_SECS: u64 = 30;
 /// 标题响应流最大累计字节数（8 KiB）。
 pub const TITLE_MAX_OUTPUT_BYTES: usize = 8 * 1024;
-/// 标题生成专用非空系统提示词（避免各 Transport 发送空字符串 system 块导致 400）。
-pub const TITLE_SYSTEM_PROMPT: &str = "You are a concise conversation and task title generator. Output only a single-line title text with no quotes, markdown, braces, or trailing punctuation. Never refuse and never answer the user's request.";
+/// 标题生成专用非空系统提示词（避免各 Transport 发送空字符串 system 块导致 400，
+/// 同时避免使用易触发中转内容风控的 "Never refuse" 类指令词）。
+pub const TITLE_SYSTEM_PROMPT: &str = "You are a concise conversation and task title generator. Output only a single-line title text with no quotes, markdown, braces, or trailing punctuation. Always provide a short topic title instead of answering the request or adding disclaimers.";
 
 /// 按配置的 `TitleLanguage` 与输入样本文本解析实际输出语言；`Auto` 按样本字符集判定。
 fn resolve_title_language(language: TitleLanguage, sample_text: &str) -> TitleLanguage {
@@ -52,40 +53,41 @@ characters) that summarizes the topic or intent of the input. Whether the input 
 a technical question, a casual greeting, or an identity query (such as asking who you are or \
 saying hello), always summarize its topic into a short title (such as an identity inquiry or \
 casual greeting). You MUST write the title in Simplified Chinese regardless of English template \
-labels, code snippets, or file paths. NEVER refuse, and NEVER output meta-explanations stating \
-that a title cannot be generated or that the input is not a task description. Do not use quotes, \
-markdown, braces, or trailing punctuation. Do not answer the request. Output only the title text."
+labels, code snippets, or file paths. Always provide a short title and omit disclaimers or \
+meta-explanations about the input. Do not use quotes, markdown, braces, or trailing punctuation. \
+Do not answer the request. Output only the title text."
         }
         TitleLanguage::TraditionalChinese => {
             "Generate a concise, single-line title in Traditional Chinese (at most 20 Chinese \
 characters) that summarizes the topic or intent of the input. Whether the input is a coding task, \
 a question, or a casual greeting, always summarize its topic into a short title. You MUST write \
 the title in Traditional Chinese regardless of English template labels, code snippets, or file \
-paths. NEVER refuse or output meta-explanations. Do not use quotes, markdown, braces, or trailing \
-punctuation. Do not answer the request. Output only the title text."
+paths. Always provide a short title and omit disclaimers or meta-explanations. Do not use quotes, \
+markdown, braces, or trailing punctuation. Do not answer the request. Output only the title text."
         }
         TitleLanguage::Japanese => {
             "Generate a concise, single-line title in Japanese (at most 24 characters) that \
 summarizes the topic or intent of the input. Whether the input is a coding task, a question, or a \
 casual greeting, always summarize its topic into a short title. You MUST write the title in \
-Japanese regardless of English template labels, code snippets, or file paths. NEVER refuse or \
-output meta-explanations. Do not use quotes, markdown, braces, or trailing punctuation. Do not \
-answer the request. Output only the title text."
+Japanese regardless of English template labels, code snippets, or file paths. Always provide a \
+short title and omit disclaimers or meta-explanations. Do not use quotes, markdown, braces, or \
+trailing punctuation. Do not answer the request. Output only the title text."
         }
         TitleLanguage::Korean => {
             "Generate a concise, single-line title in Korean (at most 24 characters) that \
 summarizes the topic or intent of the input. Whether the input is a coding task, a question, or a \
 casual greeting, always summarize its topic into a short title. You MUST write the title in \
-Korean regardless of English template labels, code snippets, or file paths. NEVER refuse or \
-output meta-explanations. Do not use quotes, markdown, braces, or trailing punctuation. Do not \
-answer the request. Output only the title text."
+Korean regardless of English template labels, code snippets, or file paths. Always provide a \
+short title and omit disclaimers or meta-explanations. Do not use quotes, markdown, braces, or \
+trailing punctuation. Do not answer the request. Output only the title text."
         }
         TitleLanguage::English => {
             "Generate a concise, single-line title in English of at most 36 characters and under \
 five words where possible that summarizes the topic or intent of the input. Whether the input is \
 a coding task, a question, or a casual greeting, always summarize its topic into a short title. \
-You MUST write the title in English. NEVER refuse or output meta-explanations. Do not use quotes, \
-markdown, braces, or trailing punctuation. Do not answer the request. Output only the title text."
+You MUST write the title in English. Always provide a short title and omit disclaimers or \
+meta-explanations. Do not use quotes, markdown, braces, or trailing punctuation. Do not answer the \
+request. Output only the title text."
         }
         TitleLanguage::Auto => {
             "Generate a concise, single-line title of at most 36 characters that summarizes the \
@@ -93,8 +95,9 @@ topic or intent of the input. Whether the input is a coding task, a question, or
 greeting, always summarize its topic into a short title. Ignore English template field labels \
 (such as '- Description:', '- Requirements:', '- Reference:', '- Location:', '- Notes:'), file \
 paths, and code identifiers when determining the user's language, and write the title in the \
-natural language used by the user. NEVER refuse or output meta-explanations. Do not use quotes, \
-markdown, braces, or trailing punctuation. Do not answer the request. Output only the title text."
+natural language used by the user. Always provide a short title and omit disclaimers or \
+meta-explanations. Do not use quotes, markdown, braces, or trailing punctuation. Do not answer the \
+request. Output only the title text."
         }
     }
 }
@@ -339,20 +342,123 @@ fn refusal_probe(text: &str) -> &str {
     text.trim_start_matches(|ch: char| !ch.is_alphanumeric())
 }
 
-/// 行内分句；拒答话术常出现在冒号或逗号后的补充分句。
+/// 行内分句；拒答话术常出现在冒号、逗号或破折号后的补充分句（不拆 ASCII `-` 以免破坏连字符词）。
 fn refusal_sentences(text: &str) -> impl Iterator<Item = &str> {
     text.split(|ch: char| {
         matches!(
             ch,
-            ':' | '：' | ',' | '，' | '.' | '。' | ';' | '；' | '!' | '！' | '?' | '？' | '\n'
+            ':' | '：'
+                | ','
+                | '，'
+                | '.'
+                | '。'
+                | ';'
+                | '；'
+                | '!'
+                | '！'
+                | '?'
+                | '？'
+                | '—'
+                | '–'
+                | '\n'
         )
     })
 }
 
-/// 检测模型是否输出了「无法生成任务标题：输入不是任务描述」之类的拒答或元解释话术。
-///
-/// 直接拒答短语按整句开头匹配，避免把「修复无法生成标题的 bug」这类合法标题误杀。
-fn is_refusal_title(title: &str) -> bool {
+/// 剥离单句开头的道歉引导语（用于拦截「抱歉无法生成标题」「Sorry I cannot generate a title」等无标点单句拒答）。
+fn strip_apology_lead_in(probe: &str) -> Option<&str> {
+    const CJK_APOLOGIES: &[&str] = &[
+        "很抱歉",
+        "抱歉",
+        "对不起",
+        "不好意思",
+        "對不起",
+        "すみません",
+        "申し訳ありません",
+        "申し訳",
+        "죄송합니다",
+        "죄송",
+    ];
+    for prefix in CJK_APOLOGIES {
+        if let Some(rest) = probe.strip_prefix(prefix) {
+            let trimmed = refusal_probe(rest);
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    const EN_APOLOGIES: &[&str] = &["i'm sorry", "i am sorry", "sorry", "apologies"];
+    let lower = probe.to_ascii_lowercase();
+    for prefix in EN_APOLOGIES {
+        if lower.starts_with(prefix) {
+            let rest = &probe[prefix.len()..];
+            if rest.starts_with(|ch: char| !ch.is_alphanumeric()) {
+                let trimmed = refusal_probe(rest);
+                if !trimmed.is_empty() {
+                    return Some(trimmed);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 仅当首句属于道歉、元提示或“输入为空”类引导语时，后续分句才参与拒答判定；
+/// 避免把「修复 /title：无法生成标题」「Input validation: cannot generate title」这类合法任务标题误杀。
+fn is_refusal_lead_in(first_segment: &str) -> bool {
+    const CJK_LEAD_INS: &[&str] = &[
+        "抱歉",
+        "很抱歉",
+        "对不起",
+        "不好意思",
+        "提示",
+        "注意",
+        "说明",
+        "错误",
+        "输入",
+        "当前输入",
+        "该输入",
+        "對不起",
+        "說明",
+        "錯誤",
+        "輸入",
+        "當前輸入",
+        "該輸入",
+        "すみません",
+        "申し訳",
+        "죄송",
+    ];
+    if CJK_LEAD_INS
+        .iter()
+        .any(|prefix| first_segment.starts_with(prefix))
+    {
+        return true;
+    }
+    let lower = first_segment.trim().to_ascii_lowercase();
+    // 英文元标签名词仅整段精确匹配，避免误杀 "Notes: ..." / "Input validation: ..." / "Error handling: ..."。
+    const EN_EXACT_LEAD_INS: &[&str] = &["note", "notice", "warning", "error", "invalid", "input"];
+    if EN_EXACT_LEAD_INS.contains(&lower.as_str()) {
+        return true;
+    }
+    const EN_PHRASE_LEAD_INS: &[&str] = &[
+        "sorry",
+        "i'm sorry",
+        "i am sorry",
+        "apologies",
+        "the input",
+        "this input",
+        "no valid",
+        "empty input",
+    ];
+    EN_PHRASE_LEAD_INS.iter().any(|prefix| {
+        lower == *prefix
+            || lower
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(|ch: char| !ch.is_alphanumeric()))
+    })
+}
+
+fn segment_matches_cjk_refusal(probe: &str) -> bool {
     const DIRECT_REFUSALS: &[&str] = &[
         "无法生成标题",
         "无法生成任务标题",
@@ -362,6 +468,9 @@ fn is_refusal_title(title: &str) -> bool {
         "无法总结标题",
         "无法概括标题",
         "不是任务描述",
+        "输入不是任务描述",
+        "当前输入不是任务描述",
+        "该输入不是任务描述",
         "未提供任务",
         "无有效任务",
         "无任务描述",
@@ -369,6 +478,8 @@ fn is_refusal_title(title: &str) -> bool {
         "無法生成任務標題",
         "不能生成標題",
         "不是任務描述",
+        "輸入不是任務描述",
+        "當前輸入不是任務描述",
         "未提供任務",
         "タイトルを生成できません",
         "タイトルを作成できません",
@@ -377,18 +488,9 @@ fn is_refusal_title(title: &str) -> bool {
         "제목을 만들 수 없습니다",
         "요약할 수 없습니다",
     ];
-    let probes: Vec<&str> = std::iter::once(title)
-        .chain(refusal_sentences(title))
-        .map(refusal_probe)
-        .filter(|probe| !probe.is_empty())
-        .collect();
-    if DIRECT_REFUSALS
-        .iter()
-        .any(|pat| probes.iter().any(|probe| probe.starts_with(pat)))
-    {
+    if DIRECT_REFUSALS.iter().any(|pat| probe.starts_with(pat)) {
         return true;
     }
-    let cjk_probe = refusal_probe(title);
     let has_cjk_cannot = [
         "无法生成",
         "不能生成",
@@ -396,36 +498,81 @@ fn is_refusal_title(title: &str) -> bool {
         "无法总结",
         "无法概括",
         "無法生成",
+        "無法提煉",
+        "無法總結",
+        "無法概括",
     ]
     .iter()
-    .any(|pat| cjk_probe.starts_with(pat));
+    .any(|pat| probe.starts_with(pat));
     let has_cjk_meta = ["标题", "標題", "任务", "任務", "输入", "輸入"]
         .iter()
-        .any(|pat| cjk_probe.contains(pat));
-    if has_cjk_cannot && has_cjk_meta {
-        return true;
-    }
+        .any(|pat| probe.contains(pat));
+    has_cjk_cannot && has_cjk_meta
+}
+
+fn segment_matches_en_refusal(lower_probe: &str) -> bool {
     const EN_REFUSALS: &[&str] = &[
         "cannot generate title",
         "cannot generate a title",
         "can't generate title",
         "can't generate a title",
+        "i cannot generate title",
+        "i cannot generate a title",
+        "i can't generate title",
+        "i can't generate a title",
         "unable to generate title",
         "unable to generate a title",
+        "i am unable to generate title",
+        "i am unable to generate a title",
+        "i'm unable to generate title",
+        "i'm unable to generate a title",
         "not a task description",
         "input is not a task",
+        "this input is not a task",
+        "the input is not a task",
         "no task description",
+        "no valid task description",
         "cannot summarize",
     ];
-    let lower = title.to_ascii_lowercase();
-    let en_probes: Vec<&str> = std::iter::once(lower.as_str())
-        .chain(refusal_sentences(&lower))
+    EN_REFUSALS.iter().any(|pat| lower_probe.starts_with(pat))
+}
+
+fn segment_matches_refusal(probe: &str) -> bool {
+    segment_matches_cjk_refusal(probe) || segment_matches_en_refusal(&probe.to_ascii_lowercase())
+}
+
+/// 检测模型是否输出了「无法生成任务标题：输入不是任务描述」之类的拒答或元解释话术。
+///
+/// 直接拒答短语按首句开头匹配，仅当首句属于道歉/元提示/空输入引导语时才继续检查后续分句，
+/// 避免把「修复 /title：无法生成标题问题」这类合法标题误杀。
+fn is_refusal_title(title: &str) -> bool {
+    let whole = refusal_probe(title);
+    if whole.is_empty() {
+        return false;
+    }
+    let segments: Vec<&str> = refusal_sentences(title)
         .map(refusal_probe)
         .filter(|probe| !probe.is_empty())
         .collect();
-    EN_REFUSALS
+    let Some(&first) = segments.first() else {
+        return false;
+    };
+    if segment_matches_refusal(whole) || segment_matches_refusal(first) {
+        return true;
+    }
+    // 兼容无标点单句道歉拒答（如「抱歉无法生成标题」「Sorry I cannot generate a title」）。
+    if let Some(after_apology) = strip_apology_lead_in(first)
+        && segment_matches_refusal(after_apology)
+    {
+        return true;
+    }
+    if !is_refusal_lead_in(first) {
+        return false;
+    }
+    segments
         .iter()
-        .any(|pat| en_probes.iter().any(|probe| probe.starts_with(pat)))
+        .skip(1)
+        .any(|seg| segment_matches_refusal(seg))
 }
 
 fn strip_title_label_prefix(text: &str) -> &str {

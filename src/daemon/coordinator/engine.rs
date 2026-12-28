@@ -388,6 +388,7 @@ async fn run_engine_loop(
                     persistence.pump(&mut state);
                 }
                 chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                chat::apply_title_effects(&mut state, &ev_tx);
                 if state.effects.iter().any(|e| {
                     matches!(e, crate::app::effects::Effect::DrainSubagentReports { .. })
                 }) {
@@ -653,6 +654,7 @@ async fn handle_start_turn(
     chat::guard_begin_turns(state, streams, persistence);
     persistence.pump(state);
     chat::pump_chat_streams(state, streams, ev_tx, persistence);
+    chat::apply_title_effects(state, ev_tx);
 
     let (
         bound_sid,
@@ -1504,7 +1506,33 @@ fn handle_engine_event(
             );
         }
         AppEvent::TitleGenerated(event) => {
-            chat::handle_title_generated(state, persistence, event);
+            match event {
+                chat::TitleGeneratedEvent::Session {
+                    workspace,
+                    session_id,
+                    initial_title,
+                    title,
+                } => {
+                    let (_, persisted_title) = chat::handle_session_title_generated_persisted(
+                        state,
+                        persistence,
+                        &workspace,
+                        &session_id,
+                        &initial_title,
+                        title.as_deref(),
+                    );
+                    if let Some(new_title) = persisted_title {
+                        coordinator.notify_session_title_updated(
+                            &workspace,
+                            &session_id,
+                            &new_title,
+                        );
+                    }
+                }
+                other => {
+                    chat::handle_title_generated(state, persistence, other);
+                }
+            }
             persistence.pump(state);
         }
         AppEvent::ProcessesReaped {

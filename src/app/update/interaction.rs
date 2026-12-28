@@ -422,6 +422,7 @@ fn tick_slash_panel_clock(state: &mut AppState) -> bool {
 fn tick_prompt_autosave(state: &mut AppState, now: Instant) -> bool {
     if !prompt_item_editing(state)
         || state.prompt.paste_proposal_open()
+        || super::chat::has_pending_prompt_title_on_displayed_page(state)
         || !state.prompt.autosave_due(now, PROMPT_AUTOSAVE_DELAY)
     {
         return false;
@@ -463,9 +464,10 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         .lx_selection_autoscroll
         .map(|autoscroll| autoscroll.next_at);
     let drag_autoscroll = state.drag_autoscroll.map(|autoscroll| autoscroll.next_at);
-    let autosave = prompt_item_editing(state)
-        .then(|| state.prompt.autosave_deadline(PROMPT_AUTOSAVE_DELAY))
-        .flatten();
+    let autosave = (prompt_item_editing(state)
+        && !super::chat::has_pending_prompt_title_on_displayed_page(state))
+    .then(|| state.prompt.autosave_deadline(PROMPT_AUTOSAVE_DELAY))
+    .flatten();
     let docs_autosave = super::docs::docs_item_editing(state)
         .then(|| state.docs.autosave_deadline(PROMPT_AUTOSAVE_DELAY))
         .flatten();

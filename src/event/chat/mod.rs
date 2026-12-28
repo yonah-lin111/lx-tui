@@ -77,7 +77,10 @@ pub(crate) use subagent::{
     apply_subagent_effects, finish_subagent_with_billing, handle_subagent_auto_compact,
     handle_subagent_net_event, handle_subagent_wait_ready,
 };
-pub use title::{TitleGeneratedEvent, apply_title_effects, handle_title_generated};
+pub use title::{
+    TitleGeneratedEvent, apply_title_effects, handle_session_title_generated_persisted,
+    handle_title_generated,
+};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
