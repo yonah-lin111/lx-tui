@@ -683,8 +683,17 @@ pub(super) fn start_stream(
     // 读后版本保护：登记表按会话隔离，跨轮保留；同时种子注入历史 `@file` 附件与已完成的
     // read/edit/write/search 路径，避免 `/resume` 或 `@` 引用后仍被 `write` 误拦。
     let reads = crate::chat::tools::read_registry(&key.session);
+    let workspace_root = state
+        .workspace_cwd_for_pane(key.pane)
+        .unwrap_or_else(|| prepared.cwd.clone());
     if let Some(pane) = state.pane_anywhere(key.pane) {
-        seed_known_paths_from_history(&reads, &prepared.cwd, &pane.lx.chat.messages);
+        seed_known_paths_from_history(
+            &reads,
+            &workspace_root,
+            &prepared.cwd,
+            &pane.lx.cwd_switch.switches,
+            &pane.lx.chat.messages,
+        );
     }
     // turn 起点：规则文件变化时重载（不阻塞启动；坏文件只告警）。
     crate::chat::exec_policy::reload_if_changed();
@@ -1073,18 +1082,30 @@ pub(super) fn validate_pane_active_cwd(
 
 /// 将历史消息中的 `@file` 附件、已完成文件工具路径与 `search` 命中文件种子注入 `ReadRegistry`。
 ///
-/// 不读取磁盘文件内容，仅做路径规范化登记，让 `/resume` 历史与 `@` 引用文件免于被 `write` 误拦。
+/// 按时间线还原每条历史消息发生时的真实 `cwd`（结合 `workspace_root`、`cwd_switches` 与消息内
+/// 已完成的 `change_directory` 工具），避免 `change_directory` 之后把早期相对路径拼错导致 `write` 误拦。
 fn seed_known_paths_from_history(
     reads: &crate::chat::tools::ReadRegistry,
-    cwd: &std::path::Path,
+    workspace_root: &std::path::Path,
+    current_cwd: &std::path::Path,
+    cwd_switches: &[crate::app::state::CwdSwitchNoticeView],
     messages: &[crate::app::state::ChatMessageView],
 ) {
     use crate::app::state::{AssistantStepView, ToolDetailView, ToolStatus};
 
     for msg in messages {
+        // 取早于当前消息的最近一次显式目录切换作为本消息起点 cwd，无切换则回退工作区根目录。
+        let mut msg_cwd = cwd_switches
+            .iter()
+            .rfind(|sw| sw.sequence < msg.sequence && !sw.to_cwd.trim().is_empty())
+            .map(|sw| std::path::PathBuf::from(&sw.to_cwd))
+            .unwrap_or_else(|| workspace_root.to_path_buf());
         for att in &msg.attachments {
             if let Some(src) = att.source_path.as_deref() {
-                reads.seed_known_path(cwd, src);
+                reads.seed_known_path(&msg_cwd, src);
+                if msg_cwd != current_cwd {
+                    reads.seed_known_path(current_cwd, src);
+                }
             }
         }
         for step in &msg.steps {
@@ -1094,6 +1115,36 @@ fn seed_known_paths_from_history(
             if call.status != ToolStatus::Completed {
                 continue;
             }
+            if call.name == "change_directory" {
+                if let Some(result_json) = call.result_json.as_deref()
+                    && let Ok(val) = serde_json::from_str::<serde_json::Value>(result_json)
+                    && let Some(to) = val.get("to").and_then(serde_json::Value::as_str)
+                    && !to.trim().is_empty()
+                {
+                    msg_cwd = std::path::PathBuf::from(to);
+                } else if let Ok(val) =
+                    serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                    && let Some(dir) = val.get("directory").and_then(serde_json::Value::as_str)
+                    && !dir.trim().is_empty()
+                {
+                    let next = std::path::Path::new(dir);
+                    msg_cwd = if next.is_absolute() {
+                        next.to_path_buf()
+                    } else {
+                        msg_cwd.join(next)
+                    };
+                }
+                continue;
+            }
+            let seed = |p: &str| {
+                reads.seed_known_path(&msg_cwd, p);
+                if msg_cwd != workspace_root {
+                    reads.seed_known_path(workspace_root, p);
+                }
+                if msg_cwd != current_cwd && current_cwd != workspace_root {
+                    reads.seed_known_path(current_cwd, p);
+                }
+            };
             if matches!(
                 call.name.as_str(),
                 "read" | "edit" | "apply_patch" | "write"
@@ -1101,23 +1152,23 @@ fn seed_known_paths_from_history(
                 if let Some(summary) = call.summary.as_deref()
                     && let Some(p) = summary.path.as_deref()
                 {
-                    reads.seed_known_path(cwd, p);
+                    seed(p);
                 }
                 if let Some(ToolDetailView::File(file_view)) = call.detail.as_deref() {
                     for file in &file_view.files {
-                        reads.seed_known_path(cwd, &file.path);
+                        seed(&file.path);
                     }
                 }
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
                     && let Some(p) = val.get("path").and_then(serde_json::Value::as_str)
                 {
-                    reads.seed_known_path(cwd, p);
+                    seed(p);
                 }
             } else if matches!(call.name.as_str(), "search" | "glob")
                 && let Some(ToolDetailView::Search(search_view)) = call.detail.as_deref()
             {
                 for m in &search_view.matches {
-                    reads.seed_known_path(cwd, &m.path);
+                    seed(&m.path);
                 }
             }
         }

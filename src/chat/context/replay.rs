@@ -430,6 +430,21 @@ pub(crate) fn assistant_items_for_model(
 
     let mut items: Vec<ModelItem> = Vec::new();
     let mut text = String::new();
+    // 并发工具批次缓存：轮内 ModelContext 发射 `[Call1..CallN, Res1..ResN]`，
+    // 跨轮回放必须保持相同批次顺序，否则首个并发点即引发 Prompt Cache 前缀失效。
+    let mut pending_calls: Vec<ModelItem> = Vec::new();
+    let mut pending_results: Vec<ModelItem> = Vec::new();
+    let mut batch_max_completed_ms: Option<i64> = None;
+    let flush_tool_batch = |items: &mut Vec<ModelItem>,
+                            calls: &mut Vec<ModelItem>,
+                            results: &mut Vec<ModelItem>,
+                            max_completed: &mut Option<i64>| {
+        if !calls.is_empty() {
+            items.append(calls);
+            items.append(results);
+        }
+        *max_completed = None;
+    };
     for (idx, (_, step)) in steps.into_iter().enumerate() {
         match step {
             Step::Part(part) if part.kind == "reasoning" => {
@@ -447,6 +462,12 @@ pub(crate) fn assistant_items_for_model(
                 if part.content.is_empty() && meta.is_none() {
                     continue;
                 }
+                flush_tool_batch(
+                    &mut items,
+                    &mut pending_calls,
+                    &mut pending_results,
+                    &mut batch_max_completed_ms,
+                );
                 if !text.is_empty() {
                     items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
                 }
@@ -456,6 +477,12 @@ pub(crate) fn assistant_items_for_model(
                 });
             }
             Step::Part(part) if part.kind == "text" => {
+                flush_tool_batch(
+                    &mut items,
+                    &mut pending_calls,
+                    &mut pending_results,
+                    &mut batch_max_completed_ms,
+                );
                 let meta = if same_model && (!is_cut || has_following_output[idx]) {
                     part.provider_metadata_json
                         .as_deref()
@@ -477,18 +504,45 @@ pub(crate) fn assistant_items_for_model(
             }
             Step::Part(_) => {}
             Step::Tool(tool) => {
-                // 不可回放的调用跳过；文本缓冲先冲刷，保持「text, call, result, text」顺序。
+                // 不可回放的调用跳过；文本缓冲先冲刷，并发批次保持 `[Call1..CallN, Res1..ResN]`。
                 let Some((call, result)) = replay_pair(tool, same_model) else {
                     continue;
                 };
                 if !text.is_empty() {
+                    flush_tool_batch(
+                        &mut items,
+                        &mut pending_calls,
+                        &mut pending_results,
+                        &mut batch_max_completed_ms,
+                    );
                     items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
+                } else if !pending_calls.is_empty()
+                    && batch_max_completed_ms
+                        .is_some_and(|prev_end| prev_end > 0 && tool.started_at_ms > prev_end)
+                {
+                    // 无文本/思考分隔的相邻两步纯工具调用：新步工具必然在上批完成并经历一次模型 RTT 后才开始。
+                    flush_tool_batch(
+                        &mut items,
+                        &mut pending_calls,
+                        &mut pending_results,
+                        &mut batch_max_completed_ms,
+                    );
                 }
-                items.push(call);
-                items.push(result);
+                if let Some(done_ms) = tool.completed_at_ms.filter(|&ms| ms > 0) {
+                    batch_max_completed_ms =
+                        Some(batch_max_completed_ms.map_or(done_ms, |prev| prev.max(done_ms)));
+                }
+                pending_calls.push(call);
+                pending_results.push(result);
             }
         }
     }
+    flush_tool_batch(
+        &mut items,
+        &mut pending_calls,
+        &mut pending_results,
+        &mut batch_max_completed_ms,
+    );
     if !text.is_empty() {
         items.push(ModelItem::AssistantText(text));
     } else if items.is_empty() {

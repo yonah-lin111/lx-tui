@@ -397,3 +397,121 @@ fn multi_turn_wire_prefix_stays_byte_identical_across_all_four_transports() {
     assert_eq!(cm2[0], cm3[0]);
     assert_eq!(cm2[..cm2.len() - 1], cm3[..cm2.len() - 1]);
 }
+
+/// P0-A 回归：并发多工具调用与连续无文本两步工具调用在跨轮 DB 回放时，
+/// 必须保持与轮内 `ModelContext` 完全一致的 `[Call1..CallN, Res1..ResN]` 顺序，避免击穿 Prompt Cache。
+#[test]
+fn parallel_tool_batch_replay_matches_in_turn_order_and_splits_consecutive_tool_only_steps() {
+    let make_tool = |id: &str, pos: i64, started: i64, completed: i64| ToolCallRecord {
+        call_id: id.into(),
+        message_id: "a1".into(),
+        name: "read".into(),
+        arguments_json: format!(r#"{{"path":"f{pos}.rs"}}"#),
+        position: pos,
+        status: "completed".into(),
+        result_json: Some(format!(r#"{{"content":"body-{id}"}}"#)),
+        error_text: None,
+        started_at_ms: started,
+        completed_at_ms: Some(completed),
+        duration_ms: Some(completed - started),
+        model_output: Some(format!("body-{id}")),
+        provider_metadata_json: None,
+        context_cleared_at_ms: None,
+    };
+
+    // 第 1 批（并发 3 个 read，同一毫秒段启动）：started=1000..1002, completed=1020..1025
+    // 第 2 批（无 reasoning/text 分隔的紧接着第 2 步工具调用）：started=1500 (> 1025), completed=1510
+    let mut asst = message("a1", 1, 0, "assistant", "complete", "");
+    asst.external_id = "a1".into();
+    asst.model_provider = Some("opencode-go".into());
+    asst.model_id = Some("deepseek-v4.1-flash".into());
+    asst.parts = vec![
+        crate::db::chat::ChatPart {
+            position: 0,
+            kind: "reasoning".into(),
+            content: "batch 1 plan".into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+        crate::db::chat::ChatPart {
+            position: 5,
+            kind: "text".into(),
+            content: "all done".into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+    ];
+    asst.tools = vec![
+        make_tool("c1", 1, 1000, 1020),
+        make_tool("c2", 2, 1001, 1025),
+        make_tool("c3", 3, 1002, 1022),
+        make_tool("c4", 4, 1500, 1510),
+    ];
+
+    let model = ModelSnapshot {
+        provider: "opencode-go".into(),
+        model: "deepseek-v4.1-flash".into(),
+        variant: Some("high".into()),
+    };
+    let history = vec![message("u0", 0, 0, "user", "complete", "read all"), asst];
+    let asm = assemble(&AssemblyInput {
+        messages: &history,
+        draft: "next turn",
+        draft_attachments: &[],
+        model: &model,
+        context_limit: Some(1_000_000),
+        output_limit: Some(384_000),
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &[],
+        hook_contexts: &[],
+        skill_blocks: &[],
+        runtime_summary: None,
+        supports_image_input: true,
+    });
+
+    let tags: Vec<String> = asm
+        .request
+        .items
+        .iter()
+        .map(|item| match item {
+            crate::chat::events::ModelItem::UserText(t) => format!("U:{t}"),
+            crate::chat::events::ModelItem::AssistantReasoning { .. } => "R".into(),
+            crate::chat::events::ModelItem::AssistantToolCall { call_id, .. } => {
+                format!("C:{call_id}")
+            }
+            crate::chat::events::ModelItem::ToolResult { call_id, .. } => format!("T:{call_id}"),
+            crate::chat::events::ModelItem::AssistantText(t) => format!("A:{t}"),
+            _ => "OTHER".into(),
+        })
+        .collect();
+    assert_eq!(
+        tags,
+        vec![
+            "U:read all",
+            "R",
+            "C:c1",
+            "C:c2",
+            "C:c3",
+            "T:c1",
+            "T:c2",
+            "T:c3",
+            "C:c4",
+            "T:c4",
+            "A:all done",
+            "U:next turn",
+        ],
+        "并发批次必须保持 [C1,C2,C3,T1,T2,T3] 且无文本新步正确切分为 [C4,T4]"
+    );
+}

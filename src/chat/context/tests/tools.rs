@@ -517,7 +517,7 @@ fn tool_only_assistant_emits_call_without_empty_text_item() {
     assert_eq!(assembly.request.turns[1].text, "");
 }
 
-/// 多个工具按 position 顺序成对回放；text 在工具之后继续输出。
+/// 同一步并发的多个工具按 position 顺序成批回放（`[Call1..N, Result1..N]`，与轮内 `ModelContext` 对齐保缓存）；text 在工具之后继续输出。
 #[test]
 fn multiple_tools_replay_in_position_order() {
     let mut history = vec![
@@ -552,8 +552,8 @@ fn multiple_tools_replay_in_position_order() {
             ItemView::User("写再读".into()),
             ItemView::Assistant("开始".into()),
             ItemView::Call("call_w".into(), "write".into()),
-            ItemView::Result("call_w".into(), false),
             ItemView::Call("call_r".into(), "read".into()),
+            ItemView::Result("call_w".into(), false),
             ItemView::Result("call_r".into(), false),
             ItemView::Assistant("写完了".into()),
             ItemView::User("继续".into()),
