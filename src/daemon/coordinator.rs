@@ -668,14 +668,22 @@ impl SessionCoordinator {
     }
 
     /// 后台自动标题落库成功后同步活跃 run 的内存标题并广播 `SessionMetadataChanged`（不刷新 `updated_at_ms`）。
+    ///
+    /// 持 `self.inner.state` 锁复核 DB 当前标题并串行发布事件，防止与并发 REST `rename_session`
+    /// 产生 TOCTOU 竞态导致旧自动标题反向覆盖用户手动重命名。
     pub fn notify_session_title_updated(&self, workspace: &Path, session_id: &str, title: &str) {
         let trimmed = title.trim();
         if trimmed.is_empty() {
             return;
         }
-        if let Ok(mut st) = self.inner.state.lock()
-            && let Some(run) = st.active.get_mut(session_id)
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Ok(db) = Database::open(&self.inner.db_path)
+            && let Ok(Some(current_title)) = db.chat_session_title(workspace, session_id)
+            && current_title.trim() != trimmed
         {
+            return;
+        }
+        if let Some(run) = st.active.get_mut(session_id) {
             run.live.title = trimmed.to_string();
         }
         let _ = self.inner.bus.publish(DaemonEvent::SessionMetadataChanged {
@@ -1214,9 +1222,8 @@ impl SessionCoordinator {
                 }
                 other => CoordinatorError::Internal(format!("rename failed: {other}")),
             })?;
-        if let Ok(mut st) = self.inner.state.lock()
-            && let Some(run) = st.active.get_mut(session_id)
-        {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(run) = st.active.get_mut(session_id) {
             run.live.title = trimmed.to_string();
         }
         let seq = self.inner.bus.publish(DaemonEvent::SessionMetadataChanged {

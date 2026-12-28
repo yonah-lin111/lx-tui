@@ -356,5 +356,25 @@ async fn notify_session_title_updated_updates_live_title_and_publishes_metadata_
         } if session_id == "sess-title" && t == "Generated Title"
     ));
 
+    // 并发 /rename 后 DB 标题已变更：notify_session_title_updated 必须放弃过期覆写与广播
+    let db = Database::open(&db_path).expect("open db");
+    let model = ModelSnapshot {
+        provider: "p".into(),
+        model: "m".into(),
+        variant: None,
+    };
+    let committed = db
+        .begin_turn(ws, None, "Initial prompt", &model)
+        .expect("begin turn");
+    db.rename_chat_session(ws, &committed.session_id, "Manual Winner")
+        .expect("manual rename");
+    let seq_before = coord.bus().current_seq();
+    coord.notify_session_title_updated(ws, &committed.session_id, "Stale Auto Title");
+    assert_eq!(
+        coord.bus().current_seq(),
+        seq_before,
+        "DB 已被并发 /rename 覆写时，notify_session_title_updated 不得再广播过期自动标题"
+    );
+
     let _ = std::fs::remove_dir_all(db_path.parent().expect("parent"));
 }

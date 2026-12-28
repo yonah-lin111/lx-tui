@@ -913,3 +913,87 @@ async fn daemon_title_generated_event_persists_and_broadcasts_only_when_db_match
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn daemon_first_turn_commit_schedules_and_consumes_session_title_effect() {
+    let dir = std::env::temp_dir().join(format!(
+        "lx-engine-title-effect-consume-{}-{}",
+        std::process::id(),
+        crate::db::now_ms()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    let db_path = dir.join("test.db");
+    let db = Database::open(&db_path).expect("open db");
+    let mut persistence = Persistence::with_database_at(db, db_path.clone());
+
+    let mut settings = crate::config::ai::AiSettings {
+        enabled_providers: vec!["openai".into()],
+        default_model: Some(crate::config::ai::ModelSelection {
+            provider: "openai".into(),
+            model: "gpt-5".into(),
+            variant: None,
+        }),
+        ..Default::default()
+    };
+    settings.providers.insert(
+        "openai".into(),
+        crate::config::ai::ProviderConfig {
+            id: "openai".into(),
+            kind: crate::config::ai::ProviderTransport::OpenaiCompatible,
+            name: "OpenAI".into(),
+            options: crate::config::ai::ProviderOptions {
+                api_key: Some("test-key".into()),
+                base_url: "http://127.0.0.1:1/v1".into(),
+            },
+            models: [(
+                "gpt-5".into(),
+                crate::config::ai::ModelConfig {
+                    id: "gpt-5".into(),
+                    name: "GPT-5".into(),
+                    transport: None,
+                    limit: None,
+                    modalities: None,
+                    variants: Default::default(),
+                    variant: None,
+                    pricing: None,
+                    extra: serde_json::Map::new(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            extra: serde_json::Map::new(),
+        },
+    );
+
+    let mut state = AppState::standalone_lx();
+    state.models = crate::app::state::ModelsSnapshot { settings };
+    let pane = state.active_tab().layout.focus();
+    state.active_workspace_mut().cwd = Some(dir.clone());
+    let default_model = state.models.settings.default_model.clone();
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.set_project_root(Some(dir.clone()));
+        target.lx.chat.selection = default_model;
+        target.lx.input = "First daemon turn needing title".into();
+        target.lx.cursor = target.lx.input.len();
+    }
+    assert!(update::try_send(&mut state, pane));
+    persistence.pump(&mut state);
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, crate::app::effects::Effect::GenerateSessionTitle { .. })),
+        "首轮提交落库后应入队 Effect::GenerateSessionTitle"
+    );
+
+    let (ev_tx, _ev_rx) = mpsc::unbounded_channel();
+    chat::apply_title_effects(&mut state, &ev_tx);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, crate::app::effects::Effect::GenerateSessionTitle { .. })),
+        "apply_title_effects 必须消费并清空 Effect::GenerateSessionTitle"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

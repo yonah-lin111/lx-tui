@@ -323,8 +323,9 @@ async fn execute_title_stream(
         if let ChatDelta::Part(part) = delta {
             match part.kind {
                 PartKind::Text => {
-                    if raw_text.len() < TITLE_MAX_OUTPUT_BYTES {
-                        raw_text.push_str(&part.text);
+                    let remaining = TITLE_MAX_OUTPUT_BYTES.saturating_sub(raw_text.len());
+                    if remaining > 0 {
+                        raw_text.push_str(title::truncate_utf8_bytes(&part.text, remaining));
                     }
                 }
                 PartKind::Reasoning => {
@@ -338,7 +339,7 @@ async fn execute_title_stream(
         let preview: String = raw_text
             .chars()
             .take(120)
-            .map(|ch| if matches!(ch, '\n' | '\r') { ' ' } else { ch })
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
             .collect();
         tracing::warn!(
             target: "lx::agent::title",

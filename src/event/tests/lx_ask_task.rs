@@ -1499,7 +1499,7 @@ fn ask_panel_allows_mouse_wheel_scrolling_on_visible_history_above_panel() {
             .ask
             .as_ref()
             .expect("ask");
-        (ask.selected[0].clone(), ask.list_scroll, ask.preview_scroll)
+        (ask.selected[0].clone(), ask.viewport(), ask.preview_scroll)
     };
 
     let mut sessions = HashMap::new();
@@ -1521,12 +1521,9 @@ fn ask_panel_allows_mouse_wheel_scrolling_on_visible_history_above_panel() {
         &mut dirty,
     );
     assert!(dirty, "ask 打开时在上方消息列表滚轮应标记 dirty");
-    let scrolled_up = state
-        .pane_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .history_scroll;
+    let lx_after_up = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(!lx_after_up.chat.follow_bottom, "向上滚轮后应脱离底部跟随");
+    let scrolled_up = lx_after_up.chat.history_scroll;
     assert!(
         scrolled_up > 0,
         "ask 打开时在上方消息列表向上滚轮应滚动历史，当前 history_scroll={scrolled_up}"
@@ -1539,7 +1536,7 @@ fn ask_panel_allows_mouse_wheel_scrolling_on_visible_history_above_panel() {
             .ask
             .as_ref()
             .expect("ask");
-        (ask.selected[0].clone(), ask.list_scroll, ask.preview_scroll)
+        (ask.selected[0].clone(), ask.viewport(), ask.preview_scroll)
     };
     assert_eq!(ask_after_up, ask_before, "滚动历史不得影响 ask 面板状态");
 
@@ -1683,30 +1680,32 @@ fn ask_panel_wheel_inside_panel_scrolls_ask_and_margin_does_not_scroll_hidden_in
         "ask 内部滚轮不得滚动隐藏主输入框"
     );
 
-    // 2. 鼠标在窗格左边缘（inner.x，位于 MARGIN 边距，既不在 history_wheel_region 也不在 ask 内）：
+    // 2. 鼠标在窗格左/右边缘（位于 MARGIN 边距，既不在 history_wheel_region 也不在 ask 内）：
     //    直接吞掉，不滚动历史也不滚动隐藏主输入框
     assert!(
-        inner.x < history_rect.x,
-        "测试前提：窗格左边距列应位于 history_wheel_region 左侧"
+        inner.x < history_rect.x && history_rect.right() < inner.right(),
+        "测试前提：窗格左右边距列应位于 history_wheel_region 两侧"
     );
-    dirty = false;
-    handle_terminal_event(
-        mouse(MouseEventKind::ScrollDown, inner.x, history_rect.y + 1),
-        &mut state,
-        &mut sessions,
-        &geo,
-        &config,
-        &mut cache,
-        &mut dirty,
-    );
-    let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert!(!dirty, "左右边距滚轮必须被守卫吞掉");
-    assert_eq!(lx.chat.history_scroll, 0, "左右边距滚轮不得滚动历史");
-    assert_eq!(
-        lx.scroll(),
-        input_scroll_before,
-        "左右边距滚轮绝不得穿透滚动隐藏主输入框"
-    );
+    for margin_col in [inner.x, inner.right().saturating_sub(1)] {
+        dirty = false;
+        handle_terminal_event(
+            mouse(MouseEventKind::ScrollDown, margin_col, history_rect.y + 1),
+            &mut state,
+            &mut sessions,
+            &geo,
+            &config,
+            &mut cache,
+            &mut dirty,
+        );
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert!(!dirty, "左右边距滚轮必须被守卫吞掉: col={margin_col}");
+        assert_eq!(lx.chat.history_scroll, 0, "左右边距滚轮不得滚动历史");
+        assert_eq!(
+            lx.scroll(),
+            input_scroll_before,
+            "左右边距滚轮绝不得穿透滚动隐藏主输入框"
+        );
+    }
 
     // 3. approval 与 ask 同时打开：
     //    - 落在被 approval 压制的原 ask 区域（y >= ask.y）：不滚动 ask 也不滚动隐藏主输入框

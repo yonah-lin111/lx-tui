@@ -88,7 +88,8 @@
 - [x] **C1.2 (`src/daemon/coordinator/tests.rs`)**：补充单元测试：
   - `notify_session_title_updated_updates_live_title_and_publishes_metadata_event`：验证活跃 run 的 `live.title` 更新为新标题，总线发布 `DaemonEvent::SessionMetadataChanged { title: Some(new_title), updated_at_ms: None, .. }`。
 - [x] **C1.3 (`src/daemon/coordinator/engine/tests.rs`)**：补充单元测试：
-  - `daemon_title_generated_event_persists_and_broadcasts_only_when_db_matches`：验证 `handle_app_event` 处理 `AppEvent::TitleGenerated(TitleGeneratedEvent::Session { .. })` 时，匹配初始标题则落库并广播 `SessionMetadataChanged`；若用户期间已手动重命名或生成失败（`title: None`），则不广播覆盖。
+  - `daemon_title_generated_event_persists_and_broadcasts_only_when_db_matches`：验证 `handle_engine_event` 处理 `AppEvent::TitleGenerated(TitleGeneratedEvent::Session { .. })` 时，匹配初始标题则落库并广播 `SessionMetadataChanged`；若用户期间已手动重命名或生成失败（`title: None`），则不广播覆盖。
+  - `daemon_first_turn_commit_schedules_and_consumes_session_title_effect`：验证首轮提交落库产生 `Effect::GenerateSessionTitle` 后由 `chat::apply_title_effects` 消费清空。
 
 ### C2. 生产代码修复
 

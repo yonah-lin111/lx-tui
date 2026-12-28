@@ -599,3 +599,107 @@ fn stale_generating_placeholder_rolls_back_to_empty_title_on_failure() {
         Some(text::PROMPT_TITLE_NO_MODEL)
     );
 }
+
+#[test]
+fn concurrent_two_blocks_on_same_page_do_not_persist_second_placeholder_early() {
+    use crate::db::{PromptPageRecord, PromptRecord};
+
+    let mut state = AppState::demo_lx();
+    state.models = sample_models(false);
+    let ws = state.prompt_workspace();
+    let cwd = std::path::PathBuf::from("/tmp/prompt-title-two-blocks");
+    state.workspaces[ws].cwd = Some(cwd.clone());
+    let doc = "&&& commonTemplate --start\n{title: First}\n\n- Description: Block A\n/title\n\n+++ supplement --start\n{title: Second}\n\n- Notes: Block B\n+++ supplement --end\n&&& commonTemplate --end";
+    crate::app::update::apply_prompt_tree(
+        &mut state,
+        ws,
+        &cwd,
+        Vec::new(),
+        vec![PromptRecord {
+            id: 20,
+            folder_id: None,
+            name: "two".into(),
+            content: doc.into(),
+            active_page_id: Some(200),
+            pages: vec![PromptPageRecord {
+                id: 200,
+                position: 0,
+                name: "Page 1".into(),
+                content: doc.into(),
+                updated_at: 1,
+                todo_binding: None,
+            }],
+        }],
+    );
+    assert!(crate::app::update::edit_prompt_item(&mut state, ws, 20));
+    let cursor_a = doc.find("/title").expect("slash a") + "/title".len();
+    state.prompt.set_cursor_offset(cursor_a);
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    let req_a = state.prompt_title_request_counter;
+
+    // 在同页的补充块（+++ supplement）触发第二个 /title
+    let b_pos = state
+        .prompt
+        .text()
+        .find("- Notes: Block B")
+        .expect("block b")
+        + "- Notes: Block B".len();
+    state.prompt.clear_panel();
+    state.prompt.set_cursor_offset(b_pos);
+    state.prompt.insert_str("\n/title");
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    let req_b = state.prompt_title_request_counter;
+    state.effects.clear();
+
+    // 块 A 先完成：此时补充块 B 仍在生成，不得提前发送含 Generating title... 的 SavePromptContent
+    assert!(on_prompt_block_title_generated(
+        &mut state,
+        req_a,
+        ws,
+        PromptEditing::Item(20),
+        PromptPageId::Saved(200),
+        0,
+        Some("First"),
+        Some("Title A"),
+    ));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SavePromptContent { .. })),
+        "同页另一块仍在生成时，不得提前把整页占位符写入 SQLite"
+    );
+
+    // 补充块 B 完成：所有在途请求结束，一次性落库且不含任何占位符
+    let block_b_start = state
+        .prompt
+        .text()
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.starts_with("+++ supplement --start"))
+        .map(|(idx, _)| idx)
+        .expect("block b start");
+    assert!(on_prompt_block_title_generated(
+        &mut state,
+        req_b,
+        ws,
+        PromptEditing::Item(20),
+        PromptPageId::Saved(200),
+        block_b_start,
+        Some("Second"),
+        Some("Title B"),
+    ));
+    let saved = state
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::SavePromptContent { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .expect("last block completion should persist final page");
+    assert!(saved.contains("{title: Title A}"), "{saved}");
+    assert!(saved.contains("{title: Title B}"), "{saved}");
+    assert!(!saved.contains(text::PROMPT_TITLE_GENERATING), "{saved}");
+}

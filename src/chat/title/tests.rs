@@ -315,6 +315,15 @@ fn parse_generated_title_keeps_bugfix_titles_mentioning_title_failure_after_punc
             "Prompt /title：无法生成标题与滚动修复",
             "Prompt /title：无法生成标题与滚动修复",
         ),
+        ("Notes: cannot summarize", "Notes: cannot summarize"),
+        (
+            "Input validation: cannot generate",
+            "Input validation: cannot generate",
+        ),
+        (
+            "Error handling: cannot summarize",
+            "Error handling: cannot summarize",
+        ),
     ] {
         assert_eq!(
             parse_generated_title(raw).as_deref(),
@@ -325,8 +334,15 @@ fn parse_generated_title_keeps_bugfix_titles_mentioning_title_failure_after_punc
 
     for refusal in [
         "抱歉，无法生成标题",
+        "抱歉无法生成标题",
+        "对不起无法生成标题",
         "Sorry, cannot generate a title",
+        "Sorry I cannot generate a title",
+        "Sorry — cannot generate a title",
+        "Error: cannot generate title",
         "当前输入为空，无法生成标题",
+        "输入不是任务描述",
+        "This input is not a task",
         "Title: 无法生成标题",
         "无法生成任务标题：输入不是任务描述",
     ] {

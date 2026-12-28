@@ -342,18 +342,69 @@ fn refusal_probe(text: &str) -> &str {
     text.trim_start_matches(|ch: char| !ch.is_alphanumeric())
 }
 
-/// 行内分句；拒答话术常出现在冒号或逗号后的补充分句。
+/// 行内分句；拒答话术常出现在冒号、逗号或破折号后的补充分句（不拆 ASCII `-` 以免破坏连字符词）。
 fn refusal_sentences(text: &str) -> impl Iterator<Item = &str> {
     text.split(|ch: char| {
         matches!(
             ch,
-            ':' | '：' | ',' | '，' | '.' | '。' | ';' | '；' | '!' | '！' | '?' | '？' | '\n'
+            ':' | '：'
+                | ','
+                | '，'
+                | '.'
+                | '。'
+                | ';'
+                | '；'
+                | '!'
+                | '！'
+                | '?'
+                | '？'
+                | '—'
+                | '–'
+                | '\n'
         )
     })
 }
 
+/// 剥离单句开头的道歉引导语（用于拦截「抱歉无法生成标题」「Sorry I cannot generate a title」等无标点单句拒答）。
+fn strip_apology_lead_in(probe: &str) -> Option<&str> {
+    const CJK_APOLOGIES: &[&str] = &[
+        "很抱歉",
+        "抱歉",
+        "对不起",
+        "不好意思",
+        "對不起",
+        "すみません",
+        "申し訳ありません",
+        "申し訳",
+        "죄송합니다",
+        "죄송",
+    ];
+    for prefix in CJK_APOLOGIES {
+        if let Some(rest) = probe.strip_prefix(prefix) {
+            let trimmed = refusal_probe(rest);
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    const EN_APOLOGIES: &[&str] = &["i'm sorry", "i am sorry", "sorry", "apologies"];
+    let lower = probe.to_ascii_lowercase();
+    for prefix in EN_APOLOGIES {
+        if lower.starts_with(prefix) {
+            let rest = &probe[prefix.len()..];
+            if rest.starts_with(|ch: char| !ch.is_alphanumeric()) {
+                let trimmed = refusal_probe(rest);
+                if !trimmed.is_empty() {
+                    return Some(trimmed);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// 仅当首句属于道歉、元提示或“输入为空”类引导语时，后续分句才参与拒答判定；
-/// 避免把「修复 /title：无法生成标题」「Fix /title: cannot generate title」这类合法任务标题误杀。
+/// 避免把「修复 /title：无法生成标题」「Input validation: cannot generate title」这类合法任务标题误杀。
 fn is_refusal_lead_in(first_segment: &str) -> bool {
     const CJK_LEAD_INS: &[&str] = &[
         "抱歉",
@@ -383,24 +434,28 @@ fn is_refusal_lead_in(first_segment: &str) -> bool {
     {
         return true;
     }
-    const EN_LEAD_INS: &[&str] = &[
+    let lower = first_segment.trim().to_ascii_lowercase();
+    // 英文元标签名词仅整段精确匹配，避免误杀 "Notes: ..." / "Input validation: ..." / "Error handling: ..."。
+    const EN_EXACT_LEAD_INS: &[&str] = &["note", "notice", "warning", "error", "invalid", "input"];
+    if EN_EXACT_LEAD_INS.contains(&lower.as_str()) {
+        return true;
+    }
+    const EN_PHRASE_LEAD_INS: &[&str] = &[
         "sorry",
         "i'm sorry",
         "i am sorry",
         "apologies",
-        "note",
-        "notice",
-        "warning",
-        "error",
-        "invalid",
-        "input",
         "the input",
         "this input",
         "no valid",
         "empty input",
     ];
-    let lower = first_segment.to_ascii_lowercase();
-    EN_LEAD_INS.iter().any(|prefix| lower.starts_with(prefix))
+    EN_PHRASE_LEAD_INS.iter().any(|prefix| {
+        lower == *prefix
+            || lower
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(|ch: char| !ch.is_alphanumeric()))
+    })
 }
 
 fn segment_matches_cjk_refusal(probe: &str) -> bool {
@@ -413,6 +468,9 @@ fn segment_matches_cjk_refusal(probe: &str) -> bool {
         "无法总结标题",
         "无法概括标题",
         "不是任务描述",
+        "输入不是任务描述",
+        "当前输入不是任务描述",
+        "该输入不是任务描述",
         "未提供任务",
         "无有效任务",
         "无任务描述",
@@ -420,6 +478,8 @@ fn segment_matches_cjk_refusal(probe: &str) -> bool {
         "無法生成任務標題",
         "不能生成標題",
         "不是任務描述",
+        "輸入不是任務描述",
+        "當前輸入不是任務描述",
         "未提供任務",
         "タイトルを生成できません",
         "タイトルを作成できません",
@@ -438,6 +498,9 @@ fn segment_matches_cjk_refusal(probe: &str) -> bool {
         "无法总结",
         "无法概括",
         "無法生成",
+        "無法提煉",
+        "無法總結",
+        "無法概括",
     ]
     .iter()
     .any(|pat| probe.starts_with(pat));
@@ -465,10 +528,17 @@ fn segment_matches_en_refusal(lower_probe: &str) -> bool {
         "i'm unable to generate a title",
         "not a task description",
         "input is not a task",
+        "this input is not a task",
+        "the input is not a task",
         "no task description",
+        "no valid task description",
         "cannot summarize",
     ];
     EN_REFUSALS.iter().any(|pat| lower_probe.starts_with(pat))
+}
+
+fn segment_matches_refusal(probe: &str) -> bool {
+    segment_matches_cjk_refusal(probe) || segment_matches_en_refusal(&probe.to_ascii_lowercase())
 }
 
 /// 检测模型是否输出了「无法生成任务标题：输入不是任务描述」之类的拒答或元解释话术。
@@ -487,19 +557,22 @@ fn is_refusal_title(title: &str) -> bool {
     let Some(&first) = segments.first() else {
         return false;
     };
-    if segment_matches_cjk_refusal(whole)
-        || segment_matches_cjk_refusal(first)
-        || segment_matches_en_refusal(&whole.to_ascii_lowercase())
-        || segment_matches_en_refusal(&first.to_ascii_lowercase())
+    if segment_matches_refusal(whole) || segment_matches_refusal(first) {
+        return true;
+    }
+    // 兼容无标点单句道歉拒答（如「抱歉无法生成标题」「Sorry I cannot generate a title」）。
+    if let Some(after_apology) = strip_apology_lead_in(first)
+        && segment_matches_refusal(after_apology)
     {
         return true;
     }
     if !is_refusal_lead_in(first) {
         return false;
     }
-    segments.iter().skip(1).any(|seg| {
-        segment_matches_cjk_refusal(seg) || segment_matches_en_refusal(&seg.to_ascii_lowercase())
-    })
+    segments
+        .iter()
+        .skip(1)
+        .any(|seg| segment_matches_refusal(seg))
 }
 
 fn strip_title_label_prefix(text: &str) -> &str {

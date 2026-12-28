@@ -190,7 +190,8 @@ pub fn flush_prompt_title_action(state: &mut AppState) -> bool {
                 .collect();
             for old_id in superseded_ids {
                 if let Some(old) = state.pending_prompt_titles.remove(&old_id)
-                    && preserved_original.as_deref() == Some(text::PROMPT_TITLE_GENERATING)
+                    && preserved_original.as_deref().map(str::trim)
+                        == Some(text::PROMPT_TITLE_GENERATING)
                 {
                     preserved_original = old.original_title;
                 }
@@ -234,8 +235,9 @@ pub fn flush_prompt_title_action(state: &mut AppState) -> bool {
                 return true;
             };
 
-            state.prompt_title_request_counter = state.prompt_title_request_counter.wrapping_add(1);
-            let request_id = state.prompt_title_request_counter;
+            let next_id = state.prompt_title_request_counter.wrapping_add(1);
+            let request_id = if next_id == 0 { 1 } else { next_id };
+            state.prompt_title_request_counter = request_id;
             state.pending_prompt_titles.insert(
                 request_id,
                 PendingPromptTitle {
@@ -312,10 +314,15 @@ pub fn on_prompt_block_title_generated(
             == Some(text::PROMPT_TITLE_GENERATING)
         {
             applied |= state.prompt.set_block_title(block_start_line, target_title);
+        }
+        // 仅当本块成功写回、当前页不再有其他在途 /title（避免把同页另一块的占位符提前落库）
+        // 且无未收束粘贴提案时立即持久化；否则仅重置 autosave 观测交由后续流程落库。
+        if applied
+            && !has_pending_prompt_title_on_displayed_page(state)
+            && !state.prompt.paste_proposal_open()
+        {
             crate::app::update::commit_prompt_buffer(state, resolved_ws);
         } else {
-            // 生成中途用户手动改写了标题：解除暂停后重置 autosave 观测，
-            // 让下一拍 `update::tick` 按最新 revision 重新起表 800ms 自动保存。
             state.prompt.reset_autosave_watch();
         }
     } else {

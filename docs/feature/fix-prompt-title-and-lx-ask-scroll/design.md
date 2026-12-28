@@ -325,14 +325,14 @@ fn is_refusal_title(title: &str) -> bool {
         if let ChatDelta::Part(part) = delta {
             match part.kind {
                 PartKind::Text => {
-                    if raw_text.len() < TITLE_MAX_OUTPUT_BYTES {
-                        raw_text.push_str(&part.text);
+                    let remaining = TITLE_MAX_OUTPUT_BYTES.saturating_sub(raw_text.len());
+                    if remaining > 0 {
+                        raw_text.push_str(title::truncate_utf8_bytes(&part.text, remaining));
                     }
                 }
                 PartKind::Reasoning => {
                     reasoning_deltas += 1;
                 }
-                _ => {}
             }
         }
     }
@@ -341,7 +341,7 @@ fn is_refusal_title(title: &str) -> bool {
         let preview: String = raw_text
             .chars()
             .take(120)
-            .map(|ch| if matches!(ch, '\n' | '\r') { ' ' } else { ch })
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
             .collect();
         tracing::warn!(
             target: "lx::agent::title",
@@ -765,6 +765,8 @@ pub fn notify_session_title_updated(&self, workspace: &Path, session_id: &str, t
 
 ## 6. 审核与交付边界
 
-- **当前已完成**：只读源码排查（`codegraph` + `codebase-memory-mcp` + 3 个并行 `explore` 子代理）、本机只读日志与 `usage_log` 取证、Grill Me 四轮边界确认、`design.md` 与 `task.md` 编写。
-- **尚未执行（等待用户审核确认）**：所有 `src/` 与测试文件改动、`cargo fmt` / `cargo clippy` / `cargo test` 验证。
-- **无法由 Agent 替代的验证**：TUI 实际交互观感、Daemon 实机运行下的会话自动命名刷新，以及真实中转接口（`aishenji` / `opencode-go`）的在线标题生成结果，实施完毕后需由用户运行 `cargo run` 实机确认（注意重启后台 `lx-tui daemon` 使新二进制生效）。
+- **当前已完成**：
+  - 只读源码排查（`codegraph` + `codebase-memory-mcp` + 3 个并行 `explore` 子代理）、本机只读日志与 `usage_log` 取证、Grill Me 四轮边界确认与方案编写；
+  - 独立工作区 `.worktrees/fix-prompt-title-and-lx-ask-scroll`（分支 `fix/prompt-title-and-lx-ask-scroll`）完成工作包 A、B、C 全部源码与外部单元测试实施；
+  - 经 3 个并行只读 `explore` 子代理完成全量代码与文档 Review（详见 [`review.md`](./review.md)），并已全部修复发现的 P2/P3 缺陷（含同页多块并发 `/title` 防提前落库、8 KiB UTF-8 精确截断、`EN_LEAD_INS` 词边界与无标点拒答拦截、Daemon `notify_session_title_updated` 持锁复核 DB 防 TOCTOU、`apply_title_effects` 消费单测与注释同步）。
+- **无法由 Agent 替代的验证**：TUI 实际交互观感、Daemon 实机运行下的会话自动命名刷新，以及真实中转接口（`aishenji` / `opencode-go`）的在线标题生成结果，合并后需由用户运行 `cargo run` 实机确认（注意重启后台 `lx-tui daemon` 使新二进制生效）。
