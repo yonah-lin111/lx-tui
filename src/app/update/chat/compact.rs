@@ -401,6 +401,7 @@ pub fn on_compact_reverted(
 }
 
 /// 会话重载/切换时替换检查点列表（保留仍存在的展开状态）。
+/// 刷新会话检查点列表（会话加载/切换/压缩后同步）；保留已有派生的轻量清理与轮内临时卡片。
 pub fn set_checkpoints(
     state: &mut AppState,
     pane: PaneId,
@@ -409,15 +410,60 @@ pub fn set_checkpoints(
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    let views: Vec<CompactNoticeView> = checkpoints
+    let mut views: Vec<CompactNoticeView> = checkpoints
         .iter()
         .map(CompactNoticeView::from_record)
         .collect();
+    for existing in &target.lx.compact.checkpoints {
+        if existing.is_derived_or_ephemeral() && !views.iter().any(|v| v.id == existing.id) {
+            views.push(existing.clone());
+        }
+    }
+    views.sort_by(|a, b| {
+        a.sequence
+            .cmp(&b.sequence)
+            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+            .then_with(|| a.id.cmp(&b.id))
+    });
     if target.lx.compact.checkpoints == views {
         return false;
     }
     target.lx.compact.replace(views);
     // 会话加载时检查点晚于消息到达：此处按生效边界重算，避免压缩前的高占用残留。
+    target.lx.chat.recompute_context_tokens(&target.lx.compact);
+    refresh_lx_status(state, pane);
+    true
+}
+
+/// 会话完整加载时同步检查点与从工具调用记录推导的 `Context trimmed` 卡片。
+pub fn set_checkpoints_with_trims(
+    state: &mut AppState,
+    pane: PaneId,
+    checkpoints: &[CompactCheckpoint],
+    trimmed: Vec<CompactNoticeView>,
+) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let mut views: Vec<CompactNoticeView> = checkpoints
+        .iter()
+        .map(CompactNoticeView::from_record)
+        .collect();
+    for trim in trimmed {
+        if !views.iter().any(|v| v.id == trim.id) {
+            views.push(trim);
+        }
+    }
+    views.sort_by(|a, b| {
+        a.sequence
+            .cmp(&b.sequence)
+            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    if target.lx.compact.checkpoints == views {
+        return false;
+    }
+    target.lx.compact.replace(views);
     target.lx.chat.recompute_context_tokens(&target.lx.compact);
     refresh_lx_status(state, pane);
     true

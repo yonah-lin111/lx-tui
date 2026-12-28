@@ -629,14 +629,33 @@ pub(crate) fn handle_subagent_auto_compact(
                 {
                     target.lx.chat.revision = target.lx.chat.revision.max(rev_u64);
                 }
-                if let Some(cp) = persisted_formal.as_ref()
-                    && !target.lx.compact.checkpoints.iter().any(|c| c.id == cp.id)
-                {
+                if let Some(cp) = persisted_formal.as_ref() {
                     target
                         .lx
                         .compact
-                        .checkpoints
-                        .push(crate::app::state::CompactNoticeView::from_record(cp));
+                        .upsert_in_order(crate::app::state::CompactNoticeView::from_record(cp));
+                } else if !is_completed_prefix {
+                    let seq = target
+                        .lx
+                        .chat
+                        .streaming_message()
+                        .or_else(|| target.lx.chat.messages.last())
+                        .map_or(0, |m| m.sequence);
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+                    let id = format!("inturn-{seq}-{now_ms}");
+                    target.lx.compact.upsert_in_order(
+                        crate::app::state::CompactNoticeView::from_in_turn(
+                            id,
+                            seq,
+                            notice.model_label.clone(),
+                            notice.summary.clone(),
+                            notice.estimated_tokens,
+                            notice.context_limit,
+                            now_ms,
+                        ),
+                    );
                 }
                 refreshed_panes.push(pane_id);
             }

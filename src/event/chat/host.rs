@@ -668,23 +668,51 @@ pub fn handle_agent_host_event(
             cleared_at_ms,
             reply,
         } => {
-            let outcome = if let Some(workspace) = streams.db_workspaces.get(&key) {
-                persistence
-                    .mark_tool_calls_context_cleared(
-                        workspace,
-                        &key.session,
-                        &call_ids,
-                        cleared_at_ms,
-                    )
-                    .map(|_| ())
-                    .map_err(|err| HostError::Failed {
+            let mut ui_changed = false;
+            let outcome = if let Some(workspace) = streams.db_workspaces.get(&key).cloned() {
+                match persistence.mark_tool_calls_context_cleared(
+                    &workspace,
+                    &key.session,
+                    &call_ids,
+                    cleared_at_ms,
+                ) {
+                    Ok(_) => {
+                        if let Some(Some(messages)) =
+                            persistence.with_db(|db| db.load_chat_session(&workspace, &key.session))
+                        {
+                            let trimmed =
+                                crate::app::state::derive_context_trimmed_views(&messages);
+                            if let Some(card) = trimmed
+                                .into_iter()
+                                .find(|v| v.created_at_ms == cleared_at_ms)
+                            {
+                                let mut dirty_panes = Vec::new();
+                                for pane_id in state.all_pane_ids() {
+                                    if let Some(target) = state.pane_mut_anywhere(pane_id)
+                                        && target.lx.chat.session_id.as_deref()
+                                            == Some(key.session.as_str())
+                                    {
+                                        target.lx.compact.upsert_in_order(card.clone());
+                                        dirty_panes.push(pane_id);
+                                    }
+                                }
+                                for pane_id in dirty_panes {
+                                    crate::app::update::mark_pane_layout_dirty(state, pane_id);
+                                    ui_changed = true;
+                                }
+                            }
+                        }
+                        Ok(())
+                    }
+                    Err(err) => Err(HostError::Failed {
                         code: err.code().to_string(),
-                    })
+                    }),
+                }
             } else {
                 Err(HostError::Cancelled)
             };
             let _ = reply.send(outcome);
-            false
+            ui_changed
         }
         other @ (AgentHostEvent::ChangeDirectory { .. }
         | AgentHostEvent::FinishToolChangeDirectory { .. }

@@ -191,6 +191,9 @@ fn compact_at_bottom_is_selected_before_recap_or_user_turn() {
                 active: true,
                 auto: false,
                 report: false,
+                kind: crate::app::state::CompactNoticeKind::Manual,
+                header_meta: None,
+                detail_meta: None,
             }]);
     }
 
@@ -360,6 +363,9 @@ fn rewind_still_selects_newer_system_event_when_earlier_background_shell_is_runn
                 active: true,
                 auto: false,
                 report: false,
+                kind: crate::app::state::CompactNoticeKind::Manual,
+                header_meta: None,
+                detail_meta: None,
             }]);
     }
 
@@ -397,6 +403,9 @@ fn inactive_compact_checkpoint_is_ignored_when_selecting_latest() {
                 active: false,
                 auto: false,
                 report: false,
+                kind: crate::app::state::CompactNoticeKind::Manual,
+                header_meta: None,
+                detail_meta: None,
             }]);
     }
 

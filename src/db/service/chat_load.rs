@@ -254,8 +254,10 @@ impl Persistence {
         let title_changed = state
             .pane_mut_anywhere(pane)
             .is_some_and(|target| target.lx.chat.set_session_title(session_title));
-        // 检查点、模型/权限切换列表随会话一起回填（渲染与撤销都依赖它）。
-        let checkpoints_changed = update::set_compact_checkpoints(state, pane, &checkpoints);
+        // 检查点、派生轻量清理卡与模型/权限切换列表随会话一起回填（渲染与撤销都依赖它）。
+        let trimmed = crate::app::state::derive_context_trimmed_views(&messages);
+        let checkpoints_changed =
+            update::set_compact_checkpoints_with_trims(state, pane, &checkpoints, trimmed);
         let standalone_injections = self
             .with_db(|db| db.load_standalone_context_injections(workspace, session_id))
             .unwrap_or_default();

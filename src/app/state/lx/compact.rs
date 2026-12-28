@@ -3,7 +3,25 @@
 //! 只保存 UI 需要的只读数据与一次执行的幂等键；所有 IO（摘要请求、DB 事务、重载）
 //! 都经 `Effect` 交给事件层。`ui/` 只读本状态，渲染不修改它（design §6.1）。
 
-use crate::db::chat::CompactCheckpoint;
+use std::collections::BTreeMap;
+
+use crate::db::chat::{ChatMessage, CompactCheckpoint};
+
+/// 压缩/清理卡片类型：决定标题、折叠样式（多行预览 vs Style A 单行折叠）与 `/rewind` 资格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompactNoticeKind {
+    /// 手动 `/compact` 正式检查点（保留原有标题 + 元信息 + 2 行预览）。
+    #[default]
+    Manual,
+    /// `/report` 面板总结（保留原有样式）。
+    Report,
+    /// 正式自动压缩（`CompletedPrefix`，Style A 默认 1 行 `◆ Auto-compacted · seq X–Y · HH:MM`）。
+    AutoCompletedPrefix,
+    /// 轮内自动压缩兜底 / 子代理自动压缩（Style A 默认 1 行 `◆ In-turn compacted · this turn · HH:MM`）。
+    AutoInTurn,
+    /// Micro-Compact 轻量工具输出清理（Style A 默认 1 行 `◆ Context trimmed · N tools · ~Xk tok · HH:MM`）。
+    ContextTrimmed,
+}
 
 /// 一条 compact 检查点的展示视图（独立时间线条目，不进入模型上下文）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,22 +37,36 @@ pub struct CompactNoticeView {
     /// 覆盖范围（原始消息 sequence 闭区间）。
     pub start_sequence: i64,
     pub end_sequence: i64,
-    /// 摘要正文（展开后显示）。
+    /// 摘要正文或工具清理清单（展开后显示）。
     pub summary: String,
     /// 是否仍生效；撤销会物理删除记录，不再保留已撤销条目。
     pub active: bool,
-    /// 是否由子 agent 运行时自动压缩产生。
-    ///
-    /// 自动压缩与手动 `/compact` 共用检查点表；它没有真实的消息 sequence 范围，
-    /// 渲染层据此把范围行换成 `auto · this run`，`/rewind` 也会跳过它。
+    /// 是否由自动压缩 / 轻量清理产生（自动条目不可作为 `/rewind` 目标）。
     pub auto: bool,
     /// 是否为面板 `/report` 总结（不参与上下文装配，只作为可撤销时间线条目）。
     pub report: bool,
+    /// 卡片样式类型：手动 `/compact` 与 `/report` 走预览卡，其余自动压缩/清理走 Style A 单行折叠卡。
+    pub kind: CompactNoticeKind,
+    /// Style A 单行折叠标题附加元信息（如 `14 tools · ~155k tok`）；`None` 时按 `kind` 自动推导。
+    pub header_meta: Option<String>,
+    /// 展开态 `├─` 元信息覆写行（如 `deepseek-v4.1-flash · in-turn only · ~810k / 1M tok`）；`None` 时按 `kind` 推导。
+    pub detail_meta: Option<String>,
 }
 
 impl CompactNoticeView {
     /// 从持久化记录构造。
     pub fn from_record(record: &CompactCheckpoint) -> Self {
+        let is_auto = record.is_auto();
+        let is_report = record.kind.is_report();
+        let kind = if is_report {
+            CompactNoticeKind::Report
+        } else if is_auto && (record.start_sequence > 0 || record.end_sequence > 0) {
+            CompactNoticeKind::AutoCompletedPrefix
+        } else if is_auto {
+            CompactNoticeKind::AutoInTurn
+        } else {
+            CompactNoticeKind::Manual
+        };
         Self {
             id: record.id.clone(),
             sequence: record.sequence,
@@ -44,8 +76,11 @@ impl CompactNoticeView {
             end_sequence: record.end_sequence,
             summary: record.summary_text.clone(),
             active: record.is_active(),
-            auto: record.is_auto(),
-            report: record.kind.is_report(),
+            auto: is_auto,
+            report: is_report,
+            kind,
+            header_meta: None,
+            detail_meta: None,
         }
     }
 
@@ -68,6 +103,100 @@ impl CompactNoticeView {
             active: true,
             auto: true,
             report: false,
+            kind: CompactNoticeKind::AutoInTurn,
+            header_meta: None,
+            detail_meta: None,
+        }
+    }
+
+    /// 主会话单轮内自动压缩兜底（`InTurn`）的展示卡片：不参与跨轮上下文边界与 `/rewind`。
+    pub fn from_in_turn(
+        id: String,
+        sequence: i64,
+        model_label: String,
+        summary: String,
+        estimated_tokens: u64,
+        context_limit: u64,
+        created_at_ms: i64,
+    ) -> Self {
+        let mut meta_parts: Vec<String> = Vec::new();
+        let model = model_label.trim();
+        if !model.is_empty() {
+            meta_parts.push(model.to_string());
+        }
+        meta_parts.push("in-turn only".to_string());
+        if estimated_tokens > 0 && context_limit > 0 {
+            meta_parts.push(format!(
+                "~{} / {} tok",
+                format_compact_tokens(estimated_tokens),
+                format_compact_tokens(context_limit)
+            ));
+        }
+        Self {
+            id,
+            sequence,
+            model_label,
+            created_at_ms,
+            start_sequence: 0,
+            end_sequence: 0,
+            summary,
+            active: false,
+            auto: true,
+            report: false,
+            kind: CompactNoticeKind::AutoInTurn,
+            header_meta: None,
+            detail_meta: Some(meta_parts.join(" · ")),
+        }
+    }
+
+    /// Micro-Compact 轻量工具输出清理卡片：无 LLM 摘要正文，展开显示回收统计与被清理的工具清单。
+    pub fn from_context_trimmed(
+        cleared_at_ms: i64,
+        sequence: i64,
+        tool_count: usize,
+        saved_tokens: u64,
+        reason: Option<&str>,
+        tool_lines: Vec<String>,
+    ) -> Self {
+        let tool_word = if tool_count == 1 { "tool" } else { "tools" };
+        let output_word = if tool_count == 1 {
+            "tool output"
+        } else {
+            "tool outputs"
+        };
+        let header_meta = if saved_tokens > 0 {
+            format!(
+                "{tool_count} {tool_word} · ~{} tok",
+                format_compact_tokens(saved_tokens)
+            )
+        } else {
+            format!("{tool_count} {tool_word}")
+        };
+        let mut detail_parts = Vec::new();
+        if let Some(reason) = reason.filter(|r| !r.trim().is_empty()) {
+            detail_parts.push(format!("reason: {}", reason.trim()));
+        }
+        detail_parts.push(format!("{tool_count} {output_word} cleared"));
+        if saved_tokens > 0 {
+            detail_parts.push(format!(
+                "~{} tok saved",
+                format_compact_tokens(saved_tokens)
+            ));
+        }
+        Self {
+            id: format!("trim-{cleared_at_ms}"),
+            sequence,
+            model_label: String::new(),
+            created_at_ms: cleared_at_ms,
+            start_sequence: 0,
+            end_sequence: 0,
+            summary: tool_lines.join("\n"),
+            active: false,
+            auto: true,
+            report: false,
+            kind: CompactNoticeKind::ContextTrimmed,
+            header_meta: Some(header_meta),
+            detail_meta: Some(detail_parts.join(" · ")),
         }
     }
 
@@ -79,6 +208,128 @@ impl CompactNoticeView {
             format!("sequence {}–{}", self.start_sequence, self.end_sequence)
         }
     }
+
+    /// 紧凑范围文案（`seq 0–7`）；供 Style A 单行标题使用。
+    pub fn short_range_label(&self) -> String {
+        if self.start_sequence == self.end_sequence {
+            format!("seq {}", self.start_sequence)
+        } else {
+            format!("seq {}–{}", self.start_sequence, self.end_sequence)
+        }
+    }
+
+    /// 是否由视图/运行态派生而非持久化检查点表（用于 `set_checkpoints` 刷新时保留）。
+    pub fn is_derived_or_ephemeral(&self) -> bool {
+        matches!(self.kind, CompactNoticeKind::ContextTrimmed)
+            || (matches!(self.kind, CompactNoticeKind::AutoInTurn) && !self.active)
+    }
+}
+
+/// 格式化紧凑 token 数量（如 `155295` -> `"155k"`，`1000000` -> `"1M"`，`850` -> `"850"`）。
+pub fn format_compact_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        if tokens.is_multiple_of(1_000_000) {
+            format!("{}M", tokens / 1_000_000)
+        } else {
+            format!("{:.1}M", tokens as f64 / 1_000_000.0)
+        }
+    } else if tokens >= 1_000 {
+        format!("{}k", (tokens + 500) / 1_000)
+    } else {
+        tokens.to_string()
+    }
+}
+
+/// 从已持久化的消息工具调用（`context_cleared_at_ms`）按批次时间戳推导 `Context trimmed` 卡片。
+///
+/// 同一轮次一次 Micro-Compact 清理的所有工具共享精确的 `cleared_at_ms`；
+/// 重启与 `/resume` 后可直接从 DB 已落盘字段无损恢复，无需新增数据库迁移。
+pub fn derive_context_trimmed_views(messages: &[ChatMessage]) -> Vec<CompactNoticeView> {
+    let mut batches: BTreeMap<i64, Vec<(i64, &crate::db::chat::ToolCallRecord)>> = BTreeMap::new();
+    for msg in messages {
+        for tool in &msg.tools {
+            if let Some(ts) = tool.context_cleared_at_ms {
+                batches.entry(ts).or_default().push((msg.sequence, tool));
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(batches.len());
+    for (cleared_at_ms, items) in batches {
+        let mut total_saved_tokens = 0u64;
+        let mut tool_lines = Vec::with_capacity(items.len());
+        let mut fallback_seq = 0i64;
+        for (msg_seq, tool) in &items {
+            fallback_seq = fallback_seq.max(*msg_seq);
+            let raw_bytes = tool
+                .model_output
+                .as_deref()
+                .or(tool.result_json.as_deref())
+                .map_or(0, str::len);
+            let saved_tok = u64::try_from(raw_bytes.div_ceil(4)).unwrap_or(u64::MAX);
+            total_saved_tokens = total_saved_tokens.saturating_add(saved_tok);
+            let target = extract_tool_target_label(&tool.arguments_json);
+            let line = match (target, saved_tok > 0) {
+                (Some(label), true) => {
+                    format!(
+                        "{} {label} (-{} tok)",
+                        tool.name,
+                        format_compact_tokens(saved_tok)
+                    )
+                }
+                (Some(label), false) => format!("{} {label}", tool.name),
+                (None, true) => {
+                    format!("{} (-{} tok)", tool.name, format_compact_tokens(saved_tok))
+                }
+                (None, false) => tool.name.clone(),
+            };
+            tool_lines.push(line);
+        }
+        // 时间线位置：落在清理发生时刻之前（含）的最后一条消息之后，还原真实清理时机。
+        let sequence = messages
+            .iter()
+            .rev()
+            .find(|m| m.created_at_ms <= cleared_at_ms)
+            .map_or(fallback_seq, |m| m.sequence)
+            .max(fallback_seq);
+        out.push(CompactNoticeView::from_context_trimmed(
+            cleared_at_ms,
+            sequence,
+            items.len(),
+            total_saved_tokens,
+            None,
+            tool_lines,
+        ));
+    }
+    out
+}
+
+/// 从工具调用参数 JSON 中提取简短目标标识（路径 / 命令 / 搜索词），供清理清单展示。
+fn extract_tool_target_label(arguments_json: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(arguments_json).ok()?;
+    let obj = val.as_object()?;
+    for key in [
+        "path",
+        "file_path",
+        "pattern",
+        "query",
+        "command",
+        "cmd",
+        "url",
+    ] {
+        if let Some(raw) = obj.get(key).and_then(|v| v.as_str()) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let single_line = trimmed.lines().next().unwrap_or(trimmed).trim();
+                let clipped: String = single_line.chars().take(64).collect();
+                return Some(if single_line.chars().count() > 64 {
+                    format!("{clipped}…")
+                } else {
+                    clipped
+                });
+            }
+        }
+    }
+    None
 }
 
 /// 每个窗格的 compact 状态。
@@ -170,10 +421,31 @@ impl LxCompact {
     }
 
     /// 替换检查点列表（会话重载/压缩成功后回填）；保留仍存在的展开状态。
-    pub fn replace(&mut self, checkpoints: Vec<CompactNoticeView>) {
+    pub fn replace(&mut self, mut checkpoints: Vec<CompactNoticeView>) {
+        checkpoints.sort_by(|a, b| {
+            a.sequence
+                .cmp(&b.sequence)
+                .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                .then_with(|| a.id.cmp(&b.id))
+        });
         let ids: Vec<&str> = checkpoints.iter().map(|item| item.id.as_str()).collect();
         self.expanded.retain(|id| ids.contains(&id.as_str()));
         self.checkpoints = checkpoints;
+    }
+
+    /// 按 id 幂等写入或更新单条检查点/清理卡片，并保持按 `(sequence, created_at_ms, id)` 升序。
+    pub fn upsert_in_order(&mut self, view: CompactNoticeView) {
+        if let Some(existing) = self.checkpoints.iter_mut().find(|c| c.id == view.id) {
+            *existing = view;
+        } else {
+            self.checkpoints.push(view);
+        }
+        self.checkpoints.sort_by(|a, b| {
+            a.sequence
+                .cmp(&b.sequence)
+                .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                .then_with(|| a.id.cmp(&b.id))
+        });
     }
 
     /// 会话解绑/切换：清空全部状态。

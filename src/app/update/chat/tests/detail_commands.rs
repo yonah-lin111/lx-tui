@@ -81,6 +81,9 @@ fn seed_last_report(state: &mut AppState, pane: PaneId, agent_id: &str) {
             active: true,
             auto: false,
             report: true,
+            kind: crate::app::state::CompactNoticeKind::Report,
+            header_meta: None,
+            detail_meta: None,
         }]);
 }
 
@@ -1238,6 +1241,9 @@ fn btw_report_after_a_newer_message_skips_the_resend_panel() {
                 active: true,
                 auto: false,
                 report: true,
+                kind: crate::app::state::CompactNoticeKind::Report,
+                header_meta: None,
+                detail_meta: None,
             }]);
         push_text_message(&mut thread.chat, "assistant", "later answer", 3);
     }

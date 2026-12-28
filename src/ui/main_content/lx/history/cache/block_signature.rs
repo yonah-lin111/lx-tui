@@ -137,6 +137,9 @@ pub(crate) fn compact_block_signature(
     hash.write_u8(u8::from(notice.active));
     hash.write_u8(u8::from(notice.auto));
     hash.write_u8(u8::from(notice.report));
+    hash.write_u8(notice.kind as u8);
+    hash.write_str(notice.header_meta.as_deref().unwrap_or(""));
+    hash.write_str(notice.detail_meta.as_deref().unwrap_or(""));
     hash.write_u8(u8::from(expanded));
     hash.finish()
 }
