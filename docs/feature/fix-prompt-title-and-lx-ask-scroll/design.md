@@ -1,7 +1,7 @@
 # 修复 Prompt `/title` 生成失败链路、`lx` `ask` 面板消息列表滚轮失效与 Daemon 自动生成会话标题断链
 
 - 日期：2026-12-28
-- 状态：**已完成（工作包 A、B、C 已在独立工作区 `.worktrees/fix-prompt-title-and-lx-ask-scroll` 实施完成，待合并）**
+- 状态：**已完成并合并至 `dev`**（工作包 A、B、C 与 Review P2/P3 修复全部实施并验证通过）
 - 关联任务清单：[`task.md`](./task.md)
 - 代码基线：`dev` @ `40aebf80`（未含本方案改动）
 - 涉及模块：
