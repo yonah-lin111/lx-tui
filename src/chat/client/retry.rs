@@ -190,18 +190,23 @@ pub(super) fn is_terminal_http_error(status: u16, detail: &str, has_retry_after:
 
 /// 判断错误说明是否为明确、无歧义的上下文输入超限信号（用于摘要缩块回退门控）。
 ///
-/// 严禁把通用 `http 400`、429、5xx、超时或模糊错误归为输入超限。
+/// 严禁把通用 `http 400`、429、5xx、超时、输出 `max_tokens` 超限或模糊错误归为输入超限。
 pub(crate) fn is_reliable_context_overflow_code(detail: &str) -> bool {
     let lower = detail.to_ascii_lowercase();
-    const OVERFLOW_MARKERS: [&str; 8] = [
+    if lower.contains("max_tokens")
+        || lower.contains("max_output_tokens")
+        || lower.contains("max_completion_tokens")
+    {
+        return false;
+    }
+    const OVERFLOW_MARKERS: [&str; 7] = [
         "context_length_exceeded",
-        "context_limit_exceeded",
         "maximum context length",
         "context window exceeded",
         "prompt is too long",
         "exceeds the maximum number of tokens",
         "input token count exceeds the maximum",
-        "token count exceeds the maximum",
+        "input is too long",
     ];
     OVERFLOW_MARKERS.iter().any(|marker| lower.contains(marker))
 }

@@ -1156,6 +1156,45 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             sync_open_history_live_statuses(state);
             true
         }
+        DaemonEvent::CompactNoticeUpdated {
+            session_id,
+            notice,
+            revision,
+            clear_context_tokens,
+        } => {
+            let mut changed = false;
+            for pane in state.all_lx_pane_ids() {
+                let mut touched = false;
+                if let Some(target) = state.pane_mut_anywhere(pane)
+                    && target.lx.chat.session_id.as_deref() == Some(session_id.as_str())
+                {
+                    let revision_ok = revision.is_none_or(|rev| rev >= target.lx.chat.revision);
+                    if let Some(rev) = revision {
+                        target.lx.chat.revision = target.lx.chat.revision.max(rev);
+                    }
+                    if revision_ok
+                        || !target
+                            .lx
+                            .compact
+                            .checkpoints
+                            .iter()
+                            .any(|c| c.id == notice.id)
+                    {
+                        if clear_context_tokens {
+                            target.lx.chat.context_tokens = None;
+                        }
+                        target.lx.compact.upsert_in_order(notice.clone());
+                        touched = true;
+                    }
+                }
+                if touched {
+                    crate::app::update::mark_pane_layout_dirty(state, pane);
+                    super::refresh_lx_status(state, pane);
+                    changed = true;
+                }
+            }
+            changed
+        }
         DaemonEvent::SessionMetadataChanged {
             session_id,
             title,

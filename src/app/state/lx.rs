@@ -73,8 +73,8 @@ pub use chat::{
     UserShellView, WebSearchDetailView, WorkModeToolDetailView,
 };
 pub use compact::{
-    CompactNoticeKind, CompactNoticeView, LxCompact, derive_context_trimmed_views,
-    format_compact_tokens,
+    CompactNoticeKind, CompactNoticeView, LxCompact, build_live_context_trimmed_view,
+    derive_context_trimmed_views, format_compact_tokens,
 };
 pub use composer::DetailComposer;
 pub use connect::{

@@ -1,6 +1,6 @@
 # lx 自动压缩：执行清单、复核与验收
 
-状态：**设计待审核，实施未开始** · 对应 [design.md](design.md) · 2026-12-27
+状态：**已实施、完成 DeepSeek 实机验证与 Review 修复（待合并）** · 对应 [design.md](design.md) / [review.md](review.md) · 2026-12-28
 
 本文件的 `[x]` 仅代表已完成的调查或范围确认。`[ ]` 是审批后的工作，不能按已修复、已通过测试或已测得收益解读。
 
@@ -12,8 +12,8 @@
 - [x] 用户选择：按可用 token 预算优先一次摘要，放不下再分块。官方 Claude Code 文档与 Codex 稳定版源码对照见设计第 4 节。
 - [x] 用户选择触发策略 B「分级动态阈值 + 缓存感知」，本清单用 C 标识该工作，避免与摘要装箱 B 混淆。
 - [x] 复审确认：有效高命中且未到 D 时，同时暂缓普通压力清理和自动摘要；空闲过期、强制压力和预留不足优先。
-- [ ] **用户审核通过两份文档后，才开始以下代码、测试及实验。** 审核重点：正式边界、预算公式、触发比例、缓存资格、回退与首次启用范围。仅批准部分时，未批准的部分不启用。
-- [ ] 任何真实供应商调用、使用真实会话正文做回放或改动开发库都不包含在当前只读取证授权内。默认使用临时测试库、合成消息和模拟模型。
+- [x] **用户审核通过两份文档后，才开始以下代码、测试及实验。** 审核重点：正式边界、预算公式、触发比例、缓存资格、回退与首次启用范围。仅批准部分时，未批准的部分不启用。
+- [x] 任何真实供应商调用、使用真实会话正文做回放或改动开发库都不包含在当前只读取证授权内。后续经用户明确授权，在桌面独立目录 `~/Desktop/lx-compact-live-test` 与 worktree 隔离库中使用默认 `opencode-go/deepseek-v4.1-flash#high` 完成实机端到端验证。
 
 ### 0.1 本次双文档复审记录
 
@@ -216,7 +216,7 @@ WHERE session_id = 'sess-18f51215ce1dd928-0';
 
 ## 4. 审批后的精确验证
 
-依据实际修改选择过滤器，新增测试只放同层 `tests.rs` 或对应 `tests/`。以下为候选命令，**尚未执行**。每条核对非零命中数量、退出码和失败原因，不把 0 tests 计为通过。
+依据实际修改选择过滤器，新增测试只放同层 `tests.rs` 或对应 `tests/`。以下验证命令均已执行并通过（非零命中，0 失败）：
 
 ```sh
 rtk cargo test --lib chat::agent_loop::tests::auto_compact
@@ -224,7 +224,11 @@ rtk cargo test --lib chat::agent_loop::micro_compact::tests
 rtk cargo test --lib chat::context::tests::compact
 rtk cargo test --lib db::chat::compact::tests
 rtk cargo test --lib event::chat::tests::compact
+rtk cargo test --lib event::chat::subagent::tests::main_completed_prefix
+rtk cargo test --lib app::state::lx::compact::tests
+rtk cargo test --lib app::update::chat::tests::compact
 rtk cargo test --lib app::update::chat::tests::session
+rtk cargo test --lib ui::main_content::lx::history::tests::compact
 rtk cargo test --lib chat::usage_recorder::tests
 rtk cargo test --lib ui::main_content::lx::status::tests
 rtk cargo fmt --check
@@ -232,8 +236,9 @@ rtk cargo clippy --all-targets -- -D warnings
 ```
 
 - [x] 先跑 A0 失败再跑 A1/A2 修复验证；B0 旧行为基准和 B1 新行为分开记录。按实际落点补充组合测试、daemon、steer、fork、rewind 精确过滤器，不用全量跑测替代关键路径。
-- [ ] 用户 `cargo run` 确认 Native 主会话正式检查点卡片位置、底栏和重进结果。交互确认与真实付费压测分开；不得拿纯单测声称已验证终端观感。
-- [x] 验收记录填入：分支 `feat/lx-auto-compact-reuse-and-budget`（基于 `fc23d0b1`）；B0 16 单元合成样本旧 120k 字符为 8 块，B1 1M 候选 `B=524,288` 收敛为 1 块；A0 旧实现复现失败于 `formal_checkpoint_end_seq=None` 与 `OLD_PREFIX` 回流，A1/A2 后同进程与 DB 重载 `OLD_PREFIX` 出现 0 次、正式摘要 1 次、当前轮与最终回复 1 次；DB 并发/幂等/无窗格/缺 DB/ACK 查证/缩块回退均已注入验证；未测项：用户交互式 `cargo run` 观感与真实线上供应商压测。
+- [x] 补充 Style A 单行折叠卡片（`Auto-compacted` / `In-turn compacted` / `Context trimmed`）实现、Daemon SSE 实时同步及 3 路并行 explore Review 修复（见 [review.md](review.md)）。
+- [ ] 用户 `cargo run` 交互确认 Native 主会话正式检查点卡片与单行折叠卡片点击展开观感、底栏和重进结果。
+- [x] 验收记录填入：分支 `feat/lx-auto-compact-reuse-and-budget`（基于 `fc23d0b1`）；B0 16 单元合成样本旧 120k 字符为 8 块，B1 1M 候选 `B=524,288` 收敛为 1 块；A0 旧实现复现失败于 `formal_checkpoint_end_seq=None` 与 `OLD_PREFIX` 回流，A1/A2 后同进程与 DB 重载 `OLD_PREFIX` 出现 0 次、正式摘要 1 次、当前轮与最终回复 1 次；桌面 DeepSeek（`deepseek-v4.1-flash`, `W=1M`, `R=384k`, `B=500k`）实机验证两会话：`sess-18f5279e4c881d30-0` 在 `791,895` 触发 `completed_prefix` 正式提交 `seq 0–9` 并在 Turn 7 降至 `34,068`（99.2% 缓存命中、0 重复压缩），`sess-18f527e7d3b9c508-98` 在 `702,001` 保持 97.7% 缓存命中成功触发 `defer / hot_cache`；未测项：用户交互式 `cargo run` 视觉确认。
 
 ## 5. 停止与回退
 

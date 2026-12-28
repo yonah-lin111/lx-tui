@@ -162,10 +162,7 @@ pub fn on_compact_finished(
     let prev_active_id = target.lx.compact.active().map(|cp| cp.id.clone());
     let has_checkpoints = checkpoints.is_some();
     if let Some(checkpoints) = checkpoints {
-        let views: Vec<CompactNoticeView> = checkpoints
-            .iter()
-            .map(CompactNoticeView::from_record)
-            .collect();
+        let views = merge_with_preserved_ephemeral(&checkpoints, &target.lx.compact.checkpoints);
         target.lx.compact.replace(views);
     }
     target.lx.compact.finish();
@@ -334,10 +331,8 @@ pub fn on_compact_reverted(
         .or_else(|| target.lx.compact.active().map(|cp| cp.id.clone()));
     match checkpoints {
         Some(checkpoints) => {
-            let views: Vec<CompactNoticeView> = checkpoints
-                .iter()
-                .map(CompactNoticeView::from_record)
-                .collect();
+            let views =
+                merge_with_preserved_ephemeral(&checkpoints, &target.lx.compact.checkpoints);
             target.lx.compact.replace(views);
         }
         None => {
@@ -401,6 +396,29 @@ pub fn on_compact_reverted(
 }
 
 /// 会话重载/切换时替换检查点列表（保留仍存在的展开状态）。
+/// 合并 DB 持久化检查点与既有派生/临时卡片（`ContextTrimmed`、`AutoInTurn`），供同会话刷新共用。
+fn merge_with_preserved_ephemeral(
+    checkpoints: &[CompactCheckpoint],
+    existing: &[CompactNoticeView],
+) -> Vec<CompactNoticeView> {
+    let mut views: Vec<CompactNoticeView> = checkpoints
+        .iter()
+        .map(CompactNoticeView::from_record)
+        .collect();
+    for item in existing {
+        if item.is_derived_or_ephemeral() && !views.iter().any(|v| v.id == item.id) {
+            views.push(item.clone());
+        }
+    }
+    views.sort_by(|a, b| {
+        a.sequence
+            .cmp(&b.sequence)
+            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    views
+}
+
 /// 刷新会话检查点列表（会话加载/切换/压缩后同步）；保留已有派生的轻量清理与轮内临时卡片。
 pub fn set_checkpoints(
     state: &mut AppState,
@@ -410,21 +428,7 @@ pub fn set_checkpoints(
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    let mut views: Vec<CompactNoticeView> = checkpoints
-        .iter()
-        .map(CompactNoticeView::from_record)
-        .collect();
-    for existing in &target.lx.compact.checkpoints {
-        if existing.is_derived_or_ephemeral() && !views.iter().any(|v| v.id == existing.id) {
-            views.push(existing.clone());
-        }
-    }
-    views.sort_by(|a, b| {
-        a.sequence
-            .cmp(&b.sequence)
-            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    let views = merge_with_preserved_ephemeral(checkpoints, &target.lx.compact.checkpoints);
     if target.lx.compact.checkpoints == views {
         return false;
     }

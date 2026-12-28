@@ -3,12 +3,15 @@
 //! 只保存 UI 需要的只读数据与一次执行的幂等键；所有 IO（摘要请求、DB 事务、重载）
 //! 都经 `Effect` 交给事件层。`ui/` 只读本状态，渲染不修改它（design §6.1）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
+use crate::app::state::lx::chat::ChatMessageView;
 use crate::db::chat::{ChatMessage, CompactCheckpoint};
 
 /// 压缩/清理卡片类型：决定标题、折叠样式（多行预览 vs Style A 单行折叠）与 `/rewind` 资格。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CompactNoticeKind {
     /// 手动 `/compact` 正式检查点（保留原有标题 + 元信息 + 2 行预览）。
     #[default]
@@ -24,7 +27,7 @@ pub enum CompactNoticeKind {
 }
 
 /// 一条 compact 检查点的展示视图（独立时间线条目，不进入模型上下文）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactNoticeView {
     /// 检查点 ID（展开状态与撤销都以它定位）。
     pub id: String,
@@ -225,13 +228,14 @@ impl CompactNoticeView {
     }
 }
 
-/// 格式化紧凑 token 数量（如 `155295` -> `"155k"`，`1000000` -> `"1M"`，`850` -> `"850"`）。
+/// 格式化紧凑 token 数量（如 `155295` -> `"155k"`，`999500..=1000000` -> `"1M"`，`850` -> `"850"`）。
 pub fn format_compact_tokens(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        if tokens.is_multiple_of(1_000_000) {
-            format!("{}M", tokens / 1_000_000)
+    if tokens >= 999_500 {
+        let rounded_tenths = (tokens + 50_000) / 100_000;
+        if rounded_tenths.is_multiple_of(10) {
+            format!("{}M", rounded_tenths / 10)
         } else {
-            format!("{:.1}M", tokens as f64 / 1_000_000.0)
+            format!("{}.{}M", rounded_tenths / 10, rounded_tenths % 10)
         }
     } else if tokens >= 1_000 {
         format!("{}k", (tokens + 500) / 1_000)
@@ -263,26 +267,16 @@ pub fn derive_context_trimmed_views(messages: &[ChatMessage]) -> Vec<CompactNoti
             let raw_bytes = tool
                 .model_output
                 .as_deref()
-                .or(tool.result_json.as_deref())
+                .filter(|text| !text.is_empty())
+                .or(tool.result_json.as_deref().filter(|text| !text.is_empty()))
                 .map_or(0, str::len);
             let saved_tok = u64::try_from(raw_bytes.div_ceil(4)).unwrap_or(u64::MAX);
             total_saved_tokens = total_saved_tokens.saturating_add(saved_tok);
-            let target = extract_tool_target_label(&tool.arguments_json);
-            let line = match (target, saved_tok > 0) {
-                (Some(label), true) => {
-                    format!(
-                        "{} {label} (-{} tok)",
-                        tool.name,
-                        format_compact_tokens(saved_tok)
-                    )
-                }
-                (Some(label), false) => format!("{} {label}", tool.name),
-                (None, true) => {
-                    format!("{} (-{} tok)", tool.name, format_compact_tokens(saved_tok))
-                }
-                (None, false) => tool.name.clone(),
-            };
-            tool_lines.push(line);
+            tool_lines.push(format_trimmed_tool_line(
+                &tool.name,
+                &tool.arguments_json,
+                saved_tok,
+            ));
         }
         // 时间线位置：落在清理发生时刻之前（含）的最后一条消息之后，还原真实清理时机。
         let sequence = messages
@@ -301,6 +295,71 @@ pub fn derive_context_trimmed_views(messages: &[ChatMessage]) -> Vec<CompactNoti
         ));
     }
     out
+}
+
+/// 从内存消息视图按本次清理的 `call_ids` 直接构造单张 `Context trimmed` 卡片（避免事件循环同步全量读库）。
+pub fn build_live_context_trimmed_view(
+    messages: &[ChatMessageView],
+    call_ids: &[String],
+    cleared_at_ms: i64,
+) -> Option<CompactNoticeView> {
+    if call_ids.is_empty() {
+        return None;
+    }
+    let id_set: HashSet<&str> = call_ids.iter().map(String::as_str).collect();
+    let mut total_saved_tokens = 0u64;
+    let mut tool_lines = Vec::with_capacity(call_ids.len());
+    let mut fallback_seq = 0i64;
+    for msg in messages {
+        for tool in msg.tools() {
+            if !id_set.contains(tool.call_id.as_str()) {
+                continue;
+            }
+            fallback_seq = fallback_seq.max(msg.sequence);
+            let raw_bytes = tool
+                .model_output
+                .as_deref()
+                .filter(|text| !text.is_empty())
+                .or(tool.result_json.as_deref().filter(|text| !text.is_empty()))
+                .map_or(0, str::len);
+            let saved_tok = u64::try_from(raw_bytes.div_ceil(4)).unwrap_or(u64::MAX);
+            total_saved_tokens = total_saved_tokens.saturating_add(saved_tok);
+            tool_lines.push(format_trimmed_tool_line(
+                &tool.name,
+                &tool.arguments_json,
+                saved_tok,
+            ));
+        }
+    }
+    let tool_count = if tool_lines.is_empty() {
+        call_ids.len()
+    } else {
+        tool_lines.len()
+    };
+    let sequence = messages
+        .last()
+        .map_or(fallback_seq, |m| m.sequence)
+        .max(fallback_seq);
+    Some(CompactNoticeView::from_context_trimmed(
+        cleared_at_ms,
+        sequence,
+        tool_count,
+        total_saved_tokens,
+        None,
+        tool_lines,
+    ))
+}
+
+fn format_trimmed_tool_line(name: &str, arguments_json: &str, saved_tok: u64) -> String {
+    let target = extract_tool_target_label(arguments_json);
+    match (target, saved_tok > 0) {
+        (Some(label), true) => {
+            format!("{name} {label} (-{} tok)", format_compact_tokens(saved_tok))
+        }
+        (Some(label), false) => format!("{name} {label}"),
+        (None, true) => format!("{name} (-{} tok)", format_compact_tokens(saved_tok)),
+        (None, false) => name.to_string(),
+    }
 }
 
 /// 从工具调用参数 JSON 中提取简短目标标识（路径 / 命令 / 搜索词），供清理清单展示。

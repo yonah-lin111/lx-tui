@@ -57,8 +57,9 @@ pub(super) fn build(
         CompactNoticeKind::AutoCompletedPrefix => {
             let short_meta = notice
                 .header_meta
-                .clone()
-                .unwrap_or_else(|| notice.short_range_label());
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| notice.short_range_label(), str::to_string);
             let header = vec![
                 Segment::new(
                     format!("{mark}{}", text::LX_AUTO_COMPACT_TITLE),
@@ -83,8 +84,9 @@ pub(super) fn build(
         CompactNoticeKind::AutoInTurn => {
             let short_meta = notice
                 .header_meta
-                .clone()
-                .unwrap_or_else(|| text::LX_IN_TURN_SHORT_RANGE.to_string());
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| text::LX_IN_TURN_SHORT_RANGE.to_string(), str::to_string);
             let header = vec![
                 Segment::new(
                     format!("{mark}{}", text::LX_IN_TURN_COMPACT_TITLE),

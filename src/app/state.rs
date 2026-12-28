@@ -72,9 +72,10 @@ pub use lx::{
     SubagentReportView, SubagentRun, SubagentRunMentionEntry, TaskPage, TaskTab, ToolCallView,
     ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebReportPanel, WebReportRunning,
     WebReportTarget, WebSearchDetailView, WorkModeToolDetailView, ai_web_remote_session,
-    derive_context_trimmed_views, external_chat, format_compact_tokens, format_openclaw_session_id,
-    is_ai_web_session, is_openclaw_session, is_protected_main_session, openclaw_session_key,
-    permission_candidates, resolve_ai_web_prompt_indicator,
+    build_live_context_trimmed_view, derive_context_trimmed_views, external_chat,
+    format_compact_tokens, format_openclaw_session_id, is_ai_web_session, is_openclaw_session,
+    is_protected_main_session, openclaw_session_key, permission_candidates,
+    resolve_ai_web_prompt_indicator,
 };
 pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};

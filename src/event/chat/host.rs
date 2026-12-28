@@ -677,30 +677,25 @@ pub fn handle_agent_host_event(
                     cleared_at_ms,
                 ) {
                     Ok(_) => {
-                        if let Some(Some(messages)) =
-                            persistence.with_db(|db| db.load_chat_session(&workspace, &key.session))
-                        {
-                            let trimmed =
-                                crate::app::state::derive_context_trimmed_views(&messages);
-                            if let Some(card) = trimmed
-                                .into_iter()
-                                .find(|v| v.created_at_ms == cleared_at_ms)
+                        let mut dirty_panes = Vec::new();
+                        for pane_id in state.all_pane_ids() {
+                            if let Some(target) = state.pane_mut_anywhere(pane_id)
+                                && target.lx.chat.session_id.as_deref()
+                                    == Some(key.session.as_str())
+                                && let Some(card) =
+                                    crate::app::state::build_live_context_trimmed_view(
+                                        &target.lx.chat.messages,
+                                        &call_ids,
+                                        cleared_at_ms,
+                                    )
                             {
-                                let mut dirty_panes = Vec::new();
-                                for pane_id in state.all_pane_ids() {
-                                    if let Some(target) = state.pane_mut_anywhere(pane_id)
-                                        && target.lx.chat.session_id.as_deref()
-                                            == Some(key.session.as_str())
-                                    {
-                                        target.lx.compact.upsert_in_order(card.clone());
-                                        dirty_panes.push(pane_id);
-                                    }
-                                }
-                                for pane_id in dirty_panes {
-                                    crate::app::update::mark_pane_layout_dirty(state, pane_id);
-                                    ui_changed = true;
-                                }
+                                target.lx.compact.upsert_in_order(card);
+                                dirty_panes.push(pane_id);
                             }
+                        }
+                        for pane_id in dirty_panes {
+                            crate::app::update::mark_pane_layout_dirty(state, pane_id);
+                            ui_changed = true;
                         }
                         Ok(())
                     }

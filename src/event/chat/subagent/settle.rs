@@ -620,20 +620,23 @@ pub(crate) fn handle_subagent_auto_compact(
                 && target.lx.chat.session_id.as_deref() == Some(key.session.as_str())
             {
                 target.lx.chat.context_tokens = None;
-                // 正式前缀压缩仅覆盖过去已完成轮，绝不清空当前活跃轮待答 `ask_async`。
-                if !is_completed_prefix {
+                // 正式前缀压缩仅覆盖过去已完成轮，绝不清空当前活跃轮待答 `ask_async`；
+                // 轮内压缩仅在 DB 成功落库时与 coordinator 同步清理，避免无 DB 降级时状态分裂。
+                if !is_completed_prefix && persisted_db {
                     let _ = crate::event::chat::ask_async::clear_for_compact_in_pane(target);
                 }
-                if let Some(rev) = updated_revision
-                    && let Ok(rev_u64) = u64::try_from(rev)
-                {
+                let mut revision_ok = true;
+                if let Some(rev_u64) = updated_revision.and_then(|rev| u64::try_from(rev).ok()) {
+                    revision_ok = rev_u64 >= target.lx.chat.revision;
                     target.lx.chat.revision = target.lx.chat.revision.max(rev_u64);
                 }
                 if let Some(cp) = persisted_formal.as_ref() {
-                    target
-                        .lx
-                        .compact
-                        .upsert_in_order(crate::app::state::CompactNoticeView::from_record(cp));
+                    if revision_ok || !target.lx.compact.checkpoints.iter().any(|c| c.id == cp.id) {
+                        target
+                            .lx
+                            .compact
+                            .upsert_in_order(crate::app::state::CompactNoticeView::from_record(cp));
+                    }
                 } else if !is_completed_prefix {
                     let seq = target
                         .lx
@@ -641,9 +644,7 @@ pub(crate) fn handle_subagent_auto_compact(
                         .streaming_message()
                         .or_else(|| target.lx.chat.messages.last())
                         .map_or(0, |m| m.sequence);
-                    let now_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+                    let now_ms = crate::db::now_ms();
                     let id = format!("inturn-{seq}-{now_ms}");
                     target.lx.compact.upsert_in_order(
                         crate::app::state::CompactNoticeView::from_in_turn(

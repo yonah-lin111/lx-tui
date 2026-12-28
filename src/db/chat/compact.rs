@@ -376,7 +376,8 @@ impl Database {
                 && existing.base_checkpoint_id == commit.base_checkpoint_id
                 && existing.start_sequence == commit.start_sequence
                 && existing.end_sequence == commit.end_sequence
-                && existing.summary_text == commit.summary_text;
+                && existing.summary_text == commit.summary_text
+                && existing.model_label == commit.model_label;
             if !matches {
                 return Err(DbError::PositionConflict);
             }

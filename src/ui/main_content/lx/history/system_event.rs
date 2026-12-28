@@ -113,8 +113,9 @@ impl SystemCard {
         nodes: Vec<Node>,
         expanded: bool,
     ) -> Self {
+        let has_nodes = !nodes.is_empty();
         let header = wrap_spans(&header, usize::from(width));
-        let body = if expanded && !nodes.is_empty() {
+        let body = if expanded && has_nodes {
             let sections = vec![Section::fixed(nodes)];
             tree::layout(&sections, width)
         } else {
@@ -138,7 +139,7 @@ impl SystemCard {
             .collect();
         cols.extend(body.row_cols());
         let rows = header.len() + body.rows.len();
-        let click = (rows > 0).then_some(ClickSpan {
+        let click = (rows > 0 && has_nodes).then_some(ClickSpan {
             offset: 0,
             rows,
             cols,

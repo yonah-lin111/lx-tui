@@ -613,11 +613,14 @@ pub fn handle_rewind_finished(
                                 &view.notices,
                                 view.revision,
                             );
-                            // 撤销普通轮次不会改检查点，但重载时一并回填更省一次查询。
-                            crate::app::update::set_compact_checkpoints(
+                            // 撤销轮次后按剩余消息重算轻量清理卡并同步检查点，避免孤儿卡片残留。
+                            let trimmed =
+                                crate::app::state::derive_context_trimmed_views(&view.messages);
+                            crate::app::update::set_compact_checkpoints_with_trims(
                                 state,
                                 other,
                                 &view.checkpoints,
+                                trimmed,
                             );
                             crate::app::update::set_model_switches(state, other, &view.switches);
                             crate::app::update::set_permission_switches(

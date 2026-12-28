@@ -1,6 +1,6 @@
 # lx 主会话自动压缩：跨轮复用、摘要预算与缓存感知阈值
 
-日期：2026-12-27 · 状态：**待审核，未实施** · 源码基线：本地 `dev`，HEAD `fc23d0b1`
+日期：2026-12-27（更新于 2026-12-28） · 状态：**已实施并完成 DeepSeek 实机验证与 Review 修复（待合并）** · 源码基线：本地 `dev`，HEAD `fc23d0b1`
 
 关联会话：`sess-18f51215ce1dd928-0`，Native 主会话，`google / gemini-4-neon / medium`。时间均为 2026-12-27 UTC+8；`turn_index` 从 0 开始。本文的观测来自本机开发库和当天日志，源码用于解释行为，不能据此断言当时运行的 daemon 与当前 HEAD 字节相同。
 
@@ -16,7 +16,7 @@
 
 **已确认范围**：用户已允许定向只读取证，选择“完整轮复用 + 分块优化”“预算内优先一次”，并在触发策略中选择选项 B“分级动态阈值 + 缓存感知”。为保持原任务编号，触发策略在本文记为设计 C。授权到设计和任务文档为止。[task.md](task.md) 中实施项须等审核通过。具体比例、连续命中次数、预算系数和回退细节是待审提案。
 
-首期目标是 Native 主会话。复用现有检查点和消息表，不新增数据库迁移，不自动对旧会话补发摘要。CLI exec、子 agent、BTW、Hybrid、手动 `/compact`、`/report` 共用部分代码，须做兼容回归，不默认给这些入口启用新策略。无新增用户开关、Web 页面或 TUI 文案。
+首期目标是 Native 主会话。复用现有检查点和消息表，不新增数据库迁移，不自动对旧会话补发摘要。CLI exec、子 agent、BTW、Hybrid、手动 `/compact`、`/report` 共用部分代码，须做兼容回归，不默认给这些入口启用新策略。无新增用户开关或 Web 页面；根据后续交互需求，补充了 Style A 单行折叠系统事件卡片（`◆ Auto-compacted` / `◆ In-turn compacted` / `◆ Context trimmed`，全英文文案，详见第 9 节）。
 
 ### 1.1 先看一次完整对话：到底改变了什么
 
@@ -438,4 +438,26 @@ pressure_cleanup = not due and not idle_expired and not protect and P >= M
 | 正式保存引入额外检查点卡片、revision 改变 | 沿用自动卡片规则与轮次撤回语义，验证 daemon、重进、rewind、fork、report。回退 A 时停止创建新前缀计划，已提交的兼容检查点按原规则读取，禁止直接删库。 |
 | 旧会话已经没有摘要 | 不从账单、截图或最终回复合成摘要，不静默发请求。下次自然到线、范围可证时才生成可复用摘要。 |
 
-本阶段只完成调查和方案。具体测试、审批门槛和停止条件见 [task.md](task.md)。
+## 9. Style A 单行折叠卡片与实机验证记录
+
+### 9.1 消息列表单行折叠卡片（Style A）
+
+除手动 `/compact` 与 `/report` 维持原有「标题 + 常显元信息 + 2 行预览」样式外，其余三类自动压缩与轻量清理统一以 `◆`（`StepKind::System`）同级系统事件卡片进入消息时间线，复用 `SystemCard::collapsible_sections` 实现**折叠态严格 1 行、点击整行展开树体详情、再点收起**：
+
+| 类型 | `CompactNoticeKind` | 折叠态（1 行） | 展开态（`├─` 元信息 + `└─` 详情） | 持久化与 `/rewind` 语义 |
+| --- | --- | --- | --- | --- |
+| 正式自动压缩 | `AutoCompletedPrefix` | `◆ Auto-compacted · seq X–Y · HH:MM` | `├─ <model> · covered sequence X–Y` + 压暗 Markdown 摘要 | 落库 `agent_compact_checkpoint`（`active=true, auto=true`）；参与上下文边界，不可单独 `/rewind` |
+| 轮内自动压缩 | `AutoInTurn` | `◆ In-turn compacted · this turn · HH:MM` | `├─ <model> · in-turn only · ~<est> / <W> tok` + 压暗 Markdown 摘要 | 主会话纯内存实时展示并经 Daemon SSE 同步（`active=false, auto=true`），不参与上下文边界与 `/rewind` |
+| 轻量工具清理 | `ContextTrimmed` | `◆ Context trimmed · N tools · ~Xk tok · HH:MM` | `├─ N tool outputs cleared · ~Xk tok saved` + 被清理工具清单 | 零库迁移：重启 / `/resume` 从 `agent_tool_call.context_cleared_at_ms` 按批次无损推导；运行期经内存中消息视图构造并由 Daemon SSE 实时推送（`active=false, auto=true`） |
+
+### 9.2 真实 DeepSeek 实机验证记录（2026-12-28）
+
+- 环境：worktree `feat/lx-auto-compact-reuse-and-budget` 运行中 Daemon（`pid=55341`，隔离库），测试目录 `~/Desktop/lx-compact-live-test`（50 份结构化文档，2.16 MB），默认模型 `opencode-go/deepseek-v4.1-flash#high`（`W=1,000,000`, `R=384,000` → `M=400,000 / T=700,000 / D=800,000 / H=900,000`, `B=500,000`）。
+- **会话 1（`sess-18f5279e4c881d30-0`，7 轮）**：
+  - Turn 1（`237,472`）与 Turn 3/4（`486,559` / `701,601`）按新分级阈值运行，未在旧 200k/360k 封顶过早触发；
+  - Turn 6 达 `791,895 >= T(700,000)`，触发 `scope="completed_prefix"`，以 `budget=Some(500000) enlarged=true` 4 块完成（单块实测 `146k–217k` tokens），正式提交 `compact-18f527dc3b8f7940-8d`（`start_sequence=0, end_sequence=9`），Turn 6 保留完整且后续输入降至 `33,835`；
+  - Turn 7 复用正式检查点续跑，`input_tokens=34,068`、`cache_read=33,792`（99.2% 命中，0 重复压缩）。
+- **会话 2（`sess-18f527e7d3b9c508-98`，3 轮）**：
+  - Turn 3 连续 97.6%–100% 命中，跨越 `T=700,000`（`predicted=702001`）时记录 `decision="defer" reason="hot_cache"`，同时暂缓压力清理（`cleared=0`）与自动摘要（0 检查点），以 97.7% 缓存命中收尾。
+
+具体审查与修复清单见 [review.md](review.md)，任务进度见 [task.md](task.md)。

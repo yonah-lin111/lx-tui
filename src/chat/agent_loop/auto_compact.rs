@@ -515,6 +515,11 @@ where
     let predicted = context.predicted_next_tokens();
     let idle_ttl_ms = context.idle_cache_ttl_ms();
     let idle_expired = idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms);
+    if idle_expired {
+        // 空闲超出 TTL 后旧高命中资格立即失效：即使后续 idle micro-compact 未回收，
+        // 下一步首个有效高命中样本也只能重新记为 1（design §7.3）。
+        context.clear_cache_hit_evidence();
+    }
     let no_room = predicted.saturating_add(reserve) >= thresholds.window;
     let forced = no_room
         || (thresholds.dynamic_enabled && predicted >= thresholds.force_at)
@@ -677,6 +682,19 @@ where
         initial_forced || (initial_predicted >= thresholds.normal_compact && !initial_protect);
     if !due {
         return Ok(());
+    }
+    // 连续无效压缩防抖熔断与软失败退避：未触达强制线 H 且仍有安全预留时直接返回，
+    // 避免在退避态仍反复触发强制 micro-compact 打碎缓存或清掉当前轮 read 结果。
+    if !initial_forced {
+        if context.auto_compact_thrashing {
+            return Ok(());
+        }
+        if let Some(failed_at) = context.last_failed_compact_tokens {
+            let retry_step = (thresholds.window / 20).max(4_096);
+            if initial_predicted < failed_at.saturating_add(retry_step) {
+                return Ok(());
+            }
+        }
     }
     // 第 2 层优先：决定处理后仅执行一次强制 Micro-Compact（不递归）；
     // 清理成功后会自动清零高缓存命中证据并保守扣减锚点，若已回落到线以下则跳过 LLM 摘要。
@@ -1163,8 +1181,8 @@ fn select_completed_prefix_plan(
         let max_total = token_budget
             .saturating_sub(SUMMARY_PROTOCOL_OVERHEAD_TOKENS)
             .saturating_mul(2);
-        // 预留摘要提示包装与前块滚动摘要开销。
-        let reserve_bytes = (crate::chat::compact::MAX_SUMMARY_CHARS * 2) + 8_192;
+        // 预留摘要提示包装与前块滚动摘要开销（按最坏 UTF-8 4 字节/字符上界预留，避免中文/emoji 摘要在首块计费后才超预算）。
+        let reserve_bytes = (crate::chat::compact::MAX_SUMMARY_CHARS * 4) + 8_192;
         usize::try_from(max_total)
             .unwrap_or(usize::MAX)
             .saturating_sub(reserve_bytes)
@@ -1332,9 +1350,24 @@ fn truncate_oversized_unit_bounded(
     if let Some(byte_cap) = max_bytes
         && out.len() > byte_cap
     {
-        // 按 UTF-8 字节上限估算等效字符预算后复用头尾投影，再做末位字符边界兜底。
-        let approx_chars = byte_cap / 2;
-        out = truncate_oversized_unit(&out, approx_chars.max(1));
+        // 按实际 UTF-8 字节占比迭代收紧字符预算，保证中文/emoji 仍保留「头 2/3 + 省略标记 + 尾 1/3」结构。
+        let mut char_cap = (byte_cap / 2).max(1);
+        for _ in 0..4 {
+            let candidate = truncate_oversized_unit(&out, char_cap);
+            if candidate.len() <= byte_cap {
+                out = candidate;
+                break;
+            }
+            let next_cap = char_cap.saturating_mul(byte_cap) / candidate.len().max(1);
+            if next_cap == 0 || next_cap >= char_cap {
+                char_cap /= 2;
+            } else {
+                char_cap = next_cap;
+            }
+            if char_cap == 0 {
+                break;
+            }
+        }
         if out.len() > byte_cap {
             let mut end = byte_cap;
             while end > 0 && !out.is_char_boundary(end) {

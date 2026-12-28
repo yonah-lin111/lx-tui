@@ -532,6 +532,15 @@ pub enum DaemonEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answers: Option<crate::chat::tools::ask::AskAnswers>,
     },
+    /// 自动压缩 / 轻量工具清理产生新的时间线卡片（跨终端实时同步卡片、revision 与上下文占用重置）。
+    CompactNoticeUpdated {
+        session_id: String,
+        notice: crate::app::state::CompactNoticeView,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u64>,
+        #[serde(default)]
+        clear_context_tokens: bool,
+    },
     SteerAccepted {
         session_id: String,
         generation: u64,

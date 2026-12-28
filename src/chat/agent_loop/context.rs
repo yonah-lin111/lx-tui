@@ -690,7 +690,7 @@ impl ModelContext {
             .iter()
             .map(|decl| decl.name.clone())
             .collect();
-        let prev_prompt_len = self.request.system_prompt.as_ref().map(String::len);
+        let prev_prompt = self.request.system_prompt.clone();
         let existing: std::collections::HashSet<String> = prev_tool_names.iter().cloned().collect();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
         if snapshot.is_deferred_mode() {
@@ -771,8 +771,7 @@ impl ModelContext {
                 .iter()
                 .zip(prev_tool_names.iter())
                 .any(|(decl, prev)| decl.name != *prev);
-        let prompt_mutated =
-            self.request.system_prompt.as_ref().map(String::len) != prev_prompt_len;
+        let prompt_mutated = self.request.system_prompt != prev_prompt;
         if tools_mutated || prompt_mutated {
             self.clear_cache_hit_evidence();
         }
