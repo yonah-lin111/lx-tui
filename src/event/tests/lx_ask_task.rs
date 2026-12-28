@@ -1434,3 +1434,357 @@ fn settings_sandbox_changed_updates_state_and_refreshes_open_permission_panel() 
         other => panic!("expected open Permission panel, got {other:?}"),
     }
 }
+
+#[test]
+fn ask_panel_allows_mouse_wheel_scrolling_on_visible_history_above_panel() {
+    use crate::app::state::{AssistantStepView, ChatMessageView, ChatPartView};
+    use crate::chat::events::PartKind;
+
+    let config = Config::default();
+    let (mut state, pane) = busy_ask_state();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.messages = (0..18)
+            .map(|idx| ChatMessageView {
+                sequence: idx,
+                id: format!("m-{idx}"),
+                role: if idx % 2 == 0 {
+                    "user".into()
+                } else {
+                    "assistant".into()
+                },
+                status: "complete".into(),
+                turn_index: idx / 2,
+                kind: "chat".into(),
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: format!(
+                            "history line {idx}: long content to exceed visible history viewport height"
+                        ),
+                        provider_metadata_json: None,
+                        started_at_ms: Some(idx),
+                        ended_at_ms: Some(idx + 1),
+                        completed_at_ms: Some(idx + 1),
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
+            })
+            .collect();
+        target.lx.chat.history_scroll = 0;
+    }
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
+    let inner = pane_inner(&geo, pane);
+    let history_rect = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::history_wheel_region(inner, lx).expect("history wheel region")
+    };
+    let ask_before = {
+        let ask = state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ask
+            .as_ref()
+            .expect("ask");
+        (ask.selected[0].clone(), ask.list_scroll, ask.preview_scroll)
+    };
+
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1. 在 ask 上方的可见消息历史区内向上滚轮：应脱离跟随并向上滚动历史
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::ScrollUp,
+            history_rect.x + 4,
+            history_rect.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty, "ask 打开时在上方消息列表滚轮应标记 dirty");
+    let scrolled_up = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .history_scroll;
+    assert!(
+        scrolled_up > 0,
+        "ask 打开时在上方消息列表向上滚轮应滚动历史，当前 history_scroll={scrolled_up}"
+    );
+    let ask_after_up = {
+        let ask = state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ask
+            .as_ref()
+            .expect("ask");
+        (ask.selected[0].clone(), ask.list_scroll, ask.preview_scroll)
+    };
+    assert_eq!(ask_after_up, ask_before, "滚动历史不得影响 ask 面板状态");
+
+    // 2. 在同一历史区内向下滚轮：history_scroll 应向底部增大（top-down 视口偏移）
+    dirty = false;
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::ScrollDown,
+            history_rect.x + 4,
+            history_rect.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty, "向下滚轮应标记 dirty");
+    let scrolled_down = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .history_scroll;
+    assert!(
+        scrolled_down > scrolled_up,
+        "向下滚轮应向底部增大 history_scroll: before={scrolled_up}, after={scrolled_down}"
+    );
+}
+
+#[test]
+fn ask_panel_wheel_inside_panel_scrolls_ask_and_margin_does_not_scroll_hidden_input() {
+    use crate::app::state::{ApprovalState, AssistantStepView, ChatMessageView, ChatPartView};
+    use crate::chat::events::PartKind;
+    use crate::chat::sandbox::{SandboxApprovalKind, SandboxApprovalRequest};
+    use crate::chat::tools::ask::{AskOption, AskQuestion};
+
+    let config = Config::default();
+    let (mut state, pane) = busy_ask_state();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        // 给隐藏主输入框塞多行草稿，确保若误穿透到 scroll_lx_input 会改变 lx.scroll()
+        target.lx.input = (0..12)
+            .map(|i| format!("hidden draft line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        target.lx.chat.messages = (0..18)
+            .map(|idx| ChatMessageView {
+                sequence: idx,
+                id: format!("m-{idx}"),
+                role: if idx % 2 == 0 {
+                    "user".into()
+                } else {
+                    "assistant".into()
+                },
+                status: "complete".into(),
+                turn_index: idx / 2,
+                kind: "chat".into(),
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: format!("history line {idx}"),
+                        provider_metadata_json: None,
+                        started_at_ms: Some(idx),
+                        ended_at_ms: Some(idx + 1),
+                        completed_at_ms: Some(idx + 1),
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
+            })
+            .collect();
+        target.lx.chat.history_scroll = 0;
+        // 给 ask 塞入足够多选项以触发内部可滚动列表
+        if let Some(ask) = target.lx.ask.as_mut() {
+            ask.questions = vec![AskQuestion {
+                id: "choice".into(),
+                header: "Choice".into(),
+                question: "Pick one option".into(),
+                options: (0..12)
+                    .map(|i| AskOption {
+                        label: format!("Option {i}"),
+                        description: format!("Desc {i}"),
+                        preview: None,
+                    })
+                    .collect(),
+                multi_select: false,
+            }];
+            ask.selected = vec![Vec::new()];
+            ask.list_scroll = 0;
+        }
+    }
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 42));
+    let inner = pane_inner(&geo, pane);
+    let history_rect = {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        ui::main_content::lx::history_wheel_region(inner, lx).expect("history wheel region")
+    };
+    let (ask_col, ask_row) = ask_option_point(&state, pane, &geo);
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+
+    // 1. 鼠标在 ask 内部滚轮：仅滚动 ask 列表，不滚动历史与隐藏输入框
+    let input_scroll_before = state.pane_anywhere(pane).expect("pane").lx.scroll();
+    let mut dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::ScrollDown, ask_col, ask_row),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(dirty, "ask 内部向下滚轮应标记 dirty");
+    assert!(
+        lx.ask
+            .as_ref()
+            .expect("ask")
+            .viewport()
+            .is_some_and(|offset| offset > 0),
+        "ask 内部向下滚轮应滚动选项列表视口"
+    );
+    assert_eq!(lx.chat.history_scroll, 0, "ask 内部滚轮不得滚动历史");
+    assert_eq!(
+        lx.scroll(),
+        input_scroll_before,
+        "ask 内部滚轮不得滚动隐藏主输入框"
+    );
+
+    // 2. 鼠标在窗格左边缘（inner.x，位于 MARGIN 边距，既不在 history_wheel_region 也不在 ask 内）：
+    //    直接吞掉，不滚动历史也不滚动隐藏主输入框
+    assert!(
+        inner.x < history_rect.x,
+        "测试前提：窗格左边距列应位于 history_wheel_region 左侧"
+    );
+    dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::ScrollDown, inner.x, history_rect.y + 1),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(!dirty, "左右边距滚轮必须被守卫吞掉");
+    assert_eq!(lx.chat.history_scroll, 0, "左右边距滚轮不得滚动历史");
+    assert_eq!(
+        lx.scroll(),
+        input_scroll_before,
+        "左右边距滚轮绝不得穿透滚动隐藏主输入框"
+    );
+
+    // 3. approval 与 ask 同时打开：
+    //    - 落在被 approval 压制的原 ask 区域（y >= ask.y）：不滚动 ask 也不滚动隐藏主输入框
+    //    - 落在 approval 上方可见历史区：仍可正常滚动历史
+    let key = match &state.pane_anywhere(pane).expect("pane").lx.chat.request {
+        crate::app::state::RequestState::Streaming { key, .. } => key.clone(),
+        _ => panic!("expected streaming"),
+    };
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .approvals
+        .push_back(ApprovalState::new(
+            key,
+            "call-approval-2".into(),
+            SandboxApprovalRequest {
+                kind: SandboxApprovalKind::Escalation,
+                command: "cargo publish".into(),
+                from_cwd: None,
+                cwd: "/ws".into(),
+                justification: "publish".into(),
+                prefix_rule: None,
+                additional: None,
+                denial_excerpt: None,
+                source: None,
+            },
+        ));
+    let ask_viewport_before = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .ask
+        .as_ref()
+        .expect("ask")
+        .viewport();
+    dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::ScrollDown, ask_col, ask_row),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(!dirty, "approval 压制下在 ask 区域滚轮必须吞掉");
+    assert_eq!(
+        lx.ask.as_ref().expect("ask").viewport(),
+        ask_viewport_before
+    );
+    assert_eq!(lx.scroll(), input_scroll_before);
+
+    // approval 上方的历史区仍可正常向上滚轮滚动
+    let approval_lay = ui::main_content::lx::approval_layout(inner, lx).expect("approval layout");
+    assert!(
+        history_rect.y < approval_lay.rect.y,
+        "测试前提：approval 面板上方应留有可见历史行"
+    );
+    dirty = false;
+    handle_terminal_event(
+        mouse(MouseEventKind::ScrollUp, history_rect.x + 4, history_rect.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty, "approval + ask 打开时上方可见历史区仍应可滚动");
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .history_scroll
+            > 0
+    );
+}

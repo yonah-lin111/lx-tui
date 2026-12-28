@@ -1,6 +1,6 @@
 # 任务清单：修复 Prompt `/title` 生成失败链路、`lx` `ask` 面板滚轮与 Daemon 自动生成会话标题
 
-- 状态：**实施中（工作包 A 已完成）**
+- 状态：**实施中（工作包 A、B 已完成）**
 - 对应设计文档：[`design.md`](./design.md)
 - 基线：`dev` @ `40aebf80`
 - 勾选口径：`[x]` 仅表示已实际完成并核验的事项；`[ ]` 表示待审批后实施的计划项。
@@ -66,15 +66,15 @@
 
 ### B1. 先补复现测试（Red）
 
-- [ ] **B1.1 (`src/event/tests/lx_ask_task.rs`)**：补充以下单元测试：
+- [x] **B1.1 (`src/event/tests/lx_ask_task.rs`)**：补充以下单元测试：
   - `ask_panel_allows_mouse_wheel_scrolling_on_visible_history_above_panel`：构造带可滚动多行历史消息且打开 `ask` 面板的 `lx` 窗格，在 `history_wheel_region` 内发送 `ScrollUp` / `ScrollDown`，断言 `lx.chat.history_scroll` 正常增减且 `*dirty == true`，同时 `ask` 选中与预览滚动不受影响。
   - `ask_panel_wheel_inside_panel_scrolls_ask_and_margin_does_not_scroll_hidden_input`：同一场景下验证：① 鼠标在 `ask` 内部滚轮仅滚动 `ask`、不滚动历史；② 鼠标在左右边距（非 `history_wheel_region`、非 `ask` 内）滚轮时，被隐藏的主输入框 `lx.scroll()` 与历史均保持不变；③ `approval` 与 `ask` 同时打开时，鼠标落在被压制的 `ask` 区域不滚动 `ask` 也不滚动隐藏输入框，落在 `approval` 上方历史区仍可正常滚动历史。
 
 ### B2. 生产代码修复
 
-- [ ] **B2.1 (`src/event/mouse/wheel.rs`)**：
+- [x] **B2.1 (`src/event/mouse/wheel.rs`)**：
   - 将 `handle_lx_pane_wheel` 第 `897-903` 行的 `target.lx.task.is_some() || target.lx.ask.is_some()` 守卫移动到 `history_wheel_region` 滚动分支之后、`update::scroll_lx_input` 之前，并补充清晰中文注释。
-- [ ] **B2.2 (`src/ui/main_content/lx/ask.rs`)**：
+- [x] **B2.2 (`src/ui/main_content/lx/ask.rs`)**：
   - 同步更新 `wheel_zone`（第 `548-549` 行）文档注释，避免与实际路由语义矛盾。
 
 ---

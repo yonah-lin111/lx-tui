@@ -305,7 +305,6 @@ async fn execute_title_stream(
                 PartKind::Reasoning => {
                     reasoning_deltas += 1;
                 }
-                _ => {}
             }
         }
     }

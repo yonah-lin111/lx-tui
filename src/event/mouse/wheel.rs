@@ -894,13 +894,6 @@ fn handle_lx_pane_wheel(
         }
         return;
     }
-    if vertical_wheel_delta(mouse.kind).is_some()
-        && state
-            .pane_anywhere(pane)
-            .is_some_and(|target| target.lx.task.is_some() || target.lx.ask.is_some())
-    {
-        return;
-    }
     if let Some(delta) = vertical_wheel_delta(mouse.kind)
         && let Some(history_rect) = state
             .pane_anywhere(pane)
@@ -913,6 +906,15 @@ fn handle_lx_pane_wheel(
         {
             *dirty = true;
         }
+        return;
+    }
+    // `task` / `ask` 面板打开时底部主输入框被替换隐藏：未命中面板与可见历史区（如左右边距、
+    // 底栏或审批覆盖下的隐藏面板区）时直接吞掉，绝不穿透滚动看不见的主输入框。
+    if vertical_wheel_delta(mouse.kind).is_some()
+        && state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.task.is_some() || target.lx.ask.is_some())
+    {
         return;
     }
     if let Some(direction) = vertical_wheel_direction(mouse.kind)
