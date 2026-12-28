@@ -40,6 +40,9 @@ fn checkpoint(end_sequence: i64, active: bool) -> CompactNoticeView {
         active,
         auto: false,
         report: false,
+        kind: crate::app::state::CompactNoticeKind::Manual,
+        header_meta: None,
+        detail_meta: None,
     }
 }
 

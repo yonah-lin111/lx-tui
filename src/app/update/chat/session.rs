@@ -511,8 +511,10 @@ pub fn on_session_loaded_full(
         }
     }
     target.lx.chat.session_id = Some(session_id.to_string());
-    // 切会话或同会话重载：先清空 compact / pending_build_after_compact（同会话重载若输入框空则还原冻结草稿）。
-    target.lx.compact.reset();
+    // 切会话时清空全部 compact；同会话重载保留内存态 `AutoInTurn` 卡片（由 `set_checkpoints_with_trims` 合并）。
+    if session_changed {
+        target.lx.compact.reset();
+    }
     if let Some(pending) = target.lx.pending_build_after_compact.take()
         && !session_changed
         && target.lx.input.trim().is_empty()

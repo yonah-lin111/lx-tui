@@ -91,7 +91,7 @@ pub use btw::{
 pub use compact::{
     compact_command, on_compact_empty, on_compact_failed, on_compact_finished,
     on_compact_revert_failed, on_compact_reverted, set_checkpoints as set_compact_checkpoints,
-    toggle_checkpoint,
+    set_checkpoints_with_trims as set_compact_checkpoints_with_trims, toggle_checkpoint,
 };
 pub use connect::{
     apply_connect_overlay_key, hover_connect, on_connect_failed, on_models_refresh_failed,

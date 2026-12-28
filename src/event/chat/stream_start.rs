@@ -30,6 +30,12 @@ pub(super) fn backfill_db_history_metadata(
                     if tool.provider_metadata_json.is_none() {
                         tool.provider_metadata_json = stored_tool.provider_metadata_json.clone();
                     }
+                    if tool.started_at_ms == 0 && stored_tool.started_at_ms > 0 {
+                        tool.started_at_ms = stored_tool.started_at_ms;
+                    }
+                    if tool.completed_at_ms.is_none() {
+                        tool.completed_at_ms = stored_tool.completed_at_ms;
+                    }
                     tool.context_cleared_at_ms = stored_tool
                         .context_cleared_at_ms
                         .or(tool.context_cleared_at_ms);
@@ -146,12 +152,21 @@ pub(super) fn start_stream(
         synthetic_report_for_hook,
         config_root_for_hook,
         prev_turn_finished_at_ms,
+        completed_prefix_plan,
+        next_frozen_system_tail,
+        is_initial_system_tail_freeze,
     ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
         };
         // 上下文：从窗格内存中的完整轮次装配（DB 历史与内存一致；partial 排除）。
         // 本轮的 compact 摘要与环境快照在这里冻结：本轮所有采样复用同一份。
+        let pane_active_cp_id = pane
+            .lx
+            .compact
+            .active()
+            .map(|checkpoint| checkpoint.id.clone());
+        let pane_revision = i64::try_from(pane.lx.chat.revision).ok();
         let compact = pane
             .lx
             .compact
@@ -383,6 +398,34 @@ pub(super) fn start_stream(
             model: frozen.model.clone(),
             variant: frozen.variant.clone(),
         };
+        let binding_key = (
+            frozen.provider.clone(),
+            frozen.model.clone(),
+            frozen.variant.clone(),
+            pane_active_cp_id.clone(),
+        );
+        let existing_frozen_tail = state
+            .frozen_system_tails
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&key.session).cloned());
+        let (
+            effective_instructions,
+            effective_skills,
+            effective_mcp_prompt,
+            system_tail_updates,
+            next_frozen_system_tail,
+            is_initial_system_tail_freeze,
+        ) = resolve_frozen_system_tail(
+            existing_frozen_tail.as_ref(),
+            binding_key,
+            instructions,
+            skills,
+            mcp_prompt,
+        );
+        for update_text in &system_tail_updates {
+            append_summary(&mut summary, update_text);
+        }
         let mut assembled = context::assemble(&AssemblyInput {
             messages: &db_messages,
             draft: &draft_text,
@@ -394,9 +437,9 @@ pub(super) fn start_stream(
             compact: compact.as_ref(),
             model_identity: Some(&model_identity),
             environment: Some(&environment),
-            instructions: instructions.as_deref(),
-            skills: skills.as_deref(),
-            mcp: mcp_prompt.as_deref(),
+            instructions: effective_instructions.as_deref(),
+            skills: effective_skills.as_deref(),
+            mcp: effective_mcp_prompt.as_deref(),
             model_switches: &model_switches,
             permission_switches: &permission_switches,
             cwd_switches: &cwd_switches,
@@ -465,6 +508,28 @@ pub(super) fn start_stream(
             policy.send_openai_cache_key,
             policy.force_openai_cache_key,
         );
+        let completed_prefix_plan = if !is_hybrid
+            && let (Some(ws), Some(db), Some(stored), Some(expected_revision)) = (
+                hook_db_ws,
+                persistence.database(),
+                stored_messages.as_deref(),
+                pane_revision,
+            )
+            && db.session_revision(&key.session).ok() == Some(expected_revision)
+        {
+            let db_active_cp = db.active_checkpoint(ws, &key.session).ok().flatten();
+            context::plan_completed_prefix(&context::CompletedPrefixPlanInput {
+                assembly: &assembled,
+                stored_messages: stored,
+                session_id: &key.session,
+                active_assistant_id: &assistant_id,
+                pane_active_checkpoint_id: pane_active_cp_id.as_deref(),
+                db_active_checkpoint: db_active_cp.as_ref(),
+                expected_revision,
+            })
+        } else {
+            None
+        };
         (
             frozen,
             assembled,
@@ -476,8 +541,19 @@ pub(super) fn start_stream(
             synthetic_report,
             config_root,
             prev_turn_finished_at_ms,
+            completed_prefix_plan,
+            next_frozen_system_tail,
+            is_initial_system_tail_freeze,
         )
     };
+    let frozen_binding_key = next_frozen_system_tail.binding_key.clone();
+    if let Ok(mut tails) = state.frozen_system_tails.lock() {
+        if tails.len() >= 64 && !tails.contains_key(&key.session) {
+            tails.clear();
+        }
+        tails.insert(key.session.clone(), next_frozen_system_tail);
+    }
+    let frozen_tails_handle = std::sync::Arc::clone(&state.frozen_system_tails);
     state
         .agents_md_inventory
         .insert(workspace_root, agents_md_count);
@@ -505,6 +581,7 @@ pub(super) fn start_stream(
         return true;
     }
     let turn_context = assembled.turn_context;
+    let synthetic_user_indices = assembled.synthetic_user_indices;
     let mut request = assembled.request;
     if let Err(code) = timeline::hydrate_item_images(
         state,
@@ -525,13 +602,19 @@ pub(super) fn start_stream(
         fail_turn(sender, key, "workspace path unavailable");
         return true;
     };
+    let is_native_main = request.purpose == crate::chat::events::RequestPurpose::Chat;
     let mut prepared = prepare_turn(request, cwd);
     let idle_ttl_ms =
         crate::chat::agent_loop::micro_compact::idle_cache_ttl_ms(&frozen.transport, false);
     prepared.context = prepared
         .context
+        .with_synthetic_user_indices(synthetic_user_indices)
+        .with_completed_prefix_plan(completed_prefix_plan)
         .with_context_limit(frozen.context_limit)
         .with_output_reserve(frozen.output_limit)
+        .with_native_main_summary_budget(is_native_main && frozen.context_limit.is_some())
+        .with_native_main_dynamic_thresholds(is_native_main && frozen.context_limit.is_some())
+        .with_native_main_cache_defer(is_native_main && frozen.context_limit.is_some())
         .with_idle_cache_ttl_ms(idle_ttl_ms);
     if let Some(pane) = state.pane_anywhere(key.pane) {
         prepared.context = prepared
@@ -646,8 +729,17 @@ pub(super) fn start_stream(
     // 读后版本保护：登记表按会话隔离，跨轮保留；同时种子注入历史 `@file` 附件与已完成的
     // read/edit/write/search 路径，避免 `/resume` 或 `@` 引用后仍被 `write` 误拦。
     let reads = crate::chat::tools::read_registry(&key.session);
+    let workspace_root = state
+        .workspace_cwd_for_pane(key.pane)
+        .unwrap_or_else(|| prepared.cwd.clone());
     if let Some(pane) = state.pane_anywhere(key.pane) {
-        seed_known_paths_from_history(&reads, &prepared.cwd, &pane.lx.chat.messages);
+        seed_known_paths_from_history(
+            &reads,
+            &workspace_root,
+            &prepared.cwd,
+            &pane.lx.cwd_switch.switches,
+            &pane.lx.chat.messages,
+        );
     }
     // turn 起点：规则文件变化时重载（不阻塞启动；坏文件只告警）。
     crate::chat::exec_policy::reload_if_changed();
@@ -752,7 +844,17 @@ pub(super) fn start_stream(
             .await;
             let merged = initial_mcp_snapshot.merge_monotonic(&refreshed);
             if !merged.tools().is_empty() || !merged.servers().is_empty() {
-                prepared.context.replace_mcp_snapshot(&merged);
+                if is_initial_system_tail_freeze {
+                    prepared.context.replace_mcp_snapshot(&merged);
+                    let merged_mcp_prompt = merged.instructions_prompt();
+                    if let Ok(mut tails) = frozen_tails_handle.lock()
+                        && let Some(entry) = tails.get_mut(&stream_key.session)
+                        && entry.binding_key == frozen_binding_key
+                    {
+                        entry.mcp = merged_mcp_prompt.clone();
+                        entry.last_announced_mcp = merged_mcp_prompt;
+                    }
+                }
                 executor.set_mcp_snapshot(merged);
             }
         }
@@ -1034,29 +1136,163 @@ pub(super) fn validate_pane_active_cwd(
     true
 }
 
+/// 冻结会话首轮静态系统提示尾段（`instructions` / `skills` / `mcp`）；
+/// 后续轮次在相同 `(provider, model, variant, active_checkpoint_id)` 下沿用冻结基线，
+/// 将任何增量变化（如异步 MCP 晚连或切目录新规则）作为尾部摘要追尾，避免 `tail_changed` 击穿缓存。
+pub(super) fn resolve_frozen_system_tail(
+    existing: Option<&crate::app::state::lx::chat::FrozenSystemTail>,
+    binding_key: (String, String, Option<String>, Option<String>),
+    live_instructions: Option<String>,
+    live_skills: Option<String>,
+    live_mcp: Option<String>,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    crate::app::state::lx::chat::FrozenSystemTail,
+    bool,
+) {
+    if let Some(prev) = existing
+        && prev.binding_key == binding_key
+    {
+        let mut next = prev.clone();
+        let mut tail_updates = Vec::new();
+        if live_instructions != next.last_announced_instructions {
+            match live_instructions {
+                Some(ref updated) => {
+                    tail_updates.push(format!("Updated project instructions:\n{updated}"));
+                }
+                None => tail_updates.push("Project instructions cleared.".to_string()),
+            }
+            next.last_announced_instructions = live_instructions;
+        }
+        if live_skills != next.last_announced_skills {
+            match live_skills {
+                Some(ref updated) => {
+                    tail_updates.push(format!("Updated skills catalog:\n{updated}"));
+                }
+                None => tail_updates.push("Skills catalog cleared.".to_string()),
+            }
+            next.last_announced_skills = live_skills;
+        }
+        if live_mcp != next.last_announced_mcp {
+            match live_mcp {
+                Some(ref updated) => {
+                    tail_updates.push(format!("Updated MCP instructions:\n{updated}"));
+                }
+                None => tail_updates.push("MCP instructions cleared.".to_string()),
+            }
+            next.last_announced_mcp = live_mcp;
+        }
+        return (
+            next.instructions.clone(),
+            next.skills.clone(),
+            next.mcp.clone(),
+            tail_updates,
+            next,
+            false,
+        );
+    }
+    let frozen = crate::app::state::lx::chat::FrozenSystemTail {
+        binding_key,
+        instructions: live_instructions.clone(),
+        skills: live_skills.clone(),
+        mcp: live_mcp.clone(),
+        last_announced_instructions: live_instructions.clone(),
+        last_announced_skills: live_skills.clone(),
+        last_announced_mcp: live_mcp.clone(),
+    };
+    (
+        live_instructions,
+        live_skills,
+        live_mcp,
+        Vec::new(),
+        frozen,
+        true,
+    )
+}
+
 /// 将历史消息中的 `@file` 附件、已完成文件工具路径与 `search` 命中文件种子注入 `ReadRegistry`。
 ///
-/// 不读取磁盘文件内容，仅做路径规范化登记，让 `/resume` 历史与 `@` 引用文件免于被 `write` 误拦。
+/// 按时间线还原每条历史消息发生时的真实 `cwd`（结合 `workspace_root`、`cwd_switches` 与消息内
+/// 已完成的 `change_directory` 工具），避免 `change_directory` 之后把早期相对路径拼错导致 `write` 误拦。
 fn seed_known_paths_from_history(
     reads: &crate::chat::tools::ReadRegistry,
-    cwd: &std::path::Path,
+    workspace_root: &std::path::Path,
+    current_cwd: &std::path::Path,
+    cwd_switches: &[crate::app::state::CwdSwitchNoticeView],
     messages: &[crate::app::state::ChatMessageView],
 ) {
     use crate::app::state::{AssistantStepView, ToolDetailView, ToolStatus};
 
     for msg in messages {
+        // 取早于当前消息的最近一次显式目录切换作为本消息起点 cwd；
+        // 若全会话无 `cwd_switches`（含草稿期 `/cd`），沿用 `current_cwd`，否则回退工作区根目录。
+        let mut msg_cwd = cwd_switches
+            .iter()
+            .rfind(|sw| sw.sequence < msg.sequence && !sw.to_cwd.trim().is_empty())
+            .map(|sw| std::path::PathBuf::from(&sw.to_cwd))
+            .unwrap_or_else(|| {
+                if cwd_switches.is_empty() {
+                    current_cwd.to_path_buf()
+                } else {
+                    workspace_root.to_path_buf()
+                }
+            });
         for att in &msg.attachments {
             if let Some(src) = att.source_path.as_deref() {
-                reads.seed_known_path(cwd, src);
+                reads.seed_known_path(&msg_cwd, src);
             }
         }
-        for step in &msg.steps {
+        let mut auto_cd_prev_cwd: std::collections::HashMap<String, std::path::PathBuf> =
+            std::collections::HashMap::new();
+        for idx in msg.display_step_indices() {
+            let Some(step) = msg.steps.get(idx) else {
+                continue;
+            };
             let AssistantStepView::Tool { call, .. } = step else {
                 continue;
             };
             if call.status != ToolStatus::Completed {
                 continue;
             }
+            if call.name == "change_directory" {
+                let prev_cwd = msg_cwd.clone();
+                if let Some(result_json) = call.result_json.as_deref()
+                    && let Ok(val) = serde_json::from_str::<serde_json::Value>(result_json)
+                    && let Some(to) = val.get("to").and_then(serde_json::Value::as_str)
+                    && !to.trim().is_empty()
+                {
+                    msg_cwd = std::path::PathBuf::from(to);
+                } else if let Ok(val) =
+                    serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                    && let Some(dir) = val.get("directory").and_then(serde_json::Value::as_str)
+                    && !dir.trim().is_empty()
+                {
+                    let next = std::path::Path::new(dir);
+                    msg_cwd = if next.is_absolute() {
+                        next.to_path_buf()
+                    } else {
+                        crate::platform::sandbox::roots::normalize_path(&msg_cwd.join(next))
+                    };
+                }
+                if let Some(parent_cid) =
+                    crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id)
+                {
+                    auto_cd_prev_cwd.insert(parent_cid.to_string(), prev_cwd);
+                }
+                continue;
+            }
+            let prev_cwd = auto_cd_prev_cwd.get(&call.call_id);
+            let seed = |p: &str| {
+                reads.seed_known_path(&msg_cwd, p);
+                if let Some(prev) = prev_cwd
+                    && prev != &msg_cwd
+                {
+                    reads.seed_known_path(prev, p);
+                }
+            };
             if matches!(
                 call.name.as_str(),
                 "read" | "edit" | "apply_patch" | "write"
@@ -1064,23 +1300,23 @@ fn seed_known_paths_from_history(
                 if let Some(summary) = call.summary.as_deref()
                     && let Some(p) = summary.path.as_deref()
                 {
-                    reads.seed_known_path(cwd, p);
+                    seed(p);
                 }
                 if let Some(ToolDetailView::File(file_view)) = call.detail.as_deref() {
                     for file in &file_view.files {
-                        reads.seed_known_path(cwd, &file.path);
+                        seed(&file.path);
                     }
                 }
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
                     && let Some(p) = val.get("path").and_then(serde_json::Value::as_str)
                 {
-                    reads.seed_known_path(cwd, p);
+                    seed(p);
                 }
             } else if matches!(call.name.as_str(), "search" | "glob")
                 && let Some(ToolDetailView::Search(search_view)) = call.detail.as_deref()
             {
                 for m in &search_view.matches {
-                    reads.seed_known_path(cwd, &m.path);
+                    seed(&m.path);
                 }
             }
         }

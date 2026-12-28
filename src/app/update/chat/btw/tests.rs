@@ -966,6 +966,9 @@ fn btw_follow_up_after_report_lands_after_the_checkpoint() {
                 active: true,
                 auto: false,
                 report: true,
+                kind: crate::app::state::CompactNoticeKind::Report,
+                header_meta: None,
+                detail_meta: None,
             }]);
     }
     assert!(on_accepted(

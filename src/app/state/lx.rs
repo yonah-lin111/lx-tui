@@ -72,7 +72,10 @@ pub use chat::{
     StickyTargetSurface, SubagentDetailView, ToolCallView, ToolDetailView, ToolStatus, ToolSummary,
     UserShellView, WebSearchDetailView, WorkModeToolDetailView,
 };
-pub use compact::{CompactNoticeView, LxCompact};
+pub use compact::{
+    CompactNoticeKind, CompactNoticeView, LxCompact, build_live_context_trimmed_view,
+    derive_context_trimmed_views, format_compact_tokens,
+};
 pub use composer::DetailComposer;
 pub use connect::{
     ConnectManageAction, ConnectPanel, ConnectPromptStep, ConnectProviderEntry, ConnectStage,

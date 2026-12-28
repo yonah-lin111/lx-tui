@@ -132,9 +132,20 @@ fn shrink_once_removes_oldest_turn_in_both_views() {
             turn_end: 2,
             item_start: 0,
             item_end: 4,
+            user_sequence: 0,
+            end_sequence: 1,
+            user_message_id: "u1".into(),
+            assistant_message_id: Some("a1".into()),
+            is_user_shell: false,
+            has_unclosed_tool: false,
+            has_transcribable_content: true,
+            max_pre_update_sequence: None,
         }],
         item_image_attachments: Vec::new(),
         turn_context: None,
+        first_gap_sequence: None,
+        has_compact_prompt: false,
+        synthetic_user_indices: Default::default(),
     };
     let once = shrink_once(&single).expect("还剩一轮完整轮次可收缩");
     assert_eq!(
@@ -150,6 +161,9 @@ fn shrink_once_removes_oldest_turn_in_both_views() {
         groups: Vec::new(),
         item_image_attachments: Vec::new(),
         turn_context: None,
+        first_gap_sequence: None,
+        has_compact_prompt: false,
+        synthetic_user_indices: Default::default(),
     };
     assert!(shrink_once(&last).is_none(), "只剩当前消息时不可收缩");
 }
@@ -200,6 +214,9 @@ fn shrink_once_refuses_without_complete_turn() {
         groups: Vec::new(),
         item_image_attachments: Vec::new(),
         turn_context: None,
+        first_gap_sequence: None,
+        has_compact_prompt: false,
+        synthetic_user_indices: Default::default(),
     };
     assert!(shrink_once(&assembly).is_none());
 }

@@ -265,6 +265,23 @@ impl From<&crate::db::chat::StandaloneContextInjectionRecord> for StandaloneCont
 }
 
 /// 单窗格的聊天状态：会话引用、历史视图与请求状态机。
+/// 会话首轮冻结的静态系统提示尾段（`instructions` / `skills` / `mcp`）。
+///
+/// 后续轮次沿用此基线维持 Prompt Cache 前缀逐字节一致；若中途有新连上的 MCP 或新目录指引变化，
+/// 仅将增量更新追加到对话尾部 `<turn_context>`，绝不改写开头 `system_prompt`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrozenSystemTail {
+    /// 绑定键：`(provider, model, variant, active_checkpoint_id)`；切换模型或新检查点生效时重新冻结。
+    pub binding_key: (String, String, Option<String>, Option<String>),
+    pub instructions: Option<String>,
+    pub skills: Option<String>,
+    pub mcp: Option<String>,
+    pub last_announced_instructions: Option<String>,
+    pub last_announced_skills: Option<String>,
+    pub last_announced_mcp: Option<String>,
+}
+
+/// 当前会话族按来源（Main / Subagents / BTW）拆分的费用快照。
 #[derive(Debug, Clone)]
 pub struct LxChat {
     /// 绑定的会话 external id；None 为尚未发送的空白草稿（不写库）。

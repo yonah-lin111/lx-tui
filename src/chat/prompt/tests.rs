@@ -99,9 +99,9 @@ fn prompt_is_lx_specific_and_tool_scoped() {
     assert!(LX_SYSTEM_PROMPT.contains("workspace root"));
     assert!(LX_SYSTEM_PROMPT.contains("`change_directory`"));
     assert!(LX_SYSTEM_PROMPT.contains("current session working directory"));
-    assert!(LX_SYSTEM_PROMPT.contains("switch into the target directory before modifying files"));
+    assert!(LX_SYSTEM_PROMPT.contains("do NOT call `change_directory`"));
     assert!(
-        LX_SYSTEM_PROMPT.contains("Nested git worktrees or repositories")
+        LX_SYSTEM_PROMPT.contains("separate nested git worktree/repository")
             && LX_SYSTEM_PROMPT.contains(".worktrees/<name>")
     );
     assert!(LX_SYSTEM_PROMPT.contains("`enter_plan`"));

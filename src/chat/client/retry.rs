@@ -166,12 +166,10 @@ pub(super) fn is_terminal_http_error(status: u16, detail: &str, has_retry_after:
             return true;
         }
     }
-    const SEMANTIC_KEYWORDS: [&str; 13] = [
-        "context_length_exceeded",
-        "maximum context length",
-        "context window exceeded",
-        "prompt is too long",
-        "exceeds the maximum number of tokens",
+    if is_reliable_context_overflow_code(&lower) {
+        return true;
+    }
+    const SEMANTIC_KEYWORDS: [&str; 8] = [
         "content_policy_violation",
         "violates our content policy",
         "rejected by content policy",
@@ -188,6 +186,29 @@ pub(super) fn is_terminal_http_error(status: u16, detail: &str, has_retry_after:
         return true;
     }
     (lower.contains("the model ") || lower.contains("model `")) && lower.contains(" does not exist")
+}
+
+/// 判断错误说明是否为明确、无歧义的上下文输入超限信号（用于摘要缩块回退门控）。
+///
+/// 严禁把通用 `http 400`、429、5xx、超时、输出 `max_tokens` 超限或模糊错误归为输入超限。
+pub(crate) fn is_reliable_context_overflow_code(detail: &str) -> bool {
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("max_tokens")
+        || lower.contains("max_output_tokens")
+        || lower.contains("max_completion_tokens")
+    {
+        return false;
+    }
+    const OVERFLOW_MARKERS: [&str; 7] = [
+        "context_length_exceeded",
+        "maximum context length",
+        "context window exceeded",
+        "prompt is too long",
+        "exceeds the maximum number of tokens",
+        "input token count exceeds the maximum",
+        "input is too long",
+    ];
+    OVERFLOW_MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
 /// 响应体是否带有临时速率限流线索（RPM/TPM/retryDelay 等），用于避免 429 误判终态。

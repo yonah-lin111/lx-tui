@@ -45,6 +45,40 @@ pub(super) struct ClickSpan {
     pub(super) cols: Vec<Option<(u16, u16)>>,
 }
 
+/// 将标题分段裁剪到单行（超出 `max_width` 时以 `…` 截断），确保折叠态卡片严格占 1 行。
+fn truncate_single_line_segments(segments: &[Segment], max_width: usize) -> Vec<Segment> {
+    let limit = max_width.max(1);
+    let total_w: usize = segments
+        .iter()
+        .map(|seg| unicode_width::UnicodeWidthStr::width(seg.text.as_str()))
+        .sum();
+    if total_w <= limit {
+        return segments.to_vec();
+    }
+    let ellipsis_budget = limit.saturating_sub(1);
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for seg in segments {
+        let mut buf = String::new();
+        for ch in seg.text.chars() {
+            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            if used + cw > ellipsis_budget {
+                if !buf.is_empty() {
+                    out.push(Segment::new(buf, seg.style));
+                }
+                out.push(Segment::new("…", seg.style));
+                return out;
+            }
+            buf.push(ch);
+            used += cw;
+        }
+        if !buf.is_empty() {
+            out.push(Segment::new(buf, seg.style));
+        }
+    }
+    out
+}
+
 impl SystemCard {
     /// 按宽度排版标题与树体分块；`fixed` 是常显元信息，`content` 是可折叠正文
     /// （已按 [`tree::content_width`] 折好的物理行，空表示没有正文）。
@@ -113,8 +147,13 @@ impl SystemCard {
         nodes: Vec<Node>,
         expanded: bool,
     ) -> Self {
-        let header = wrap_spans(&header, usize::from(width));
-        let body = if expanded && !nodes.is_empty() {
+        let has_nodes = !nodes.is_empty();
+        let header = if expanded {
+            wrap_spans(&header, usize::from(width))
+        } else {
+            vec![truncate_single_line_segments(&header, usize::from(width))]
+        };
+        let body = if expanded && has_nodes {
             let sections = vec![Section::fixed(nodes)];
             tree::layout(&sections, width)
         } else {
@@ -138,7 +177,7 @@ impl SystemCard {
             .collect();
         cols.extend(body.row_cols());
         let rows = header.len() + body.rows.len();
-        let click = (rows > 0).then_some(ClickSpan {
+        let click = (rows > 0 && has_nodes).then_some(ClickSpan {
             offset: 0,
             rows,
             cols,

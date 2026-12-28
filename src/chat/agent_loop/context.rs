@@ -32,6 +32,10 @@ pub struct ModelContext {
     pub(super) context_limit: Option<u64>,
     /// 运行时自动压缩或持久化检查点恢复的摘要；非空时注入系统提示，替代被丢掉的旧 items。
     pub(super) compact_summary: Option<String>,
+    /// 主会话正式跨轮压缩摘要的模型标签：非空时 `next_request()` 使用 `CompactContext::as_prompt` 包装。
+    pub(super) compact_summary_model_label: Option<String>,
+    /// Native 主会话一次性完整历史轮正式压缩候选计划（仅内存元数据，绝不进入模型提示词）。
+    pub(super) completed_prefix_plan: Option<crate::chat::context::CompletedPrefixPlan>,
     /// 上次自动压缩失败时的预测 Token 基线：软阈值下未显著增长（+5% 窗口）且未到硬上限前退避，防止每步死循环重试。
     pub(super) last_failed_compact_tokens: Option<u64>,
     /// 本轮是否已对软阈值压缩失败记录过一次告警（避免刷屏）。
@@ -61,6 +65,20 @@ pub struct ModelContext {
     pub(super) measured_anchor: Option<MeasuredContextAnchor>,
     /// 为下一请求预留的输出与包络预算（默认 0 兼容旧测试，生产入口按 `min(output_limit, 8192)` 注入）。
     pub(super) output_reserve_tokens: u64,
+    /// 模型冻结的原始输出上限（未夹取到 8,192，缺失或为 0 时为 `None`；供设计 B 摘要预算规划使用）。
+    pub(super) raw_output_limit: Option<u64>,
+    /// 是否为已验证的 Native 主会话启用动态大窗口摘要输入预算（默认 false 保持子 agent / CLI / 旧测试兼容）。
+    pub(super) native_main_summary_budget: bool,
+    /// 是否为已验证的 Native 主会话启用分级动态压缩阈值（设计 C，默认 false 保持旧 200k/360k 兼容）。
+    pub(super) native_main_dynamic_thresholds: bool,
+    /// 是否为已验证的 Native 主会话启用高命中缓存延期（设计 C，可独立关闭回退）。
+    pub(super) native_main_cache_defer: bool,
+    /// 本轮内连续高缓存命中（`cache_read / input >= 90%`）的普通采样步数，饱和于 2。
+    pub(super) cache_hit_streak: u8,
+    /// 最近一次有效普通采样的缓存命中百分比（仅用于节流诊断日志）。
+    pub(super) last_cache_hit_pct: Option<u8>,
+    /// 本轮是否正处于高缓存延期状态（用于仅在状态迁移时打日志）。
+    pub(super) cache_defer_active: bool,
     /// 连续净回收不足 10% 的自动压缩次数（满 3 次触发防抖熔断）。
     pub(super) consecutive_ineffective_compacts: u8,
     /// 触发防抖熔断后暂停软阈值自动压缩，仅保留硬超限兜底。
@@ -85,6 +103,8 @@ impl ModelContext {
             cwd: cwd.into(),
             context_limit: None,
             compact_summary: None,
+            compact_summary_model_label: None,
+            completed_prefix_plan: None,
             last_failed_compact_tokens: None,
             soft_compact_warned: false,
             synthetic_user_indices: std::collections::BTreeSet::new(),
@@ -103,6 +123,13 @@ impl ModelContext {
             tools_explicitly_disabled: false,
             measured_anchor: None,
             output_reserve_tokens: 0,
+            raw_output_limit: None,
+            native_main_summary_budget: false,
+            native_main_dynamic_thresholds: false,
+            native_main_cache_defer: false,
+            cache_hit_streak: 0,
+            last_cache_hit_pct: None,
+            cache_defer_active: false,
             consecutive_ineffective_compacts: 0,
             auto_compact_thrashing: false,
             idle_cache_ttl_override_ms: None,
@@ -138,14 +165,81 @@ impl ModelContext {
         std::mem::take(&mut self.step_failed_calls)
     }
 
-    /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`；未知时为 0）。
+    /// 注入下一请求输出预留（与 `chat::context::assemble` 同口径：`min(output_limit, 8192)`；未知时为 0），
+    /// 并在夹取前保留原始正整数 `output_limit` 供自动摘要输入预算使用。
     pub fn with_output_reserve(mut self, output_limit: Option<u64>) -> Self {
+        self.raw_output_limit = output_limit.filter(|&limit| limit > 0);
         self.output_reserve_tokens = output_limit.unwrap_or(0).min(8_192);
         self
     }
 
-    /// 在 `push_response` 之后记录本步供应商实测用量锚点（`input + output`，不重复累加缓存读）。
+    /// 读取夹取前保留的原始模型输出上限（`None` 表示未知或配置为 0）。
+    pub fn raw_output_limit(&self) -> Option<u64> {
+        self.raw_output_limit
+    }
+
+    /// 启用或停用 Native 主会话的动态大窗口摘要预算（设计 B）。
+    pub fn with_native_main_summary_budget(mut self, enabled: bool) -> Self {
+        self.native_main_summary_budget = enabled;
+        self
+    }
+
+    /// 启用或停用 Native 主会话的分级动态压缩阈值（设计 C）。
+    pub fn with_native_main_dynamic_thresholds(mut self, enabled: bool) -> Self {
+        self.native_main_dynamic_thresholds = enabled;
+        self
+    }
+
+    /// 启用或停用 Native 主会话的高缓存命中延期保护（设计 C，可独立停用回退）。
+    pub fn with_native_main_cache_defer(mut self, enabled: bool) -> Self {
+        self.native_main_cache_defer = enabled;
+        self
+    }
+
+    /// 清除本轮高缓存命中证据（前缀改写、异常/缺失 usage、部分流重试、steer 切段或安装摘要时调用）。
+    pub(crate) fn clear_cache_hit_evidence(&mut self) {
+        self.cache_hit_streak = 0;
+        self.last_cache_hit_pct = None;
+        self.cache_defer_active = false;
+    }
+
+    /// 读取本轮连续高缓存命中计数（0..=2，供测试与诊断核验）。
+    #[cfg(test)]
+    pub(crate) fn cache_hit_streak(&self) -> u8 {
+        self.cache_hit_streak
+    }
+
+    /// 当前是否满足“连续两次普通采样命中率 >= 90% 且未空闲过期”的热缓存保护资格。
+    pub(crate) fn has_hot_cache_protection(
+        &self,
+        idle_elapsed_ms: Option<u64>,
+        idle_ttl_ms: u64,
+    ) -> bool {
+        self.native_main_cache_defer
+            && !self.is_subagent()
+            && self.cache_hit_streak >= 2
+            && idle_elapsed_ms.is_none_or(|elapsed| elapsed < idle_ttl_ms)
+    }
+
+    /// 在 `push_response` 之后记录本步供应商实测用量锚点（`input + output`，不重复累加缓存读），
+    /// 并独立更新本轮连续高缓存命中证据（缺失/无效 total 时仍须先清零旧命中信号）。
     pub fn record_measured_step(&mut self, usage: crate::db::chat::Usage) {
+        // 先独立结算缓存命中证据：即使随后因无有效 total 提前返回，也不残留旧高命中资格。
+        let qualified_high_hit = match (usage.input, usage.cache_read) {
+            (Some(input), Some(read)) if input > 0 && read >= 0 && read <= input => {
+                i128::from(read).saturating_mul(100) >= i128::from(input).saturating_mul(90)
+            }
+            _ => false,
+        };
+        if qualified_high_hit {
+            let input = i128::from(usage.input.unwrap_or(1));
+            let read = i128::from(usage.cache_read.unwrap_or(0));
+            self.cache_hit_streak = self.cache_hit_streak.saturating_add(1).min(2);
+            self.last_cache_hit_pct =
+                Some(((read.saturating_mul(100)) / input).clamp(0, 100) as u8);
+        } else {
+            self.clear_cache_hit_evidence();
+        }
         let Some(total) = usage.context_tokens() else {
             return;
         };
@@ -375,12 +469,82 @@ impl ModelContext {
         })
     }
 
+    /// 注入装配阶段生成的合成 `UserText` 索引（旧摘要、切换更新、`<turn_context>`、skill 块）。
+    pub fn with_synthetic_user_indices(
+        mut self,
+        indices: std::collections::BTreeSet<usize>,
+    ) -> Self {
+        self.synthetic_user_indices = indices;
+        self
+    }
+
+    /// 注入 Native 主会话的一次性完整历史轮正式压缩候选计划。
+    pub fn with_completed_prefix_plan(
+        mut self,
+        plan: Option<crate::chat::context::CompletedPrefixPlan>,
+    ) -> Self {
+        self.completed_prefix_plan = plan;
+        self
+    }
+
+    /// 读取当前仍有效的完整历史轮正式压缩候选计划。
+    pub fn completed_prefix_plan(&self) -> Option<&crate::chat::context::CompletedPrefixPlan> {
+        self.completed_prefix_plan.as_ref()
+    }
+
+    /// 主动失效当前完整历史轮正式压缩候选计划（切段、前缀结构变更或拒绝提交时调用）。
+    pub fn invalidate_completed_prefix_plan(&mut self) {
+        self.completed_prefix_plan = None;
+    }
+
+    /// 应用已提交数据库的完整历史轮正式压缩结果：只移除 `items[..item_cut]` 与 `turns[..turn_cut]`，
+    /// 平移后缀的 `synthetic_user_indices`，并用主会话 `CompactContext::as_prompt` 包装一次摘要。
+    pub(crate) fn apply_completed_prefix_compact(
+        &mut self,
+        summary: String,
+        model_label: String,
+        item_cut: usize,
+        turn_cut: usize,
+    ) {
+        let safe_item_cut = item_cut.min(self.items.len());
+        let safe_turn_cut = turn_cut.min(self.request.turns.len());
+        self.items.drain(..safe_item_cut);
+        self.request.turns.drain(..safe_turn_cut);
+        // 平移后缀的合成 user 索引，丢弃位于已压缩前缀内的旧索引。
+        let mut shifted = std::collections::BTreeSet::new();
+        for &idx in &self.synthetic_user_indices {
+            if let Some(new_idx) = idx.checked_sub(safe_item_cut)
+                && new_idx < self.items.len()
+            {
+                shifted.insert(new_idx);
+            }
+        }
+        self.synthetic_user_indices = shifted;
+        self.compact_summary = Some(summary);
+        self.compact_summary_model_label = Some(model_label);
+        self.completed_prefix_plan = None;
+        self.last_failed_compact_tokens = None;
+        self.soft_compact_warned = false;
+        self.measured_anchor = None;
+        self.clear_cache_hit_evidence();
+    }
+
     /// 下一次采样请求：turns/model 不变，items 为本轮累计结果。
     pub(crate) fn next_request(&self) -> ChatRequest {
         // 压缩摘要作为历史首项注入，绝不改写系统前缀：压缩前后 tools + system 保持同一段缓存。
         let mut items = Vec::with_capacity(self.items.len() + 1);
         if let Some(summary) = &self.compact_summary {
-            items.push(ModelItem::UserText(compact_summary_prompt(summary)));
+            let prompt = if let Some(model_label) = &self.compact_summary_model_label {
+                crate::chat::context::CompactContext {
+                    end_sequence: 0,
+                    summary: summary.clone(),
+                    model_label: model_label.clone(),
+                }
+                .as_prompt()
+            } else {
+                compact_summary_prompt(summary)
+            };
+            items.push(ModelItem::UserText(prompt));
         }
         items.extend(self.items.iter().cloned());
         ChatRequest {
@@ -465,6 +629,9 @@ impl ModelContext {
     /// 与 turn 起点 assembly 一致：skill 块排在当前用户消息之后；工具与模型快照
     /// 在本轮内保持冻结，usage/billing 也不重置。
     pub(super) fn push_steer_input(&mut self, input: super::SteerInput) {
+        // steer 封段并推进会话 revision，旧冻结前缀计划与缓存命中资格必须立即失效。
+        self.completed_prefix_plan = None;
+        self.clear_cache_hit_evidence();
         // turns：旧纯文本视图也要能看到 steer（transports 的 items 为空时才回退）。
         self.request.turns.push(crate::chat::events::ChatTurn {
             role: "user".into(),
@@ -523,7 +690,7 @@ impl ModelContext {
             .iter()
             .map(|decl| decl.name.clone())
             .collect();
-        let prev_prompt_len = self.request.system_prompt.as_ref().map(String::len);
+        let prev_prompt = self.request.system_prompt.clone();
         let existing: std::collections::HashSet<String> = prev_tool_names.iter().cloned().collect();
         let tools = std::sync::Arc::make_mut(&mut self.request.tools);
         if snapshot.is_deferred_mode() {
@@ -604,8 +771,10 @@ impl ModelContext {
                 .iter()
                 .zip(prev_tool_names.iter())
                 .any(|(decl, prev)| decl.name != *prev);
-        let prompt_mutated =
-            self.request.system_prompt.as_ref().map(String::len) != prev_prompt_len;
+        let prompt_mutated = self.request.system_prompt != prev_prompt;
+        if tools_mutated || prompt_mutated {
+            self.clear_cache_hit_evidence();
+        }
         if (tools_mutated || prompt_mutated)
             && let Some(sid) = self.cache_session_id()
         {
@@ -629,6 +798,16 @@ impl ModelContext {
             })
             .unwrap_or(self.items.len());
         self.items.insert(pos, ModelItem::UserText(wrapped_text));
+        self.clear_cache_hit_evidence();
+        // 若插入位置落在已冻结前缀切点之前，前缀结构已改变，必须失效正式压缩计划；
+        // 落在当前轮后缀（`pos >= item_cut`）时前缀保持完整不变。
+        if self
+            .completed_prefix_plan
+            .as_ref()
+            .is_some_and(|plan| pos < plan.item_cut)
+        {
+            self.completed_prefix_plan = None;
+        }
         // 插入项在 `pos` 处导致后续所有索引右移 1 位，同步平移 `synthetic_user_indices` 并标记 `pos` 为合成消息。
         let mut shifted = std::collections::BTreeSet::new();
         for &idx in &self.synthetic_user_indices {

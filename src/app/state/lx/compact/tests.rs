@@ -15,6 +15,9 @@ fn checkpoint(id: &str, sequence: i64, active: bool) -> CompactNoticeView {
         active,
         auto: false,
         report: false,
+        kind: CompactNoticeKind::Manual,
+        header_meta: None,
+        detail_meta: None,
     }
 }
 
@@ -163,4 +166,68 @@ fn rewindable_skips_auto_checkpoints() {
         compact.rewindable().map(|item| item.id.as_str()),
         Some("cp-3")
     );
+}
+
+#[test]
+fn derive_context_trimmed_groups_by_cleared_timestamp_and_skips_rewind() {
+    let tool = |id: &str, path: &str, bytes: usize, cleared_at: Option<i64>| {
+        crate::db::chat::ToolCallRecord {
+            call_id: id.into(),
+            message_id: "m-1".into(),
+            name: "read".into(),
+            arguments_json: format!(r#"{{"path":"{path}"}}"#),
+            position: 0,
+            status: "completed".into(),
+            result_json: Some("x".repeat(bytes)),
+            error_text: None,
+            started_at_ms: 1_000,
+            completed_at_ms: Some(1_100),
+            duration_ms: Some(100),
+            model_output: None,
+            provider_metadata_json: None,
+            context_cleared_at_ms: cleared_at,
+        }
+    };
+    let msg = crate::db::chat::ChatMessage {
+        external_id: "m-1".into(),
+        sequence: 1,
+        turn_index: 0,
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "complete".into(),
+        model_provider: None,
+        model_id: None,
+        variant: None,
+        stop_reason: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        created_at_ms: 1_000,
+        completed_at_ms: Some(1_500),
+        turn_stats: crate::db::chat::TurnStats::default(),
+        turn_context: None,
+        user_shell: None,
+        subagent_reports: None,
+        parts: Vec::new(),
+        tools: vec![
+            tool("c1", "docs/spec_01.md", 44_000, Some(2_000)),
+            tool("c2", "docs/spec_02.md", 44_000, Some(2_000)),
+            tool("c3", "docs/spec_03.md", 44_000, None),
+        ],
+        attachments: Vec::new(),
+        context_injections: Vec::new(),
+    };
+    let views = derive_context_trimmed_views(&[msg]);
+    assert_eq!(views.len(), 1);
+    let v = &views[0];
+    assert_eq!(v.kind, CompactNoticeKind::ContextTrimmed);
+    assert_eq!(v.id, "trim-2000");
+    assert_eq!(v.header_meta.as_deref(), Some("2 tools · ~22k tok"));
+    assert!(v.summary.contains("read docs/spec_01.md (-11k tok)"));
+    assert!(v.summary.contains("read docs/spec_02.md (-11k tok)"));
+    assert!(!v.summary.contains("spec_03"));
+    assert!(!v.active);
+    assert!(v.auto);
 }

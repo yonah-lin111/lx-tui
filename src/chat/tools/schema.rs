@@ -90,7 +90,7 @@ static TOOLS: [ToolSpec; 24] = [
     ),
     ToolSpec::new(
         "change_directory",
-        "Switch the active session working directory and writable root for subsequent file/command tools. Call before editing files in another directory or worktree.",
+        "Switch the active session working directory and writable root ONLY when modifying files in an external directory or a separate nested git worktree/repo. Do NOT call for ordinary subdirectories or read-only operations — pass paths and `exec_command(workdir=...)` / `inspect_command(cwd=...)` instead.",
         change_directory_parameters,
     ),
     ToolSpec::new(

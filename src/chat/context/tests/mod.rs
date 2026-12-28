@@ -218,31 +218,39 @@ fn item_views(items: &[ModelItem]) -> Vec<ItemView> {
         .collect()
 }
 
-/// 断言 items 中不存在 orphan result：每个结果**紧邻**同 call_id 的调用，且调用/结果一一对应。
+/// 断言 items 中不存在 orphan result：每批连续调用 `[Call1..N]` 紧随严格 FIFO 对应的 `[Result1..N]`，无悬空或重复结果。
 fn assert_no_orphan_results(items: &[ModelItem]) {
-    let mut calls: Vec<&str> = Vec::new();
-    let mut results: Vec<&str> = Vec::new();
-    for (index, item) in items.iter().enumerate() {
+    let mut pending: std::collections::VecDeque<&str> = std::collections::VecDeque::new();
+    let mut seen_results: Vec<&str> = Vec::new();
+    for item in items {
         match item {
-            ModelItem::AssistantToolCall { call_id, .. } => calls.push(call_id.as_str()),
+            ModelItem::AssistantToolCall { call_id, .. } => {
+                pending.push_back(call_id.as_str());
+            }
             ModelItem::ToolResult { call_id, .. } => {
-                let previous = index.checked_sub(1).and_then(|at| items.get(at));
-                assert!(
-                    matches!(previous, Some(ModelItem::AssistantToolCall { call_id: at, .. }) if at == call_id),
-                    "结果必须紧邻其调用（无 orphan result）: {call_id}"
+                let expected = pending.pop_front();
+                assert_eq!(
+                    expected,
+                    Some(call_id.as_str()),
+                    "结果必须按批次顺序紧跟对应调用（无 orphan result）: {call_id}"
                 );
                 assert!(
-                    !results.contains(&call_id.as_str()),
+                    !seen_results.contains(&call_id.as_str()),
                     "同一调用不得有第二个结果: {call_id}"
                 );
-                results.push(call_id.as_str());
+                seen_results.push(call_id.as_str());
             }
             ModelItem::UserText(_)
             | ModelItem::UserContent { .. }
             | ModelItem::AssistantReasoning { .. }
             | ModelItem::AssistantText(_)
-            | ModelItem::AssistantSignedText { .. } => {}
+            | ModelItem::AssistantSignedText { .. } => {
+                assert!(
+                    pending.is_empty(),
+                    "非工具项出现前不得残留未闭合调用: {pending:?}"
+                );
+            }
         }
     }
-    assert_eq!(calls.len(), results.len(), "每个调用恰有一个结果");
+    assert!(pending.is_empty(), "末尾不得残留未闭合调用: {pending:?}");
 }

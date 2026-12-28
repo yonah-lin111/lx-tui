@@ -26,6 +26,199 @@ pub const DEFAULT_AUTO_COMPACT_CAP_TOKENS: u64 = 360_000;
 /// 连续净回收 <10% 触发防抖熔断的次数上限（参考 Claude Code 3 次防抖）。
 const MAX_CONSECUTIVE_INEFFECTIVE_COMPACTS: u8 = 3;
 
+/// 摘要请求协议固定余量（设计 B §6.1）。
+pub(crate) const SUMMARY_PROTOCOL_OVERHEAD_TOKENS: u64 = 1_024;
+/// 摘要安全余量下限（设计 B §6.1：`max(8,192, ceil(W / 10))`）。
+const SUMMARY_SAFETY_MARGIN_MIN_TOKENS: u64 = 8_192;
+
+/// 摘要装箱预算规划（设计 B §6.1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SummaryBudgetPlan {
+    /// 是否允许超过旧 120,000 字符限制按可用 token 预算装箱。
+    pub enlarged: bool,
+    /// 可用总输入 token 预算 `B`（`None` 表示未知窗口/输出仅按字符限制；`Some(0)` 表示已知无可用空间）。
+    pub token_budget: Option<u64>,
+    /// 字符上限（保守路径及缩块回退时生效，与 `token_budget` 分开校验）。
+    pub max_chars: Option<usize>,
+}
+
+/// 计算摘要请求的总输入 token 预算 `B = min(W - R - S, floor(W / 2))`。
+pub(crate) fn compute_summary_input_budget(
+    context_limit: Option<u64>,
+    raw_output_limit: Option<u64>,
+    enlarge_enabled: bool,
+) -> SummaryBudgetPlan {
+    if !enlarge_enabled {
+        return SummaryBudgetPlan {
+            enlarged: false,
+            token_budget: None,
+            max_chars: Some(MAX_TRANSCRIPT_CHARS),
+        };
+    }
+    let (Some(w), Some(r)) = (
+        context_limit.filter(|&v| v > 0),
+        raw_output_limit.filter(|&v| v > 0),
+    ) else {
+        // W 或 R 未知（含 0）时禁用放大，回落旧字符上限。
+        return SummaryBudgetPlan {
+            enlarged: false,
+            token_budget: None,
+            max_chars: Some(MAX_TRANSCRIPT_CHARS),
+        };
+    };
+    let safety = SUMMARY_SAFETY_MARGIN_MIN_TOKENS.max(w.div_ceil(10));
+    let available = w.saturating_sub(r).saturating_sub(safety);
+    let b = available.min(w / 2);
+    if available == 0 || b <= SUMMARY_PROTOCOL_OVERHEAD_TOKENS {
+        // 已知 W <= R + S 或不足协议余量：返回已知零/极小预算，禁止用 120k 字符覆盖。
+        return SummaryBudgetPlan {
+            enlarged: false,
+            token_budget: Some(b),
+            max_chars: Some(MAX_TRANSCRIPT_CHARS),
+        };
+    }
+    SummaryBudgetPlan {
+        enlarged: true,
+        token_budget: Some(b),
+        max_chars: None,
+    }
+}
+
+/// 按设计 B §6.1 估算待发送摘要文本的输入 token：`ceil(UTF-8 字节数 / 2) + 1,024`。
+pub(crate) fn estimate_summary_text_tokens(total_utf8_bytes: usize) -> u64 {
+    (total_utf8_bytes as u64)
+        .div_ceil(2)
+        .saturating_add(SUMMARY_PROTOCOL_OVERHEAD_TOKENS)
+}
+
+/// 统计摘要请求实际发送视图（`system_prompt` + `items`，绝不重复计入 `turns`）的 UTF-8 字节总数。
+pub(crate) fn summary_request_utf8_bytes(request: &ChatRequest) -> usize {
+    let mut bytes = request.system_prompt.as_deref().map_or(0usize, str::len);
+    for item in &request.items {
+        let len = match item {
+            ModelItem::UserText(t)
+            | ModelItem::AssistantText(t)
+            | ModelItem::AssistantSignedText { text: t, .. }
+            | ModelItem::AssistantReasoning { text: t, .. } => t.len(),
+            ModelItem::UserContent { text, .. } => text.len(),
+            ModelItem::AssistantToolCall {
+                call_id,
+                name,
+                input,
+                ..
+            } => call_id.len() + name.len() + input.to_string().len(),
+            ModelItem::ToolResult {
+                call_id, content, ..
+            } => call_id.len() + content.len(),
+        };
+        bytes = bytes.saturating_add(len);
+    }
+    bytes
+}
+
+/// 按实际发送视图估算摘要请求输入 token。
+pub(crate) fn estimate_summary_request_tokens(request: &ChatRequest) -> u64 {
+    estimate_summary_text_tokens(summary_request_utf8_bytes(request))
+}
+
+/// 摘要响应中是否已出现任何可见正文、思考或工具调用增量（有输出则禁止缩块重发）。
+fn has_visible_or_tool_delta(deltas: &[ChatDelta]) -> bool {
+    deltas.iter().any(|delta| match delta {
+        ChatDelta::Part(part) => !part.text.is_empty(),
+        ChatDelta::ToolInputStarted { .. }
+        | ChatDelta::ToolInputDelta { .. }
+        | ChatDelta::ToolInputEnded { .. } => true,
+        _ => false,
+    })
+}
+
+/// 装箱结果：显式区分正常块、纯空余项和单原子单元超预算。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PackChunkResult {
+    Chunk {
+        body: String,
+        item_count: usize,
+        next_index: usize,
+    },
+    AllEmpty {
+        next_index: usize,
+    },
+    UnitExceedsBudget,
+}
+
+/// 分级动态压缩阈值（设计 C §7.2）：统一供 Micro-Compact 与 Auto-Compact 共享。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AutoCompactThresholds {
+    pub window: u64,
+    /// M：轻量清理普通压力候选线。
+    pub micro_soft: u64,
+    /// T：普通自动摘要线。
+    pub normal_compact: u64,
+    /// D：高命中缓存延迟上限（`T <= D <= H`）。
+    pub defer_until: u64,
+    /// H：强制处理线（绕过软防抖与失败退避；与 `no_room` 分离）。
+    pub force_at: u64,
+    /// 是否启用了分级动态阈值策略（仅 Native 主会话且已知窗口启用）。
+    pub dynamic_enabled: bool,
+}
+
+/// 按设计 C §7.2 计算四条线（全整数向下取整，跨档单调不降）。
+pub(crate) fn compute_auto_compact_thresholds(
+    context_limit: Option<u64>,
+    dynamic_enabled: bool,
+) -> AutoCompactThresholds {
+    let Some(raw_w) = context_limit.filter(|&w| w > 0) else {
+        let window = FALLBACK_CONTEXT_LIMIT_TOKENS;
+        let micro_soft = super::micro_compact::soft_threshold_tokens(None);
+        let normal_compact = (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100)
+            .min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
+        return AutoCompactThresholds {
+            window,
+            micro_soft,
+            normal_compact,
+            defer_until: normal_compact,
+            force_at: window,
+            dynamic_enabled: false,
+        };
+    };
+    if !dynamic_enabled {
+        let window = raw_w;
+        let micro_soft = super::micro_compact::soft_threshold_tokens(Some(window));
+        let normal_compact = (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100)
+            .min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
+        return AutoCompactThresholds {
+            window,
+            micro_soft,
+            normal_compact,
+            defer_until: normal_compact,
+            force_at: window,
+            dynamic_enabled: false,
+        };
+    }
+    let w = raw_w;
+    let micro_soft = (w.saturating_mul(65) / 100).min(200_000_u64.max(w.saturating_mul(40) / 100));
+    // 分档且跨档取上一档终点 T 的较大值，保证 W 增大时 T 单调不降。
+    let normal_compact = if w <= 262_144 {
+        w.saturating_mul(90) / 100
+    } else if w <= 524_288 {
+        (w.saturating_mul(80) / 100).max(235_929)
+    } else if w <= 1_048_576 {
+        (w.saturating_mul(70) / 100).max(419_430)
+    } else {
+        (w.saturating_mul(60) / 100).max(734_003)
+    };
+    let force_at = w.saturating_mul(90) / 100;
+    let defer_until = normal_compact.saturating_add(w / 10).min(force_at);
+    AutoCompactThresholds {
+        window: w,
+        micro_soft,
+        normal_compact,
+        defer_until,
+        force_at,
+        dynamic_enabled: true,
+    }
+}
+
 impl ModelContext {
     /// 估算下一次请求的完整 token（与 `chat::context` 同一口径：4 字符 ≈ 1 token，含工具 schema）。
     pub(crate) fn estimated_tokens(&self) -> u64 {
@@ -58,20 +251,30 @@ impl ModelContext {
         self.estimated_tokens()
     }
 
+    /// 获取本轮冻结的四档压缩阈值（未启用设计 C 或子 agent 时保持旧 200k/360k 封顶）。
+    pub(crate) fn auto_compact_thresholds(&self) -> AutoCompactThresholds {
+        let enable_dynamic = self.native_main_dynamic_thresholds && !self.is_subagent();
+        compute_auto_compact_thresholds(self.context_limit, enable_dynamic)
+    }
+
+    /// 判断下一次普通请求是否已无安全输出预留空间（`P + output_reserve >= W`）。
+    pub(crate) fn has_no_room_for_next_request(&self) -> bool {
+        let thresholds = self.auto_compact_thresholds();
+        let reserve = self.output_reserve_tokens.min(thresholds.window / 2);
+        let predicted = self.predicted_next_tokens();
+        predicted.saturating_add(reserve) >= thresholds.window
+    }
+
     /// 计算是否达到自动压缩触发条件：返回 `(due, predicted, window)`。
     ///
-    /// 触发规则：`predicted >= min(window * 90%, 360K) || predicted + reserve >= window`。
+    /// 触发规则：`predicted >= T || predicted + reserve >= W`。
     pub(crate) fn auto_compact_trigger_state(&self) -> (bool, u64, u64) {
-        let window = self
-            .context_limit
-            .unwrap_or(FALLBACK_CONTEXT_LIMIT_TOKENS)
-            .max(1);
-        let pct_threshold = window.saturating_mul(AUTO_COMPACT_PERCENT) / 100;
-        let threshold = pct_threshold.min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
-        let reserve = self.output_reserve_tokens.min(window / 2);
+        let thresholds = self.auto_compact_thresholds();
+        let reserve = self.output_reserve_tokens.min(thresholds.window / 2);
         let predicted = self.predicted_next_tokens();
-        let due = predicted >= threshold || predicted.saturating_add(reserve) >= window;
-        (due, predicted, window)
+        let due = predicted >= thresholds.normal_compact
+            || predicted.saturating_add(reserve) >= thresholds.window;
+        (due, predicted, thresholds.window)
     }
 
     /// 将当前 items 拆分为不超过 `MAX_TRANSCRIPT_CHARS` 的连续分块（保护 tool call/result 对），
@@ -115,9 +318,12 @@ impl ModelContext {
         self.items = kept;
         self.synthetic_user_indices.clear();
         self.compact_summary = Some(summary);
+        self.compact_summary_model_label = None;
+        self.completed_prefix_plan = None;
         self.last_failed_compact_tokens = None;
         self.soft_compact_warned = false;
         self.measured_anchor = None;
+        self.clear_cache_hit_evidence();
     }
 
     /// 子 agent 自动压缩失败时的降级收缩：严格保护当前轮用户任务段，优先从最旧的历史轮次/步骤成对裁剪至预算内。
@@ -137,8 +343,10 @@ impl ModelContext {
             };
             remove_item_or_pair(&mut self.items, remove_at);
             self.synthetic_user_indices.clear();
+            self.completed_prefix_plan = None;
         }
         self.measured_anchor = None;
+        self.clear_cache_hit_evidence();
     }
 }
 
@@ -286,7 +494,142 @@ fn has_compactable_prefix(items: &[ModelItem]) -> bool {
     items.iter().any(|item| !is_user_item(item))
 }
 
-/// 主会话或子 agent 上下文达到阈值时执行一次自动压缩。
+/// 采样步前的统一上下文治理入口（设计 C §7.4）：
+///
+/// 先基于本轮冻结阈值、高缓存命中证据、空闲 TTL 与输出预留计算决策，
+/// 每次检查至多选择一种清理模式（强制 / 空闲 / 普通压力），禁止先普通清理破坏缓存再强制清理。
+pub(crate) async fn govern_context_before_step<H, S, F>(
+    context: &mut ModelContext,
+    host: &mut H,
+    stream_one: &S,
+    cancel: &watch::Receiver<bool>,
+    idle_elapsed_ms: Option<u64>,
+) -> Result<(), HostError>
+where
+    H: AgentHost,
+    S: Fn(ChatRequest, watch::Receiver<bool>) -> F,
+    F: Future<Output = StreamOutcome>,
+{
+    let thresholds = context.auto_compact_thresholds();
+    let reserve = context.output_reserve_tokens.min(thresholds.window / 2);
+    let predicted = context.predicted_next_tokens();
+    let idle_ttl_ms = context.idle_cache_ttl_ms();
+    let idle_expired = idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms);
+    if idle_expired {
+        // 空闲超出 TTL 后旧高命中资格立即失效：即使后续 idle micro-compact 未回收，
+        // 下一步首个有效高命中样本也只能重新记为 1（design §7.3）。
+        context.clear_cache_hit_evidence();
+    }
+    let no_room = predicted.saturating_add(reserve) >= thresholds.window;
+    let forced = no_room
+        || (thresholds.dynamic_enabled && predicted >= thresholds.force_at)
+        || (!thresholds.dynamic_enabled && predicted >= thresholds.window);
+    let hot_cache = context.has_hot_cache_protection(idle_elapsed_ms, idle_ttl_ms);
+    let protect = hot_cache && !idle_expired && !forced && predicted < thresholds.defer_until;
+    let due = forced || (predicted >= thresholds.normal_compact && !protect);
+
+    if due {
+        if context.cache_defer_active {
+            tracing::info!(
+                target: "lx::agent",
+                predicted,
+                window = thresholds.window,
+                threshold = thresholds.normal_compact,
+                defer_until = thresholds.defer_until,
+                force_at = thresholds.force_at,
+                cache_hit_pct = ?context.last_cache_hit_pct,
+                decision = "compact_after_defer",
+                reason = if forced {
+                    "force_or_no_room"
+                } else if idle_expired {
+                    "idle_expired"
+                } else if predicted >= thresholds.defer_until {
+                    "defer_cap_reached"
+                } else {
+                    "cache_hit_dropped"
+                },
+                "cache defer ended; entering auto-compact"
+            );
+            context.cache_defer_active = false;
+        }
+        return maybe_auto_compact_with_idle(context, host, stream_one, cancel, idle_elapsed_ms)
+            .await;
+    }
+
+    if idle_expired {
+        if context.cache_defer_active {
+            tracing::info!(
+                target: "lx::agent",
+                predicted,
+                window = thresholds.window,
+                threshold = thresholds.normal_compact,
+                defer_until = thresholds.defer_until,
+                force_at = thresholds.force_at,
+                cache_hit_pct = ?context.last_cache_hit_pct,
+                decision = "idle_micro_compact",
+                reason = "idle_expired",
+                "cache defer ended due to idle TTL"
+            );
+            context.cache_defer_active = false;
+        }
+        let _ = super::micro_compact::maybe_micro_compact(
+            host,
+            context,
+            idle_elapsed_ms,
+            idle_ttl_ms,
+            false,
+        )
+        .await;
+        return Ok(());
+    }
+
+    if !protect && predicted >= thresholds.micro_soft {
+        if context.cache_defer_active {
+            tracing::info!(
+                target: "lx::agent",
+                predicted,
+                window = thresholds.window,
+                threshold = thresholds.normal_compact,
+                defer_until = thresholds.defer_until,
+                force_at = thresholds.force_at,
+                cache_hit_pct = ?context.last_cache_hit_pct,
+                decision = "pressure_micro_compact",
+                reason = "protection_lost",
+                "cache defer ended; attempting pressure micro-compact"
+            );
+            context.cache_defer_active = false;
+        }
+        let _ = super::micro_compact::maybe_micro_compact(
+            host,
+            context,
+            idle_elapsed_ms,
+            idle_ttl_ms,
+            false,
+        )
+        .await;
+        return Ok(());
+    }
+
+    if protect && predicted >= thresholds.normal_compact && !context.cache_defer_active {
+        context.cache_defer_active = true;
+        tracing::info!(
+            target: "lx::agent",
+            predicted,
+            window = thresholds.window,
+            threshold = thresholds.normal_compact,
+            defer_until = thresholds.defer_until,
+            force_at = thresholds.force_at,
+            cache_hit_pct = ?context.last_cache_hit_pct,
+            decision = "defer",
+            reason = "hot_cache",
+            "deferring auto-compact and pressure micro-compact while cache hit remains high"
+        );
+    }
+    Ok(())
+}
+
+/// 主会话或子 agent 上下文达到阈值时执行一次自动压缩（默认无空闲超时信息，供测试直接驱动）。
+#[cfg(test)]
 pub(super) async fn maybe_auto_compact<H, S, F>(
     context: &mut ModelContext,
     host: &mut H,
@@ -298,30 +641,105 @@ where
     S: Fn(ChatRequest, watch::Receiver<bool>) -> F,
     F: Future<Output = StreamOutcome>,
 {
+    maybe_auto_compact_with_idle(context, host, stream_one, cancel, None).await
+}
+
+/// 带空闲时间信息的自动压缩入口，共享设计 C 的高命中保护与强制线逻辑。
+pub(super) async fn maybe_auto_compact_with_idle<H, S, F>(
+    context: &mut ModelContext,
+    host: &mut H,
+    stream_one: &S,
+    cancel: &watch::Receiver<bool>,
+    idle_elapsed_ms: Option<u64>,
+) -> Result<(), HostError>
+where
+    H: AgentHost,
+    S: Fn(ChatRequest, watch::Receiver<bool>) -> F,
+    F: Future<Output = StreamOutcome>,
+{
     if context.items.len() <= 1 || !has_compactable_prefix(&context.items) {
+        if !context.is_subagent() && context.has_no_room_for_next_request() {
+            return Err(HostError::Failed {
+                code: "context_limit_exceeded".to_string(),
+            });
+        }
         return Ok(());
     }
-    let (due, _, _) = context.auto_compact_trigger_state();
+    let thresholds = context.auto_compact_thresholds();
+    let idle_ttl_ms = context.idle_cache_ttl_ms();
+    let idle_expired = idle_elapsed_ms.is_some_and(|elapsed| elapsed >= idle_ttl_ms);
+    let reserve = context.output_reserve_tokens.min(thresholds.window / 2);
+    let initial_predicted = context.predicted_next_tokens();
+    let initial_no_room = initial_predicted.saturating_add(reserve) >= thresholds.window;
+    let initial_forced = initial_no_room
+        || (thresholds.dynamic_enabled && initial_predicted >= thresholds.force_at)
+        || (!thresholds.dynamic_enabled && initial_predicted >= thresholds.window);
+    let initial_protect = context.has_hot_cache_protection(idle_elapsed_ms, idle_ttl_ms)
+        && !idle_expired
+        && !initial_forced
+        && initial_predicted < thresholds.defer_until;
+    let due =
+        initial_forced || (initial_predicted >= thresholds.normal_compact && !initial_protect);
     if !due {
         return Ok(());
     }
-    // 第 2 层优先：发起 LLM 摘要前（包括防抖熔断态）均先尝试零成本 Micro-Compact；
-    // 若清理后已回落到触发线以下则直接跳过 LLM 摘要。
-    let idle_ttl_ms = context.idle_cache_ttl_ms();
-    if super::micro_compact::maybe_micro_compact(host, context, None, idle_ttl_ms, true).await {
+    // 连续无效压缩防抖熔断与软失败退避：未触达强制线 H 且仍有安全预留时直接返回，
+    // 避免在退避态仍反复触发强制 micro-compact 打碎缓存或清掉当前轮 read 结果。
+    if !initial_forced {
+        if context.auto_compact_thrashing {
+            return Ok(());
+        }
+        if let Some(failed_at) = context.last_failed_compact_tokens {
+            let retry_step = (thresholds.window / 20).max(4_096);
+            if initial_predicted < failed_at.saturating_add(retry_step) {
+                return Ok(());
+            }
+        }
+    }
+    // 第 2 层优先：决定处理后仅执行一次强制 Micro-Compact（不递归）；
+    // 清理成功后会自动清零高缓存命中证据并保守扣减锚点，若已回落到线以下则跳过 LLM 摘要。
+    if super::micro_compact::maybe_micro_compact(host, context, idle_elapsed_ms, idle_ttl_ms, true)
+        .await
+    {
         let (still_due, _, _) = context.auto_compact_trigger_state();
         if !still_due {
             return Ok(());
         }
     }
-    let (_, predicted, window) = context.auto_compact_trigger_state();
-    // 连续无效压缩防抖熔断：软阈值下暂停自动摘要，仅保留硬超限兜底。
-    if context.auto_compact_thrashing && predicted < window {
+    let thresholds = context.auto_compact_thresholds();
+    let window = thresholds.window;
+    let threshold = thresholds.normal_compact;
+    let reserve = context.output_reserve_tokens.min(window / 2);
+    let predicted = context.predicted_next_tokens();
+    let no_room = predicted.saturating_add(reserve) >= window;
+    let forced = no_room
+        || (thresholds.dynamic_enabled && predicted >= thresholds.force_at)
+        || (!thresholds.dynamic_enabled && predicted >= window);
+    tracing::info!(
+        target: "lx::agent",
+        predicted,
+        window,
+        threshold,
+        defer_until = thresholds.defer_until,
+        force_at = thresholds.force_at,
+        cache_hit_pct = ?context.last_cache_hit_pct,
+        decision = if forced { "trigger_forced" } else { "trigger_normal" },
+        reason = if no_room {
+            "no_room"
+        } else if forced {
+            "force_at"
+        } else {
+            "threshold"
+        },
+        "auto-compact threshold triggered"
+    );
+    // 连续无效压缩防抖熔断：未触达强制线 H 且仍有安全预留时暂停自动摘要。
+    if context.auto_compact_thrashing && !forced {
         return Ok(());
     }
-    // 软阈值压缩失败后实施实质退避：在未触达硬窗口且增量不足 5% 窗口前不原地反复请求摘要模型。
+    // 软阈值压缩失败后实施实质退避：未触达强制线 H 且仍有安全预留时，增量不足 5% 窗口不重试。
     if let Some(failed_at) = context.last_failed_compact_tokens
-        && predicted < window
+        && !forced
     {
         let retry_step = (window / 20).max(4_096);
         if predicted < failed_at.saturating_add(retry_step) {
@@ -329,6 +747,11 @@ where
         }
     }
     if context.items().is_empty() {
+        if !context.is_subagent() && no_room {
+            return Err(HostError::Failed {
+                code: "context_limit_exceeded".to_string(),
+            });
+        }
         return Ok(());
     }
     let pre = host
@@ -340,33 +763,151 @@ where
         tracing::info!(
             target: "lx::hooks",
             reason = ?pre.stop_reason,
+            no_room,
             "auto compact cancelled by PreCompact hook"
         );
+        if !context.is_subagent() && no_room {
+            return Err(HostError::Failed {
+                code: "context_limit_exceeded".to_string(),
+            });
+        }
         return Ok(());
     }
 
-    let threshold =
-        (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100).min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
-    let total_items = context.items().len();
-    let mut rolling_summary = context.compact_summary.clone();
+    let initial_budget = compute_summary_input_budget(
+        context.context_limit,
+        context.raw_output_limit,
+        context.native_main_summary_budget && !context.is_subagent(),
+    );
+    let selected_plan =
+        select_completed_prefix_plan(context, threshold, window, reserve, initial_budget);
+    let (total_items, mut rolling_summary, formal_operation_id) = match &selected_plan {
+        Some(plan) => {
+            let op_id = crate::db::new_external_id("autocompact");
+            // 若旧正式摘要已作为 `items[0]` 注入前缀，则不再重复把 `compact_summary` 作为 header 拼入。
+            let initial_rolling = if plan.had_prior_compact_item {
+                None
+            } else {
+                context.compact_summary.clone()
+            };
+            (plan.item_cut, initial_rolling, Some(op_id))
+        }
+        None => (context.items().len(), context.compact_summary.clone(), None),
+    };
+    let scope_label = if selected_plan.is_some() {
+        "completed_prefix"
+    } else {
+        "in_turn"
+    };
+    let trace_op_id = formal_operation_id
+        .as_deref()
+        .unwrap_or("in_turn")
+        .to_string();
+    let trace_base_cp = selected_plan
+        .as_ref()
+        .and_then(|plan| plan.base_checkpoint_id.as_deref())
+        .unwrap_or("-")
+        .to_string();
+    let trace_end_seq = selected_plan.as_ref().map(|plan| plan.end_sequence);
+    let slice = &context.items()[..total_items];
+    let mut active_budget = initial_budget;
+    let mut shrunk_once = false;
+    let mut retry_prev_span: Option<(usize, usize)> = None;
     let mut cursor = 0usize;
     let mut chunk_idx = 0usize;
+    let mut completed_chunks = 0usize;
     while cursor < total_items {
         let mut header = String::new();
         if let Some(prev) = rolling_summary.as_deref() {
             header.push_str(&format!("### Earlier compact summary\n{prev}\n\n"));
         }
-        // 预先扣除前续 rolling_summary 与分段标题的真实字符数，再按完整历史单元装填，
-        // 放不下的完整项顺延至下一块，绝不静默截断块尾却仍把游标推进为已覆盖。
         let chunk_header_reserve = 32usize;
-        let remaining_budget = MAX_TRANSCRIPT_CHARS
-            .saturating_sub(header.chars().count().saturating_add(chunk_header_reserve))
-            .max(4_096);
-        let Some((chunk_body, chunk_items, next_cursor)) =
-            pack_next_compact_chunk(context.items(), cursor, remaining_budget)
-        else {
-            break;
+        let remaining_chars = active_budget.max_chars.map(|cap| {
+            let rem =
+                cap.saturating_sub(header.chars().count().saturating_add(chunk_header_reserve));
+            if shrunk_once { rem } else { rem.max(4_096) }
+        });
+        let remaining_bytes = active_budget.token_budget.map(|token_budget| {
+            let max_total_bytes = token_budget
+                .saturating_sub(SUMMARY_PROTOCOL_OVERHEAD_TOKENS)
+                .saturating_mul(2);
+            let probe = crate::chat::compact::summary_request_from_transcript(
+                &header,
+                i64::try_from(cursor).unwrap_or(i64::MAX),
+                i64::try_from(total_items.saturating_sub(1)).unwrap_or(i64::MAX),
+                total_items,
+                0,
+                &context.request.model,
+                None,
+            );
+            // 预留分块标题（`### Chunk N\n`）及序号数字变动余量，避免最终实际发包超出预算。
+            let fixed_bytes =
+                summary_request_utf8_bytes(&probe).saturating_add(chunk_header_reserve);
+            usize::try_from(max_total_bytes)
+                .unwrap_or(usize::MAX)
+                .saturating_sub(fixed_bytes)
+        });
+        if remaining_chars == Some(0) || remaining_bytes == Some(0) {
+            tracing::warn!(
+                target: "lx::agent",
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                chunk_index = chunk_idx,
+                item_start = cursor,
+                budget = ?active_budget.token_budget,
+                fallback_reason = "budget_exhausted",
+                "auto compact chunk budget exhausted before packing"
+            );
+            return handle_compact_failure(context, predicted, window, threshold);
+        }
+        // 正式前缀路径与缩块回退均不允许单原子单元有损截断。
+        let allow_lossy = selected_plan.is_none() && !shrunk_once;
+        let (chunk_body, chunk_items, next_cursor) = match pack_next_compact_chunk_with_budget(
+            slice,
+            cursor,
+            remaining_chars,
+            remaining_bytes,
+            allow_lossy,
+        ) {
+            PackChunkResult::Chunk {
+                body,
+                item_count,
+                next_index,
+            } => (body, item_count, next_index),
+            PackChunkResult::AllEmpty { next_index } => {
+                cursor = next_index;
+                break;
+            }
+            PackChunkResult::UnitExceedsBudget => {
+                tracing::warn!(
+                    target: "lx::agent",
+                    operation_id = %trace_op_id,
+                    scope = scope_label,
+                    chunk_index = chunk_idx,
+                    item_start = cursor,
+                    budget = ?active_budget.token_budget,
+                    fallback_reason = "unit_exceeds_budget",
+                    "auto compact atomic unit exceeds available budget"
+                );
+                return handle_compact_failure(context, predicted, window, threshold);
+            }
         };
+        if let Some((prev_bytes, prev_chars)) = retry_prev_span.take() {
+            let strictly_shorter =
+                chunk_body.len() < prev_bytes || chunk_body.chars().count() < prev_chars;
+            if !strictly_shorter || chunk_items == 0 {
+                tracing::warn!(
+                    target: "lx::agent",
+                    operation_id = %trace_op_id,
+                    scope = scope_label,
+                    chunk_index = chunk_idx,
+                    item_start = cursor,
+                    fallback_reason = "shrink_no_progress",
+                    "auto compact shrink fallback did not shorten failed chunk"
+                );
+                return handle_compact_failure(context, predicted, window, threshold);
+            }
+        }
         let is_multi_chunk = chunk_idx > 0 || next_cursor < total_items;
         let mut transcript = header;
         if is_multi_chunk {
@@ -384,16 +925,80 @@ where
             &context.request.model,
             context.request.variant_params.clone(),
         );
-        cursor = next_cursor;
-        chunk_idx += 1;
+        let estimated_input = estimate_summary_request_tokens(&request);
+        if let Some(token_budget) = active_budget.token_budget
+            && estimated_input > token_budget
+        {
+            tracing::warn!(
+                target: "lx::agent",
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                chunk_index = chunk_idx,
+                item_start = cursor,
+                item_end_exclusive = next_cursor,
+                estimated_input,
+                budget = token_budget,
+                fallback_reason = "post_pack_budget_exceeded",
+                "assembled summary request exceeded token budget"
+            );
+            return handle_compact_failure(context, predicted, window, threshold);
+        }
+        tracing::info!(
+            target: "lx::agent",
+            operation_id = %trace_op_id,
+            scope = scope_label,
+            base_checkpoint_id = %trace_base_cp,
+            end_sequence = ?trace_end_seq,
+            chunk_index = chunk_idx,
+            item_start = cursor,
+            item_end_exclusive = next_cursor,
+            estimated_input,
+            budget = ?active_budget.token_budget,
+            enlarged = active_budget.enlarged,
+            shrunk_once,
+            "dispatching auto compact summary chunk"
+        );
         let outcome = stream_one(request, cancel.clone()).await;
         if *cancel.borrow() {
             return Err(HostError::Cancelled);
         }
         if let StopReason::Failed { code } = &outcome.stop {
+            if !shrunk_once
+                && !has_visible_or_tool_delta(&outcome.deltas)
+                && crate::chat::client::is_reliable_context_overflow_code(code)
+            {
+                let half_failed = estimated_input / 2;
+                let b_retry = active_budget
+                    .token_budget
+                    .map_or(half_failed, |b| b.min(half_failed));
+                tracing::warn!(
+                    target: "lx::agent",
+                    operation_id = %trace_op_id,
+                    scope = scope_label,
+                    chunk_index = chunk_idx,
+                    item_start = cursor,
+                    estimated_input,
+                    retry_budget = b_retry,
+                    fallback_reason = "context_overflow_shrink_retry",
+                    "auto compact chunk hit reliable context overflow; retrying once with tighter budget"
+                );
+                active_budget = SummaryBudgetPlan {
+                    enlarged: false,
+                    token_budget: Some(b_retry),
+                    max_chars: Some(MAX_TRANSCRIPT_CHARS),
+                };
+                shrunk_once = true;
+                retry_prev_span = Some((chunk_body.len(), chunk_body.chars().count()));
+                // 不推进 cursor，保留已确认滚动摘要从 cursor 重新装箱。
+                continue;
+            }
             tracing::warn!(
                 target: "lx::agent",
                 %code,
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                chunk_index = chunk_idx,
+                item_start = cursor,
                 is_subagent = context.is_subagent(),
                 "auto compact request failed"
             );
@@ -412,6 +1017,8 @@ where
                 | ChatDelta::ToolInputEnded { .. } => {
                     tracing::warn!(
                         target: "lx::agent",
+                        operation_id = %trace_op_id,
+                        chunk_index = chunk_idx,
                         "auto compact returned tool calls; aborting summary"
                     );
                     return handle_compact_failure(context, predicted, window, threshold);
@@ -420,11 +1027,18 @@ where
             }
         }
         match validate_summary(&text) {
-            Ok(summary) => rolling_summary = Some(summary),
+            Ok(summary) => {
+                rolling_summary = Some(summary);
+                cursor = next_cursor;
+                chunk_idx += 1;
+                completed_chunks += 1;
+            }
             Err(message) => {
                 tracing::warn!(
                     target: "lx::agent",
                     %message,
+                    operation_id = %trace_op_id,
+                    chunk_index = chunk_idx,
                     "auto compact summary invalid"
                 );
                 return handle_compact_failure(context, predicted, window, threshold);
@@ -432,22 +1046,59 @@ where
         }
     }
 
+    if cursor != total_items || completed_chunks == 0 {
+        return handle_compact_failure(context, predicted, window, threshold);
+    }
     let Some(summary) = rolling_summary else {
         return handle_compact_failure(context, predicted, window, threshold);
+    };
+    let scope = match (&selected_plan, formal_operation_id) {
+        (Some(plan), Some(operation_id)) => {
+            crate::chat::compact::AutoCompactScope::CompletedPrefix {
+                assistant_id: plan.assistant_id.clone(),
+                end_assistant_id: plan.end_assistant_id.clone(),
+                base_checkpoint_id: plan.base_checkpoint_id.clone(),
+                expected_revision: plan.expected_revision,
+                start_sequence: plan.start_sequence,
+                end_sequence: plan.end_sequence,
+                operation_id,
+            }
+        }
+        _ => crate::chat::compact::AutoCompactScope::InTurn,
     };
     let notice = AutoCompactNotice {
         model_label: context.request.model.model.clone(),
         summary: summary.clone(),
         estimated_tokens: predicted,
         context_limit: window,
+        scope,
     };
     // 必须先持久化检查点/临时游标成功，再替换内存；持久化失败保留原未压缩历史。
     match host.notify_auto_compact(&notice).await {
         Ok(()) => {
+            tracing::info!(
+                target: "lx::agent",
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                base_checkpoint_id = %trace_base_cp,
+                end_sequence = ?trace_end_seq,
+                chunks = completed_chunks,
+                persisted = true,
+                "auto compact persisted and applied"
+            );
             let summary_chars = notice.summary.chars().count();
             // 防抖前后统一使用 `estimated_tokens()` 同一口径，避免 `measured_anchor` 与 `chars/4` 混比误判。
             let before_est = context.estimated_tokens();
-            context.apply_auto_compact(summary);
+            if let Some(plan) = selected_plan {
+                context.apply_completed_prefix_compact(
+                    summary,
+                    notice.model_label.clone(),
+                    plan.item_cut,
+                    plan.turn_cut,
+                );
+            } else {
+                context.apply_auto_compact(summary);
+            }
             if let Some(sid) = context.cache_session_id() {
                 crate::chat::cache_diag::record_expected_rebuild(
                     sid,
@@ -482,9 +1133,16 @@ where
         }
         Err(HostError::Cancelled) => Err(HostError::Cancelled),
         Err(HostError::Failed { code }) => {
+            if selected_plan.is_some() {
+                // 正式提交被拒或范围过期时立即失效本计划，不静默转成二次付费临时压缩。
+                context.invalidate_completed_prefix_plan();
+            }
             tracing::warn!(
                 target: "lx::agent",
                 %code,
+                operation_id = %trace_op_id,
+                scope = scope_label,
+                persisted = false,
                 is_subagent = context.is_subagent(),
                 "auto compact persistence failed"
             );
@@ -493,22 +1151,114 @@ where
     }
 }
 
+/// 选择本次是否执行 `CompletedPrefix` 正式跨轮摘要；任一前提不满足时保守降级为 `InTurn`。
+fn select_completed_prefix_plan(
+    context: &ModelContext,
+    threshold: u64,
+    window: u64,
+    reserve: u64,
+    budget: SummaryBudgetPlan,
+) -> Option<crate::chat::context::CompletedPrefixPlan> {
+    if context.is_subagent() {
+        return None;
+    }
+    let plan = context.completed_prefix_plan.clone()?;
+    if plan.item_cut == 0 || plan.item_cut > context.items.len() {
+        return None;
+    }
+    // 校验后缀加上最坏情况摘要（MAX_SUMMARY_CHARS / 4）与系统/工具固定开销后是否已到线：
+    // 若仅压旧前缀仍会立刻再次触发压缩，优先走轮内兜底。
+    let suffix_est = estimate_suffix_plus_worst_summary_tokens(context, plan.item_cut);
+    if suffix_est >= threshold || suffix_est.saturating_add(reserve) >= window {
+        return None;
+    }
+    // 正式路径提交前不允许有损截断：检查前缀内是否存在单原子单元超出当前预算。
+    let max_unit_chars = budget.max_chars.map(|cap| {
+        cap.saturating_sub(crate::chat::compact::MAX_SUMMARY_CHARS + 64)
+            .max(4_096)
+    });
+    let max_unit_bytes = budget.token_budget.map(|token_budget| {
+        let max_total = token_budget
+            .saturating_sub(SUMMARY_PROTOCOL_OVERHEAD_TOKENS)
+            .saturating_mul(2);
+        // 预留摘要提示包装与前块滚动摘要开销（按最坏 UTF-8 4 字节/字符上界预留，避免中文/emoji 摘要在首块计费后才超预算）。
+        let reserve_bytes = (crate::chat::compact::MAX_SUMMARY_CHARS * 4) + 8_192;
+        usize::try_from(max_total)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(reserve_bytes)
+    });
+    if prefix_requires_lossy_truncation(
+        &context.items[..plan.item_cut],
+        max_unit_chars,
+        max_unit_bytes,
+    ) {
+        return None;
+    }
+    Some(plan)
+}
+
+/// 估算保留当前轮后缀 `items[item_cut..]` 加上最坏摘要和固定系统/工具开销的 token 数。
+fn estimate_suffix_plus_worst_summary_tokens(context: &ModelContext, item_cut: usize) -> u64 {
+    let mut chars = context.request.resolve_system_prompt().chars().count();
+    chars = chars.saturating_add(crate::chat::compact::MAX_SUMMARY_CHARS + 256);
+    if !context.tools_explicitly_disabled {
+        chars = chars.saturating_add(estimate_tools_chars(&context.request.declared_tools()));
+    }
+    for item in &context.items[item_cut..] {
+        chars = chars.saturating_add(item_chars(item));
+    }
+    u64::try_from(chars.div_ceil(4)).unwrap_or(u64::MAX)
+}
+
+/// 检查待正式覆盖前缀内是否存在单个原子单元超限（需要有损省略）。
+fn prefix_requires_lossy_truncation(
+    prefix: &[ModelItem],
+    max_unit_chars: Option<usize>,
+    max_unit_bytes: Option<usize>,
+) -> bool {
+    let mut cursor = 0usize;
+    while cursor < prefix.len() {
+        let unit_end = atomic_compact_unit_end(prefix, cursor);
+        let mut unit_chars = 0usize;
+        let mut unit_bytes = 0usize;
+        for item in &prefix[cursor..unit_end] {
+            let rendered = render_item_for_compact(item);
+            if rendered.is_empty() {
+                continue;
+            }
+            unit_chars = unit_chars.saturating_add(rendered.chars().count());
+            unit_bytes = unit_bytes.saturating_add(rendered.len());
+        }
+        if max_unit_chars.is_some_and(|cap| unit_chars > cap)
+            || max_unit_bytes.is_some_and(|cap| unit_bytes > cap)
+        {
+            return true;
+        }
+        cursor = unit_end;
+    }
+    false
+}
+
 /// 压缩失败降级策略：
-/// - 子 agent 保持既有预算收缩兼容行为；
-/// - 主会话绝不静默删旧轮：软阈值下抑制同长度重试并继续，硬窗口不足时明确报错。
+/// - 子 agent 保持既有旧 360k 封顶预算收缩兼容行为；
+/// - 主会话绝不静默删旧轮：只要仍有安全输出预留空间（`!no_room`）则抑制同长度重试并继续，
+///   不把强制线 H 误判为硬上限；若 `predicted + output_reserve >= window`（无安全发送空间）则明确报错。
 fn handle_compact_failure(
     context: &mut ModelContext,
     predicted: u64,
     window: u64,
-    threshold: u64,
+    _threshold: u64,
 ) -> Result<(), HostError> {
     if context.is_subagent() {
-        context.shrink_uncompressed_to_budget(threshold.max(1));
+        let legacy_threshold = (window.saturating_mul(AUTO_COMPACT_PERCENT) / 100)
+            .min(DEFAULT_AUTO_COMPACT_CAP_TOKENS);
+        context.shrink_uncompressed_to_budget(legacy_threshold.max(1));
         context.last_failed_compact_tokens = Some(predicted);
         return Ok(());
     }
     context.last_failed_compact_tokens = Some(predicted);
-    if predicted >= window {
+    let reserve = context.output_reserve_tokens.min(window / 2);
+    if predicted.saturating_add(reserve) >= window {
         return Err(HostError::Failed {
             code: "context_limit_exceeded".to_string(),
         });
@@ -519,7 +1269,8 @@ fn handle_compact_failure(
             target: "lx::agent",
             predicted,
             window,
-            "auto compact failed below hard context limit; backing off retry until further growth"
+            reserve,
+            "auto compact failed with remaining output headroom; backing off retry until further growth"
         );
     }
     Ok(())
@@ -579,22 +1330,66 @@ fn truncate_oversized_unit(rendered: &str, budget: usize) -> String {
     }
 }
 
-/// 按给定字符预算从 `start` 起装填完整历史单元，返回 `(body, item_count, next_index)`。
-///
-/// 保持 `AssistantToolCall` 与其匹配 `ToolResult` 原子成组不跨块；
-/// 放不下的完整单元保留在 `next_index` 顺延给下一块，绝不静默截断块尾；
-/// 仅单个原子单元本身超过 `max_chunk_chars` 时生成严格不超预算的头+尾有界投影并推进该单元。
-pub(crate) fn pack_next_compact_chunk(
+/// 按字符与 UTF-8 字节双重预算截断超限原子单元（头 2/3 + 尾 1/3，严格落在 UTF-8 字符边界）。
+fn truncate_oversized_unit_bounded(
+    rendered: &str,
+    max_chars: Option<usize>,
+    max_bytes: Option<usize>,
+) -> String {
+    let mut out = if let Some(cap) = max_chars {
+        truncate_oversized_unit(rendered, cap)
+    } else {
+        rendered.to_string()
+    };
+    if let Some(byte_cap) = max_bytes
+        && out.len() > byte_cap
+    {
+        // 按实际 UTF-8 字节占比迭代收紧字符预算，保证中文/emoji 仍保留「头 2/3 + 省略标记 + 尾 1/3」结构。
+        let mut char_cap = (byte_cap / 2).max(1);
+        for _ in 0..4 {
+            let candidate = truncate_oversized_unit(&out, char_cap);
+            if candidate.len() <= byte_cap {
+                out = candidate;
+                break;
+            }
+            let next_cap = char_cap.saturating_mul(byte_cap) / candidate.len().max(1);
+            if next_cap == 0 || next_cap >= char_cap {
+                char_cap /= 2;
+            } else {
+                char_cap = next_cap;
+            }
+            if char_cap == 0 {
+                break;
+            }
+        }
+        if out.len() > byte_cap {
+            let mut end = byte_cap;
+            while end > 0 && !out.is_char_boundary(end) {
+                end -= 1;
+            }
+            out.truncate(end);
+        }
+    }
+    out
+}
+
+/// 按给定字符预算与字节预算（分开校验，不混单位）从 `start` 起装填完整历史单元。
+pub(crate) fn pack_next_compact_chunk_with_budget(
     items: &[ModelItem],
     start: usize,
-    max_chunk_chars: usize,
-) -> Option<(String, usize, usize)> {
+    max_chars: Option<usize>,
+    max_bytes: Option<usize>,
+    allow_lossy_single_unit: bool,
+) -> PackChunkResult {
     if start >= items.len() {
-        return None;
+        return PackChunkResult::AllEmpty {
+            next_index: items.len(),
+        };
     }
-    let budget = max_chunk_chars.max(1);
     let mut cur = String::new();
     let mut cur_chars = 0usize;
+    let mut cur_bytes = 0usize;
+    let mut has_non_empty = false;
     let mut idx = start;
     while idx < items.len() {
         let unit_end = atomic_compact_unit_end(items, idx);
@@ -602,20 +1397,74 @@ pub(crate) fn pack_next_compact_chunk(
         for item in &items[idx..unit_end] {
             rendered.push_str(&render_item_for_compact(item));
         }
+        if rendered.is_empty() {
+            // 空推理等不可转写项推进游标，绝不单独产生空摘要请求。
+            idx = unit_end;
+            continue;
+        }
         let chars = rendered.chars().count();
-        if idx > start && cur_chars.saturating_add(chars) > budget {
+        let bytes = rendered.len();
+        let exceeds_chars = max_chars.is_some_and(|cap| cur_chars.saturating_add(chars) > cap);
+        let exceeds_bytes = max_bytes.is_some_and(|cap| cur_bytes.saturating_add(bytes) > cap);
+        if has_non_empty && (exceeds_chars || exceeds_bytes) {
             break;
         }
-        if chars > budget {
-            cur.push_str(&truncate_oversized_unit(&rendered, budget));
+        let unit_exceeds =
+            max_chars.is_some_and(|cap| chars > cap) || max_bytes.is_some_and(|cap| bytes > cap);
+        if unit_exceeds {
+            if !allow_lossy_single_unit {
+                return PackChunkResult::UnitExceedsBudget;
+            }
+            let bounded = truncate_oversized_unit_bounded(&rendered, max_chars, max_bytes);
+            if bounded.is_empty() {
+                return PackChunkResult::UnitExceedsBudget;
+            }
+            cur.push_str(&bounded);
+            has_non_empty = true;
             idx = unit_end;
             break;
         }
         cur.push_str(&rendered);
         cur_chars = cur_chars.saturating_add(chars);
+        cur_bytes = cur_bytes.saturating_add(bytes);
+        has_non_empty = true;
         idx = unit_end;
     }
-    Some((cur, idx.saturating_sub(start), idx))
+    if !has_non_empty {
+        return PackChunkResult::AllEmpty { next_index: idx };
+    }
+    PackChunkResult::Chunk {
+        body: cur,
+        item_count: idx.saturating_sub(start),
+        next_index: idx,
+    }
+}
+
+/// 按给定字符预算从 `start` 起装填完整历史单元，返回 `(body, item_count, next_index)`。
+///
+/// 保持 `AssistantToolCall` 与其匹配 `ToolResult` 原子成组不跨块；
+/// 放不下的完整单元保留在 `next_index` 顺延给下一块，绝不静默截断块尾；
+/// 仅单个原子单元本身超过 `max_chunk_chars` 时生成严格不超预算的头+尾有界投影并推进该单元。
+#[cfg(test)]
+pub(crate) fn pack_next_compact_chunk(
+    items: &[ModelItem],
+    start: usize,
+    max_chunk_chars: usize,
+) -> Option<(String, usize, usize)> {
+    match pack_next_compact_chunk_with_budget(
+        items,
+        start,
+        Some(max_chunk_chars.max(1)),
+        None,
+        true,
+    ) {
+        PackChunkResult::Chunk {
+            body,
+            item_count,
+            next_index,
+        } => Some((body, item_count, next_index)),
+        PackChunkResult::AllEmpty { .. } | PackChunkResult::UnitExceedsBudget => None,
+    }
 }
 
 /// 估算已声明工具列表的序列化字符数（用于无实测锚点时的上下文占用回退估算）。

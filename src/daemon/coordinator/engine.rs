@@ -1148,9 +1148,29 @@ fn handle_engine_event(
                     }
                     _ => None,
                 };
+                let trim_probe = match &other {
+                    AgentHostEvent::MarkToolsContextCleared {
+                        key, cleared_at_ms, ..
+                    } if !streams.subagents.contains_key(&key.session) => {
+                        Some((key.pane, key.session.clone(), *cleared_at_ms))
+                    }
+                    _ => None,
+                };
                 let prev_subagent_count = streams.subagents.len();
-                chat::handle_agent_host_event(state, streams, persistence, other);
+                let ui_changed = chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
+                if ui_changed
+                    && let Some((pane_id, sid, cleared_at_ms)) = trim_probe
+                    && let Some(p) = state.pane_anywhere(pane_id)
+                    && let Some(card) =
+                        p.lx.compact
+                            .checkpoints
+                            .iter()
+                            .find(|c| c.id == format!("trim-{cleared_at_ms}"))
+                            .cloned()
+                {
+                    coordinator.emit_compact_notice_updated(&sid, card, None, false);
+                }
                 if let Some((key, is_request_build, prev)) = work_mode_probe
                     && let Some(p) = state.pane_anywhere(key.pane)
                 {
@@ -1344,7 +1364,17 @@ fn handle_engine_event(
         }
         AppEvent::SubagentAutoCompact { key, notice, reply } => {
             let is_main = !streams.subagents.contains_key(&key.session);
-            let persisted = chat::handle_subagent_auto_compact(
+            let prev_ids: std::collections::HashSet<String> = state
+                .pane_anywhere(key.pane)
+                .map(|p| {
+                    p.lx.compact
+                        .checkpoints
+                        .iter()
+                        .map(|c| c.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let outcome = chat::handle_subagent_auto_compact(
                 state,
                 streams,
                 persistence,
@@ -1352,8 +1382,27 @@ fn handle_engine_event(
                 &notice,
                 reply,
             );
-            if is_main && persisted {
-                coordinator.clear_async_asks(&key.session);
+            if is_main {
+                if outcome.should_clear_async_asks {
+                    coordinator.clear_async_asks(&key.session);
+                }
+                if (outcome.persisted || outcome.ui_changed)
+                    && let Some(p) = state.pane_anywhere(key.pane)
+                    && let Some(card) =
+                        p.lx.compact
+                            .checkpoints
+                            .iter()
+                            .rev()
+                            .find(|c| !prev_ids.contains(&c.id))
+                            .cloned()
+                {
+                    coordinator.emit_compact_notice_updated(
+                        &key.session,
+                        card,
+                        Some(p.lx.chat.revision),
+                        true,
+                    );
+                }
             }
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);

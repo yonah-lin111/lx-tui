@@ -667,6 +667,28 @@ impl SessionCoordinator {
         }
     }
 
+    /// 广播自动压缩或轻量工具清理卡片更新，供已附着 TUI 实时展示并同步 revision / 上下文占用。
+    pub fn emit_compact_notice_updated(
+        &self,
+        session_id: &str,
+        notice: crate::app::state::CompactNoticeView,
+        revision: Option<u64>,
+        clear_context_tokens: bool,
+    ) {
+        if clear_context_tokens {
+            let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(run) = st.active.get_mut(session_id) {
+                run.live.context_tokens = None;
+            }
+        }
+        self.inner.bus.publish(DaemonEvent::CompactNoticeUpdated {
+            session_id: session_id.to_string(),
+            notice,
+            revision,
+            clear_context_tokens,
+        });
+    }
+
     /// 广播会话工作模式（Plan / Build）与待审提案变化，并同步写入内存实时投影。
     pub fn emit_work_mode_updated(
         &self,

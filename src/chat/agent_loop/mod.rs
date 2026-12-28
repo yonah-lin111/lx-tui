@@ -59,6 +59,7 @@ pub use tool_executor::{FileTools, ToolExecutor};
 mod tool_batch;
 use tool_batch::{call_allowed, cancel_unstarted};
 
+#[cfg(test)]
 use auto_compact::maybe_auto_compact;
 use context::compact_summary_prompt;
 
@@ -699,25 +700,21 @@ where
         for text in host.runtime_state_updates().await {
             context.push_user_context(text);
         }
-        // 第 2 层治理：先尝试零 LLM 成本 Micro-Compact（缓存空闲过期或突破 200K 软红线），
-        // 再交由第 3 层 Auto-Compact 兜底；轮首若无本轮实测时刻则使用跨轮历史 assistant 时间戳。
+        // 第 2/3 层统一治理（设计 C §7.4）：先判高缓存保护与强制条件，每次检查只选一种清理模式。
         let idle_elapsed_ms = match last_response_at {
             Some(ts) => Some(u64::try_from(ts.elapsed().as_millis()).unwrap_or(u64::MAX)),
             None => context
                 .previous_turn_finished_at_ms
                 .and_then(|prev| u64::try_from(crate::db::now_ms().saturating_sub(prev)).ok()),
         };
-        let idle_ttl_ms = context.idle_cache_ttl_ms();
-        let _ = micro_compact::maybe_micro_compact(
-            &mut host,
+        if let Err(error) = auto_compact::govern_context_before_step(
             &mut context,
+            &mut host,
+            &stream_one,
+            &cancel,
             idle_elapsed_ms,
-            idle_ttl_ms,
-            false,
         )
-        .await;
-        // 工具批次已全部结算：此时压缩不会切断 call/result 对。
-        if let Err(error) = maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
+        .await
         {
             return match error {
                 HostError::Cancelled => interrupted_turn(usage, billing, throughput),
@@ -745,10 +742,16 @@ where
                         context.push_steer_input(input);
                     }
                     awaited_steer = false;
-                    // 吸收新 steer 后再次核对上下文空间，防止大段 steer 将下一次发包推爆窗口。
+                    // 吸收新 steer 后作为新检查点重新评估上下文空间（steer 已清空缓存命中资格）。
                     if had_steers
-                        && let Err(error) =
-                            maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
+                        && let Err(error) = auto_compact::govern_context_before_step(
+                            &mut context,
+                            &mut host,
+                            &stream_one,
+                            &cancel,
+                            Some(0),
+                        )
+                        .await
                     {
                         return match error {
                             HostError::Cancelled => interrupted_turn(usage, billing, throughput),
@@ -763,6 +766,16 @@ where
                     return failed_turn(code, usage, billing, throughput);
                 }
             }
+        }
+        // 最后一道发送前空间保护：吸收 steer 与压缩后，若主会话仍无安全输出预留空间，
+        // 绝不向供应商发出已知超限的普通请求，也不再原地循环重压。
+        if !context.is_subagent() && context.has_no_room_for_next_request() {
+            return failed_turn(
+                "context_limit_exceeded".to_string(),
+                usage,
+                billing,
+                throughput,
+            );
         }
         model_attempt_number = model_attempt_number.saturating_add(1);
         let request_id = crate::logging::new_request_id();
@@ -833,6 +846,8 @@ where
                 .await
                 {
                     Some(true) => {
+                        // 半截流重试绕过步末实测记录：显式清零旧高缓存命中证据，避免残留资格。
+                        context.clear_cache_hit_evidence();
                         if let Some(reminder) = budget_reminder {
                             context.push_user_context(reminder);
                         }
@@ -866,6 +881,9 @@ where
         context.push_response_items(step_items);
         if let Some(measured) = step_usage(&outcome.deltas) {
             context.record_measured_step(measured);
+        } else {
+            // 缺失 usage 必须显式清零高缓存命中证据，不能沿用更早步骤的命中资格。
+            context.clear_cache_hit_evidence();
         }
         let mut explorer_nudge: Option<String> = None;
         let mut explorer_enter_summary_only: Option<String> = None;
@@ -949,6 +967,9 @@ where
         // - 相邻只读内置调用（最多 4 个，且参数合法）并发执行，Begin/Finish/上下文按 ordinal；
         // - 其余调用（含畸形参数调用）走串行分支，畸形调用跳过执行器直接结算工具级失败。
         let mut step_hook_contexts = Vec::new();
+        // 同一步内若较早的 `write`/`edit` 触发 `AutoBeforeWrite` 静默切走 `context.cwd`，
+        // 记录 `(old_cwd, new_cwd)` 以在 `begin_tool` 之后重定位同批尚未执行的后续工具执行副本。
+        let mut auto_switched_cwd: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
         let mut remaining = step_calls.into_iter().peekable();
         while let Some(step_call) = remaining.next() {
             if *cancel.borrow() {
@@ -985,6 +1006,9 @@ where
                     &mut context,
                     &executor,
                     batch,
+                    auto_switched_cwd
+                        .as_ref()
+                        .map(|(from, to)| (from.as_path(), to.as_path())),
                     &cancel,
                     &mut step_hook_contexts,
                 )
@@ -1034,6 +1058,10 @@ where
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
                 return interrupted_turn(usage, billing, throughput);
+            }
+            // 仅在 `begin_tool` 以原始参数落库之后重定位执行副本，确保跨轮 DB 回放与内存 `ModelContext` 逐字节一致。
+            if let Some((ref old_cwd, ref new_cwd)) = auto_switched_cwd {
+                cwd_switch::relocate_sibling_call_after_auto_switch(&mut call, old_cwd, new_cwd);
             }
             // 门槛二：running 已推进（事件层在 ack 内完成），此后才允许进入执行或直接结算错误。
             //
@@ -1318,7 +1346,15 @@ where
                 }
             } else if call.name == "change_directory" {
                 match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {
-                    cwd_switch::ChangeDirectoryStep::Completed(result) => result,
+                    cwd_switch::ChangeDirectoryStep::Completed(result) => {
+                        if matches!(
+                            result,
+                            ToolExecutionResult::ChangeDirectory { changed: true, .. }
+                        ) {
+                            auto_switched_cwd = None;
+                        }
+                        result
+                    }
                     cwd_switch::ChangeDirectoryStep::Cancelled => {
                         let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
@@ -1326,7 +1362,7 @@ where
                     }
                 }
             } else if call.name == "write" || crate::chat::tools::is_edit_tool_name(&call.name) {
-                let (res, note) = cwd_switch::execute_write_or_edit(
+                let (res, note, switched) = cwd_switch::execute_write_or_edit(
                     &mut host,
                     &mut context,
                     &executor,
@@ -1334,6 +1370,12 @@ where
                     &ticket,
                 )
                 .await;
+                if let Some((from, to)) = switched {
+                    let origin = auto_switched_cwd
+                        .as_ref()
+                        .map_or(from, |(first_from, _)| first_from.clone());
+                    auto_switched_cwd = Some((origin, to));
+                }
                 auto_switch_note = note;
                 res
             } else if let Some(result) = executor

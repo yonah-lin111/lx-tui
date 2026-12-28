@@ -12,6 +12,18 @@ use super::{estimate_tokens, format_user_shell, truncate_result_for_replay};
 pub(super) struct PlannedTurn {
     /// 该组起点消息的 sequence（用于与模型切换时间线对齐）。
     pub(super) user_sequence: i64,
+    /// 该组终点消息的 sequence（普通问答为 assistant.sequence，命令组为命令自身 sequence）。
+    pub(super) end_sequence: i64,
+    /// 该组 user/命令消息的稳定外部 ID。
+    pub(super) user_message_id: String,
+    /// 普通问答组的 assistant 稳定外部 ID；命令组为 None。
+    pub(super) assistant_message_id: Option<String>,
+    /// 是否为 `user_shell` 本地命令组。
+    pub(super) is_user_shell: bool,
+    /// assistant 是否包含尚未闭合（`pending` / `running`）的工具调用。
+    pub(super) has_unclosed_tool: bool,
+    /// 该组是否包含至少一条可转写的非空文本或工具项（不含纯不可转写附件或空白推理）。
+    pub(super) has_transcribable_content: bool,
     /// user 正文（聊天正文，或命令的稳定格式化文本）。
     pub(super) user_text: String,
     /// assistant 可见正文（旧纯文本视图用；reasoning 不计入）；命令组为 None。
@@ -24,6 +36,13 @@ pub(super) struct PlannedTurn {
     pub(super) user_images: Vec<crate::db::chat::MessageAttachmentMeta>,
     /// 该用户轮冻结的增量运行上下文（v34；作为独立 `UserText` 项回放）。
     pub(super) turn_context: Option<String>,
+}
+
+/// 历史轮次规划结果：可回放轮次 + 首个阻断完整轮边界的回放缺口位置。
+pub(super) struct PlannedHistory {
+    pub(super) turns: Vec<PlannedTurn>,
+    /// 首个不可回放、未配对、含未闭合工具或分组异常消息的 sequence（`None` 表示前缀无缺口）。
+    pub(super) first_gap_sequence: Option<i64>,
 }
 
 /// assistant 消息是否处于可参与历史回放/压缩的终态。
@@ -97,50 +116,81 @@ fn is_same_model(message: &ChatMessage, target: Option<ReplayModel<'_>>) -> bool
         && message.model_id.as_deref() == Some(target.model)
 }
 
-/// 按 `turn_index` 把消息分组，收集可回放的聊天轮次与终态本地命令。
+/// 按 `turn_index` 把消息分组，收集可回放的聊天轮次与终态本地命令，并记录首个阻断完整轮边界的缺口。
 ///
 /// 分组按消息顺序（`sequence` 升序）扫描；同轮多条消息取第一条 user 与第一条 assistant，
-/// 与旧「相邻完整对」行为等价（旧会话每轮恒为相邻两条）。
-pub(super) fn plan_turns(
+/// 与旧「相邻完整对」行为等价（旧会话每轮恒为相邻两条），但若同组出现多余消息、缺配对、
+/// 未封口或未闭合工具，会记录 `first_gap_sequence` 防止正式跨轮压缩越过缺口。
+pub(super) fn plan_turns_with_gaps(
     messages: &[ChatMessage],
     target: Option<ReplayModel<'_>>,
-) -> Vec<PlannedTurn> {
+) -> PlannedHistory {
     let mut planned = Vec::new();
+    let mut first_gap_sequence: Option<i64> = None;
+    let record_gap = |slot: &mut Option<i64>, seq: i64| {
+        *slot = Some(slot.map_or(seq, |prev| prev.min(seq)));
+    };
     let mut index = 0;
     while index < messages.len() {
-        // 独立命令组：终态且 JSON 完好才回放；运行中/损坏记录都不进模型。
+        // 独立命令组：终态且 JSON 完好才回放；运行中/损坏记录都不进模型，并阻断后续边界扩张。
         if messages[index].kind == "user_shell" {
             if let Some(group) = plan_user_shell(&messages[index]) {
                 planned.push(group);
+            } else {
+                record_gap(&mut first_gap_sequence, messages[index].sequence);
             }
             index += 1;
             continue;
         }
         let turn_index = messages[index].turn_index;
+        let mut group_min_seq = messages[index].sequence;
         let mut user: Option<&ChatMessage> = None;
         let mut assistant: Option<&ChatMessage> = None;
+        let mut extra_in_group = false;
         while index < messages.len()
             && messages[index].turn_index == turn_index
             && messages[index].kind != "user_shell"
         {
             let message = &messages[index];
+            group_min_seq = group_min_seq.min(message.sequence);
             match message.role.as_str() {
                 "user" if user.is_none() => user = Some(message),
                 "assistant" if assistant.is_none() => assistant = Some(message),
-                _ => {}
+                _ => extra_in_group = true,
             }
             index += 1;
         }
+        if extra_in_group {
+            record_gap(&mut first_gap_sequence, group_min_seq);
+        }
         let (Some(user), Some(assistant)) = (user, assistant) else {
+            record_gap(&mut first_gap_sequence, group_min_seq);
             continue;
         };
         // user 必须已落盘完成，assistant 必须处于非 streaming 终态（含 failed / interrupted）。
         if user.status != "complete" || !is_replayable_assistant_status(&assistant.status) {
+            record_gap(&mut first_gap_sequence, group_min_seq);
             continue;
         }
-        planned.push(plan_turn(user, assistant, target));
+        let turn = plan_turn(user, assistant, target);
+        if turn.has_unclosed_tool {
+            record_gap(&mut first_gap_sequence, group_min_seq);
+        }
+        planned.push(turn);
     }
-    planned
+    PlannedHistory {
+        turns: planned,
+        first_gap_sequence,
+    }
+}
+
+/// 按 `turn_index` 把消息分组，收集可回放的聊天轮次与终态本地命令。
+#[allow(dead_code)]
+pub(super) fn plan_turns(
+    messages: &[ChatMessage],
+    target: Option<ReplayModel<'_>>,
+) -> Vec<PlannedTurn> {
+    plan_turns_with_gaps(messages, target).turns
 }
 
 /// 判断是否为纯空白的 assistant 正文项（含 `AssistantText` 与 `AssistantSignedText`）。
@@ -195,8 +245,20 @@ fn plan_turn(
         .filter(|att| att.kind == crate::db::chat::MessageAttachmentKind::Image)
         .cloned()
         .collect();
+    let has_unclosed_tool = assistant
+        .tools
+        .iter()
+        .any(|tool| matches!(tool.status.as_str(), "pending" | "running"));
+    let has_transcribable_content =
+        !user_text.trim().is_empty() || items_have_transcribable_content(&items);
     let turn = PlannedTurn {
         user_sequence: user.sequence,
+        end_sequence: assistant.sequence,
+        user_message_id: user.external_id.clone(),
+        assistant_message_id: Some(assistant.external_id.clone()),
+        is_user_shell: false,
+        has_unclosed_tool,
+        has_transcribable_content,
         user_text,
         assistant_text: Some(assistant_text),
         items,
@@ -206,6 +268,19 @@ fn plan_turn(
     };
     let tokens = planned_tokens(&turn);
     PlannedTurn { tokens, ..turn }
+}
+
+/// 判断某批模型项中是否包含至少一条可转写的非空内容（排除空白正文与纯推理项）。
+fn items_have_transcribable_content(items: &[ModelItem]) -> bool {
+    items.iter().any(|item| match item {
+        ModelItem::UserText(text)
+        | ModelItem::AssistantText(text)
+        | ModelItem::AssistantSignedText { text, .. } => !text.trim().is_empty(),
+        ModelItem::UserContent { text, .. } => !text.trim().is_empty(),
+        ModelItem::AssistantToolCall { .. } => true,
+        ModelItem::ToolResult { content, .. } => !content.trim().is_empty(),
+        ModelItem::AssistantReasoning { .. } => false,
+    })
 }
 
 /// 一轮的 token 估算（user 图片与工具图片各 +1600）。
@@ -277,8 +352,15 @@ fn plan_user_shell(message: &ChatMessage) -> Option<PlannedTurn> {
         return None;
     }
     let text = format_user_shell(record);
+    let has_transcribable_content = !text.trim().is_empty();
     Some(PlannedTurn {
         user_sequence: message.sequence,
+        end_sequence: message.sequence,
+        user_message_id: message.external_id.clone(),
+        assistant_message_id: None,
+        is_user_shell: true,
+        has_unclosed_tool: false,
+        has_transcribable_content,
         tokens: estimate_tokens(&text) as u64,
         user_text: text,
         assistant_text: None,
@@ -348,6 +430,21 @@ pub(crate) fn assistant_items_for_model(
 
     let mut items: Vec<ModelItem> = Vec::new();
     let mut text = String::new();
+    // 并发工具批次缓存：轮内 ModelContext 发射 `[Call1..CallN, Res1..ResN]`，
+    // 跨轮回放必须保持相同批次顺序，否则首个并发点即引发 Prompt Cache 前缀失效。
+    let mut pending_calls: Vec<ModelItem> = Vec::new();
+    let mut pending_results: Vec<ModelItem> = Vec::new();
+    let mut batch_max_completed_ms: Option<i64> = None;
+    let flush_tool_batch = |items: &mut Vec<ModelItem>,
+                            calls: &mut Vec<ModelItem>,
+                            results: &mut Vec<ModelItem>,
+                            max_completed: &mut Option<i64>| {
+        if !calls.is_empty() {
+            items.append(calls);
+            items.append(results);
+        }
+        *max_completed = None;
+    };
     for (idx, (_, step)) in steps.into_iter().enumerate() {
         match step {
             Step::Part(part) if part.kind == "reasoning" => {
@@ -365,6 +462,12 @@ pub(crate) fn assistant_items_for_model(
                 if part.content.is_empty() && meta.is_none() {
                     continue;
                 }
+                flush_tool_batch(
+                    &mut items,
+                    &mut pending_calls,
+                    &mut pending_results,
+                    &mut batch_max_completed_ms,
+                );
                 if !text.is_empty() {
                     items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
                 }
@@ -381,6 +484,15 @@ pub(crate) fn assistant_items_for_model(
                 } else {
                     None
                 };
+                if part.content.is_empty() && meta.is_none() {
+                    continue;
+                }
+                flush_tool_batch(
+                    &mut items,
+                    &mut pending_calls,
+                    &mut pending_results,
+                    &mut batch_max_completed_ms,
+                );
                 if let Some(meta) = meta {
                     if !text.is_empty() {
                         items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
@@ -395,18 +507,49 @@ pub(crate) fn assistant_items_for_model(
             }
             Step::Part(_) => {}
             Step::Tool(tool) => {
-                // 不可回放的调用跳过；文本缓冲先冲刷，保持「text, call, result, text」顺序。
+                // 无文本/思考分隔的相邻两步纯工具调用必然跨越一次模型 RTT（>= 250ms）；
+                // 同一步内超过 4 个并发读或串行 `[read, edit]`/`[edit, exec]` 之间的切换仅数毫秒，保持同一批次。
+                const INTER_STEP_TOOL_GAP_MS: i64 = 250;
+                // 不可回放的调用跳过；文本缓冲先冲刷，并发批次保持 `[Call1..CallN, Res1..ResN]`。
                 let Some((call, result)) = replay_pair(tool, same_model) else {
                     continue;
                 };
                 if !text.is_empty() {
+                    flush_tool_batch(
+                        &mut items,
+                        &mut pending_calls,
+                        &mut pending_results,
+                        &mut batch_max_completed_ms,
+                    );
                     items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
+                } else if !pending_calls.is_empty()
+                    && batch_max_completed_ms.is_some_and(|prev_end| {
+                        prev_end > 0
+                            && tool.started_at_ms.saturating_sub(prev_end) >= INTER_STEP_TOOL_GAP_MS
+                    })
+                {
+                    flush_tool_batch(
+                        &mut items,
+                        &mut pending_calls,
+                        &mut pending_results,
+                        &mut batch_max_completed_ms,
+                    );
                 }
-                items.push(call);
-                items.push(result);
+                if let Some(done_ms) = tool.completed_at_ms.filter(|&ms| ms > 0) {
+                    batch_max_completed_ms =
+                        Some(batch_max_completed_ms.map_or(done_ms, |prev| prev.max(done_ms)));
+                }
+                pending_calls.push(call);
+                pending_results.push(result);
             }
         }
     }
+    flush_tool_batch(
+        &mut items,
+        &mut pending_calls,
+        &mut pending_results,
+        &mut batch_max_completed_ms,
+    );
     if !text.is_empty() {
         items.push(ModelItem::AssistantText(text));
     } else if items.is_empty() {

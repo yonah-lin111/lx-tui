@@ -14,6 +14,9 @@ fn checkpoint(sequence: i64, active: bool) -> crate::app::state::CompactNoticeVi
         active,
         auto: false,
         report: false,
+        kind: crate::app::state::CompactNoticeKind::Manual,
+        header_meta: None,
+        detail_meta: None,
     }
 }
 
@@ -449,4 +452,165 @@ fn reverted_compact_and_report_append_reverted_to_single_meta_line() {
         "{text}"
     );
     assert!(text.contains("  ├─ gpt-5 · reverted"), "{text}");
+}
+
+/// Style A：正式自动压缩（`AutoCompletedPrefix`）折叠态严格 1 行，点击整行展开模型元信息与压暗 Markdown 摘要。
+#[test]
+fn auto_completed_prefix_renders_single_line_and_expands_on_click() {
+    let mut lx = Lx::new();
+    let ts = 1_700_000_640_000;
+    let time_label = crate::platform::local_time_label(ts);
+    let record = crate::db::chat::CompactCheckpoint {
+        id: "compact-auto-1".into(),
+        sequence: 10,
+        operation_id: "autocompact-1".into(),
+        base_checkpoint_id: None,
+        start_sequence: 0,
+        end_sequence: 9,
+        summary_text: "## Handoff Summary\n\nAll prior parts archived.".into(),
+        model_label: "deepseek-v4.1-flash".into(),
+        kind: crate::db::chat::CompactKind::Compact,
+        state: crate::db::chat::COMPACT_ACTIVE.into(),
+        created_at_ms: ts,
+    };
+    let view = crate::app::state::CompactNoticeView::from_record(&record);
+    assert_eq!(
+        view.kind,
+        crate::app::state::CompactNoticeKind::AutoCompletedPrefix
+    );
+    lx.compact.replace(vec![view]);
+
+    let area = Rect::new(0, 0, 80, 14);
+    let folded_layout = layout(area, &lx, &mut cache());
+    assert_eq!(folded_layout.cards.len(), 1);
+    assert_eq!(
+        folded_layout.cards[0].card.height, 1,
+        "折叠态卡片本身必须严格占 1 行"
+    );
+    // 1 行卡片 + 历史尾部 1 行留白 = 2。
+    assert_eq!(folded_layout.total_rows, 2);
+
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut cache());
+    let row0: String = (area.x..area.right())
+        .map(|x| grid.cell(x, 0).ch)
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    assert_eq!(row0, format!("◆ Auto-compacted · seq 0–9 · {time_label}"));
+
+    // 点击展开后显示模型/范围与摘要正文。
+    lx.compact.toggle("compact-auto-1");
+    let expanded_layout = layout(area, &lx, &mut cache());
+    assert!(expanded_layout.total_rows >= 4);
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut cache());
+    let text: String = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| grid.cell(x, y).ch)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("  ├─ deepseek-v4.1-flash · covered sequence 0–9"),
+        "{text}"
+    );
+    assert!(text.contains("Handoff Summary"), "{text}");
+    assert!(text.contains("All prior parts archived."), "{text}");
+}
+
+/// Style A：`In-turn compacted` 与 `Context trimmed` 折叠态均严格 1 行，点击展开各自详情。
+#[test]
+fn in_turn_and_context_trimmed_render_single_line_and_expand() {
+    let mut lx = Lx::new();
+    let ts = 1_700_000_640_000;
+    let time_label = crate::platform::local_time_label(ts);
+    let in_turn = crate::app::state::CompactNoticeView::from_in_turn(
+        "inturn-1".into(),
+        2,
+        "deepseek-v4.1-flash".into(),
+        "Working set summary.".into(),
+        810_000,
+        1_000_000,
+        ts,
+    );
+    let trimmed = crate::app::state::CompactNoticeView::from_context_trimmed(
+        ts + 60_000,
+        3,
+        14,
+        155_295,
+        Some("context pressure"),
+        vec![
+            "read docs/spec_01.md (-11k tok)".into(),
+            "read docs/spec_02.md (-11k tok)".into(),
+        ],
+    );
+    let trim_id = trimmed.id.clone();
+    let trim_time = crate::platform::local_time_label(ts + 60_000);
+    lx.compact.replace(vec![in_turn, trimmed]);
+
+    let area = Rect::new(0, 0, 90, 18);
+    let folded = layout(area, &lx, &mut cache());
+    assert_eq!(folded.cards.len(), 2);
+    assert_eq!(folded.cards[0].card.height, 1);
+    assert_eq!(folded.cards[1].card.height, 1);
+    // 2 张 1 行卡片 + 卡片间 1 空行 + 尾部 1 空行 = 4 行。
+    assert_eq!(folded.total_rows, 4);
+
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut cache());
+    let text: String = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| grid.cell(x, y).ch)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains(&format!("◆ In-turn compacted · this turn · {time_label}")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "◆ Context trimmed · 14 tools · ~155k tok · {trim_time}"
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("Working set summary."), "{text}");
+    assert!(!text.contains("read docs/spec_01.md"), "{text}");
+
+    // 全部展开后分别展示各自元信息与正文/工具清单。
+    lx.compact.toggle("inturn-1");
+    lx.compact.toggle(&trim_id);
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut cache());
+    let expanded: String = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| grid.cell(x, y).ch)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        expanded.contains("  ├─ deepseek-v4.1-flash · in-turn only · ~810k / 1M tok"),
+        "{expanded}"
+    );
+    assert!(expanded.contains("Working set summary."), "{expanded}");
+    assert!(
+        expanded
+            .contains("  ├─ reason: context pressure · 14 tool outputs cleared · ~155k tok saved"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("read docs/spec_01.md (-11k tok)"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("read docs/spec_02.md (-11k tok)"),
+        "{expanded}"
+    );
 }

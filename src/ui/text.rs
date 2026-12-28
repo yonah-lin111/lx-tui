@@ -618,6 +618,16 @@ pub const LX_REPORT_REWOUND: &str = "Report removed from the panel.";
 
 /// 检查点条目标题（独立时间线条目）。
 pub const LX_COMPACT_NOTICE_TITLE: &str = "Context compacted";
+/// 正式自动压缩单行卡片标题（Style A）。
+pub const LX_AUTO_COMPACT_TITLE: &str = "Auto-compacted";
+/// 轮内自动压缩单行卡片标题（Style A）。
+pub const LX_IN_TURN_COMPACT_TITLE: &str = "In-turn compacted";
+/// Micro-Compact 轻量清理单行卡片标题（Style A）。
+pub const LX_CONTEXT_TRIMMED_TITLE: &str = "Context trimmed";
+/// 轮内自动压缩单行紧凑范围文案。
+pub const LX_IN_TURN_SHORT_RANGE: &str = "this turn";
+/// 轮内自动压缩展开态元信息标签。
+pub const LX_IN_TURN_ONLY_LABEL: &str = "in-turn only";
 /// 展开态的范围标签。
 pub const LX_COMPACT_RANGE_LABEL: &str = "covered";
 /// 子 agent 运行时自动压缩的范围文案（没有真实消息 sequence）。

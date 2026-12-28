@@ -590,3 +590,79 @@ fn record_stream_finish_invokes_on_usage_committed_after_db_write() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// B2：每个逻辑摘要请求（含单次摘要、多块摘要与失败的第 N 块）各自独立记为 `Compaction` 账目，
+/// 不合并多次请求，也不丢失前 N-1 块已发生的真实用量。
+#[test]
+fn b2_each_logical_compact_summary_request_is_recorded_independently() {
+    let db = Database::open_in_memory().expect("in-memory db");
+    let workspace = PathBuf::from("/tmp/lx-usage-b2-ws");
+    db.trust_workspace(&workspace, "B2 Workspace")
+        .expect("trust workspace");
+    let model = ModelSnapshot {
+        provider: "google".to_string(),
+        model: "gemini-4-neon".to_string(),
+        variant: Some("medium".to_string()),
+    };
+    let turn = db
+        .begin_turn(&workspace, None, "compact test", &model)
+        .expect("begin turn");
+    let log = StreamLog {
+        kind: "chat",
+        session_id: Some(turn.session_id.clone()),
+        turn_index: Some(turn.turn_index),
+        ..StreamLog::default()
+    };
+    let req = sample_request(RequestPurpose::CompactSummary);
+
+    // 第 1 块成功、第 2 块失败（如超限），两条必须分别落库、互不覆盖。
+    let chunk1_deltas = vec![ChatDelta::Usage(Usage {
+        input: Some(45_421),
+        output: Some(2_366),
+        ..Usage::default()
+    })];
+    record_stream_to_db(
+        &db,
+        &log,
+        &req,
+        &chunk1_deltas,
+        &StopReason::Complete,
+        1_200,
+        None,
+    )
+    .expect("record chunk 1");
+    record_stream_to_db(
+        &db,
+        &log,
+        &req,
+        &[],
+        &StopReason::Failed {
+            code: "http 400 · context_length_exceeded".to_string(),
+        },
+        300,
+        None,
+    )
+    .expect("record chunk 2 failure");
+
+    let page = db
+        .usage_logs(&UsageQuery::default(), 1, 10)
+        .expect("query logs");
+    assert_eq!(page.total, 2);
+    assert!(
+        page.rows
+            .iter()
+            .all(|row| row.purpose == UsagePurpose::Compaction)
+    );
+    assert!(page.rows.iter().any(|row| {
+        row.status == UsageStatus::Success
+            && row.tokens.input == 45_421
+            && row.tokens.output == 2_366
+    }));
+    assert!(page.rows.iter().any(|row| {
+        row.status == UsageStatus::Error
+            && row
+                .error_message
+                .as_deref()
+                .is_some_and(|m| m.contains("context_length_exceeded"))
+    }));
+}
