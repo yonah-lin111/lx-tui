@@ -263,3 +263,76 @@ fn parse_generated_title_strips_leading_list_markers() {
         assert_eq!(parse_generated_title(raw).as_deref(), Some(expected));
     }
 }
+
+#[test]
+fn title_prompts_avoid_refuse_keywords_and_stay_ascii() {
+    assert!(
+        TITLE_SYSTEM_PROMPT.is_ascii(),
+        "TITLE_SYSTEM_PROMPT 必须为纯 ASCII 英文: {TITLE_SYSTEM_PROMPT}"
+    );
+    assert!(
+        !TITLE_SYSTEM_PROMPT.to_ascii_lowercase().contains("refuse"),
+        "TITLE_SYSTEM_PROMPT 不得含易触发内容风控的 refuse 词根: {TITLE_SYSTEM_PROMPT}"
+    );
+    for (lang, sample) in [
+        (TitleLanguage::Auto, "Fix login flow"),
+        (TitleLanguage::Auto, "修复登录流程"),
+        (TitleLanguage::SimplifiedChinese, "修复登录流程"),
+        (TitleLanguage::TraditionalChinese, "修復登入流程"),
+        (TitleLanguage::Japanese, "ログイン修正"),
+        (TitleLanguage::Korean, "로그인 수정"),
+        (TitleLanguage::English, "Fix login flow"),
+    ] {
+        let instr = title_instructions_for(lang, sample);
+        assert!(
+            instr.is_ascii(),
+            "title_instructions_for({lang:?}) 必须为纯 ASCII 英文: {instr}"
+        );
+        assert!(
+            !instr.to_ascii_lowercase().contains("refuse"),
+            "title_instructions_for({lang:?}) 不得含 refuse 词根: {instr}"
+        );
+    }
+}
+
+#[test]
+fn parse_generated_title_keeps_bugfix_titles_mentioning_title_failure_after_punctuation() {
+    for (raw, expected) in [
+        (
+            "修复 /title：无法生成标题问题",
+            "修复 /title：无法生成标题问题",
+        ),
+        ("修复空模板块，无法生成标题", "修复空模板块，无法生成标题"),
+        (
+            "Fix /title: cannot generate title",
+            "Fix /title: cannot generate title",
+        ),
+        (
+            "Title: Fix /title: cannot generate title",
+            "Fix /title: cannot generate title",
+        ),
+        (
+            "Prompt /title：无法生成标题与滚动修复",
+            "Prompt /title：无法生成标题与滚动修复",
+        ),
+    ] {
+        assert_eq!(
+            parse_generated_title(raw).as_deref(),
+            Some(expected),
+            "合法 bug 修复标题不应被拒答过滤误杀: raw={raw:?}"
+        );
+    }
+
+    for refusal in [
+        "抱歉，无法生成标题",
+        "Sorry, cannot generate a title",
+        "当前输入为空，无法生成标题",
+        "Title: 无法生成标题",
+        "无法生成任务标题：输入不是任务描述",
+    ] {
+        assert!(
+            parse_generated_title(refusal).is_none(),
+            "真实拒答话术必须继续拦截: refusal={refusal:?}"
+        );
+    }
+}

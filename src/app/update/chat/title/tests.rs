@@ -299,3 +299,303 @@ fn prompt_block_title_handles_rollback_supersede_pages_mode_and_inline_title() {
         state.prompt.text()
     );
 }
+
+#[test]
+fn empty_builtin_template_then_filled_block_generates_title_cleanly() {
+    let mut state = AppState::demo_lx();
+    state.models = sample_models(false);
+
+    // 1. 插入内置空模板块并在空块内执行 /title -> 弹出 Template block is empty
+    let empty_block = "&&& commonTemplate --start\n{title: }\n\n- Description:\n\n- Requirements:\n/title\n&&& commonTemplate --end";
+    state.prompt.set_text(empty_block);
+    let cursor = empty_block.find("/title").expect("slash") + "/title".len();
+    state.prompt.set_cursor_offset(cursor);
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    assert_eq!(
+        state.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::PROMPT_TITLE_EMPTY_BLOCK)
+    );
+    assert!(state.pending_prompt_titles.is_empty());
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::GeneratePromptBlockTitle { .. }))
+    );
+
+    // 2. 在同一模板块内填入正文后再次执行 /title -> 正常入队并回填标题
+    state.toast = None;
+    state.effects.clear();
+    let filled = state.prompt.text().replace(
+        "- Description:",
+        "- Description: 修复 Prompt /title 无法生成标题与滚动失效\n/title",
+    );
+    state.prompt.set_text(&filled);
+    let cursor2 = filled.rfind("/title").expect("slash2") + "/title".len();
+    state.prompt.set_cursor_offset(cursor2);
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    assert!(state.prompt.text().contains("{title: Generating title...}"));
+    let req_id = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::GeneratePromptBlockTitle { request_id, .. } => Some(*request_id),
+            _ => None,
+        })
+        .expect("GeneratePromptBlockTitle effect");
+    let ws = state.prompt_workspace();
+    assert!(on_prompt_block_title_generated(
+        &mut state,
+        req_id,
+        ws,
+        PromptEditing::Temp(0),
+        PromptPageId::Temp(0),
+        0,
+        Some(""),
+        Some("修复 /title 无法生成标题"),
+    ));
+    assert!(
+        state
+            .prompt
+            .text()
+            .contains("{title: 修复 /title 无法生成标题}"),
+        "应成功写入生成标题: {}",
+        state.prompt.text()
+    );
+}
+
+#[test]
+fn pending_prompt_title_pauses_autosave_until_completion() {
+    use std::time::Duration;
+
+    use crate::db::{PromptPageRecord, PromptRecord};
+
+    let mut state = AppState::demo_lx();
+    state.models = sample_models(false);
+    let ws = state.prompt_workspace();
+    let cwd = std::path::PathBuf::from("/tmp/prompt-title-autosave");
+    state.workspaces[ws].cwd = Some(cwd.clone());
+    let initial = "&&& commonTemplate --start\n{title: Old}\n\n- Description: Fix autosave race\n/title\n&&& commonTemplate --end";
+    crate::app::update::apply_prompt_tree(
+        &mut state,
+        ws,
+        &cwd,
+        Vec::new(),
+        vec![PromptRecord {
+            id: 10,
+            folder_id: None,
+            name: "doc".into(),
+            content: initial.into(),
+            active_page_id: Some(100),
+            pages: vec![PromptPageRecord {
+                id: 100,
+                position: 0,
+                name: "Page 1".into(),
+                content: initial.into(),
+                updated_at: 1,
+                todo_binding: None,
+            }],
+        }],
+    );
+    assert!(crate::app::update::edit_prompt_item(&mut state, ws, 10));
+    let cursor = initial.find("/title").expect("slash") + "/title".len();
+    state.prompt.set_cursor_offset(cursor);
+
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    state.effects.clear();
+    let req1 = state.prompt_title_request_counter;
+
+    // 1. 生成中超过 800ms：update::tick 与 update::next_deadline 均不得把 Generating title... 落库
+    let t0 = Instant::now();
+    assert!(!crate::app::update::tick(&mut state, t0));
+    assert!(
+        crate::app::update::next_deadline(&state).is_none(),
+        "在途 /title 期间不应安排自动保存唤醒"
+    );
+    let t1 = t0 + Duration::from_millis(900);
+    assert!(!crate::app::update::tick(&mut state, t1));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SavePromptContent { .. })),
+        "在途 /title 超过 800ms 时不得把 Generating title... 写入 SQLite"
+    );
+
+    // 2. 回调完成：一次性提交最终标题
+    assert!(on_prompt_block_title_generated(
+        &mut state,
+        req1,
+        ws,
+        PromptEditing::Item(10),
+        PromptPageId::Saved(100),
+        0,
+        Some("Old"),
+        Some("Fix autosave race"),
+    ));
+    let saved_content = state
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::SavePromptContent { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .expect("completion should emit SavePromptContent");
+    assert!(
+        saved_content.contains("{title: Fix autosave race}"),
+        "{saved_content}"
+    );
+    assert!(!saved_content.contains(text::PROMPT_TITLE_GENERATING));
+
+    // 3. 再次触发 /title，但生成中途用户手动改写了标题（applied == false）-> 解除暂停并恢复 800ms 自动保存
+    state.effects.clear();
+    let with_slash2 = state.prompt.text().replace(
+        "- Description: Fix autosave race",
+        "- Description: Fix autosave race\n/title",
+    );
+    state.prompt.set_text(&with_slash2);
+    let cursor2 = with_slash2.find("/title").expect("slash2") + "/title".len();
+    state.prompt.set_cursor_offset(cursor2);
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    let req2 = state.prompt_title_request_counter;
+    state.effects.clear();
+
+    // 用户手动改写标题（破坏占位符）
+    assert!(state.prompt.set_block_title(0, Some("Manual Title")));
+    let t2 = t1 + Duration::from_millis(100);
+    assert!(!crate::app::update::tick(&mut state, t2));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SavePromptContent { .. }))
+    );
+
+    // 回调到达：applied == false，解除暂停并重置 autosave 观测
+    assert!(!on_prompt_block_title_generated(
+        &mut state,
+        req2,
+        ws,
+        PromptEditing::Item(10),
+        PromptPageId::Saved(100),
+        0,
+        Some("Fix autosave race"),
+        Some("Ignored AI Title"),
+    ));
+    let t3 = t2 + Duration::from_millis(100);
+    // 第一拍 tick 按最新 revision 重新起表
+    let _ = crate::app::update::tick(&mut state, t3);
+    assert!(
+        crate::app::update::next_deadline(&state).is_some(),
+        "解除暂停后应恢复自动保存定时唤醒"
+    );
+    let t4 = t3 + Duration::from_millis(900);
+    assert!(crate::app::update::tick(&mut state, t4));
+    let manual_saved = state
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::SavePromptContent { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .expect("manual edit should autosave after pending title clears");
+    assert!(
+        manual_saved.contains("{title: Manual Title}"),
+        "{manual_saved}"
+    );
+}
+
+#[test]
+fn stale_generating_placeholder_rolls_back_to_empty_title_on_failure() {
+    let mut state = AppState::demo_lx();
+    let stale_doc = "&&& commonTemplate --start\n{title: Generating title...}\n\n- Description: Retry stale block\n/title\n&&& commonTemplate --end";
+
+    // 1. 无模型早退：正文残留 Generating title... 且无在途请求 -> 回滚为空 {title: } 并弹无模型 Warning Toast
+    state.prompt.set_text(stale_doc);
+    let cursor = stale_doc.find("/title").expect("slash") + "/title".len();
+    state.prompt.set_cursor_offset(cursor);
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    assert!(
+        state.prompt.text().contains("{title: }"),
+        "无模型早退应将残留占位符清理为空标题: {}",
+        state.prompt.text()
+    );
+    assert!(!state.prompt.text().contains(text::PROMPT_TITLE_GENERATING));
+    assert_eq!(
+        state.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::PROMPT_TITLE_NO_MODEL)
+    );
+
+    // 2. 后台失败回调：残留占位符重试失败 -> 回滚为空 {title: } 并弹 Failed to generate title
+    state.models = sample_models(false);
+    state.toast = None;
+    state.effects.clear();
+    state.prompt.set_text(stale_doc);
+    state.prompt.set_cursor_offset(cursor);
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    let req_id = state.prompt_title_request_counter;
+    let ws = state.prompt_workspace();
+    assert!(on_prompt_block_title_generated(
+        &mut state,
+        req_id,
+        ws,
+        PromptEditing::Temp(0),
+        PromptPageId::Temp(0),
+        0,
+        Some(text::PROMPT_TITLE_GENERATING),
+        None,
+    ));
+    assert!(
+        state.prompt.text().contains("{title: }"),
+        "后台失败回调应将残留占位符清理为空标题: {}",
+        state.prompt.text()
+    );
+    assert!(!state.prompt.text().contains(text::PROMPT_TITLE_GENERATING));
+    assert_eq!(
+        state.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::PROMPT_TITLE_FAILED)
+    );
+
+    // 3. 已有在途请求（original_title = Some("Old")）时第二次 /title 触发无模型早退 -> 移除旧请求并回滚为 Old（不误抹为空）
+    state.toast = None;
+    state.effects.clear();
+    let with_old = "&&& commonTemplate --start\n{title: Old}\n\n- Description: Keep old title on early exit\n/title\n&&& commonTemplate --end";
+    state.prompt.set_text(with_old);
+    let cursor_old = with_old.find("/title").expect("slash") + "/title".len();
+    state.prompt.set_cursor_offset(cursor_old);
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    assert_eq!(state.pending_prompt_titles.len(), 1);
+    assert!(state.prompt.text().contains("{title: Generating title...}"));
+
+    // 清空模型配置后同块再次触发 /title
+    state.models = ModelsSnapshot::default();
+    let second_slash = state.prompt.text().replace(
+        "- Description: Keep old title on early exit",
+        "- Description: Keep old title on early exit\n/title",
+    );
+    state.prompt.set_text(&second_slash);
+    let cursor_second = second_slash.find("/title").expect("slash2") + "/title".len();
+    state.prompt.set_cursor_offset(cursor_second);
+    assert!(state.prompt.slash_confirm());
+    assert!(flush_prompt_title_action(&mut state));
+    assert!(
+        state.pending_prompt_titles.is_empty(),
+        "早退回滚前应作废并移除旧在途请求"
+    );
+    assert!(
+        state.prompt.text().contains("{title: Old}"),
+        "已有在途请求早退时应继承并回滚为 Old 而非空串: {}",
+        state.prompt.text()
+    );
+    assert_eq!(
+        state.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::PROMPT_TITLE_NO_MODEL)
+    );
+}

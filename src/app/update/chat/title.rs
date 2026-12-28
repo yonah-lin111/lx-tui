@@ -99,6 +99,29 @@ pub fn apply_generated_session_title(
     changed
 }
 
+/// 将残留的占位符基准归一化为空标题，绝不把 `Generating title...` 当作回滚目标。
+fn sanitize_rollback_title(title: Option<String>) -> Option<String> {
+    match title {
+        Some(value) if value.trim() == text::PROMPT_TITLE_GENERATING => Some(String::new()),
+        other => other,
+    }
+}
+
+/// 当前正在编辑并展示的 Prompt 页是否存在在途 `/title` 生成请求。
+///
+/// 供 800ms 自动保存轮询与唤醒点检查，避免将 `{title: Generating title...}` 瞬态占位符提前写入 SQLite。
+pub fn has_pending_prompt_title_on_displayed_page(state: &AppState) -> bool {
+    if state.pending_prompt_titles.is_empty() {
+        return false;
+    }
+    let displayed_ws = state.prompt_workspace();
+    state.pending_prompt_titles.values().any(|pending| {
+        resolve_target_workspace(state, pending.workspace_index, Some(pending))
+            == Some(displayed_ws)
+            && workspace_targets_page(state, displayed_ws, pending.editing, pending.page_id)
+    })
+}
+
 /// 消费 `Prompt` 在确认 `/title` 时登记的标题动作。
 ///
 /// 触发阶段仅在内存编辑器中展示 `{title: Generating title...}` 占位符，不立即将占位符写入 SQLite；
@@ -127,42 +150,6 @@ pub fn flush_prompt_title_action(state: &mut AppState) -> bool {
             original_title,
             content,
         } => {
-            let Some(model) = state.models.resolve_prompt_title_model() else {
-                // 未配置标题模型且无默认模型：立即回滚标题行并弹出英文警告。
-                state
-                    .prompt
-                    .set_block_title(block_start_line, original_title.as_deref());
-                crate::app::update::show_toast_at(
-                    state,
-                    anchor,
-                    Toast::new(
-                        ToastKind::Warning,
-                        text::PROMPT_TITLE_NO_MODEL,
-                        anchor,
-                        Instant::now(),
-                    ),
-                );
-                return true;
-            };
-            let language = state.models.title_language();
-            let Some(prompt) =
-                crate::chat::title::template_block_title_prompt_for(&content, language)
-            else {
-                state
-                    .prompt
-                    .set_block_title(block_start_line, original_title.as_deref());
-                crate::app::update::show_toast_at(
-                    state,
-                    anchor,
-                    Toast::new(
-                        ToastKind::Warning,
-                        text::PROMPT_TITLE_EMPTY_BLOCK,
-                        anchor,
-                        Instant::now(),
-                    ),
-                );
-                return true;
-            };
             let workspace_index = state.prompt_workspace();
             let workspace_key = state
                 .workspaces
@@ -186,7 +173,8 @@ pub fn flush_prompt_title_action(state: &mut AppState) -> bool {
                 })
                 .unwrap_or(PromptPageId::Temp(0));
 
-            // 若同一工作区同一页面同一块已有在途请求，作废旧请求并继承最初的 original_title。
+            // 先作废并继承同一工作区同一页面同一块的在途旧请求，再处理早退回滚或入队，
+            // 避免二次触发早退时把最初的 original_title 误清洗为空并遗留旧在途请求。
             let mut preserved_original = original_title;
             let superseded_ids: Vec<u64> = state
                 .pending_prompt_titles
@@ -207,6 +195,44 @@ pub fn flush_prompt_title_action(state: &mut AppState) -> bool {
                     preserved_original = old.original_title;
                 }
             }
+            let preserved_original = sanitize_rollback_title(preserved_original);
+
+            let Some(model) = state.models.resolve_prompt_title_model() else {
+                // 未配置标题模型且无默认模型：立即回滚标题行并弹出英文警告。
+                state
+                    .prompt
+                    .set_block_title(block_start_line, preserved_original.as_deref());
+                crate::app::update::show_toast_at(
+                    state,
+                    anchor,
+                    Toast::new(
+                        ToastKind::Warning,
+                        text::PROMPT_TITLE_NO_MODEL,
+                        anchor,
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            };
+            let language = state.models.title_language();
+            let Some(prompt) =
+                crate::chat::title::template_block_title_prompt_for(&content, language)
+            else {
+                state
+                    .prompt
+                    .set_block_title(block_start_line, preserved_original.as_deref());
+                crate::app::update::show_toast_at(
+                    state,
+                    anchor,
+                    Toast::new(
+                        ToastKind::Warning,
+                        text::PROMPT_TITLE_EMPTY_BLOCK,
+                        anchor,
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            };
 
             state.prompt_title_request_counter = state.prompt_title_request_counter.wrapping_add(1);
             let request_id = state.prompt_title_request_counter;
@@ -265,7 +291,14 @@ pub fn on_prompt_block_title_generated(
     let effective_original = pending
         .as_ref()
         .and_then(|p| p.original_title.as_deref())
-        .or(original_title);
+        .or(original_title)
+        .map(|orig| {
+            if orig.trim() == text::PROMPT_TITLE_GENERATING {
+                ""
+            } else {
+                orig
+            }
+        });
     let target_title = generated_title.or(effective_original);
 
     // 只要当前显示工作区的 `editing` 与 `active_page` 仍指向目标页（无论处于 Editor 还是 Pages 视图），
@@ -280,6 +313,10 @@ pub fn on_prompt_block_title_generated(
         {
             applied |= state.prompt.set_block_title(block_start_line, target_title);
             crate::app::update::commit_prompt_buffer(state, resolved_ws);
+        } else {
+            // 生成中途用户手动改写了标题：解除暂停后重置 autosave 观测，
+            // 让下一拍 `update::tick` 按最新 revision 重新起表 800ms 自动保存。
+            state.prompt.reset_autosave_watch();
         }
     } else {
         // 若目标工作区处于后台停泊态且其停泊缓冲 `ws.prompt` 仍绑定该页，同步刷新停泊缓冲。

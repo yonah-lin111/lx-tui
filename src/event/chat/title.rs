@@ -270,26 +270,64 @@ async fn execute_title_stream(
         match tokio::time::timeout(Duration::from_secs(TITLE_TIMEOUT_SECS), stream_fut).await {
             Ok(outcome) => outcome,
             Err(_) => {
-                tracing::debug!(model = %model.model, "title generation timed out");
+                tracing::warn!(
+                    target: "lx::agent::title",
+                    kind,
+                    provider = %model.provider,
+                    model = %model.model,
+                    timeout_secs = TITLE_TIMEOUT_SECS,
+                    "title generation timed out"
+                );
                 return None;
             }
         };
     if outcome.stop != StopReason::Complete {
-        tracing::debug!(model = %model.model, stop = ?outcome.stop, "title generation stopped early");
+        tracing::warn!(
+            target: "lx::agent::title",
+            kind,
+            provider = %model.provider,
+            model = %model.model,
+            stop = ?outcome.stop,
+            "title generation stopped early"
+        );
         return None;
     }
     let mut raw_text = String::new();
+    let mut reasoning_deltas = 0usize;
     for delta in outcome.deltas {
-        if let ChatDelta::Part(part) = delta
-            && part.kind == PartKind::Text
-        {
-            raw_text.push_str(&part.text);
-            if raw_text.len() >= TITLE_MAX_OUTPUT_BYTES {
-                break;
+        if let ChatDelta::Part(part) = delta {
+            match part.kind {
+                PartKind::Text => {
+                    if raw_text.len() < TITLE_MAX_OUTPUT_BYTES {
+                        raw_text.push_str(&part.text);
+                    }
+                }
+                PartKind::Reasoning => {
+                    reasoning_deltas += 1;
+                }
+                _ => {}
             }
         }
     }
-    title::parse_generated_title(&raw_text)
+    let parsed = title::parse_generated_title(&raw_text);
+    if parsed.is_none() {
+        let preview: String = raw_text
+            .chars()
+            .take(120)
+            .map(|ch| if matches!(ch, '\n' | '\r') { ' ' } else { ch })
+            .collect();
+        tracing::warn!(
+            target: "lx::agent::title",
+            kind,
+            provider = %model.provider,
+            model = %model.model,
+            raw_bytes = raw_text.len(),
+            reasoning_deltas,
+            raw_preview = %preview,
+            "title generation response rejected or empty"
+        );
+    }
+    parsed
 }
 
 #[cfg(test)]
