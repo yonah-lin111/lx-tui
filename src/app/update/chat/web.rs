@@ -522,7 +522,6 @@ pub fn on_ai_web_image_generated(
             },
         );
     }
-    target.lx.chat.follow_bottom = true;
     true
 }
 

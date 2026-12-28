@@ -42,7 +42,11 @@ fn resume_while_current_pane_streaming_switches_without_cancelling() {
     assert!(
         state.effects.iter().any(|e| matches!(
             e,
-            Effect::LoadChatSession { pane: p, session_id }
+            Effect::LoadChatSession {
+                pane: p,
+                session_id,
+                ..
+            }
                 if *p == pane && session_id == "sess-other"
         )),
         "应发出加载目标会话请求"
@@ -74,7 +78,11 @@ fn resume_session_already_streaming_in_other_pane_is_allowed() {
     assert!(
         state.effects.iter().any(|e| matches!(
             e,
-            Effect::LoadChatSession { pane: p, session_id }
+            Effect::LoadChatSession {
+                pane: p,
+                session_id,
+                ..
+            }
                 if *p == pane_b && session_id == "sess-shared"
         )),
         "另一窗格打开运行中会话必须允许挂载，不得被 Session busy 拒绝"

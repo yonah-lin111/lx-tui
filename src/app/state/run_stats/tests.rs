@@ -615,6 +615,7 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
     state.effects.push(Effect::LoadChatSession {
         pane,
         session_id: s1.clone(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     service.pump(&mut state);
     assert_eq!(
@@ -627,6 +628,7 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
     state.effects.push(Effect::LoadChatSession {
         pane,
         session_id: "sess-does-not-exist".into(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     service.pump(&mut state);
     assert!(

@@ -193,6 +193,7 @@ fn effect_is_ai_web_matches_web_module_predicate() {
             Effect::LoadChatSession {
                 pane: web_pane,
                 session_id: "ai-web-ds-1".into(),
+                intent: crate::app::effects::LoadChatIntent::Open,
             },
             true,
         ),
@@ -200,6 +201,7 @@ fn effect_is_ai_web_matches_web_module_predicate() {
             Effect::LoadChatSession {
                 pane: main_pane,
                 session_id: "local-sess-1".into(),
+                intent: crate::app::effects::LoadChatIntent::Open,
             },
             false,
         ),

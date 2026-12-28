@@ -367,6 +367,7 @@ async fn auto_switch_before_write_rewind_restores_session_cwd_and_clears_card() 
     state.effects.push(Effect::LoadChatSession {
         pane,
         session_id: turn1.session_id.clone(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     persistence.pump(&mut state);
     if let Some(target) = state.pane_mut_anywhere(pane) {

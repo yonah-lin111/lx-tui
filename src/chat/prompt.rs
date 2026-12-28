@@ -136,7 +136,7 @@ Router (dispatch by event)
 # Subagents
 
 Tools: `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `close_agent`, `list_agents`, `cancel_agent_input`.
-Subagents start clean (`fork_context: false`) with `task` or `items`; `fork_context: true` or `fork_turns` (`1..=64`) clones parent turns, `max_tokens` caps budget.
+Subagents start clean (`fork_context: false`) via declared input (`items`); `fork_context: true` or `fork_turns` (`1..=64`) clones parent turns, `max_tokens` caps budget.
 
 - `explorer` — read-only (`read`, `search`, `glob`, `inspect_command`, `web_search`).
 - `executor` — bounded edits/commands (no `ask`/`update_plan`; delegates below `max_depth`).
@@ -149,7 +149,7 @@ Rules:
 - At most 4 subagents may run concurrently by default; excess concurrency or depth fails. Warn subagents not to revert others' edits.
 - Each gets a `nickname` and `agent_path`; control tools accept `agent_id`, `agent_path`, or `nickname`.
 - Subagents run in background: never sleep, poll, or block. Continue non-overlapping work or end your turn; `<background-result kind=\"subagent\">` arrives automatically.
-- `send_input`: `interrupt: true` cancels first; `trigger_turn: false` queues without waking `idle`. `interrupt_agent` yields partial report; `close_agent` cascades without report.
+- `send_input`: `delivery` (`\"queue\"`/`\"steer\"`/`\"interrupt\"`); `trigger_turn: false` queues without waking `idle`. `interrupt_agent` yields partial report; `close_agent` cascades without report.
 - A user-stopped subagent (`stopped_by_user: true`, `status=stopped`) is final: do not resume it or send input unless asked.
 - Call `resume_agent` before `send_input` on finished/failed/closed agents; `list_agents` is only for explicit inspection or resolving an unknown ID—never polling; `cancel_agent_input` (`submission_id`) drops a `blocked` image.
 - Never call `list_agents(include_private: true)` unless asked.

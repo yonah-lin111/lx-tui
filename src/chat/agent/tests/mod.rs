@@ -1010,6 +1010,157 @@ fn path_prefix_matching_normalizes_absolute_and_relative() {
 }
 
 #[test]
+fn c02_c06_spawn_and_send_input_tolerate_known_null_placeholders_and_reject_conflicts() {
+    // C-02: Responses 全字段合法样例（可选控制项显式 null），explorer 与非 explorer 均可通过。
+    let full_explorer = serde_json::json!({
+        "role": "explorer",
+        "title": "Inspect parsing",
+        "items": [{"type": "text", "text": "Find the parser and report its location."}],
+        "task_name": null,
+        "fork_context": null,
+        "fork_turns": null,
+        "max_tokens": null,
+        "model": null,
+        "reasoning_effort": null,
+        "thoroughness": "quick"
+    })
+    .to_string();
+    let op = parse_control("spawn_agent", &full_explorer)
+        .expect("control")
+        .expect("valid explorer spawn");
+    assert!(matches!(
+        op,
+        SubagentOp::Spawn {
+            role: AgentRole::Explorer,
+            ..
+        }
+    ));
+
+    // 非 explorer 携带 thoroughness: null 不得被误拒；task: null + 合法 items 兼容。
+    let non_explorer_null = serde_json::json!({
+        "role": "executor",
+        "title": "Apply edit",
+        "task": null,
+        "items": [{"type": "text", "text": "Edit file.", "path": null, "image_url": null}],
+        "thoroughness": null,
+        "fork_context": true,
+        "fork_turns": 0
+    })
+    .to_string();
+    let op = parse_control("spawn_agent", &non_explorer_null)
+        .expect("control")
+        .expect("valid non-explorer with null placeholders");
+    match op {
+        SubagentOp::Spawn {
+            role,
+            fork_context,
+            fork_turns,
+            thoroughness,
+            ..
+        } => {
+            assert_eq!(role, AgentRole::Executor);
+            assert!(!fork_context, "C-07: fork_turns=0 必须显式关闭克隆");
+            assert_eq!(fork_turns, Some(0));
+            assert_eq!(thoroughness, None);
+        }
+        other => panic!("unexpected op: {other:?}"),
+    }
+
+    // C-05: 事故同构双非空输入（哪怕文本相同）仍必须拒绝。
+    let both_non_null = serde_json::json!({
+        "role": "explorer",
+        "title": "Conflict",
+        "task": "same text",
+        "items": [{"type": "text", "text": "same text", "path": null, "image_url": null}]
+    })
+    .to_string();
+    assert!(
+        parse_control("spawn_agent", &both_non_null)
+            .expect("control")
+            .is_err(),
+        "C-05: task 与 items 同时非空必须拒绝"
+    );
+
+    // C-04: 显式 title: null 必须拒绝。
+    let null_title = serde_json::json!({
+        "role": "explorer",
+        "title": null,
+        "items": [{"type": "text", "text": "hello"}]
+    })
+    .to_string();
+    assert!(
+        parse_control("spawn_agent", &null_title)
+            .expect("control")
+            .is_err(),
+        "C-04: 显式 title: null 必须拒绝"
+    );
+
+    // C-06: text 项含非空 path 或未知键（即使为 null）必须拒绝。
+    let non_null_path = serde_json::json!({
+        "role": "explorer",
+        "title": "Bad item",
+        "items": [{"type": "text", "text": "hello", "path": "foo.png", "image_url": null}]
+    })
+    .to_string();
+    assert!(
+        parse_control("spawn_agent", &non_null_path)
+            .expect("control")
+            .is_err(),
+        "C-06: text 项携带非空 path 必须拒绝"
+    );
+    let unknown_null = serde_json::json!({
+        "role": "explorer",
+        "title": "Unknown key",
+        "items": [{"type": "text", "text": "hello", "extra": null}]
+    })
+    .to_string();
+    assert!(
+        parse_control("spawn_agent", &unknown_null)
+            .expect("control")
+            .is_err(),
+        "C-06: 未知键即使为 null 也必须拒绝"
+    );
+
+    // C-03 & C-10: send_input 支持 message: null + 合法 items（含 local_image / data:image），拒绝远程 HTTP URL。
+    let send_ok = serde_json::json!({
+        "target": "turing",
+        "message": null,
+        "items": [
+            {"type": "text", "text": "check", "path": null, "image_url": null},
+            {"type": "local_image", "text": null, "path": "a.png", "image_url": null},
+            {"type": "image", "text": null, "path": null, "image_url": "data:image/png;base64,AAAA"}
+        ],
+        "delivery": null,
+        "interrupt": null,
+        "trigger_turn": null
+    })
+    .to_string();
+    let op = parse_control("send_input", &send_ok)
+        .expect("control")
+        .expect("valid send_input");
+    assert!(matches!(
+        op,
+        SubagentOp::SendInput {
+            interrupt: false,
+            trigger_turn: true,
+            ..
+        }
+    ));
+
+    let send_remote = serde_json::json!({
+        "target": "turing",
+        "items": [{"type": "image", "image_url": "https://example.com/a.png"}]
+    })
+    .to_string();
+    assert!(
+        parse_control("send_input", &send_remote)
+            .expect("control")
+            .is_err(),
+        "C-10: 远程 HTTP(S) 图片必须拒绝"
+    );
+}
+
+#[test]
 fn token_budget_reminds_at_thresholds_and_exhausts() {
     assert!(SubagentTokenBudget::new(0).is_none());
     assert!(SubagentTokenBudget::new(-1).is_none());

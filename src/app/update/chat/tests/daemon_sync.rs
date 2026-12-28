@@ -1243,3 +1243,272 @@ fn daemon_session_cost_changed_schedules_deduplicated_refresh_while_streaming() 
         state.effects
     );
 }
+
+#[test]
+fn b11_late_settled_for_old_assistant_preserves_new_turn_and_asks() {
+    use crate::app::effects::Effect;
+    use crate::app::state::{AskState, RequestKey, RequestState};
+    use crate::chat::tools::AskQuestion;
+
+    let mut state = ready_state("b11-late-settled");
+    let pane = focus_pane(&state);
+    state.daemon.active_sessions.insert(
+        "sess-b11".into(),
+        SessionActivitySummary {
+            session_id: "sess-b11".into(),
+            workspace: "/tmp/ws".into(),
+            title: "t".into(),
+            generation: 2,
+            status: SessionRunStatus::Running,
+            phase_label: "Thinking".into(),
+            started_at_ms: 2000,
+        },
+    );
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        let req_key = RequestKey {
+            pane,
+            session: "sess-b11".into(),
+            generation: 2,
+        };
+        target.lx.chat.session_id = Some("sess-b11".into());
+        target.lx.chat.request = RequestState::Streaming {
+            key: req_key.clone(),
+            assistant_id: "a-new".into(),
+        };
+        target.lx.chat.status.streaming = true;
+        target.lx.ask = Some(AskState::new(
+            req_key,
+            "ask-new".into(),
+            vec![AskQuestion {
+                id: "q1".into(),
+                question: "Confirm?".into(),
+                header: "Confirm".into(),
+                options: Vec::new(),
+                multi_select: false,
+            }],
+        ));
+    }
+    state.effects.clear();
+
+    // 迟到的旧 assistant 终态（generation=1, assistant_message_id="a-old"）到达。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 5,
+            timestamp_ms: 2100,
+            event: DaemonEvent::SessionExecutionSettled {
+                session_id: "sess-b11".into(),
+                generation: 1,
+                assistant_message_id: "a-old".into(),
+                status: "complete".into(),
+                stop_reason: Some("complete".into()),
+                error_code: None,
+                input_tokens: Some(500),
+                output_tokens: Some(100),
+                cache_read_tokens: None,
+                duration_ms: Some(120),
+                cost_usd: None,
+                revision: 2,
+            },
+        }]),
+    ));
+
+    assert!(
+        state.daemon.active_sessions.contains_key("sess-b11"),
+        "B-11: 旧终态不得移除更新代次的 active_sessions"
+    );
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(
+        matches!(&target.lx.chat.request, RequestState::Streaming { assistant_id, .. } if assistant_id == "a-new"),
+        "B-11: 旧终态不得把新轮次改回 Idle"
+    );
+    assert!(
+        target.lx.ask.is_some(),
+        "B-11: 旧终态不得清理新轮次的待答 ask"
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::LoadChatSession { .. })),
+        "B-11: 旧终态不得触发对账重载"
+    );
+}
+
+#[test]
+fn b13_reconcile_remaps_thinking_toggled_by_stable_identity_and_clears_shifted_selection() {
+    use crate::app::effects::LoadChatIntent;
+    use crate::app::state::lx::chat::ChatPartView as MessagePartView;
+    use crate::app::state::{AssistantStepView, ChatMessageView};
+    use crate::app::update::chat::on_session_loaded_with_intent;
+    use crate::chat::PartKind;
+    use crate::db::chat::{ChatMessage, ChatPart, TurnStats};
+
+    let mut state = ready_state("b13-remap");
+    let pane = focus_pane(&state);
+    let expected_gen = {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-b13".into());
+        target.lx.chat.follow_bottom = false;
+        target.lx.chat.history_scroll = 5;
+        target.lx.chat.messages = vec![ChatMessageView {
+            sequence: 1,
+            id: "a-1".into(),
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "complete".into(),
+            turn_index: 0,
+            shell: None,
+            steps: vec![
+                AssistantStepView::Part {
+                    position: 0,
+                    part: MessagePartView {
+                        kind: PartKind::Reasoning,
+                        content: "think 1".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                },
+                AssistantStepView::Part {
+                    position: 1,
+                    part: MessagePartView {
+                        kind: PartKind::Text,
+                        content: "answer".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                },
+            ],
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        }];
+        target.lx.chat.thinking_toggled = vec![(0, 0, true)];
+        target.lx.chat.generation_counter
+    };
+    crate::app::update::begin_lx_selection(&mut state, pane, 1, 0);
+
+    // 对账在上方插入了一条消息 u-0，原 a-1 的数组下标从 0 变为 1。
+    let db_messages = vec![
+        ChatMessage {
+            sequence: 0,
+            external_id: "u-0".into(),
+            kind: "chat".into(),
+            role: "user".into(),
+            status: "complete".into(),
+            turn_index: 0,
+            model_provider: None,
+            model_id: None,
+            variant: None,
+            stop_reason: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            created_at_ms: 100,
+            completed_at_ms: Some(100),
+            turn_stats: TurnStats::default(),
+            turn_context: None,
+            user_shell: None,
+            subagent_reports: None,
+            parts: vec![ChatPart {
+                position: 0,
+                kind: "text".into(),
+                content: "inserted above".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            }],
+            tools: Vec::new(),
+            attachments: Vec::new(),
+            context_injections: Vec::new(),
+        },
+        ChatMessage {
+            sequence: 1,
+            external_id: "a-1".into(),
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "complete".into(),
+            turn_index: 0,
+            model_provider: None,
+            model_id: None,
+            variant: None,
+            stop_reason: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            created_at_ms: 101,
+            completed_at_ms: Some(102),
+            turn_stats: TurnStats::default(),
+            turn_context: None,
+            user_shell: None,
+            subagent_reports: None,
+            parts: vec![
+                ChatPart {
+                    position: 0,
+                    kind: "reasoning".into(),
+                    content: "think 1".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+                ChatPart {
+                    position: 1,
+                    kind: "text".into(),
+                    content: "answer".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            ],
+            tools: Vec::new(),
+            attachments: Vec::new(),
+            context_injections: Vec::new(),
+        },
+    ];
+
+    assert!(on_session_loaded_with_intent(
+        &mut state,
+        pane,
+        "sess-b13",
+        &db_messages,
+        &[],
+        1,
+        None,
+        &LoadChatIntent::Reconcile {
+            expected_generation: expected_gen,
+            min_revision: None,
+        },
+    ));
+
+    let chat = &state.pane_anywhere(pane).expect("pane").lx.chat;
+    assert!(!chat.follow_bottom, "B-13: 对账不得重置离底状态");
+    assert_eq!(
+        chat.thinking_toggled,
+        vec![(1, 0, true)],
+        "B-13: thinking_toggled 必须随稳定身份重映射到新下标 1，不误挂到新插入的下标 0"
+    );
+    assert!(
+        state.lx_selection.is_none(),
+        "B-13: 前缀位移时必须清理旧选区，避免错位高亮"
+    );
+}

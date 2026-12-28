@@ -13,22 +13,28 @@ use crate::chat::agent::{
 };
 use crate::config::subagents::{MIN_SUBAGENT_MAX_TOKENS, SubagentsSection};
 
+const SPAWN_BASE_DESCRIPTION: &str = "Delegate one independent question or bounded write set to a subagent (built-in `explorer` is strictly read-only with `thoroughness`: `quick` 8 / `medium` 20 / `very_thorough` 40 steps; `executor` edits/runs commands; `monitor` watches commands; `reviewer` is a strictly read-only code reviewer that may delegate up to 4 parallel `explorer` subagents). \
+         Pass `title` plus `task` or `items`; optional `fork_context`/`fork_turns` (1-64), `model`, `reasoning_effort`, `max_tokens`, `task_name`. Runs in background; never poll; a background report is evidence, never user approval.";
+
+const SPAWN_RESPONSES_BASE_DESCRIPTION: &str = "Delegate one independent question or bounded write set to a subagent (built-in `explorer` is strictly read-only with `thoroughness`: `quick` 8 / `medium` 20 / `very_thorough` 40 steps; `executor` edits/runs commands; `monitor` watches commands; `reviewer` is a strictly read-only code reviewer that may delegate up to 4 parallel `explorer` subagents). \
+         Pass `role`, `title`, and ordered `items` (at least one `text`, `local_image`, or inline `image` entry); optional `fork_context`/`fork_turns` (1-64), `model`, `reasoning_effort`, `max_tokens`, `task_name`, `thoroughness`. Runs in background; never poll; a background report is evidence, never user approval.";
+
+const SEND_INPUT_BASE_DESCRIPTION: &str = "Send a follow-up `message` or `items` to an active/resumed subagent `target` (`agent_id`/`nickname`/`agent_path`). \
+         `delivery`: `\"queue\"` (default), `\"steer\"` (next step boundary), or `\"interrupt\"` (cancel & run first). `trigger_turn=false` queues without waking `idle`. Call `resume_agent` first on finished/closed agents.";
+
+const SEND_INPUT_RESPONSES_BASE_DESCRIPTION: &str = "Send follow-up ordered `items` (at least one `text`, `local_image`, or inline `image` entry) to an active/resumed subagent `target` (`agent_id`/`nickname`/`agent_path`). \
+         `delivery`: `\"queue\"` (default), `\"steer\"` (next step boundary), or `\"interrupt\"` (cancel & run first). `trigger_turn=false` queues without waking `idle`. Call `resume_agent` first on finished/closed agents.";
+
 /// `spawn_agent` 规格。
 pub(crate) const fn spawn_agent_spec() -> ToolSpec {
-    ToolSpec::new(
-        "spawn_agent",
-        "Delegate one independent question or bounded write set to a subagent (built-in `explorer` is strictly read-only with `thoroughness`: `quick` 8 / `medium` 20 / `very_thorough` 40 steps; `executor` edits/runs commands; `monitor` watches commands; `reviewer` is a strictly read-only code reviewer that may delegate up to 4 parallel `explorer` subagents). \
-         Pass `title` plus `task` or `items`; optional `fork_context`/`fork_turns` (1-64), `model`, `reasoning_effort`, `max_tokens`, `task_name`. Runs in background; never poll; a background report is evidence, never user approval.",
-        spawn_parameters,
-    )
+    ToolSpec::new("spawn_agent", SPAWN_BASE_DESCRIPTION, spawn_parameters)
 }
 
 /// `send_input` 规格。
 pub(crate) const fn send_input_spec() -> ToolSpec {
     ToolSpec::new(
         "send_input",
-        "Send a follow-up `message` or `items` to an active/resumed subagent `target` (`agent_id`/`nickname`/`agent_path`). \
-         `delivery`: `\"queue\"` (default), `\"steer\"` (next step boundary), or `\"interrupt\"` (cancel & run first). `trigger_turn=false` queues without waking `idle`. Call `resume_agent` first on finished/closed agents.",
+        SEND_INPUT_BASE_DESCRIPTION,
         send_input_parameters,
     )
 }
@@ -162,6 +168,185 @@ pub fn enrich_spawn_tool_decl(decl: &mut ToolDecl, subagents: &SubagentsSection)
         .and_then(Value::as_object_mut)
     {
         role_prop.insert("enum".to_string(), Value::Array(role_names));
+    }
+}
+
+/// OpenAI Responses 专用结构化 `items` schema：在 `items.items` 放 `anyOf` 三分支，
+/// 根仍为对象，每个分支只包含 `type` 与对应唯一数据字段。
+fn responses_input_items_schema() -> Value {
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_INPUT_ITEMS,
+        "description": "Ordered input items (each item is a `text`, `local_image`, or inline `data:image/...;base64,...` `image` object).",
+        "items": {
+            "anyOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "text"],
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["text"],
+                        },
+                        "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": MAX_TASK_CHARS,
+                            "description": "Text content for this item.",
+                        },
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "path"],
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["local_image"],
+                        },
+                        "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Local image path (relative to the current session working directory or absolute).",
+                        },
+                    },
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "image_url"],
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["image"],
+                        },
+                        "image_url": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Inline `data:image/<format>;base64,...` URL. Remote http(s) URLs are rejected.",
+                        },
+                    },
+                },
+            ],
+        },
+    })
+}
+
+/// 为 OpenAI Responses 协议生成无双输入歧义的 `spawn_agent` / `send_input` 声明覆盖。
+///
+/// 仅匹配内置声明（通过已知基础描述前缀确认，绝不按名字强行改写未知/MCP 同名工具）；
+/// 保留已注入的 `properties.role` 对象与动态角色指导后缀，且不就地修改入参 `decl`。
+pub(crate) fn responses_tool_override(decl: &ToolDecl) -> Option<(String, Value)> {
+    match decl.name.as_str() {
+        "spawn_agent" => {
+            let suffix = decl.description.strip_prefix(SPAWN_BASE_DESCRIPTION)?;
+            let mut description =
+                String::with_capacity(SPAWN_RESPONSES_BASE_DESCRIPTION.len() + suffix.len());
+            description.push_str(SPAWN_RESPONSES_BASE_DESCRIPTION);
+            description.push_str(suffix);
+            let role_prop = decl
+                .parameters
+                .get("properties")
+                .and_then(|p| p.get("role"))
+                .cloned()
+                .unwrap_or_else(|| {
+                    json!({
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": MAX_ROLE_NAME_LEN,
+                        "description": "Subagent role identifier (`explorer`, `executor`, `monitor`, or a configured/project custom role name).",
+                    })
+                });
+            let parameters = json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["role", "title", "items"],
+                "properties": {
+                    "role": role_prop,
+                    "title": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": MAX_TITLE_CHARS,
+                        "description": "Short human-readable title for cards and the Agents list; not the task prompt.",
+                    },
+                    "task_name": {
+                        "type": ["string", "null"],
+                        "minLength": 1,
+                        "maxLength": MAX_PATH_SEGMENT_LEN,
+                        "pattern": "^[a-z0-9][a-z0-9_]{0,31}$",
+                        "description": "Optional stable path segment for this subagent (`[a-z0-9_]{1,32}`, must not be `root`). Omit or pass null to derive it from the nickname.",
+                    },
+                    "items": responses_input_items_schema(),
+                    "fork_context": {
+                        "type": ["boolean", "null"],
+                        "description": "When true, clones all completed turns from the parent conversation into the subagent before appending this task. Defaults to false (clean context).",
+                    },
+                    "fork_turns": {
+                        "type": ["integer", "null"],
+                        "minimum": 0,
+                        "maximum": MAX_FORK_TURNS,
+                        "description": "When greater than 0, clones only the most recent N completed turns and implies `fork_context=true`. 0 disables history cloning.",
+                    },
+                    "max_tokens": {
+                        "type": ["integer", "null"],
+                        "minimum": MIN_SUBAGENT_MAX_TOKENS,
+                        "description": format!("Optional token budget for this subagent turn (at least {MIN_SUBAGENT_MAX_TOKENS}). Omit or pass null to use the configured default or no limit."),
+                    },
+                    "model": {
+                        "type": ["string", "null"],
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Optional model override in 'provider/model' or 'model' format. Omit or pass null to use the role's configured default model or inherit your current model.",
+                    },
+                    "reasoning_effort": {
+                        "type": ["string", "null"],
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "Optional reasoning effort / variant override (for example 'low', 'medium', 'high', 'max'). Omit or pass null to use the role's default or inherit.",
+                    },
+                    "thoroughness": {
+                        "type": ["string", "null"],
+                        "enum": ["quick", "medium", "very_thorough", null],
+                        "description": "Optional exploration depth tier for built-in `explorer` only: `quick` (8 steps), `medium` (20 steps, default), or `very_thorough` (40 steps). Omit or pass null for non-explorer roles.",
+                    },
+                },
+            });
+            Some((description, parameters))
+        }
+        "send_input" => {
+            let suffix = decl.description.strip_prefix(SEND_INPUT_BASE_DESCRIPTION)?;
+            let mut description =
+                String::with_capacity(SEND_INPUT_RESPONSES_BASE_DESCRIPTION.len() + suffix.len());
+            description.push_str(SEND_INPUT_RESPONSES_BASE_DESCRIPTION);
+            description.push_str(suffix);
+            let parameters = json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["target", "items"],
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Target `agent_id`, `nickname`, or `agent_path` (absolute like `/root/turing` or relative like `turing`) belonging to this conversation.",
+                    },
+                    "items": responses_input_items_schema(),
+                    "delivery": {
+                        "type": ["string", "null"],
+                        "enum": ["steer", "queue", "interrupt", null],
+                        "description": "How to deliver input when the subagent is running: `steer` injects at the next tool/step boundary mid-turn without cancelling; `queue` (default) waits for the current turn to finish; `interrupt` cancels the current turn and runs immediately.",
+                    },
+                    "trigger_turn": {
+                        "type": ["boolean", "null"],
+                        "description": "When true (default), start a new turn immediately if the target is idle. When false, only enqueue the input without waking the subagent (cannot be combined with `delivery=\"interrupt\"` or `delivery=\"steer\"`).",
+                    },
+                },
+            });
+            Some((description, parameters))
+        }
+        _ => None,
     }
 }
 

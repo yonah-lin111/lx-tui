@@ -171,29 +171,29 @@ fn parse_spawn(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
             Some(tier)
         }
     };
-    let has_task = object.contains_key("task");
-    let has_items = object.contains_key("items");
-    if has_task && has_items {
-        return Err(ToolFailure::invalid(
-            "cannot specify both `task` and `items`",
-        ));
-    }
-    if !has_task && !has_items {
-        return Err(ToolFailure::invalid(
-            "must provide either `task` or `items`",
-        ));
-    }
-    let (task, items) = if let Some(task_val) = object.get("task") {
-        let task = parse_text_field(task_val, "task")?;
-        let items = vec![SubagentInputItem::Text { text: task.clone() }];
-        (task, items)
-    } else {
-        let items_val = object
-            .get("items")
-            .ok_or_else(|| ToolFailure::invalid("`items` is required"))?;
-        let items = parse_input_items(items_val)?;
-        let task = joined_input_text(&items);
-        (task, items)
+    let task_val = object.get("task").filter(|v| !v.is_null());
+    let items_val = object.get("items").filter(|v| !v.is_null());
+    let (task, items) = match (task_val, items_val) {
+        (Some(_), Some(_)) => {
+            return Err(ToolFailure::invalid(
+                "cannot specify both `task` and `items`",
+            ));
+        }
+        (None, None) => {
+            return Err(ToolFailure::invalid(
+                "must provide either `task` or `items`",
+            ));
+        }
+        (Some(task_val), None) => {
+            let task = parse_text_field(task_val, "task")?;
+            let items = vec![SubagentInputItem::Text { text: task.clone() }];
+            (task, items)
+        }
+        (None, Some(items_val)) => {
+            let items = parse_input_items(items_val)?;
+            let task = joined_input_text(&items);
+            (task, items)
+        }
     };
     Ok(SubagentOp::Spawn {
         role,
@@ -317,26 +317,24 @@ fn parse_send_input(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
             "cannot set `interrupt: true` or `delivery: \"steer\"` when `trigger_turn` is false",
         ));
     }
-    let has_message = object.contains_key("message");
-    let has_items = object.contains_key("items");
-    if has_message && has_items {
-        return Err(ToolFailure::invalid(
-            "cannot specify both `message` and `items`",
-        ));
-    }
-    if !has_message && !has_items {
-        return Err(ToolFailure::invalid(
-            "must provide either `message` or `items`",
-        ));
-    }
-    let items = if let Some(msg_val) = object.get("message") {
-        let text = parse_text_field(msg_val, "message")?;
-        vec![SubagentInputItem::Text { text }]
-    } else {
-        let items_val = object
-            .get("items")
-            .ok_or_else(|| ToolFailure::invalid("`items` is required"))?;
-        parse_input_items(items_val)?
+    let msg_val = object.get("message").filter(|v| !v.is_null());
+    let items_val = object.get("items").filter(|v| !v.is_null());
+    let items = match (msg_val, items_val) {
+        (Some(_), Some(_)) => {
+            return Err(ToolFailure::invalid(
+                "cannot specify both `message` and `items`",
+            ));
+        }
+        (None, None) => {
+            return Err(ToolFailure::invalid(
+                "must provide either `message` or `items`",
+            ));
+        }
+        (Some(msg_val), None) => {
+            let text = parse_text_field(msg_val, "message")?;
+            vec![SubagentInputItem::Text { text }]
+        }
+        (None, Some(items_val)) => parse_input_items(items_val)?,
     };
     if steer {
         return Ok(SubagentOp::SteerInput { target, items });
@@ -512,12 +510,14 @@ fn parse_input_items(value: &Value) -> Result<Vec<SubagentInputItem>, ToolFailur
         let obj = raw
             .as_object()
             .ok_or_else(|| ToolFailure::invalid("each item in `items` must be a JSON object"))?;
+        // 先用允许键全集挡住未知字段（即使其值为 null），再按分支仅容忍已知无关字段的 null 占位。
+        reject_unknown(obj, &["type", "text", "path", "image_url"])?;
         let kind = obj.get("type").and_then(Value::as_str).ok_or_else(|| {
             ToolFailure::invalid("each item in `items` must have a string `type`")
         })?;
         match kind {
             "text" => {
-                reject_unknown(obj, &["type", "text"])?;
+                reject_non_null_fields(obj, &["path", "image_url"], "text")?;
                 let text = obj
                     .get("text")
                     .and_then(Value::as_str)
@@ -538,7 +538,7 @@ fn parse_input_items(value: &Value) -> Result<Vec<SubagentInputItem>, ToolFailur
                 out.push(SubagentInputItem::Text { text });
             }
             "local_image" => {
-                reject_unknown(obj, &["type", "path"])?;
+                reject_non_null_fields(obj, &["text", "image_url"], "local_image")?;
                 let path = obj
                     .get("path")
                     .and_then(Value::as_str)
@@ -574,7 +574,7 @@ fn parse_input_items(value: &Value) -> Result<Vec<SubagentInputItem>, ToolFailur
                 out.push(SubagentInputItem::LocalImage { path });
             }
             "image" => {
-                reject_unknown(obj, &["type", "image_url"])?;
+                reject_non_null_fields(obj, &["text", "path"], "image")?;
                 let image_url = obj
                     .get("image_url")
                     .and_then(Value::as_str)
@@ -654,6 +654,22 @@ fn reject_unknown(
     for key in object.keys() {
         if !allowed.contains(&key.as_str()) {
             return Err(ToolFailure::invalid(format!("unknown field: `{key}`")));
+        }
+    }
+    Ok(())
+}
+
+/// 拒绝当前分支中带有非空值的无关已知字段（已知字段为 `null` 时作为兼容占位忽略）。
+fn reject_non_null_fields(
+    object: &serde_json::Map<String, Value>,
+    disallowed: &[&str],
+    kind: &str,
+) -> Result<(), ToolFailure> {
+    for &field in disallowed {
+        if object.get(field).is_some_and(|v| !v.is_null()) {
+            return Err(ToolFailure::invalid(format!(
+                "`{field}` is not allowed on `{kind}` item"
+            )));
         }
     }
     Ok(())

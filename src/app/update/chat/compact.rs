@@ -199,7 +199,6 @@ pub fn on_compact_finished(
                 }
             }
             if target_pane == pane {
-                target.lx.chat.follow_bottom = true;
                 target.lx.chat.suppressed_prompt_header = None;
                 // 生效边界已推进：边界内旧轮次的用量不再代表当前上下文。
                 target.lx.chat.recompute_context_tokens(&target.lx.compact);
@@ -356,9 +355,6 @@ pub fn on_compact_reverted(
         InputHintLevel::Warning,
         text::LX_COMPACT_REWOUND,
     );
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.chat.follow_bottom = true;
-    }
     // 撤销压缩检查点时，恢复该次压缩清空的未答异步提问（同步本端与 Daemon）。
     let restored_asks = resolved_reverted_id.as_deref().and_then(|cp_id| {
         state.all_pane_ids().into_iter().find_map(|p| {

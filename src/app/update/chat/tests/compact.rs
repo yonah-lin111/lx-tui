@@ -157,44 +157,48 @@ fn compact_requires_a_session() {
     assert!(compact_effects(&state).is_empty());
 }
 
-/// 成功后回填检查点：展示实际模型名、清执行态、跟随底部。
+/// 成功后回填检查点：展示实际模型名、清执行态、保留原跟随意图（跟随与离底各测一组）。
 #[test]
 fn success_backfills_checkpoints_and_model_label() {
-    let (mut state, pane) = ready_compact_state();
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .compact
-        .running = Some("op".into());
-    let checkpoints = vec![
-        checkpoint("c1", 4, COMPACT_ACTIVE),
-        checkpoint("c2", 6, COMPACT_REVERTED),
-    ];
-    assert!(on_compact_finished(
-        &mut state,
-        pane,
-        "sess-compact",
-        Some(checkpoints)
-    ));
-    let target = state.pane_anywhere(pane).expect("pane");
-    assert_eq!(target.lx.compact.checkpoints.len(), 2);
-    assert_eq!(
-        target
-            .lx
-            .compact
-            .active()
-            .map(|item| item.model_label.as_str()),
-        Some("gpt-5"),
-        "必须展示实际摘要模型"
-    );
-    assert!(!target.lx.compact.is_running());
-    // 结束即清计时：loading 行上的「压缩中」必须随之消失，不留残影。
-    assert_eq!(target.lx.compact.started_at_ms, None);
-    assert_eq!(target.lx.compact.elapsed_ms, None);
-    assert!(target.lx.chat.follow_bottom);
-    // 默认折叠。
-    assert!(!target.lx.compact.is_expanded("c1"));
+    for initial_follow in [true, false] {
+        let (mut state, pane) = ready_compact_state();
+        {
+            let target = state.pane_mut_anywhere(pane).expect("pane");
+            target.lx.compact.running = Some("op".into());
+            target.lx.chat.follow_bottom = initial_follow;
+        }
+        let checkpoints = vec![
+            checkpoint("c1", 4, COMPACT_ACTIVE),
+            checkpoint("c2", 6, COMPACT_REVERTED),
+        ];
+        assert!(on_compact_finished(
+            &mut state,
+            pane,
+            "sess-compact",
+            Some(checkpoints)
+        ));
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(target.lx.compact.checkpoints.len(), 2);
+        assert_eq!(
+            target
+                .lx
+                .compact
+                .active()
+                .map(|item| item.model_label.as_str()),
+            Some("gpt-5"),
+            "必须展示实际摘要模型"
+        );
+        assert!(!target.lx.compact.is_running());
+        // 结束即清计时：loading 行上的「压缩中」必须随之消失，不留残影。
+        assert_eq!(target.lx.compact.started_at_ms, None);
+        assert_eq!(target.lx.compact.elapsed_ms, None);
+        assert_eq!(
+            target.lx.chat.follow_bottom, initial_follow,
+            "压缩回执必须保留原跟随意图"
+        );
+        // 默认折叠。
+        assert!(!target.lx.compact.is_expanded("c1"));
+    }
 }
 
 /// 压缩完成：新边界覆盖旧轮次时立即清空上下文占用（状态行同步）。

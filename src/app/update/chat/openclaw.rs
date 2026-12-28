@@ -524,7 +524,9 @@ pub(crate) fn send_to_bound_session(
     target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
     target.lx.chat.turn_elapsed_ms = None;
     target.lx.chat.reset_loading_display();
-    target.lx.chat.snap_follow_bottom();
+    if clear_input {
+        target.lx.chat.snap_follow_bottom();
+    }
     target.lx.chat.reset_step_usage();
 
     let is_steer = queue_mode.as_deref() == Some("steer");

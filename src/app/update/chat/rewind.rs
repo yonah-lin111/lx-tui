@@ -346,8 +346,7 @@ fn select_turn(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<(
         kind,
     });
     target.lx.rewind.panel = None;
-    // 最新轮次在列表底部；先跟随底部，取得几何后再把目标滚到视口居中。
-    target.lx.chat.follow_bottom = true;
+    // 取得几何后将目标滚到视口居中（一次性居中，不强制开启持续跟随）。
     target.lx.rewind.center_target = Some(user_message_id.clone());
     state.effects.push(Effect::PrepareRewind {
         pane,
@@ -662,7 +661,6 @@ pub fn on_session_reloaded(
     target.lx.chat.report_expand_steps.clear();
     target.lx.chat.hover = None;
     target.lx.chat.plan = None;
-    target.lx.chat.follow_bottom = true;
     target.lx.chat.viewport_top = None;
     target.lx.chat.suppressed_prompt_header = None;
     target.lx.chat.turn_started_at_ms = None;

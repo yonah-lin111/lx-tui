@@ -128,7 +128,11 @@ fn pending_lazy_load_blocks_send_compact_and_fork_until_loaded() {
     );
     assert!(state.effects.iter().any(|eff| matches!(
         eff,
-        crate::app::effects::Effect::LoadChatSession { pane, session_id }
+        crate::app::effects::Effect::LoadChatSession {
+            pane,
+            session_id,
+            ..
+        }
             if *pane == pane_id && session_id == "sess-pending"
     )));
 

@@ -232,7 +232,6 @@ pub(super) fn select_usage(state: &mut AppState, pane: PaneId, session_id: &str)
         user_text: String::new(),
         kind: RewindTargetKind::Usage,
     });
-    target.lx.chat.follow_bottom = true;
     target.lx.rewind.center_target = Some(message_id);
     Some(())
 }
