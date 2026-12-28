@@ -477,12 +477,6 @@ pub(crate) fn assistant_items_for_model(
                 });
             }
             Step::Part(part) if part.kind == "text" => {
-                flush_tool_batch(
-                    &mut items,
-                    &mut pending_calls,
-                    &mut pending_results,
-                    &mut batch_max_completed_ms,
-                );
                 let meta = if same_model && (!is_cut || has_following_output[idx]) {
                     part.provider_metadata_json
                         .as_deref()
@@ -490,6 +484,15 @@ pub(crate) fn assistant_items_for_model(
                 } else {
                     None
                 };
+                if part.content.is_empty() && meta.is_none() {
+                    continue;
+                }
+                flush_tool_batch(
+                    &mut items,
+                    &mut pending_calls,
+                    &mut pending_results,
+                    &mut batch_max_completed_ms,
+                );
                 if let Some(meta) = meta {
                     if !text.is_empty() {
                         items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
@@ -504,6 +507,9 @@ pub(crate) fn assistant_items_for_model(
             }
             Step::Part(_) => {}
             Step::Tool(tool) => {
+                // 无文本/思考分隔的相邻两步纯工具调用必然跨越一次模型 RTT（>= 250ms）；
+                // 同一步内超过 4 个并发读或串行 `[read, edit]`/`[edit, exec]` 之间的切换仅数毫秒，保持同一批次。
+                const INTER_STEP_TOOL_GAP_MS: i64 = 250;
                 // 不可回放的调用跳过；文本缓冲先冲刷，并发批次保持 `[Call1..CallN, Res1..ResN]`。
                 let Some((call, result)) = replay_pair(tool, same_model) else {
                     continue;
@@ -517,10 +523,11 @@ pub(crate) fn assistant_items_for_model(
                     );
                     items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
                 } else if !pending_calls.is_empty()
-                    && batch_max_completed_ms
-                        .is_some_and(|prev_end| prev_end > 0 && tool.started_at_ms > prev_end)
+                    && batch_max_completed_ms.is_some_and(|prev_end| {
+                        prev_end > 0
+                            && tool.started_at_ms.saturating_sub(prev_end) >= INTER_STEP_TOOL_GAP_MS
+                    })
                 {
-                    // 无文本/思考分隔的相邻两步纯工具调用：新步工具必然在上批完成并经历一次模型 RTT 后才开始。
                     flush_tool_batch(
                         &mut items,
                         &mut pending_calls,

@@ -236,7 +236,8 @@ rtk cargo clippy --all-targets -- -D warnings
 ```
 
 - [x] 先跑 A0 失败再跑 A1/A2 修复验证；B0 旧行为基准和 B1 新行为分开记录。按实际落点补充组合测试、daemon、steer、fork、rewind 精确过滤器，不用全量跑测替代关键路径。
-- [x] 补充 Style A 单行折叠卡片（`Auto-compacted` / `In-turn compacted` / `Context trimmed`）实现、Daemon SSE 实时同步及 3 路并行 explore Review 修复（见 [review.md](review.md)）。
+- [x] 补充 Style A 单行折叠卡片（`Auto-compacted` / `In-turn compacted` / `Context trimmed`）实现、Daemon SSE 实时同步及第一轮 3 路并行 explore Review 修复（见 [review.md](review.md)）。
+- [x] 完成桌面 DeepSeek 对照实测及缓存/目录/兄弟工具链稳定性增强（并行工具批次保序回放、会话级 `FrozenSystemTail` 冻结与冷启动 MCP 回写、`change_directory` 约束收窄、历史 `cwd` 精确播种、`AutoBeforeWrite` 落库后执行副本重定位），并完成第二轮 3 路并行 explore Review 全量 P0–P3 修复（7 组定向单测 114/114 通过，`cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 0 errors）。
 - [ ] 用户 `cargo run` 交互确认 Native 主会话正式检查点卡片与单行折叠卡片点击展开观感、底栏和重进结果。
 - [x] 验收记录填入：分支 `feat/lx-auto-compact-reuse-and-budget`（基于 `fc23d0b1`）；B0 16 单元合成样本旧 120k 字符为 8 块，B1 1M 候选 `B=524,288` 收敛为 1 块；A0 旧实现复现失败于 `formal_checkpoint_end_seq=None` 与 `OLD_PREFIX` 回流，A1/A2 后同进程与 DB 重载 `OLD_PREFIX` 出现 0 次、正式摘要 1 次、当前轮与最终回复 1 次；桌面 DeepSeek（`deepseek-v4.1-flash`, `W=1M`, `R=384k`, `B=500k`）实机验证两会话：`sess-18f5279e4c881d30-0` 在 `791,895` 触发 `completed_prefix` 正式提交 `seq 0–9` 并在 Turn 7 降至 `34,068`（99.2% 缓存命中、0 重复压缩），`sess-18f527e7d3b9c508-98` 在 `702,001` 保持 97.7% 缓存命中成功触发 `defer / hot_cache`；未测项：用户交互式 `cargo run` 视觉确认。
 

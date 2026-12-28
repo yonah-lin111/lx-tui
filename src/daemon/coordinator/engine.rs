@@ -1151,19 +1151,22 @@ fn handle_engine_event(
                 let trim_probe = match &other {
                     AgentHostEvent::MarkToolsContextCleared {
                         key, cleared_at_ms, ..
-                    } => Some((key.pane, key.session.clone(), *cleared_at_ms)),
+                    } if !streams.subagents.contains_key(&key.session) => {
+                        Some((key.pane, key.session.clone(), *cleared_at_ms))
+                    }
                     _ => None,
                 };
                 let prev_subagent_count = streams.subagents.len();
-                chat::handle_agent_host_event(state, streams, persistence, other);
+                let ui_changed = chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
-                if let Some((pane_id, sid, cleared_at_ms)) = trim_probe
+                if ui_changed
+                    && let Some((pane_id, sid, cleared_at_ms)) = trim_probe
                     && let Some(p) = state.pane_anywhere(pane_id)
                     && let Some(card) =
                         p.lx.compact
                             .checkpoints
                             .iter()
-                            .find(|c| c.created_at_ms == cleared_at_ms)
+                            .find(|c| c.id == format!("trim-{cleared_at_ms}"))
                             .cloned()
                 {
                     coordinator.emit_compact_notice_updated(&sid, card, None, false);

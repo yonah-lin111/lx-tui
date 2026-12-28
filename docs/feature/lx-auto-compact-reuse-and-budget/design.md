@@ -460,4 +460,20 @@ pressure_cleanup = not due and not idle_expired and not protect and P >= M
 - **会话 2（`sess-18f527e7d3b9c508-98`，3 轮）**：
   - Turn 3 连续 97.6%–100% 命中，跨越 `T=700,000`（`predicted=702001`）时记录 `decision="defer" reason="hot_cache"`，同时暂缓压力清理（`cleared=0`）与自动摘要（0 检查点），以 97.7% 缓存命中收尾。
 
+### 9.3 跨轮缓存稳定性、目录切换收窄与兄弟工具重定位（增补）
+
+在桌面 DeepSeek 真机对比测试与第二轮 3 路并行代码审查后，同分支零库迁移补齐了以下四项缓存与工具链稳定性能力：
+
+1. **并行工具批次跨轮保序回放（`src/chat/context/replay.rs`、`src/event/chat/stream_start.rs`）**：
+   - `backfill_db_history_metadata` 补齐回填工具的 `started_at_ms` 与 `completed_at_ms`；
+   - `replay.rs` 保留同一步内工具批次的 `[Call1..N, Res1..N]` 顺序，并引入 `INTER_STEP_TOOL_GAP_MS = 250` 区分同一步串行/超 4 并发调用与跨步纯工具调用，且空未签名 `text` 分段不再误拆工具批次。
+2. **会话级 `FrozenSystemTail` 冻结（`src/app/state.rs`、`src/event/chat/stream_start.rs`）**：
+   - 按 `session_id` 存于 `AppState.frozen_system_tails`（上限 64 项），跨 Daemon 空闲虚拟窗格回收持久保留并天然隔离 `/resume`、`/fork`、`/new`；
+   - 首轮异步 `mcp_wait_spec` 完成 `replace_mcp_snapshot` 后同步回写 `entry.mcp` / `last_announced_mcp`；后续轮次若 `instructions`/`skills`/`mcp` 变更、回退基线或清空，均以增量文本追尾至 `<turn_context>`，保持开头 `system_prompt` 逐字节冻结。
+3. **`change_directory` 约束收窄与历史 `cwd` 已读播种（`src/chat/prompt.rs`、`src/chat/tools/schema.rs`、`src/event/chat/stream_start.rs`）**：
+   - 提示词与工具描述明确限定：普通子目录与所有只读查询直接传相对/绝对路径及 `exec_command(workdir=...)` / `inspect_command(cwd=...)`，仅在修改外部目录或独立嵌套 git 仓库/worktree 时调用 `change_directory`；
+   - `seed_known_paths_from_history` 按 `msg.display_step_indices()` 还原包含 `auto-cd:<cid>` 与草稿期 `/cd` 在内的真实历史 `cwd` 并向 `ReadRegistry` 精确播种。
+4. **`AutoBeforeWrite` 兄弟调用执行副本重定位（`src/chat/agent_loop/cwd_switch.rs`、`src/chat/agent_loop/mod.rs`、`src/chat/agent_loop/tool_batch.rs`）**：
+   - 仅在 `host.begin_tool` 以模型原始参数落库并过取消检查之后，才对执行副本重定位同批后续工具的相对路径与缺省工作目录（覆盖 `exec_command.workdir`、`inspect_command.cwd`、`read`/`search`/`glob` `path`、`write`/`edit`、`change_directory.directory`、`hybrid_agent(spawn).cwd` 及 `spawn_agent`/`send_input` `local_image` 路径），既杜绝 `subrepo/subrepo` 重复拼接，又不破坏跨轮 DB 回放与内存 `ModelContext` 的缓存前缀一致性。
+
 具体审查与修复清单见 [review.md](review.md)，任务进度见 [task.md](task.md)。

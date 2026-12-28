@@ -1199,16 +1199,10 @@ fn select_completed_prefix_plan(
 
 /// 估算保留当前轮后缀 `items[item_cut..]` 加上最坏摘要和固定系统/工具开销的 token 数。
 fn estimate_suffix_plus_worst_summary_tokens(context: &ModelContext, item_cut: usize) -> u64 {
-    let mut chars = context
-        .request
-        .system_prompt
-        .as_deref()
-        .map_or(0, |s| s.chars().count());
+    let mut chars = context.request.resolve_system_prompt().chars().count();
     chars = chars.saturating_add(crate::chat::compact::MAX_SUMMARY_CHARS + 256);
-    for decl in context.request.tools.iter() {
-        chars = chars.saturating_add(decl.name.chars().count());
-        chars = chars.saturating_add(decl.description.chars().count());
-        chars = chars.saturating_add(decl.parameters.to_string().chars().count());
+    if !context.tools_explicitly_disabled {
+        chars = chars.saturating_add(estimate_tools_chars(&context.request.declared_tools()));
     }
     for item in &context.items[item_cut..] {
         chars = chars.saturating_add(item_chars(item));

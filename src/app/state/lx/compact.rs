@@ -231,7 +231,7 @@ impl CompactNoticeView {
 /// 格式化紧凑 token 数量（如 `155295` -> `"155k"`，`999500..=1000000` -> `"1M"`，`850` -> `"850"`）。
 pub fn format_compact_tokens(tokens: u64) -> String {
     if tokens >= 999_500 {
-        let rounded_tenths = (tokens + 50_000) / 100_000;
+        let rounded_tenths = tokens.saturating_add(50_000) / 100_000;
         if rounded_tenths.is_multiple_of(10) {
             format!("{}M", rounded_tenths / 10)
         } else {

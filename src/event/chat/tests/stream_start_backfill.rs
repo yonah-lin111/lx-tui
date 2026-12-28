@@ -253,26 +253,28 @@ fn frozen_system_tail_preserves_prefix_and_appends_deltas_once_until_rebind() {
         None,
     );
     // Turn 0：冻结初始静态尾段（尚无异步 MCP 指令）。
-    let (i0, s0, m0, u0, frozen0) = resolve_frozen_system_tail(
+    let (i0, s0, m0, u0, frozen0, init0) = resolve_frozen_system_tail(
         None,
         key_v1.clone(),
         Some("rules-v1".into()),
         Some("skills-v1".into()),
         None,
     );
+    assert!(init0);
     assert_eq!(i0.as_deref(), Some("rules-v1"));
     assert_eq!(s0.as_deref(), Some("skills-v1"));
     assert_eq!(m0, None);
     assert!(u0.is_empty());
 
     // Turn 1：异步 MCP 晚连上，且目录规则变更 -> 静态 system_prompt 保持 v1，增量追尾一次。
-    let (i1, s1, m1, u1, frozen1) = resolve_frozen_system_tail(
+    let (i1, s1, m1, u1, frozen1, init1) = resolve_frozen_system_tail(
         Some(&frozen0),
         key_v1.clone(),
         Some("rules-v2".into()),
         Some("skills-v1".into()),
         Some("mcp-connected".into()),
     );
+    assert!(!init1);
     assert_eq!(
         i1.as_deref(),
         Some("rules-v1"),
@@ -285,14 +287,28 @@ fn frozen_system_tail_preserves_prefix_and_appends_deltas_once_until_rebind() {
     assert!(u1[1].contains("mcp-connected"));
 
     // Turn 2：相同的新规则/MCP 不得重复追尾注入。
-    let (_, _, _, u2, frozen2) = resolve_frozen_system_tail(
+    let (_, _, _, u2, frozen2, _) = resolve_frozen_system_tail(
         Some(&frozen1),
-        key_v1,
+        key_v1.clone(),
         Some("rules-v2".into()),
         Some("skills-v1".into()),
         Some("mcp-connected".into()),
     );
     assert!(u2.is_empty(), "已宣告过的增量不得每轮重复注入");
+
+    // Turn 2.5：回退到初始规则 v1 且清空 MCP -> 必须追尾宣告回退与清空，不得漏报。
+    let (i_rev, _, m_rev, u_rev, frozen_rev, _) = resolve_frozen_system_tail(
+        Some(&frozen2),
+        key_v1,
+        Some("rules-v1".into()),
+        Some("skills-v1".into()),
+        None,
+    );
+    assert_eq!(i_rev.as_deref(), Some("rules-v1"));
+    assert_eq!(m_rev, None);
+    assert_eq!(u_rev.len(), 2);
+    assert!(u_rev[0].contains("rules-v1"));
+    assert!(u_rev[1].contains("MCP instructions cleared."));
 
     // Turn 3：生效新检查点（binding_key 变化）后重新冻结新基线。
     let key_v2 = (
@@ -301,13 +317,14 @@ fn frozen_system_tail_preserves_prefix_and_appends_deltas_once_until_rebind() {
         Some("high".to_string()),
         Some("cp-1".to_string()),
     );
-    let (i3, _, m3, u3, _) = resolve_frozen_system_tail(
-        Some(&frozen2),
+    let (i3, _, m3, u3, _, init3) = resolve_frozen_system_tail(
+        Some(&frozen_rev),
         key_v2,
         Some("rules-v2".into()),
         Some("skills-v1".into()),
         Some("mcp-connected".into()),
     );
+    assert!(init3);
     assert_eq!(i3.as_deref(), Some("rules-v2"));
     assert_eq!(m3.as_deref(), Some("mcp-connected"));
     assert!(u3.is_empty());

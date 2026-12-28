@@ -515,3 +515,110 @@ fn parallel_tool_batch_replay_matches_in_turn_order_and_splits_consecutive_tool_
         "并发批次必须保持 [C1,C2,C3,T1,T2,T3] 且无文本新步正确切分为 [C4,T4]"
     );
 }
+
+/// 同一步内串行/超 4 并发调用（相邻工具间隔仅数毫秒 < 250ms）与空未签名文本分段不得错误拆批。
+#[test]
+fn replay_keeps_intra_step_serial_calls_in_same_batch() {
+    use crate::db::chat::ToolCallRecord;
+
+    let make_tool = |id: &str, pos: i64, started: i64, completed: i64| ToolCallRecord {
+        call_id: id.into(),
+        message_id: "a1".into(),
+        name: "read".into(),
+        arguments_json: format!(r#"{{"path":"f{pos}.rs"}}"#),
+        position: pos,
+        status: "completed".into(),
+        result_json: Some(format!(r#"{{"content":"body-{id}"}}"#)),
+        error_text: None,
+        started_at_ms: started,
+        completed_at_ms: Some(completed),
+        duration_ms: Some(completed - started),
+        model_output: Some(format!("body-{id}")),
+        provider_metadata_json: None,
+        context_cleared_at_ms: None,
+    };
+
+    let model = ModelSnapshot {
+        provider: "opencode-go".into(),
+        model: "deepseek-v4.1-flash".into(),
+        variant: Some("high".into()),
+    };
+    let mut asst = message("a1", 1, 0, "assistant", "complete", "");
+    asst.external_id = "a1".into();
+    asst.model_provider = Some(model.provider.clone());
+    asst.model_id = Some(model.model.clone());
+    asst.parts = vec![
+        crate::db::chat::ChatPart {
+            position: 2,
+            kind: "text".into(),
+            content: String::new(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+        crate::db::chat::ChatPart {
+            position: 4,
+            kind: "text".into(),
+            content: "done".into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+    ];
+    asst.tools = vec![
+        make_tool("c1", 1, 1010, 1020),
+        // 同一步内紧邻串行调用（间隔 5ms < 250ms）且夹着空未签名 text part
+        make_tool("c2", 3, 1025, 1040),
+    ];
+    let history = vec![message("u0", 0, 0, "user", "complete", "inspect"), asst];
+    let asm = assemble(&AssemblyInput {
+        messages: &history,
+        draft: "next",
+        draft_attachments: &[],
+        model: &model,
+        context_limit: Some(128_000),
+        output_limit: Some(8_000),
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &[],
+        hook_contexts: &[],
+        skill_blocks: &[],
+        runtime_summary: None,
+        supports_image_input: true,
+    });
+    let tags: Vec<String> = asm
+        .request
+        .items
+        .iter()
+        .map(|item| match item {
+            crate::chat::events::ModelItem::UserText(t) => format!("U:{t}"),
+            crate::chat::events::ModelItem::AssistantToolCall { call_id, .. } => {
+                format!("C:{call_id}")
+            }
+            crate::chat::events::ModelItem::ToolResult { call_id, .. } => format!("T:{call_id}"),
+            crate::chat::events::ModelItem::AssistantText(t) => format!("A:{t}"),
+            _ => "OTHER".into(),
+        })
+        .collect();
+    assert_eq!(
+        tags,
+        vec![
+            "U:inspect",
+            "C:c1",
+            "C:c2",
+            "T:c1",
+            "T:c2",
+            "A:done",
+            "U:next"
+        ]
+    );
+}

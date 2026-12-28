@@ -30,6 +30,12 @@ pub(super) fn backfill_db_history_metadata(
                     if tool.provider_metadata_json.is_none() {
                         tool.provider_metadata_json = stored_tool.provider_metadata_json.clone();
                     }
+                    if tool.started_at_ms == 0 && stored_tool.started_at_ms > 0 {
+                        tool.started_at_ms = stored_tool.started_at_ms;
+                    }
+                    if tool.completed_at_ms.is_none() {
+                        tool.completed_at_ms = stored_tool.completed_at_ms;
+                    }
                     tool.context_cleared_at_ms = stored_tool
                         .context_cleared_at_ms
                         .or(tool.context_cleared_at_ms);
@@ -148,6 +154,7 @@ pub(super) fn start_stream(
         prev_turn_finished_at_ms,
         completed_prefix_plan,
         next_frozen_system_tail,
+        is_initial_system_tail_freeze,
     ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
@@ -397,14 +404,20 @@ pub(super) fn start_stream(
             frozen.variant.clone(),
             pane_active_cp_id.clone(),
         );
+        let existing_frozen_tail = state
+            .frozen_system_tails
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&key.session).cloned());
         let (
             effective_instructions,
             effective_skills,
             effective_mcp_prompt,
             system_tail_updates,
             next_frozen_system_tail,
+            is_initial_system_tail_freeze,
         ) = resolve_frozen_system_tail(
-            pane.lx.chat.frozen_system_tail.as_ref(),
+            existing_frozen_tail.as_ref(),
             binding_key,
             instructions,
             skills,
@@ -530,11 +543,17 @@ pub(super) fn start_stream(
             prev_turn_finished_at_ms,
             completed_prefix_plan,
             next_frozen_system_tail,
+            is_initial_system_tail_freeze,
         )
     };
-    if let Some(pane) = state.pane_mut_anywhere(key.pane) {
-        pane.lx.chat.frozen_system_tail = Some(next_frozen_system_tail);
+    let frozen_binding_key = next_frozen_system_tail.binding_key.clone();
+    if let Ok(mut tails) = state.frozen_system_tails.lock() {
+        if tails.len() >= 64 && !tails.contains_key(&key.session) {
+            tails.clear();
+        }
+        tails.insert(key.session.clone(), next_frozen_system_tail);
     }
+    let frozen_tails_handle = std::sync::Arc::clone(&state.frozen_system_tails);
     state
         .agents_md_inventory
         .insert(workspace_root, agents_md_count);
@@ -825,7 +844,17 @@ pub(super) fn start_stream(
             .await;
             let merged = initial_mcp_snapshot.merge_monotonic(&refreshed);
             if !merged.tools().is_empty() || !merged.servers().is_empty() {
-                prepared.context.replace_mcp_snapshot(&merged);
+                if is_initial_system_tail_freeze {
+                    prepared.context.replace_mcp_snapshot(&merged);
+                    let merged_mcp_prompt = merged.instructions_prompt();
+                    if let Ok(mut tails) = frozen_tails_handle.lock()
+                        && let Some(entry) = tails.get_mut(&stream_key.session)
+                        && entry.binding_key == frozen_binding_key
+                    {
+                        entry.mcp = merged_mcp_prompt.clone();
+                        entry.last_announced_mcp = merged_mcp_prompt;
+                    }
+                }
                 executor.set_mcp_snapshot(merged);
             }
         }
@@ -1122,29 +1151,37 @@ pub(super) fn resolve_frozen_system_tail(
     Option<String>,
     Vec<String>,
     crate::app::state::lx::chat::FrozenSystemTail,
+    bool,
 ) {
     if let Some(prev) = existing
         && prev.binding_key == binding_key
     {
         let mut next = prev.clone();
         let mut tail_updates = Vec::new();
-        if live_instructions != next.instructions
-            && live_instructions != next.last_announced_instructions
-        {
-            if let Some(ref updated) = live_instructions {
-                tail_updates.push(format!("Updated project instructions:\n{updated}"));
+        if live_instructions != next.last_announced_instructions {
+            match live_instructions {
+                Some(ref updated) => {
+                    tail_updates.push(format!("Updated project instructions:\n{updated}"));
+                }
+                None => tail_updates.push("Project instructions cleared.".to_string()),
             }
             next.last_announced_instructions = live_instructions;
         }
-        if live_skills != next.skills && live_skills != next.last_announced_skills {
-            if let Some(ref updated) = live_skills {
-                tail_updates.push(format!("Updated skills catalog:\n{updated}"));
+        if live_skills != next.last_announced_skills {
+            match live_skills {
+                Some(ref updated) => {
+                    tail_updates.push(format!("Updated skills catalog:\n{updated}"));
+                }
+                None => tail_updates.push("Skills catalog cleared.".to_string()),
             }
             next.last_announced_skills = live_skills;
         }
-        if live_mcp != next.mcp && live_mcp != next.last_announced_mcp {
-            if let Some(ref updated) = live_mcp {
-                tail_updates.push(format!("Updated MCP instructions:\n{updated}"));
+        if live_mcp != next.last_announced_mcp {
+            match live_mcp {
+                Some(ref updated) => {
+                    tail_updates.push(format!("Updated MCP instructions:\n{updated}"));
+                }
+                None => tail_updates.push("MCP instructions cleared.".to_string()),
             }
             next.last_announced_mcp = live_mcp;
         }
@@ -1154,6 +1191,7 @@ pub(super) fn resolve_frozen_system_tail(
             next.mcp.clone(),
             tail_updates,
             next,
+            false,
         );
     }
     let frozen = crate::app::state::lx::chat::FrozenSystemTail {
@@ -1165,7 +1203,14 @@ pub(super) fn resolve_frozen_system_tail(
         last_announced_skills: live_skills.clone(),
         last_announced_mcp: live_mcp.clone(),
     };
-    (live_instructions, live_skills, live_mcp, Vec::new(), frozen)
+    (
+        live_instructions,
+        live_skills,
+        live_mcp,
+        Vec::new(),
+        frozen,
+        true,
+    )
 }
 
 /// 将历史消息中的 `@file` 附件、已完成文件工具路径与 `search` 命中文件种子注入 `ReadRegistry`。
@@ -1182,21 +1227,30 @@ fn seed_known_paths_from_history(
     use crate::app::state::{AssistantStepView, ToolDetailView, ToolStatus};
 
     for msg in messages {
-        // 取早于当前消息的最近一次显式目录切换作为本消息起点 cwd，无切换则回退工作区根目录。
+        // 取早于当前消息的最近一次显式目录切换作为本消息起点 cwd；
+        // 若全会话无 `cwd_switches`（含草稿期 `/cd`），沿用 `current_cwd`，否则回退工作区根目录。
         let mut msg_cwd = cwd_switches
             .iter()
             .rfind(|sw| sw.sequence < msg.sequence && !sw.to_cwd.trim().is_empty())
             .map(|sw| std::path::PathBuf::from(&sw.to_cwd))
-            .unwrap_or_else(|| workspace_root.to_path_buf());
+            .unwrap_or_else(|| {
+                if cwd_switches.is_empty() {
+                    current_cwd.to_path_buf()
+                } else {
+                    workspace_root.to_path_buf()
+                }
+            });
         for att in &msg.attachments {
             if let Some(src) = att.source_path.as_deref() {
                 reads.seed_known_path(&msg_cwd, src);
-                if msg_cwd != current_cwd {
-                    reads.seed_known_path(current_cwd, src);
-                }
             }
         }
-        for step in &msg.steps {
+        let mut auto_cd_prev_cwd: std::collections::HashMap<String, std::path::PathBuf> =
+            std::collections::HashMap::new();
+        for idx in msg.display_step_indices() {
+            let Some(step) = msg.steps.get(idx) else {
+                continue;
+            };
             let AssistantStepView::Tool { call, .. } = step else {
                 continue;
             };
@@ -1204,6 +1258,7 @@ fn seed_known_paths_from_history(
                 continue;
             }
             if call.name == "change_directory" {
+                let prev_cwd = msg_cwd.clone();
                 if let Some(result_json) = call.result_json.as_deref()
                     && let Ok(val) = serde_json::from_str::<serde_json::Value>(result_json)
                     && let Some(to) = val.get("to").and_then(serde_json::Value::as_str)
@@ -1219,18 +1274,23 @@ fn seed_known_paths_from_history(
                     msg_cwd = if next.is_absolute() {
                         next.to_path_buf()
                     } else {
-                        msg_cwd.join(next)
+                        crate::platform::sandbox::roots::normalize_path(&msg_cwd.join(next))
                     };
+                }
+                if let Some(parent_cid) =
+                    crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id)
+                {
+                    auto_cd_prev_cwd.insert(parent_cid.to_string(), prev_cwd);
                 }
                 continue;
             }
+            let prev_cwd = auto_cd_prev_cwd.get(&call.call_id);
             let seed = |p: &str| {
                 reads.seed_known_path(&msg_cwd, p);
-                if msg_cwd != workspace_root {
-                    reads.seed_known_path(workspace_root, p);
-                }
-                if msg_cwd != current_cwd && current_cwd != workspace_root {
-                    reads.seed_known_path(current_cwd, p);
+                if let Some(prev) = prev_cwd
+                    && prev != &msg_cwd
+                {
+                    reads.seed_known_path(prev, p);
                 }
             };
             if matches!(

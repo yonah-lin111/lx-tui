@@ -968,17 +968,10 @@ where
         // - 其余调用（含畸形参数调用）走串行分支，畸形调用跳过执行器直接结算工具级失败。
         let mut step_hook_contexts = Vec::new();
         // 同一步内若较早的 `write`/`edit` 触发 `AutoBeforeWrite` 静默切走 `context.cwd`，
-        // 记录 `(old_cwd, new_cwd)` 以重定位同批尚未执行的后续工具相对路径/workdir。
+        // 记录 `(old_cwd, new_cwd)` 以在 `begin_tool` 之后重定位同批尚未执行的后续工具执行副本。
         let mut auto_switched_cwd: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
         let mut remaining = step_calls.into_iter().peekable();
-        while let Some(mut step_call) = remaining.next() {
-            if let Some((ref old_cwd, ref new_cwd)) = auto_switched_cwd {
-                cwd_switch::relocate_sibling_call_after_auto_switch(
-                    &mut step_call.call,
-                    old_cwd,
-                    new_cwd,
-                );
-            }
+        while let Some(step_call) = remaining.next() {
             if *cancel.borrow() {
                 // 未开始的调用：只在库里留下 `cancelled` 记录（pending → cancelled），
                 // **绝不执行**文件 IO，然后停止本轮。
@@ -997,14 +990,7 @@ where
                         .peek()
                         .is_some_and(|next| can_parallel_call(next, executor.mcp_snapshot()))
                 {
-                    if let Some(mut next) = remaining.next() {
-                        if let Some((ref old_cwd, ref new_cwd)) = auto_switched_cwd {
-                            cwd_switch::relocate_sibling_call_after_auto_switch(
-                                &mut next.call,
-                                old_cwd,
-                                new_cwd,
-                            );
-                        }
+                    if let Some(next) = remaining.next() {
                         batch.push(next.call);
                     }
                 }
@@ -1020,6 +1006,9 @@ where
                     &mut context,
                     &executor,
                     batch,
+                    auto_switched_cwd
+                        .as_ref()
+                        .map(|(from, to)| (from.as_path(), to.as_path())),
                     &cancel,
                     &mut step_hook_contexts,
                 )
@@ -1069,6 +1058,10 @@ where
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
                 return interrupted_turn(usage, billing, throughput);
+            }
+            // 仅在 `begin_tool` 以原始参数落库之后重定位执行副本，确保跨轮 DB 回放与内存 `ModelContext` 逐字节一致。
+            if let Some((ref old_cwd, ref new_cwd)) = auto_switched_cwd {
+                cwd_switch::relocate_sibling_call_after_auto_switch(&mut call, old_cwd, new_cwd);
             }
             // 门槛二：running 已推进（事件层在 ack 内完成），此后才允许进入执行或直接结算错误。
             //
@@ -1352,9 +1345,16 @@ where
                     }
                 }
             } else if call.name == "change_directory" {
-                auto_switched_cwd = None;
                 match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {
-                    cwd_switch::ChangeDirectoryStep::Completed(result) => result,
+                    cwd_switch::ChangeDirectoryStep::Completed(result) => {
+                        if matches!(
+                            result,
+                            ToolExecutionResult::ChangeDirectory { changed: true, .. }
+                        ) {
+                            auto_switched_cwd = None;
+                        }
+                        result
+                    }
                     cwd_switch::ChangeDirectoryStep::Cancelled => {
                         let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;

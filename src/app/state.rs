@@ -451,6 +451,16 @@ pub struct AppState {
     pub pending_session_move: Option<PendingSessionMove>,
     /// 独立/嵌套 `lx` 迁移成功后待发往外层 `lx-tui` 的 `OSC 777;lx-open-workspace` 目标路径。
     pub pending_open_workspace_osc: Option<PathBuf>,
+    /// 按 `session_id` 索引的会话级首轮冻结系统提示尾段（`instructions` / `skills` / `mcp`）。
+    ///
+    /// 存于 `AppState` 而非窗格 `LxChat`：在 Daemon 模式下跨空闲虚拟窗格回收持久保留，
+    /// 在 TUI 模式下按 `session_id` 天然隔离 `/resume`、`/fork` 与 `/new`；
+    /// 使用 `Arc<Mutex<_>>` 以便冷启动异步 MCP 预热完成后同步回写首轮基线。
+    pub frozen_system_tails: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, crate::app::state::lx::chat::FrozenSystemTail>,
+        >,
+    >,
     pub run_stats: RunStats,
 }
 
@@ -685,6 +695,9 @@ impl AppState {
             lx_quit_armed_at: None,
             pending_session_move: None,
             pending_open_workspace_osc: None,
+            frozen_system_tails: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
             run_stats: RunStats::default(),
         }
     }

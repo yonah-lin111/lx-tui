@@ -1439,7 +1439,7 @@ fn relocate_sibling_call_rewrites_workdir_and_path_after_auto_switch() {
     let mut read_same = ReadyToolCall {
         call_id: "c4".into(),
         name: "read".into(),
-        arguments_json: r#"{"path":"subrepo/service.py"}"#.into(),
+        arguments_json: r#"{"path":"./subrepo/./service.py"}"#.into(),
         ordinal: 4,
         provider_metadata_json: None,
     };
@@ -1450,4 +1450,57 @@ fn relocate_sibling_call_rewrites_workdir_and_path_after_auto_switch() {
     );
     let v4: serde_json::Value = serde_json::from_str(&read_same.arguments_json).expect("json");
     assert_eq!(v4.get("path").and_then(|v| v.as_str()), Some("service.py"));
+
+    // inspect_command 使用 `cwd` 键（而非 `workdir`）
+    let mut inspect_same = ReadyToolCall {
+        call_id: "c5".into(),
+        name: "inspect_command".into(),
+        arguments_json: r#"{"program":"rg","args":["foo"],"cwd":"subrepo"}"#.into(),
+        ordinal: 5,
+        provider_metadata_json: None,
+    };
+    crate::chat::agent_loop::cwd_switch::relocate_sibling_call_after_auto_switch(
+        &mut inspect_same,
+        old_cwd,
+        new_cwd,
+    );
+    let v5: serde_json::Value = serde_json::from_str(&inspect_same.arguments_json).expect("json");
+    assert!(v5.get("cwd").is_none());
+
+    // 省略缺省 `workdir`/`path` 时应注入原 `old_cwd`，避免静默偏移到 `new_cwd`
+    let mut exec_default = ReadyToolCall {
+        call_id: "c6".into(),
+        name: "exec_command".into(),
+        arguments_json: r#"{"cmd":"cargo test"}"#.into(),
+        ordinal: 6,
+        provider_metadata_json: None,
+    };
+    crate::chat::agent_loop::cwd_switch::relocate_sibling_call_after_auto_switch(
+        &mut exec_default,
+        old_cwd,
+        new_cwd,
+    );
+    let v6: serde_json::Value = serde_json::from_str(&exec_default.arguments_json).expect("json");
+    assert_eq!(
+        v6.get("workdir").and_then(|v| v.as_str()),
+        Some("/tmp/workspace")
+    );
+
+    let mut search_default = ReadyToolCall {
+        call_id: "c7".into(),
+        name: "search".into(),
+        arguments_json: r#"{"pattern":"foo"}"#.into(),
+        ordinal: 7,
+        provider_metadata_json: None,
+    };
+    crate::chat::agent_loop::cwd_switch::relocate_sibling_call_after_auto_switch(
+        &mut search_default,
+        old_cwd,
+        new_cwd,
+    );
+    let v7: serde_json::Value = serde_json::from_str(&search_default.arguments_json).expect("json");
+    assert_eq!(
+        v7.get("path").and_then(|v| v.as_str()),
+        Some("/tmp/workspace")
+    );
 }

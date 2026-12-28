@@ -458,6 +458,17 @@ pub fn set_checkpoints_with_trims(
             views.push(trim);
         }
     }
+    // 同会话重载时保留当前内存态 `AutoInTurn` 卡片，避免轮次结束后刚弹出的卡片瞬时消失。
+    for existing in &target.lx.compact.checkpoints {
+        if matches!(
+            existing.kind,
+            crate::app::state::CompactNoticeKind::AutoInTurn
+        ) && !existing.active
+            && !views.iter().any(|v| v.id == existing.id)
+        {
+            views.push(existing.clone());
+        }
+    }
     views.sort_by(|a, b| {
         a.sequence
             .cmp(&b.sequence)

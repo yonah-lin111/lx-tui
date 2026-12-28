@@ -404,8 +404,6 @@ pub struct LxChat {
     pub session_cost_priced_requests: u64,
     /// 当前会话族按来源（Main / Subagents / BTW）拆分的费用快照。
     pub session_cost_breakdown: crate::db::chat::SessionCostBreakdown,
-    /// 会话首轮冻结的静态系统提示尾段（防止异步 MCP 晚连或切目录触发 `tail_changed` 击穿缓存）。
-    pub frozen_system_tail: Option<FrozenSystemTail>,
 }
 
 pub use crate::ui::style::SESSION_TITLE_PALETTE_COUNT;
@@ -529,7 +527,6 @@ impl LxChat {
             session_cost_total_requests: 0,
             session_cost_priced_requests: 0,
             session_cost_breakdown: crate::db::chat::SessionCostBreakdown::default(),
-            frozen_system_tail: None,
         }
     }
 
@@ -630,7 +627,6 @@ impl LxChat {
         self.report_expand_steps.clear();
         self.hover = None;
         self.plan = None;
-        self.frozen_system_tail = None;
         // 会话解绑：未执行的命令与排队项不得漂移到新会话执行。
         self.pending_shells.clear();
         self.queue.clear();

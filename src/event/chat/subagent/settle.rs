@@ -631,7 +631,7 @@ pub(crate) fn handle_subagent_auto_compact(
                     target.lx.chat.revision = target.lx.chat.revision.max(rev_u64);
                 }
                 if let Some(cp) = persisted_formal.as_ref() {
-                    if revision_ok || !target.lx.compact.checkpoints.iter().any(|c| c.id == cp.id) {
+                    if revision_ok {
                         target
                             .lx
                             .compact

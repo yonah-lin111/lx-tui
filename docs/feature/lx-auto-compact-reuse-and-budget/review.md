@@ -110,3 +110,43 @@
 ### P3-5：`settle.rs` 时间戳与 `db/chat/compact.rs` 幂等字段对齐
 - **关键点**：`src/event/chat/subagent/settle.rs:644-646`、`src/db/chat/compact.rs:373-379`
 - **修复方案**：`settle.rs` 改用 `crate::db::now_ms()`；`commit_completed_prefix_auto_compact` 幂等核对补齐 `existing.model_label == commit.model_label`。
+
+---
+
+## 第二轮 3 路并行代码审查与修复记录（2026-12-28，覆盖 `40fc6f55`–`fb1d4971` 及全分支交互）
+
+### P0（阻断级 — 2 项，均已修复）
+- **P0-1：`replay.rs` 并行批次时间戳判定在生产路径为死代码**（`src/event/chat/stream_start.rs`）
+  - 原因：`view_map.rs` 置 `started_at_ms = 0` / `completed_at_ms = None`，`backfill_db_history_metadata` 未回填这两个字段。
+  - 修复：在 `backfill_db_history_metadata` 回填 `started_at_ms` 与 `completed_at_ms`。
+- **P0-2：`FrozenSystemTail` 在 Daemon 跨轮失效且冷启动 MCP 绕过冻结基线**（`src/app/state.rs`、`src/app/state/lx/chat.rs`、`src/event/chat/stream_start.rs`）
+  - 原因：Daemon 空闲回收虚拟窗格销毁了窗格内 `frozen_system_tail`；首轮异步 `replace_mcp_snapshot` 改写了线缆 `system_prompt` 却未回写冻结基线，导致 Turn 1→2 缓存击穿。
+  - 修复：将 `frozen_system_tails` 上移至 `AppState`（按 `session_id` 索引，64 条上限），首轮冷启动 `replace_mcp_snapshot` 后同步回写 `entry.mcp` 与 `last_announced_mcp`。
+
+### P1（高优先级 — 5 项，均已修复）
+- **P1-1：`AutoBeforeWrite` 兄弟重定位在 `begin_tool` 之前修改 `arguments_json`，破坏跨轮缓存**（`src/chat/agent_loop/mod.rs`、`src/chat/agent_loop/tool_batch.rs`）
+  - 修复：先以原始参数完成 `begin_tool` 落库与取消检查，再仅对执行副本调用 `relocate_sibling_call_after_auto_switch`。
+- **P1-2：`inspect_command` 重定位 JSON 键名错用 `"workdir"`**（`src/chat/agent_loop/cwd_switch.rs`）
+  - 修复：拆分 `"inspect_command" => "cwd"`。
+- **P1-3：`AutoInTurn` 卡片在轮次结束后重载时瞬时消失**（`src/app/update/chat/session.rs`、`src/app/update/chat/compact.rs`）
+  - 修复：仅 `session_changed` 时重置 `compact`；`set_checkpoints_with_trims` 保留同会话非激活 `AutoInTurn` 卡片。
+- **P1-4：同窗格切会话可能泄漏 `FrozenSystemTail`**
+  - 修复：随 P0-2 按 `session_id` 索引天然隔离。
+- **P1-5：`started_at_ms > prev_end` 会误拆同一步内超 4 并发或串行工具批次**（`src/chat/context/replay.rs`）
+  - 修复：引入 `INTER_STEP_TOOL_GAP_MS = 250` 区分同一步毫秒级衔接与跨步 LLM RTT。
+
+### P2（中优先级 — 7 项，均已修复）
+- **P2-1**：`AutoBeforeWrite` 后缺省 `workdir`/`cwd`/`path` 静默偏移到 `new_cwd` → 执行副本缺省字段注入归一化 `old_cwd`。
+- **P2-2**：`change_directory` 无条件清空 `auto_switched_cwd` 且遗漏 `change_directory`/`hybrid_agent`/`local_image` → 仅 `changed: true` 时清零并补齐重定位。
+- **P2-3**：`MarkToolsContextCleared` SSE 广播缺子代理与 `ui_changed` 守卫且按时间戳模糊匹配 → 补齐守卫并按精确 ID `trim-{cleared_at_ms}` 匹配（`src/daemon/coordinator/engine.rs`）。
+- **P2-4**：过期 `CompactNoticeUpdated` / `settle.rs` 可能复活已回滚检查点 → 严格按 `revision_ok` 丢弃过期更新（`src/app/update/chat/daemon.rs`、`src/event/chat/subagent/settle.rs`）。
+- **P2-5**：`seed_known_paths_from_history` 未按 `display_step_indices()` 处理 `auto-cd` 顺序且盲播多目录 → 按显示逻辑序遍历并追踪 `auto_cd_prev_cwd` 与草稿期 `/cd`。
+- **P2-6**：空未签名 `text` 分段误拆工具批次 → 仅非空或带签名时冲刷（`src/chat/context/replay.rs`）。
+- **P2-7**：`resolve_frozen_system_tail` 漏报回退基线与 `Some→None` 清空 → 统一以 `live != next.last_announced_*` 判定并输出清理提示。
+
+### P3（低优先级 — 5 项，均已修复）
+- 窄屏 Style A 折叠卡严格 1 行省略截断（`src/ui/main_content/lx/history/system_event.rs`）；
+- `estimate_suffix_plus_worst_summary_tokens` 对齐 `resolve_system_prompt()` 与 `tools_explicitly_disabled`（`src/chat/agent_loop/auto_compact.rs`）；
+- `format_compact_tokens` 使用 `saturating_add(50_000)`（`src/app/state/lx/compact.rs`）；
+- `clean_lexical_path` 折叠 `.`/`..` 组件（`src/chat/agent_loop/cwd_switch.rs`）；
+- `change_directory` 提示词与工具描述补充 `inspect_command(cwd=...)`（`src/chat/prompt.rs`、`src/chat/tools/schema.rs`）。

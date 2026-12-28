@@ -1172,14 +1172,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     if let Some(rev) = revision {
                         target.lx.chat.revision = target.lx.chat.revision.max(rev);
                     }
-                    if revision_ok
-                        || !target
-                            .lx
-                            .compact
-                            .checkpoints
-                            .iter()
-                            .any(|c| c.id == notice.id)
-                    {
+                    if revision_ok {
                         if clear_context_tokens {
                             target.lx.chat.context_tokens = None;
                         }

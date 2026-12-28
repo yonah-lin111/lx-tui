@@ -38,6 +38,7 @@ pub(super) async fn execute_batch<H, E>(
     context: &mut ModelContext,
     executor: &E,
     calls: Vec<(ReadyToolCall, bool)>,
+    auto_switched_cwd: Option<(&Path, &Path)>,
     cancel: &watch::Receiver<bool>,
     pending_contexts: &mut Vec<crate::chat::hooks::HookContextPayload>,
 ) -> BatchOutcome
@@ -50,7 +51,7 @@ where
     let purpose = context.request.purpose;
 
     // 1) 全部先 begin：任何一个失败都要把已 begin 的票据结算掉，不能留下 pending 行。
-    //    Begin 不能并发：事件层按消息内 `MAX(position)+1` 分配工具位置。
+    //    Begin 保持模型原始 `arguments_json` 入库（与 `ModelContext` 逐字节一致，不破坏跨轮缓存）。
     let mut begun = Vec::with_capacity(calls.len());
     for (call, allowed) in calls {
         match host.begin_tool(call.clone()).await {
@@ -66,6 +67,11 @@ where
         // 已入库 pending 但尚未执行：全部按 cancelled 结算，零 IO。
         cancel_tickets(host, begun.into_iter().map(|(_, ticket, _)| ticket)).await;
         return BatchOutcome::Interrupted;
+    }
+    if let Some((old_cwd, new_cwd)) = auto_switched_cwd {
+        for (call, _, _) in &mut begun {
+            super::cwd_switch::relocate_sibling_call_after_auto_switch(call, old_cwd, new_cwd);
+        }
     }
 
     // 1.5) 先做参数级准入闸门检查，再跑 PreToolUse Hook；Hook 改写参数后再次重判。
