@@ -147,6 +147,7 @@ pub(super) fn start_stream(
         config_root_for_hook,
         prev_turn_finished_at_ms,
         completed_prefix_plan,
+        next_frozen_system_tail,
     ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
@@ -390,6 +391,28 @@ pub(super) fn start_stream(
             model: frozen.model.clone(),
             variant: frozen.variant.clone(),
         };
+        let binding_key = (
+            frozen.provider.clone(),
+            frozen.model.clone(),
+            frozen.variant.clone(),
+            pane_active_cp_id.clone(),
+        );
+        let (
+            effective_instructions,
+            effective_skills,
+            effective_mcp_prompt,
+            system_tail_updates,
+            next_frozen_system_tail,
+        ) = resolve_frozen_system_tail(
+            pane.lx.chat.frozen_system_tail.as_ref(),
+            binding_key,
+            instructions,
+            skills,
+            mcp_prompt,
+        );
+        for update_text in &system_tail_updates {
+            append_summary(&mut summary, update_text);
+        }
         let mut assembled = context::assemble(&AssemblyInput {
             messages: &db_messages,
             draft: &draft_text,
@@ -401,9 +424,9 @@ pub(super) fn start_stream(
             compact: compact.as_ref(),
             model_identity: Some(&model_identity),
             environment: Some(&environment),
-            instructions: instructions.as_deref(),
-            skills: skills.as_deref(),
-            mcp: mcp_prompt.as_deref(),
+            instructions: effective_instructions.as_deref(),
+            skills: effective_skills.as_deref(),
+            mcp: effective_mcp_prompt.as_deref(),
             model_switches: &model_switches,
             permission_switches: &permission_switches,
             cwd_switches: &cwd_switches,
@@ -506,8 +529,12 @@ pub(super) fn start_stream(
             config_root,
             prev_turn_finished_at_ms,
             completed_prefix_plan,
+            next_frozen_system_tail,
         )
     };
+    if let Some(pane) = state.pane_mut_anywhere(key.pane) {
+        pane.lx.chat.frozen_system_tail = Some(next_frozen_system_tail);
+    }
     state
         .agents_md_inventory
         .insert(workspace_root, agents_md_count);
@@ -1078,6 +1105,67 @@ pub(super) fn validate_pane_active_cwd(
         ),
     );
     true
+}
+
+/// 冻结会话首轮静态系统提示尾段（`instructions` / `skills` / `mcp`）；
+/// 后续轮次在相同 `(provider, model, variant, active_checkpoint_id)` 下沿用冻结基线，
+/// 将任何增量变化（如异步 MCP 晚连或切目录新规则）作为尾部摘要追尾，避免 `tail_changed` 击穿缓存。
+pub(super) fn resolve_frozen_system_tail(
+    existing: Option<&crate::app::state::lx::chat::FrozenSystemTail>,
+    binding_key: (String, String, Option<String>, Option<String>),
+    live_instructions: Option<String>,
+    live_skills: Option<String>,
+    live_mcp: Option<String>,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    crate::app::state::lx::chat::FrozenSystemTail,
+) {
+    if let Some(prev) = existing
+        && prev.binding_key == binding_key
+    {
+        let mut next = prev.clone();
+        let mut tail_updates = Vec::new();
+        if live_instructions != next.instructions
+            && live_instructions != next.last_announced_instructions
+        {
+            if let Some(ref updated) = live_instructions {
+                tail_updates.push(format!("Updated project instructions:\n{updated}"));
+            }
+            next.last_announced_instructions = live_instructions;
+        }
+        if live_skills != next.skills && live_skills != next.last_announced_skills {
+            if let Some(ref updated) = live_skills {
+                tail_updates.push(format!("Updated skills catalog:\n{updated}"));
+            }
+            next.last_announced_skills = live_skills;
+        }
+        if live_mcp != next.mcp && live_mcp != next.last_announced_mcp {
+            if let Some(ref updated) = live_mcp {
+                tail_updates.push(format!("Updated MCP instructions:\n{updated}"));
+            }
+            next.last_announced_mcp = live_mcp;
+        }
+        return (
+            next.instructions.clone(),
+            next.skills.clone(),
+            next.mcp.clone(),
+            tail_updates,
+            next,
+        );
+    }
+    let frozen = crate::app::state::lx::chat::FrozenSystemTail {
+        binding_key,
+        instructions: live_instructions.clone(),
+        skills: live_skills.clone(),
+        mcp: live_mcp.clone(),
+        last_announced_instructions: live_instructions.clone(),
+        last_announced_skills: live_skills.clone(),
+        last_announced_mcp: live_mcp.clone(),
+    };
+    (live_instructions, live_skills, live_mcp, Vec::new(), frozen)
 }
 
 /// 将历史消息中的 `@file` 附件、已完成文件工具路径与 `search` 命中文件种子注入 `ReadRegistry`。

@@ -265,6 +265,23 @@ impl From<&crate::db::chat::StandaloneContextInjectionRecord> for StandaloneCont
 }
 
 /// 单窗格的聊天状态：会话引用、历史视图与请求状态机。
+/// 会话首轮冻结的静态系统提示尾段（`instructions` / `skills` / `mcp`）。
+///
+/// 后续轮次沿用此基线维持 Prompt Cache 前缀逐字节一致；若中途有新连上的 MCP 或新目录指引变化，
+/// 仅将增量更新追加到对话尾部 `<turn_context>`，绝不改写开头 `system_prompt`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrozenSystemTail {
+    /// 绑定键：`(provider, model, variant, active_checkpoint_id)`；切换模型或新检查点生效时重新冻结。
+    pub binding_key: (String, String, Option<String>, Option<String>),
+    pub instructions: Option<String>,
+    pub skills: Option<String>,
+    pub mcp: Option<String>,
+    pub last_announced_instructions: Option<String>,
+    pub last_announced_skills: Option<String>,
+    pub last_announced_mcp: Option<String>,
+}
+
+/// 当前会话族按来源（Main / Subagents / BTW）拆分的费用快照。
 #[derive(Debug, Clone)]
 pub struct LxChat {
     /// 绑定的会话 external id；None 为尚未发送的空白草稿（不写库）。
@@ -387,6 +404,8 @@ pub struct LxChat {
     pub session_cost_priced_requests: u64,
     /// 当前会话族按来源（Main / Subagents / BTW）拆分的费用快照。
     pub session_cost_breakdown: crate::db::chat::SessionCostBreakdown,
+    /// 会话首轮冻结的静态系统提示尾段（防止异步 MCP 晚连或切目录触发 `tail_changed` 击穿缓存）。
+    pub frozen_system_tail: Option<FrozenSystemTail>,
 }
 
 pub use crate::ui::style::SESSION_TITLE_PALETTE_COUNT;
@@ -510,6 +529,7 @@ impl LxChat {
             session_cost_total_requests: 0,
             session_cost_priced_requests: 0,
             session_cost_breakdown: crate::db::chat::SessionCostBreakdown::default(),
+            frozen_system_tail: None,
         }
     }
 
@@ -610,6 +630,7 @@ impl LxChat {
         self.report_expand_steps.clear();
         self.hover = None;
         self.plan = None;
+        self.frozen_system_tail = None;
         // 会话解绑：未执行的命令与排队项不得漂移到新会话执行。
         self.pending_shells.clear();
         self.queue.clear();
