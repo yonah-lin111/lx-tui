@@ -428,10 +428,12 @@ fn rewind_restores_active_cwd_switches_and_clears_approved_external_dirs() {
     state.effects.push(Effect::LoadChatSession {
         pane: pane1,
         session_id: turn1.session_id.clone(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     state.effects.push(Effect::LoadChatSession {
         pane: pane2,
         session_id: turn1.session_id.clone(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     let mut mut_persistence = Persistence::with_database(fixture.reopen());
     mut_persistence.pump(&mut state);
@@ -1317,6 +1319,7 @@ fn rewind_revert_only_preserves_approved_external_dirs() {
     state.effects.push(Effect::LoadChatSession {
         pane,
         session_id: turn1.session_id.clone(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     let mut mut_persistence = Persistence::with_database(fixture.reopen());
     mut_persistence.pump(&mut state);

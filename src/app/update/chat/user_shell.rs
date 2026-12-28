@@ -188,6 +188,7 @@ fn submit(state: &mut AppState, pane: PaneId, frozen_cwd: Option<PathBuf>) -> bo
         );
         return true;
     };
+    let user_initiated = frozen_cwd.is_none();
     let Some(cwd) = frozen_cwd.or_else(|| state.session_cwd_for_pane(pane)) else {
         show_lx_hint(state, pane, InputHintLevel::Error, text::LX_SHELL_NO_CWD);
         return true;
@@ -197,6 +198,9 @@ fn submit(state: &mut AppState, pane: PaneId, frozen_cwd: Option<PathBuf>) -> bo
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    if user_initiated {
+        target.lx.chat.snap_follow_bottom();
+    }
     target.lx.chat.generation_counter = generation;
     target.lx.chat.pending_shells.push(PendingShell {
         generation,
@@ -374,7 +378,6 @@ pub fn on_user_shell_begun(
         decode_ms: None,
         turn_context: None,
     });
-    target.lx.chat.snap_follow_bottom();
     if !had_session {
         crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
     }
@@ -568,7 +571,7 @@ pub(super) fn drain_queue(state: &mut AppState, pane: PaneId) -> bool {
             if let Some(target) = state.pane_mut_anywhere(pane) {
                 target.lx.import_full_text(&draft);
             }
-            super::try_send(state, pane);
+            super::try_send_queued(state, pane);
         }
     }
     true

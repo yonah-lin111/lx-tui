@@ -70,6 +70,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                     });
                 } else if is_native {
                     if locally_streaming {
+                        let mut expected_generation = 0;
                         if let Some(target) = state.pane_mut_anywhere(pane) {
                             target.lx.chat.request = RequestState::Idle;
                             target.lx.chat.committing_spans.clear();
@@ -77,10 +78,15 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                             target.lx.chat.clear_turn_loading_state();
                             target.lx.approvals.clear();
                             target.lx.clear_sync_asks();
+                            expected_generation = target.lx.chat.generation_counter;
                         }
                         state.effects.push(Effect::LoadChatSession {
                             pane,
                             session_id: sid.clone(),
+                            intent: crate::app::effects::LoadChatIntent::Reconcile {
+                                expected_generation,
+                                min_revision: None,
+                            },
                         });
                         queued_full_load = true;
                         crate::app::update::mark_pane_layout_dirty(state, pane);
@@ -278,12 +284,12 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                     .min(target.lx.chat.pending_steers.len());
                 target.lx.chat.promoting_steers = 0;
             } else {
-                // 主动发送：仅当输入仍为冻结草稿时清空（保护提交期间新编辑草稿），退浏览态并强制跟底。
+                // 主动发送：仅当输入仍为冻结草稿时清空（保护提交期间新编辑草稿）并退浏览态。
+                // 主动发送已在提交时贴底一次；若用户在等待 ACK 期间上翻阅读，ACK 不得抢回视口。
                 if target.lx.input.trim() == frozen_draft.trim() {
                     target.lx.clear();
                 }
                 target.lx.end_history_browse();
-                target.lx.chat.snap_follow_bottom();
             }
             let _ = ensure_turn_messages_ordered(
                 &mut target.lx.chat.messages,
@@ -1083,6 +1089,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
         }
         DaemonEvent::SessionExecutionSettled {
             session_id,
+            generation,
             assistant_message_id,
             status,
             error_code,
@@ -1093,8 +1100,68 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             revision,
             ..
         } => {
-            state.daemon.active_sessions.remove(&session_id);
-            for pane in panes_bound_to_session(state, &session_id) {
+            let active_is_newer = state
+                .daemon
+                .active_sessions
+                .get(&session_id)
+                .is_some_and(|summary| generation > 0 && summary.generation > generation);
+            let bound_panes = panes_bound_to_session(state, &session_id);
+            let any_pane_on_newer_turn = bound_panes.iter().any(|pane| {
+                state
+                    .pane_anywhere(*pane)
+                    .is_some_and(|target| match &target.lx.chat.request {
+                        RequestState::Committing { .. } => true,
+                        RequestState::Streaming { assistant_id, .. } => {
+                            assistant_id != &assistant_message_id
+                        }
+                        RequestState::Idle | RequestState::Finishing { .. } => false,
+                    })
+            });
+            if !active_is_newer && !any_pane_on_newer_turn {
+                state.daemon.active_sessions.remove(&session_id);
+            }
+            for pane in bound_panes {
+                let pane_on_newer_turn =
+                    state
+                        .pane_anywhere(pane)
+                        .is_some_and(|target| match &target.lx.chat.request {
+                            RequestState::Committing { .. } => true,
+                            RequestState::Streaming { assistant_id, .. } => {
+                                assistant_id != &assistant_message_id
+                            }
+                            RequestState::Idle | RequestState::Finishing { .. } => false,
+                        });
+                if active_is_newer || pane_on_newer_turn {
+                    // 迟到的旧终态：至多补齐已结束旧消息的元数据，绝不结算/清理新轮次。
+                    if let Some(target) = state.pane_mut_anywhere(pane)
+                        && let Some(msg) = target
+                            .lx
+                            .chat
+                            .messages
+                            .iter_mut()
+                            .find(|m| m.id == assistant_message_id)
+                    {
+                        close_prior_open_reasoning(&mut msg.steps, i64::MAX, env.timestamp_ms);
+                        msg.status = status.clone();
+                        msg.error_code = error_code.clone();
+                        if input_tokens.is_some() {
+                            msg.input_tokens = input_tokens;
+                        }
+                        if output_tokens.is_some() {
+                            msg.output_tokens = output_tokens;
+                        }
+                        if cache_read_tokens.is_some() {
+                            msg.cache_read_tokens = cache_read_tokens;
+                        }
+                        if duration_ms.is_some() {
+                            msg.duration_ms = duration_ms;
+                        }
+                        target.lx.chat.recompute_context_tokens(&target.lx.compact);
+                        crate::app::update::mark_pane_layout_dirty(state, pane);
+                    }
+                    continue;
+                }
+                let mut expected_generation = 0;
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     if let Some(msg) = target
                         .lx
@@ -1131,6 +1198,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
                     }
                     target.lx.chat.recompute_context_tokens(&target.lx.compact);
+                    expected_generation = target.lx.chat.generation_counter;
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 let blocked_by_shell = state
@@ -1145,11 +1213,17 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     false
                 };
                 super::refresh_lx_status(state, pane);
-                // 轮次落库完成后静默重载一次完整 DB 历史，确保多终端富工具卡片/文件 diff/用量完全一致。
+                // 轮次落库完成后静默对账一次完整 DB 历史，确保多终端富工具卡片/文件 diff/用量完全一致，
+                // 同时保留用户当前的阅读位置、展开态、选区与草稿队列。
                 if !promoted {
+                    let min_revision = (revision > 0).then(|| u64::try_from(revision).unwrap_or(0));
                     state.effects.push(Effect::LoadChatSession {
                         pane,
                         session_id: session_id.clone(),
+                        intent: crate::app::effects::LoadChatIntent::Reconcile {
+                            expected_generation,
+                            min_revision,
+                        },
                     });
                 }
             }

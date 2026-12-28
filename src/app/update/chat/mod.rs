@@ -174,7 +174,7 @@ pub use rewind::{
 pub(crate) use session::show_lx_hint;
 pub use session::{
     delete_session, new_session, on_history_listed, on_session_deleted, on_session_loaded,
-    on_session_loaded_full, rename_session, resume_session,
+    on_session_loaded_full, on_session_loaded_with_intent, rename_session, resume_session,
 };
 #[cfg(test)]
 pub(crate) use slash::finish_model_selection;
@@ -245,7 +245,12 @@ pub use web_report::on_web_report_finished;
 ///
 /// 返回是否产生状态变化。DB ack 成功后才清草稿；失败保留草稿可重试。
 pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
-    try_send_internal(state, pane, None, true)
+    try_send_internal(state, pane, None, true, true)
+}
+
+/// 供排队出队（`user_shell::drain_queue`）使用：后台自动发送下一条聊天，不抢走用户阅读视口。
+pub(super) fn try_send_queued(state: &mut AppState, pane: PaneId) -> bool {
+    try_send_internal(state, pane, None, true, false)
 }
 
 /// 供共享 Daemon 无头引擎使用：携带客户端已准备好的附件列表提交本轮对话，
@@ -260,12 +265,13 @@ pub(crate) fn try_send_with_prebuilt_attachments(
         pane,
         (!prebuilt.is_empty()).then_some(prebuilt),
         true,
+        false,
     )
 }
 
 /// 供合成唤醒/汇报轮使用（如 Preview 提交结果）：提交轮次但不写入全局 `prompt_history`。
 pub(crate) fn try_send_synthetic(state: &mut AppState, pane: PaneId) -> bool {
-    try_send_internal(state, pane, None, false)
+    try_send_internal(state, pane, None, false, false)
 }
 
 /// 供合成唤醒/汇报轮使用（携带预构建附件）：提交轮次但不写入全局 `prompt_history`。
@@ -279,6 +285,7 @@ pub(crate) fn try_send_synthetic_with_prebuilt_attachments(
         pane,
         (!prebuilt.is_empty()).then_some(prebuilt),
         false,
+        false,
     )
 }
 
@@ -287,6 +294,7 @@ fn try_send_internal(
     pane: PaneId,
     prebuilt_attachments: Option<Vec<crate::db::chat::MessageAttachmentInput>>,
     record_history: bool,
+    user_initiated: bool,
 ) -> bool {
     // shell 分派必须早于入口/模型/busy 检查：本地命令不需要模型，模型忙时照常执行。
     if user_shell::try_submit_user_shell(state, pane) {
@@ -490,7 +498,9 @@ fn try_send_internal(
     )
     .map(|entry| entry.spans)
     .unwrap_or_default();
-    target.lx.chat.snap_follow_bottom();
+    if user_initiated {
+        target.lx.chat.snap_follow_bottom();
+    }
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: draft.clone(),
@@ -665,7 +675,7 @@ pub fn on_turn_committed(
         .lx
         .chat
         .set_message_time(&committed.assistant_message_id, committed.created_at_ms);
-    target.lx.chat.snap_follow_bottom();
+    // 主动发送已在提交时贴底一次；若用户在等待 DB ACK 期间上翻，ACK 不得抢回视口。
     // 新轮从空聚合槽开始：上一轮终态若被丢弃，不能把旧 usage 带进第一次采样。
     target.lx.chat.reset_step_usage();
     let key = RequestKey {

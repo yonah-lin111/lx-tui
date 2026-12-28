@@ -173,7 +173,6 @@ fn revert_model_switch(
                     ) {
                         target.lx.slash = None;
                     }
-                    target.lx.chat.follow_bottom = true;
                 }
                 crate::app::update::refresh_lx_status(state, pane);
             }
@@ -236,7 +235,6 @@ fn delete_recap(
                     ) {
                         target.lx.slash = None;
                     }
-                    target.lx.chat.follow_bottom = true;
                 }
                 crate::app::update::refresh_lx_status(state, pane);
             }
@@ -298,7 +296,6 @@ fn delete_usage_card(
                     ) {
                         target.lx.slash = None;
                     }
-                    target.lx.chat.follow_bottom = true;
                 }
                 crate::app::update::refresh_lx_status(state, pane);
             }
@@ -360,7 +357,6 @@ fn delete_user_shell(
                     ) {
                         target.lx.slash = None;
                     }
-                    target.lx.chat.follow_bottom = true;
                 }
                 crate::app::update::refresh_lx_status(state, pane);
             }

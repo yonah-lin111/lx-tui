@@ -194,6 +194,7 @@ fn lazy_load_of_deleted_native_session_silently_falls_back_to_blank() {
         .push(crate::app::effects::Effect::LoadChatSession {
             pane: pane_id,
             session_id: "deleted-session-id".to_string(),
+            intent: crate::app::effects::LoadChatIntent::Open,
         });
     persistence.pump(&mut state);
 

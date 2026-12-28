@@ -52,6 +52,43 @@ impl Persistence {
         workspace: &Path,
         session_id: &str,
     ) -> bool {
+        self.load_chat_session_into_pane_with_intent(
+            state,
+            pane,
+            workspace,
+            session_id,
+            &crate::app::effects::LoadChatIntent::Open,
+        )
+    }
+
+    /// 按意图装载会话到窗格：`Open` 重置窗格；`Reconcile` 在加载前后校验绑定、代次与修订，
+    /// 过期或被拒时立即返回 `false`，绝不继续覆盖工作模式、沙箱、标题或派发派生效应。
+    pub(crate) fn load_chat_session_into_pane_with_intent(
+        &self,
+        state: &mut AppState,
+        pane: crate::tiling::PaneId,
+        workspace: &Path,
+        session_id: &str,
+        intent: &crate::app::effects::LoadChatIntent,
+    ) -> bool {
+        let is_reconcile = matches!(
+            intent,
+            crate::app::effects::LoadChatIntent::Reconcile { .. }
+        );
+        if let crate::app::effects::LoadChatIntent::Reconcile {
+            expected_generation,
+            ..
+        } = intent
+        {
+            let still_valid = state.pane_anywhere(pane).is_some_and(|target| {
+                target.lx.chat.session_id.as_deref() == Some(session_id)
+                    && target.lx.chat.generation_counter == *expected_generation
+                    && !target.lx.chat.request.is_busy()
+            });
+            if !still_valid {
+                return false;
+            }
+        }
         let _ = self.with_db(|db| db.ensure_workspace(workspace));
         let is_lazy_restore = state.pane_anywhere(pane).is_some_and(|target| {
             target.lx.chat.session_id.as_deref() == Some(session_id)
@@ -172,51 +209,54 @@ impl Persistence {
         let entry_changed = state
             .pane_anywhere(pane)
             .is_some_and(|target| target.lx.entry != target_entry);
-        let changed = update::on_session_loaded_full(
-            state, pane, session_id, &messages, &notices, revision, selection,
+        let changed = update::on_session_loaded_with_intent(
+            state, pane, session_id, &messages, &notices, revision, selection, intent,
         );
-        if changed {
-            state.run_stats.record_touched_session(session_id);
+        if !changed {
+            // 内层拒绝（例如静默对账过期、窗格已切换或同会话忙碌）：立即终止，
+            // 绝不继续覆盖入口、工作模式、沙箱、标题、费用或派发外部代理/子代理加载效应。
+            return false;
         }
-        let family_breakdown = if changed {
-            self.with_db(|db| db.session_family_cost_breakdown(session_id))
-        } else {
-            None
-        };
+        state.run_stats.record_touched_session(session_id);
+        let family_breakdown = self.with_db(|db| db.session_family_cost_breakdown(session_id));
         if let Some(target) = state.pane_mut_anywhere(pane) {
             if let Some(breakdown) = family_breakdown {
                 target.lx.chat.set_session_cost_breakdown(breakdown);
             }
-            target.lx.entry = target_entry;
-            if !target_entry.is_hybrid() {
-                if target.lx.mention_tab() == crate::app::prompt::MentionTab::External {
-                    target
-                        .lx
-                        .mention_force_tab(crate::app::prompt::MentionTab::Files);
-                }
-                if let Some(task) = target.lx.task.as_mut()
-                    && task.tab == crate::app::state::TaskTab::External
-                {
-                    task.select_tab(crate::app::state::TaskTab::Processes);
+            if !is_reconcile {
+                target.lx.entry = target_entry;
+                if !target_entry.is_hybrid() {
+                    if target.lx.mention_tab() == crate::app::prompt::MentionTab::External {
+                        target
+                            .lx
+                            .mention_force_tab(crate::app::prompt::MentionTab::Files);
+                    }
+                    if let Some(task) = target.lx.task.as_mut()
+                        && task.tab == crate::app::state::TaskTab::External
+                    {
+                        task.select_tab(crate::app::state::TaskTab::Processes);
+                    }
                 }
             }
         }
-        if let Some(old_session) = old_hybrid_session {
-            state.effects.push(Effect::CancelExternalAgents {
-                pane: Some(pane),
-                session_id: old_session,
-                agent_id: None,
-            });
-        }
-        if target_entry.is_hybrid() {
-            state.effects.push(Effect::LoadExternalAgents {
-                pane,
-                session_id: session_id.to_string(),
-            });
-        }
-        if entry_changed {
-            update::refresh_lx_status(state, pane);
-            update::mark_pane_layout_dirty(state, pane);
+        if !is_reconcile {
+            if let Some(old_session) = old_hybrid_session {
+                state.effects.push(Effect::CancelExternalAgents {
+                    pane: Some(pane),
+                    session_id: old_session,
+                    agent_id: None,
+                });
+            }
+            if target_entry.is_hybrid() {
+                state.effects.push(Effect::LoadExternalAgents {
+                    pane,
+                    session_id: session_id.to_string(),
+                });
+            }
+            if entry_changed {
+                update::refresh_lx_status(state, pane);
+                update::mark_pane_layout_dirty(state, pane);
+            }
         }
         // 恢复会话的工作模式（Build / Plan）、单调 epoch、绑定文档与待审提案；
         // 读取失败或未知枚举时保守保持 Plan，绝不默认放行 Build。
@@ -228,7 +268,7 @@ impl Persistence {
                 target.lx.pending_build_review = work_mode_state.pending_review;
                 target.lx.superseded_build_review_title = None;
             }
-        } else if let Some(target) = state.pane_mut_anywhere(pane) {
+        } else if !is_reconcile && let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.work_mode = crate::chat::work_mode::WorkMode::Plan;
             target.lx.pending_build_review = None;
             target.lx.superseded_build_review_title = None;
@@ -246,11 +286,13 @@ impl Persistence {
         }
         let sandbox_rules_changed = update::set_sandbox_rules(state, pane, &sandbox_rules);
         // 恢复会话后立即列出子 agent：回投后填充 `pane.lx.agents.runs`，
-        // 并把其中 `running` / `idle` / `blocked` 的实例同步进 `@` 面板。
-        state.effects.push(Effect::ListSubagents {
-            pane,
-            parent_session: session_id.to_string(),
-        });
+        // 并把其中 `running` / `idle` / `blocked` 的实例同步进 `@` 面板（仅显式打开时派发）。
+        if !is_reconcile {
+            state.effects.push(Effect::ListSubagents {
+                pane,
+                parent_session: session_id.to_string(),
+            });
+        }
         let title_changed = state
             .pane_mut_anywhere(pane)
             .is_some_and(|target| target.lx.chat.set_session_title(session_title));

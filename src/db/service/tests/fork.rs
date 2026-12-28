@@ -54,6 +54,7 @@ fn load_session(service: &mut Persistence, state: &mut AppState, session_id: &st
     state.effects.push(Effect::LoadChatSession {
         pane,
         session_id: session_id.to_string(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     service.pump(state);
     assert_eq!(

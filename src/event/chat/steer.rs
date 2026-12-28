@@ -204,7 +204,6 @@ fn deliver_background_report_steer(
     target.lx.chat.turn_elapsed_ms = Some(0);
     target.lx.chat.reset_loading_display();
     target.lx.chat.stop_armed_at = None;
-    target.lx.chat.snap_follow_bottom();
     target.lx.chat.reset_step_usage();
     let pane = key.pane;
     target.lx.chat.request = RequestState::Streaming {
@@ -393,7 +392,6 @@ fn deliver_async_answer_steer(
     target.lx.chat.turn_elapsed_ms = Some(0);
     target.lx.chat.reset_loading_display();
     target.lx.chat.stop_armed_at = None;
-    target.lx.chat.snap_follow_bottom();
     target.lx.chat.reset_step_usage();
     let pane = key.pane;
     target.lx.chat.request = RequestState::Streaming {
@@ -677,7 +675,6 @@ pub(crate) fn deliver_with_stats(
     target.lx.chat.reset_loading_display();
     target.lx.chat.stop_armed_at = None;
     target.lx.chat.main_stopped = false;
-    target.lx.chat.snap_follow_bottom();
     target.lx.chat.reset_step_usage();
     target.lx.chat.request = RequestState::Streaming {
         key: key.clone(),

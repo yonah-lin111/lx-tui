@@ -632,7 +632,6 @@ pub fn on_async_answer_committed(
         decode_ms: None,
         turn_context: None,
     });
-    target.lx.chat.follow_bottom = true;
     target.lx.chat.clear_retry();
     target.lx.chat.generation_counter = target.lx.chat.generation_counter.wrapping_add(1);
     let key = crate::app::state::RequestKey {
@@ -738,7 +737,6 @@ pub fn on_report_batch_committed(
         decode_ms: None,
         turn_context: None,
     });
-    target.lx.chat.follow_bottom = true;
     target.lx.chat.clear_retry();
     // 报告轮也需要独立代次：迟到增量/取消按 key 精确匹配。
     target.lx.chat.generation_counter = target.lx.chat.generation_counter.wrapping_add(1);

@@ -9,6 +9,20 @@ pub use requests::*;
 
 use super::trust::TrustTrigger;
 
+/// 会话加载意图：区分显式打开（重置窗格并跟底）与后台静默对账（保留阅读位置与在途输入）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadChatIntent {
+    /// 用户显式打开（`/resume`、`/fork`、延迟恢复首次加载等）：重置视图并跟随底部。
+    Open,
+    /// 后台静默对账（Daemon 结算或断线重连补偿）：校验绑定/代次/修订后仅合并持久化内容。
+    Reconcile {
+        /// 入队时窗格的本地代次（用于识别期间用户 `/new`、切会话或开启新轮）。
+        expected_generation: u64,
+        /// 已知最低修订号（`None` 表示未知，如重连补偿；`Some(rev)` 表示不接受更旧快照）。
+        min_revision: Option<u64>,
+    },
+}
+
 /// 用户 shell 停止范围。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserShellStopScope {
@@ -480,10 +494,11 @@ pub enum Effect {
         /// 目标轮次已结束时回退为普通追问；沿用当前面板模式。
         notify_parent: bool,
     },
-    /// 加载单个会话及有序消息（恢复旧会话）。
+    /// 加载单个会话及有序消息（显式恢复或后台静默对账）。
     LoadChatSession {
         pane: crate::tiling::PaneId,
         session_id: String,
+        intent: LoadChatIntent,
     },
     /// 仅按会话 ID 从本地 DB 读取会话族按来源拆分的费用快照并刷新所有已绑定窗格（不重载聊天历史）。
     RefreshSessionCost { session_id: String },

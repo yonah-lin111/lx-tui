@@ -310,7 +310,8 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
         assert!(!chat.jump_bottom_hover);
     }
 
-    // 2. 共享 Daemon TurnSubmitted（promoting_steers == 0）：恢复 follow_bottom、记录历史并退浏览态。
+    // 2. 共享 Daemon TurnSubmitted（promoting_steers == 0）：
+    //    用户在提交后、ACK 前主动上翻阅读时，ACK 保留用户的离底意图，同时照常清草稿、记录历史并退浏览态。
     let generation = match &state.pane_anywhere(pane).unwrap().lx.chat.request {
         RequestState::Committing { generation, .. } => *generation,
         other => panic!("expected committing, got {other:?}"),
@@ -340,8 +341,10 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
     ));
     {
         let lx = &state.pane_anywhere(pane).unwrap().lx;
-        assert!(lx.chat.follow_bottom, "Daemon TurnSubmitted 必须恢复跟底");
-        assert!(!lx.chat.jump_bottom_hover);
+        assert!(
+            !lx.chat.follow_bottom,
+            "等待 Daemon TurnSubmitted 期间用户已上翻，ACK 不得抢回视口"
+        );
         assert_eq!(lx.input, "");
         assert!(!lx.history_browsing());
     }

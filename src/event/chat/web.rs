@@ -259,7 +259,9 @@ pub fn apply_effect(
             list_sessions(sender.clone(), pane, site);
             true
         }
-        Effect::LoadChatSession { pane, session_id } => {
+        Effect::LoadChatSession {
+            pane, session_id, ..
+        } => {
             load_session(sender.clone(), pane, session_id);
             true
         }

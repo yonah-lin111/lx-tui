@@ -779,14 +779,24 @@ impl Persistence {
                     .collect();
                 update::on_history_listed(state, pane, views)
             }
-            Effect::LoadChatSession { pane, session_id } => {
+            Effect::LoadChatSession {
+                pane,
+                session_id,
+                intent,
+            } => {
                 let Some(workspace) = state.chat_session_key_for_pane(pane) else {
                     if let Some(target) = state.pane_mut_anywhere(pane) {
                         target.lx.chat.loading_session = false;
                     }
                     return false;
                 };
-                let loaded = self.load_chat_session_into_pane(state, pane, &workspace, &session_id);
+                let loaded = self.load_chat_session_into_pane_with_intent(
+                    state,
+                    pane,
+                    &workspace,
+                    &session_id,
+                    &intent,
+                );
                 if !loaded && let Some(target) = state.pane_mut_anywhere(pane) {
                     target.lx.chat.loading_session = false;
                 }

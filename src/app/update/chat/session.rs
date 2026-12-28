@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use crate::app::state::lx::slash::SlashPanel;
-use crate::app::state::{AppState, InputHintLevel};
+use crate::app::state::{AppState, ChatMessageView, InputHintLevel};
 use crate::app::toast::{Toast, ToastKind};
 use crate::config::ai::ModelSelection;
 use crate::db::chat::ChatMessage;
@@ -45,7 +45,11 @@ pub(crate) fn block_if_session_loading(state: &mut AppState, pane: PaneId, warn:
                 }
                 state
                     .effects
-                    .push(crate::app::effects::Effect::LoadChatSession { pane, session_id });
+                    .push(crate::app::effects::Effect::LoadChatSession {
+                        pane,
+                        session_id,
+                        intent: crate::app::effects::LoadChatIntent::Open,
+                    });
             }
         } else if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.chat.pending_lazy_load = false;
@@ -392,6 +396,7 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
         .push(crate::app::effects::Effect::LoadChatSession {
             pane,
             session_id: session_id.to_string(),
+            intent: crate::app::effects::LoadChatIntent::Open,
         });
     // 面板先行关闭并解绑当前窗格的本地挂载视图（不停止 Daemon 后台轮次）。
     detach_pane_view_for_switch(state, pane, session_id);
@@ -437,7 +442,7 @@ pub fn on_session_loaded(
     on_session_loaded_full(state, pane, session_id, messages, &[], 0, selection)
 }
 
-/// 带独立撤销提示与会话 revision 的会话加载（生产入口）。
+/// 带独立撤销提示与会话 revision 的会话加载（显式打开，生产与测试兼容入口）。
 pub fn on_session_loaded_full(
     state: &mut AppState,
     pane: PaneId,
@@ -447,6 +452,55 @@ pub fn on_session_loaded_full(
     revision: i64,
     selection: Option<ModelSelection>,
 ) -> bool {
+    on_session_loaded_with_intent(
+        state,
+        pane,
+        session_id,
+        messages,
+        notices,
+        revision,
+        selection,
+        &crate::app::effects::LoadChatIntent::Open,
+    )
+}
+
+/// 按意图加载会话：`Open` 重置窗格并跟底；`Reconcile` 校验绑定/代次/修订后静默合并，保留阅读位置与在途态。
+#[allow(clippy::too_many_arguments)]
+pub fn on_session_loaded_with_intent(
+    state: &mut AppState,
+    pane: PaneId,
+    session_id: &str,
+    messages: &[ChatMessage],
+    notices: &[crate::db::chat::NoticeRecord],
+    revision: i64,
+    selection: Option<ModelSelection>,
+    intent: &crate::app::effects::LoadChatIntent,
+) -> bool {
+    let is_reconcile = matches!(
+        intent,
+        crate::app::effects::LoadChatIntent::Reconcile { .. }
+    );
+    let next_revision = u64::try_from(revision).unwrap_or(0);
+    if let crate::app::effects::LoadChatIntent::Reconcile {
+        expected_generation,
+        min_revision,
+    } = intent
+    {
+        let valid = state.pane_anywhere(pane).is_some_and(|target| {
+            target.lx.chat.session_id.as_deref() == Some(session_id)
+                && target.lx.chat.generation_counter == *expected_generation
+                && !target.lx.chat.request.is_busy()
+                && next_revision >= target.lx.chat.revision
+                && min_revision.is_none_or(|min| next_revision >= min)
+        });
+        if !valid {
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.chat.loading_session = false;
+                target.lx.chat.pending_lazy_load = false;
+            }
+            return false;
+        }
+    }
     let models = state.models.clone();
     let project_root = state.chat_project_root_for_pane(pane);
     let session_changed = state
@@ -485,6 +539,10 @@ pub fn on_session_loaded_full(
     };
     target.lx.chat.loading_session = false;
     target.lx.chat.pending_lazy_load = false;
+    if !is_reconcile {
+        // 显式打开递进本地代次：使此前排队的同会话静默对账（含 `/new` 后重开同 ID）自动作废。
+        target.lx.chat.generation_counter = target.lx.chat.generation_counter.wrapping_add(1);
+    }
     if session_changed {
         // Agents 面板属于会话：不清理会把上一会话的 run、计数和 ^d 目标带过来。
         target.lx.reset_session_sandbox_state();
@@ -522,21 +580,23 @@ pub fn on_session_loaded_full(
     {
         target.lx.import_full_text(&draft);
     }
-    target.lx.pending_actions.clear();
-    target.lx.model_switch.reset();
-    target.lx.permission_switch.reset();
-    target.lx.recap.reset();
-    target.lx.usage_cards.reset();
-    target.lx.hooks.reset_session();
-    target.lx.clear_rewind();
-    target.lx.web_report = None;
-    target.lx.ai_web_site_focus = false;
-    target.lx.strip_report_chips();
-    target.lx.text_paste_cancel();
-    target.lx.clear_expanded_pastes();
-    // 切换会话：未执行的命令与排队项不得漂移到新会话。
-    target.lx.chat.pending_shells.clear();
-    target.lx.chat.queue.clear();
+    if !is_reconcile {
+        target.lx.pending_actions.clear();
+        target.lx.model_switch.reset();
+        target.lx.permission_switch.reset();
+        target.lx.recap.reset();
+        target.lx.usage_cards.reset();
+        target.lx.hooks.reset_session();
+        target.lx.clear_rewind();
+        target.lx.web_report = None;
+        target.lx.ai_web_site_focus = false;
+        target.lx.strip_report_chips();
+        target.lx.text_paste_cancel();
+        target.lx.clear_expanded_pastes();
+        // 切换会话：未执行的命令与排队项不得漂移到新会话。
+        target.lx.chat.pending_shells.clear();
+        target.lx.chat.queue.clear();
+    }
     if let Some(selection) = selection.as_ref() {
         target.lx.chat.selection = Some(selection.clone());
     } else if session_changed {
@@ -544,10 +604,33 @@ pub fn on_session_loaded_full(
         // 选择，否则状态行显示的模型与历史实际对应的模型脱节。同会话重载保留现有选择。
         target.lx.chat.selection = None;
     }
-    target.lx.chat.messages = messages
+    let new_messages: Vec<ChatMessageView> = messages
         .iter()
         .map(|message| view_message_of(message, &models))
         .collect();
+    // 静默对账：按稳定身份 `(message_id, step.position(), part_kind)` 重映射 `thinking_toggled`，
+    // 并检查已有消息前缀是否发生位移/变更以决定是否清理选区。
+    let (remapped_thinking, selection_invalidated) = if is_reconcile {
+        let old_messages = &target.lx.chat.messages;
+        let remapped = remap_thinking_toggled(
+            old_messages,
+            &new_messages,
+            &target.lx.chat.thinking_toggled,
+        );
+        let prefix_intact = old_messages.len() <= new_messages.len()
+            && old_messages
+                .iter()
+                .zip(new_messages.iter())
+                .all(|(old, new)| {
+                    old.id == new.id
+                        && old.steps.len() == new.steps.len()
+                        && old.text() == new.text()
+                });
+        (Some(remapped), !prefix_intact)
+    } else {
+        (None, true)
+    };
+    target.lx.chat.messages = new_messages;
     target.lx.chat.message_times = messages
         .iter()
         .map(|message| (message.external_id.clone(), message.created_at_ms))
@@ -559,7 +642,7 @@ pub fn on_session_loaded_full(
         .map(crate::app::state::RewindNoticeView::from_record)
         .collect();
     target.lx.chat.standalone_context_injections.clear();
-    target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
+    target.lx.chat.revision = next_revision;
     // 上下文占用：最近一条带用量的 assistant 轮次（同模型键由 refresh 校验）。
     let recent = messages.iter().rev().find(|message| {
         message.role == "assistant"
@@ -574,16 +657,39 @@ pub fn on_session_loaded_full(
     });
     // 压缩边界由随后的 `set_checkpoints` 回填后再次重算。
     target.lx.chat.recompute_context_tokens(&target.lx.compact);
-    target.lx.chat.follow_bottom = true;
-    target.lx.chat.committing_spans.clear();
-    target.lx.chat.thinking_toggled.clear();
-    target.lx.chat.turn_started_at_ms = None;
-    target.lx.chat.turn_elapsed_ms = None;
-    target.lx.chat.reset_loading_display();
-    target.lx.chat.clear_retry();
-    // 展开状态按稳定 ID 定位；切会话后默认折叠。
-    target.lx.chat.detail_expanded.clear();
-    target.lx.chat.report_expand_steps.clear();
+    if is_reconcile {
+        if let Some(remapped) = remapped_thinking {
+            target.lx.chat.thinking_toggled = remapped;
+        }
+        let valid_ids: std::collections::HashSet<&str> = target
+            .lx
+            .chat
+            .messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        target
+            .lx
+            .chat
+            .detail_expanded
+            .retain(|(msg_id, _, _, _)| valid_ids.contains(msg_id.as_str()));
+        target
+            .lx
+            .chat
+            .report_expand_steps
+            .retain(|(msg_id, _, _)| valid_ids.contains(msg_id.as_str()));
+    } else {
+        target.lx.chat.follow_bottom = true;
+        target.lx.chat.committing_spans.clear();
+        target.lx.chat.thinking_toggled.clear();
+        target.lx.chat.turn_started_at_ms = None;
+        target.lx.chat.turn_elapsed_ms = None;
+        target.lx.chat.reset_loading_display();
+        target.lx.chat.clear_retry();
+        // 展开状态按稳定 ID 定位；切会话后默认折叠。
+        target.lx.chat.detail_expanded.clear();
+        target.lx.chat.report_expand_steps.clear();
+    }
     target.lx.chat.plan = None;
     // 计划：从本会话最后一条**成功**的 update_plan 结果恢复（失败/中断不覆盖）。
     // 先克隆视图，避免在可变借用期间再借 `state`。
@@ -596,7 +702,7 @@ pub fn on_session_loaded_full(
     refresh_lx_status(state, pane);
     // `/resume` 绑定会话模型即视为一次实际使用：只记 recentModels，不改 defaultModel。
     // 先按可发送口径过滤：供应商停用/无 Key/variant 失效的旧会话不得污染 recent。
-    if let Some(selection) = state.models.validated_selection(selection.as_ref()) {
+    if !is_reconcile && let Some(selection) = state.models.validated_selection(selection.as_ref()) {
         super::remember_workspace_model(state, pane, &selection);
         super::remember_model_used(state, &selection);
         super::sync_session_selection(state, pane, session_id, &selection);
@@ -606,7 +712,7 @@ pub fn on_session_loaded_full(
     super::subagent::request_subagent_cards_refresh(state, pane);
     // 切回会话时 Agents 列表已被清空，但事件层的子 agent 句柄仍在跑：
     // 不回投列表会让停止面板看不到它们（双击 Esc 退化到 /rewind）。
-    if session_changed {
+    if session_changed && !is_reconcile {
         state
             .effects
             .push(crate::app::effects::Effect::ListSubagents {
@@ -614,7 +720,8 @@ pub fn on_session_loaded_full(
                 parent_session: session_id.to_string(),
             });
     }
-    if state.daemon.connected
+    if !is_reconcile
+        && state.daemon.connected
         && state.daemon.active_sessions.contains_key(session_id)
         && !super::web::is_ai_web_session(session_id)
         && !crate::app::state::is_openclaw_session(session_id)
@@ -626,9 +733,75 @@ pub fn on_session_loaded_full(
                 session_id: session_id.to_string(),
             });
     }
-    crate::app::update::clear_lx_selection_for(state, pane);
+    if selection_invalidated {
+        crate::app::update::clear_lx_selection_for(state, pane);
+    }
     crate::app::update::mark_pane_layout_dirty(state, pane);
     true
+}
+
+/// 将旧 `thinking_toggled` 的 `(msg_idx, step_idx, expanded)` 按 `(message_id, step.position(), part_kind)`
+/// 重映射到新消息列表；找不到唯一匹配时丢弃该项，避免展开态错挂到其他消息或步骤。
+fn remap_thinking_toggled(
+    old_messages: &[ChatMessageView],
+    new_messages: &[ChatMessageView],
+    toggled: &[(usize, usize, bool)],
+) -> Vec<(usize, usize, bool)> {
+    use crate::app::state::AssistantStepView;
+
+    let mut out = Vec::with_capacity(toggled.len());
+    for &(old_msg_idx, old_step_idx, expanded) in toggled {
+        let Some(old_msg) = old_messages.get(old_msg_idx) else {
+            continue;
+        };
+        let Some(old_step) = old_msg.steps.get(old_step_idx) else {
+            continue;
+        };
+        let AssistantStepView::Part {
+            position: target_pos,
+            part: old_part,
+        } = old_step
+        else {
+            continue;
+        };
+        let target_pos = *target_pos;
+        let target_kind = old_part.kind;
+
+        let mut matched_msg: Option<(usize, &ChatMessageView)> = None;
+        let mut msg_ambiguous = false;
+        for (idx, msg) in new_messages.iter().enumerate() {
+            if msg.id == old_msg.id {
+                if matched_msg.is_some() {
+                    msg_ambiguous = true;
+                    break;
+                }
+                matched_msg = Some((idx, msg));
+            }
+        }
+        let Some((new_msg_idx, new_msg)) = matched_msg.filter(|_| !msg_ambiguous) else {
+            continue;
+        };
+
+        let mut matched_step: Option<usize> = None;
+        let mut step_ambiguous = false;
+        for (step_idx, step) in new_msg.steps.iter().enumerate() {
+            if matches!(
+                step,
+                AssistantStepView::Part { position, part }
+                    if *position == target_pos && part.kind == target_kind
+            ) {
+                if matched_step.is_some() {
+                    step_ambiguous = true;
+                    break;
+                }
+                matched_step = Some(step_idx);
+            }
+        }
+        if let Some(new_step_idx) = matched_step.filter(|_| !step_ambiguous) {
+            out.push((new_msg_idx, new_step_idx, expanded));
+        }
+    }
+    out
 }
 
 /// 重命名会话。

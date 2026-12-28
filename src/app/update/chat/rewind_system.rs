@@ -43,7 +43,6 @@ pub(super) fn select_model_switch(
         kind: crate::app::state::RewindTargetKind::ModelSwitch,
     });
     target.lx.rewind.panel = None;
-    target.lx.chat.follow_bottom = true;
     target.lx.rewind.center_target = Some(switch_id);
     Some(())
 }
@@ -68,7 +67,6 @@ pub(super) fn select_recap(state: &mut AppState, pane: PaneId, session_id: &str)
         kind: crate::app::state::RewindTargetKind::Recap,
     });
     target.lx.rewind.panel = None;
-    target.lx.chat.follow_bottom = true;
     target.lx.rewind.center_target = Some(message_id);
     Some(())
 }
@@ -94,7 +92,6 @@ pub(super) fn select_compact(state: &mut AppState, pane: PaneId, session_id: &st
         kind: crate::app::state::RewindTargetKind::Compact,
     });
     target.lx.rewind.panel = None;
-    target.lx.chat.follow_bottom = true;
     target.lx.rewind.center_target = Some(checkpoint.id);
     Some(())
 }
@@ -247,7 +244,6 @@ pub(super) fn select_user_shell(
         user_text: String::new(),
         kind: crate::app::state::RewindTargetKind::UserShell,
     });
-    target.lx.chat.follow_bottom = true;
     target.lx.rewind.center_target = Some(message_id);
     Some(())
 }

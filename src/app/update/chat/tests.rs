@@ -833,7 +833,11 @@ fn resume_allowed_when_session_busy_in_other_pane_and_requests_snapshot() {
     );
     assert!(state.effects.iter().any(|effect| matches!(
         effect,
-        crate::app::effects::Effect::LoadChatSession { pane, session_id }
+        crate::app::effects::Effect::LoadChatSession {
+            pane,
+            session_id,
+            ..
+        }
             if *pane == pane_b && session_id == "sess-1"
     )));
     assert!(state.effects.iter().any(|effect| matches!(

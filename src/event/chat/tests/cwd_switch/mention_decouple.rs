@@ -325,6 +325,7 @@ fn rewind_restores_mixed_user_and_tool_active_and_mention_cwd() {
     state.effects.push(Effect::LoadChatSession {
         pane,
         session_id: turn1.session_id.clone(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     let mut mut_persistence = Persistence::with_database(fixture.reopen());
     mut_persistence.pump(&mut state);
@@ -456,6 +457,7 @@ fn rewind_before_tool_switch_preserves_draft_cd_mention_cwd() {
     state.effects.push(Effect::LoadChatSession {
         pane,
         session_id: turn1.session_id.clone(),
+        intent: crate::app::effects::LoadChatIntent::Open,
     });
     let mut mut_persistence = Persistence::with_database(fixture.reopen());
     mut_persistence.pump(&mut state);
