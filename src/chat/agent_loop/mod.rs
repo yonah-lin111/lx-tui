@@ -967,8 +967,18 @@ where
         // - 相邻只读内置调用（最多 4 个，且参数合法）并发执行，Begin/Finish/上下文按 ordinal；
         // - 其余调用（含畸形参数调用）走串行分支，畸形调用跳过执行器直接结算工具级失败。
         let mut step_hook_contexts = Vec::new();
+        // 同一步内若较早的 `write`/`edit` 触发 `AutoBeforeWrite` 静默切走 `context.cwd`，
+        // 记录 `(old_cwd, new_cwd)` 以重定位同批尚未执行的后续工具相对路径/workdir。
+        let mut auto_switched_cwd: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
         let mut remaining = step_calls.into_iter().peekable();
-        while let Some(step_call) = remaining.next() {
+        while let Some(mut step_call) = remaining.next() {
+            if let Some((ref old_cwd, ref new_cwd)) = auto_switched_cwd {
+                cwd_switch::relocate_sibling_call_after_auto_switch(
+                    &mut step_call.call,
+                    old_cwd,
+                    new_cwd,
+                );
+            }
             if *cancel.borrow() {
                 // 未开始的调用：只在库里留下 `cancelled` 记录（pending → cancelled），
                 // **绝不执行**文件 IO，然后停止本轮。
@@ -987,7 +997,14 @@ where
                         .peek()
                         .is_some_and(|next| can_parallel_call(next, executor.mcp_snapshot()))
                 {
-                    if let Some(next) = remaining.next() {
+                    if let Some(mut next) = remaining.next() {
+                        if let Some((ref old_cwd, ref new_cwd)) = auto_switched_cwd {
+                            cwd_switch::relocate_sibling_call_after_auto_switch(
+                                &mut next.call,
+                                old_cwd,
+                                new_cwd,
+                            );
+                        }
                         batch.push(next.call);
                     }
                 }
@@ -1335,6 +1352,7 @@ where
                     }
                 }
             } else if call.name == "change_directory" {
+                auto_switched_cwd = None;
                 match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {
                     cwd_switch::ChangeDirectoryStep::Completed(result) => result,
                     cwd_switch::ChangeDirectoryStep::Cancelled => {
@@ -1344,7 +1362,7 @@ where
                     }
                 }
             } else if call.name == "write" || crate::chat::tools::is_edit_tool_name(&call.name) {
-                let (res, note) = cwd_switch::execute_write_or_edit(
+                let (res, note, switched) = cwd_switch::execute_write_or_edit(
                     &mut host,
                     &mut context,
                     &executor,
@@ -1352,6 +1370,12 @@ where
                     &ticket,
                 )
                 .await;
+                if let Some((from, to)) = switched {
+                    let origin = auto_switched_cwd
+                        .as_ref()
+                        .map_or(from, |(first_from, _)| first_from.clone());
+                    auto_switched_cwd = Some((origin, to));
+                }
                 auto_switch_note = note;
                 res
             } else if let Some(result) = executor

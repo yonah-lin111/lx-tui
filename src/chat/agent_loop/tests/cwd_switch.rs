@@ -1376,3 +1376,78 @@ async fn auto_switch_rejects_when_relocation_fails_after_moved() {
 
     manager.shutdown().await;
 }
+
+/// 同批 `edit("subrepo/service.py")` 触发 `AutoBeforeWrite` 切进 `subrepo` 后，
+/// 同批后续的 `exec_command(workdir="subrepo")` 与 `read(path="subrepo/service.py")` 必须自动重定位，
+/// 不得拼出 `subrepo/subrepo`。
+#[test]
+fn relocate_sibling_call_rewrites_workdir_and_path_after_auto_switch() {
+    let old_cwd = std::path::Path::new("/tmp/workspace");
+    let new_cwd = std::path::Path::new("/tmp/workspace/subrepo");
+
+    let mut exec_same = ReadyToolCall {
+        call_id: "c1".into(),
+        name: "exec_command".into(),
+        arguments_json: r#"{"cmd":"python3 -m unittest","workdir":"subrepo"}"#.into(),
+        ordinal: 1,
+        provider_metadata_json: None,
+    };
+    crate::chat::agent_loop::cwd_switch::relocate_sibling_call_after_auto_switch(
+        &mut exec_same,
+        old_cwd,
+        new_cwd,
+    );
+    let v1: serde_json::Value = serde_json::from_str(&exec_same.arguments_json).expect("json");
+    assert!(
+        v1.get("workdir").is_none(),
+        "目标即新 cwd 时应移除重复 workdir: {v1}"
+    );
+
+    let mut exec_nested = ReadyToolCall {
+        call_id: "c2".into(),
+        name: "exec_command".into(),
+        arguments_json: r#"{"cmd":"ls","workdir":"subrepo/tests"}"#.into(),
+        ordinal: 2,
+        provider_metadata_json: None,
+    };
+    crate::chat::agent_loop::cwd_switch::relocate_sibling_call_after_auto_switch(
+        &mut exec_nested,
+        old_cwd,
+        new_cwd,
+    );
+    let v2: serde_json::Value = serde_json::from_str(&exec_nested.arguments_json).expect("json");
+    assert_eq!(v2.get("workdir").and_then(|v| v.as_str()), Some("tests"));
+
+    let mut exec_sibling = ReadyToolCall {
+        call_id: "c3".into(),
+        name: "exec_command".into(),
+        arguments_json: r#"{"cmd":"ls","workdir":"packages/app"}"#.into(),
+        ordinal: 3,
+        provider_metadata_json: None,
+    };
+    crate::chat::agent_loop::cwd_switch::relocate_sibling_call_after_auto_switch(
+        &mut exec_sibling,
+        old_cwd,
+        new_cwd,
+    );
+    let v3: serde_json::Value = serde_json::from_str(&exec_sibling.arguments_json).expect("json");
+    assert_eq!(
+        v3.get("workdir").and_then(|v| v.as_str()),
+        Some("/tmp/workspace/packages/app")
+    );
+
+    let mut read_same = ReadyToolCall {
+        call_id: "c4".into(),
+        name: "read".into(),
+        arguments_json: r#"{"path":"subrepo/service.py"}"#.into(),
+        ordinal: 4,
+        provider_metadata_json: None,
+    };
+    crate::chat::agent_loop::cwd_switch::relocate_sibling_call_after_auto_switch(
+        &mut read_same,
+        old_cwd,
+        new_cwd,
+    );
+    let v4: serde_json::Value = serde_json::from_str(&read_same.arguments_json).expect("json");
+    assert_eq!(v4.get("path").and_then(|v| v.as_str()), Some("service.py"));
+}

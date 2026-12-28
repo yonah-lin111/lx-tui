@@ -401,6 +401,73 @@ fn format_abbreviated_paths(paths: &[PathBuf]) -> String {
     }
 }
 
+/// 当同一步内较早的 `write`/`edit` 触发 `AutoBeforeWrite` 静默切走 `context.cwd` 后，
+/// 重定位同批尚未执行的后续兄弟调用（如 `exec_command` 的 `workdir`、`read`/`search`/`glob` 的 `path`），
+/// 避免模型在切目录前生成的相对路径被新 `cwd` 二次拼接（例如 `subrepo/subrepo`）。
+pub(super) fn relocate_sibling_call_after_auto_switch(
+    call: &mut ReadyToolCall,
+    old_cwd: &Path,
+    new_cwd: &Path,
+) {
+    if paths_same(old_cwd, new_cwd) {
+        return;
+    }
+    if call.name == "write" || crate::chat::tools::is_edit_tool_name(&call.name) {
+        if let Some(relocated) =
+            relocate_write_or_edit_arguments(&call.name, &call.arguments_json, old_cwd, new_cwd)
+        {
+            call.arguments_json = relocated;
+        }
+        return;
+    }
+    let key = match call.name.as_str() {
+        "exec_command" | "inspect_command" => "workdir",
+        "read" | "search" | "glob" => "path",
+        _ => return,
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) else {
+        return;
+    };
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    let Some(raw) = obj.get(key).and_then(serde_json::Value::as_str) else {
+        return;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || Path::new(trimmed).is_absolute() {
+        return;
+    }
+    let resolved = crate::platform::sandbox::roots::normalize_path(&old_cwd.join(trimmed));
+    let new_norm = crate::platform::sandbox::roots::normalize_path(new_cwd);
+    if paths_same(&resolved, &new_norm) {
+        if key == "workdir" {
+            obj.remove(key);
+        } else {
+            obj.insert(key.to_string(), serde_json::Value::String(".".to_string()));
+        }
+    } else if let Ok(rel) = resolved.strip_prefix(&new_norm) {
+        let rel_str = rel.to_string_lossy().into_owned();
+        if rel_str.is_empty() {
+            if key == "workdir" {
+                obj.remove(key);
+            } else {
+                obj.insert(key.to_string(), serde_json::Value::String(".".to_string()));
+            }
+        } else {
+            obj.insert(key.to_string(), serde_json::Value::String(rel_str));
+        }
+    } else {
+        obj.insert(
+            key.to_string(),
+            serde_json::Value::String(resolved.to_string_lossy().into_owned()),
+        );
+    }
+    if let Ok(encoded) = serde_json::to_string(&value) {
+        call.arguments_json = encoded;
+    }
+}
+
 /// 执行 `write` / `edit`：先做写前工作区自动切换与相对路径重定位，再落盘执行；
 /// 等待审批或切换期间被取消时返回 `ToolErrorCode::Cancelled`，由主循环统一结算中断。
 pub(super) async fn execute_write_or_edit<H, E>(
@@ -409,23 +476,29 @@ pub(super) async fn execute_write_or_edit<H, E>(
     executor: &E,
     call: &mut ReadyToolCall,
     ticket: &crate::db::chat::ToolCallTicket,
-) -> (ToolExecutionResult, Option<String>)
+) -> (
+    ToolExecutionResult,
+    Option<String>,
+    Option<(PathBuf, PathBuf)>,
+)
 where
     H: AgentHost,
     E: ToolExecutor,
 {
-    let note = match maybe_auto_switch_for_write(host, context, executor, call).await {
+    let (note, switched) = match maybe_auto_switch_for_write(host, context, executor, call).await {
         PreWriteSwitchOutcome::Cancelled => {
             return (
                 ToolFailure::new(ToolErrorCode::Cancelled, "cancelled").into_result(Vec::new()),
                 None,
+                None,
             );
         }
-        PreWriteSwitchOutcome::Reject(rejected) => return (rejected, None),
-        PreWriteSwitchOutcome::Proceed => None,
-        PreWriteSwitchOutcome::Switched { from, to } => {
-            Some(auto_switch_model_note(&from, &to, &call.name))
-        }
+        PreWriteSwitchOutcome::Reject(rejected) => return (rejected, None, None),
+        PreWriteSwitchOutcome::Proceed => (None, None),
+        PreWriteSwitchOutcome::Switched { from, to } => (
+            Some(auto_switch_model_note(&from, &to, &call.name)),
+            Some((from, to)),
+        ),
     };
     let result = executor
         .execute_tracked_sandboxed(
@@ -435,5 +508,5 @@ where
             crate::chat::sandbox::SandboxOverride::None,
         )
         .await;
-    (result, note)
+    (result, note, switched)
 }
