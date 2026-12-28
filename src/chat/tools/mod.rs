@@ -92,6 +92,7 @@ pub use schema::{
     turn_tools_with_hybrid_for_model, turn_tools_with_subagents,
     turn_tools_with_subagents_for_model, uses_patch_edit_surface,
 };
+pub(crate) use subagent::responses_tool_override;
 pub use subagent::{build_spawn_role_guidance, enrich_spawn_tool_decl};
 pub use types::{
     APPLY_PATCH_TOOL, ArchivedImage, FileChange, FileChangeKind, MCP_CALL_TOOL, MCP_SEARCH_TOOL,

@@ -31,8 +31,110 @@ fn responses_tools_are_flat() {
         // Responses 是扁平形状：name/description 在顶层，没有 function 包装。
         assert!(wire.get("function").is_none());
         assert_eq!(wire["name"], spec.name);
-        assert_eq!(wire["parameters"], spec.parameters());
+        if spec.name == "spawn_agent" {
+            assert_eq!(wire["strict"], false);
+            let params = &wire["parameters"];
+            assert_eq!(
+                params["required"],
+                serde_json::json!(["role", "title", "items"])
+            );
+            assert!(
+                params["properties"].get("task").is_none(),
+                "C-01: Responses 不平铺 task"
+            );
+            assert!(
+                params["properties"]["items"]["items"]["anyOf"].is_array(),
+                "C-01: items.items 必须使用 anyOf 三分支"
+            );
+            assert_eq!(
+                params["properties"]["thoroughness"]["enum"],
+                serde_json::json!(["quick", "medium", "very_thorough", null])
+            );
+        } else if spec.name == "send_input" {
+            assert_eq!(wire["strict"], false);
+            let params = &wire["parameters"];
+            assert_eq!(params["required"], serde_json::json!(["target", "items"]));
+            assert!(
+                params["properties"].get("message").is_none(),
+                "C-01: Responses 不平铺 message"
+            );
+            assert!(
+                params["properties"].get("interrupt").is_none(),
+                "C-01: Responses 只用 delivery"
+            );
+            assert_eq!(
+                params["properties"]["delivery"]["enum"],
+                serde_json::json!(["steer", "queue", "interrupt", null])
+            );
+        } else {
+            assert_eq!(wire["parameters"], spec.parameters());
+        }
     }
+}
+
+#[test]
+fn responses_spawn_preserves_enriched_roles_and_does_not_mutate_frozen_decl() {
+    let mut subagents = crate::config::subagents::SubagentsSection::default();
+    subagents
+        .roles
+        .push(crate::config::subagents::CustomRoleConfig {
+            name: "auditor".into(),
+            base_role: crate::config::subagents::BaseRole::Explorer,
+            description: "Security auditor".into(),
+            system_prompt: "Audit code.".into(),
+            model: None,
+            lock_model: false,
+            capabilities: Default::default(),
+            nickname_candidates: Vec::new(),
+            is_project_scoped: false,
+        });
+    let mut decls = crate::chat::tools::builtin_tools(ToolSurface::Main);
+    for decl in &mut decls {
+        crate::chat::tools::enrich_spawn_tool_decl(decl, &subagents);
+    }
+    let frozen_before = decls.clone();
+
+    let responses_wire = openai_responses_tools(&decls);
+    let chat_wire = openai_chat_tools(&decls);
+    assert_eq!(
+        decls, frozen_before,
+        "C-09: 序列化不得就地修改冻结 ToolDecl"
+    );
+
+    let spawn_resp = responses_wire
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|t| t["name"] == "spawn_agent")
+        .expect("spawn_agent");
+    assert_eq!(spawn_resp["strict"], false);
+    assert!(
+        spawn_resp["description"]
+            .as_str()
+            .expect("desc")
+            .contains("`auditor`"),
+        "C-09: 动态角色说明必须保留"
+    );
+    let role_enum = spawn_resp["parameters"]["properties"]["role"]["enum"]
+        .as_array()
+        .expect("role enum");
+    assert!(
+        role_enum.iter().any(|v| v == "auditor"),
+        "C-09: 自定义角色枚举必须保留"
+    );
+    // 非 Responses 协议仍保留旧声明（含 task）。
+    let spawn_chat = chat_wire
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|t| t["function"]["name"] == "spawn_agent")
+        .expect("spawn_agent");
+    assert!(
+        spawn_chat["function"]["parameters"]["properties"]
+            .get("task")
+            .is_some(),
+        "C-08/C-09: 非 Responses 协议不受影响"
+    );
 }
 
 #[test]

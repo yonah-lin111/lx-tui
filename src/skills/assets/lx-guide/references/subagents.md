@@ -123,8 +123,8 @@ The main agent has 8 control tools:
 
 Key parameters:
 
-- `spawn_agent`: `role` (required), `title` (required), `task` or `items` (one of; `items` holds ordered `text`, `local_image`, and `image` entries), `task_name`, `fork_context`, `fork_turns`, `max_tokens`, `model`, and `reasoning_effort`.
-- `send_input`: `target` (required), `message` or `items` (one of), `interrupt`, and `trigger_turn`.
+- `spawn_agent`: `role` (required), `title` (required), `items` (ordered `text`, `local_image`, and inline `image` entries; legacy `task` accepted on non-Responses protocols), `task_name`, `fork_context`, `fork_turns`, `max_tokens`, `model`, `reasoning_effort`, and `thoroughness`.
+- `send_input`: `target` (required), `items` (ordered entries; legacy `message` accepted on non-Responses protocols), `delivery` (`"queue"`, `"steer"`, `"interrupt"`), and `trigger_turn`.
 
 ## Statuses
 

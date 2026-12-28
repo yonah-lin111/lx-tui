@@ -184,8 +184,25 @@ fn tools_are_flat_function_items() {
             "Responses 不套 function 包装"
         );
         assert_eq!(wire["name"], spec.name);
-        assert_eq!(wire["description"], spec.description);
-        assert_eq!(wire["parameters"], spec.parameters());
+        if spec.name == "spawn_agent" {
+            assert_eq!(wire["strict"], false);
+            assert_eq!(
+                wire["parameters"]["required"],
+                serde_json::json!(["role", "title", "items"])
+            );
+            assert!(wire["parameters"]["properties"].get("task").is_none());
+        } else if spec.name == "send_input" {
+            assert_eq!(wire["strict"], false);
+            assert_eq!(
+                wire["parameters"]["required"],
+                serde_json::json!(["target", "items"])
+            );
+            assert!(wire["parameters"]["properties"].get("message").is_none());
+            assert!(wire["parameters"]["properties"].get("interrupt").is_none());
+        } else {
+            assert_eq!(wire["description"], spec.description);
+            assert_eq!(wire["parameters"], spec.parameters());
+        }
     }
 }
 

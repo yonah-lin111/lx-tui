@@ -63,18 +63,31 @@ pub(crate) fn openai_chat_tools(tools: &[ToolDecl]) -> Value {
 
 /// OpenAI Responses 的 `tools` 字段（函数项是**扁平**的，不套 `function`）。
 ///
-/// wire 形状：`[{"type":"function","name","description","parameters"}]`。
+/// wire 形状：`[{"type":"function","name","description","parameters"}]`；
+/// 内置委派工具 `spawn_agent` / `send_input` 使用无双输入歧义的 Responses 专属声明并显式传 `strict: false`。
 pub(crate) fn openai_responses_tools(tools: &[ToolDecl]) -> Value {
     Value::Array(
         tools
             .iter()
             .map(|tool| {
-                json!({
-                    "type": "function",
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": tool.parameters,
-                })
+                if let Some((description, parameters)) =
+                    crate::chat::tools::responses_tool_override(tool)
+                {
+                    json!({
+                        "type": "function",
+                        "name": tool.name,
+                        "description": description,
+                        "parameters": parameters,
+                        "strict": false,
+                    })
+                } else {
+                    json!({
+                        "type": "function",
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                    })
+                }
             })
             .collect(),
     )
