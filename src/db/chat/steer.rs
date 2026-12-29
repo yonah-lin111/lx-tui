@@ -6,8 +6,8 @@ use rusqlite::{OptionalExtension, params};
 
 use super::super::{Database, DbError, Result, new_external_id, now_ms};
 use super::{
-    ChatPart, MAX_MESSAGE_BYTES, MessageAttachmentInput, ModelSnapshot, TurnCommitted, TurnStats,
-    Usage, attachment, next_session_sequence, replace_parts, rewind,
+    ChatPart, ContextInputEstimate, MAX_MESSAGE_BYTES, MessageAttachmentInput, ModelSnapshot,
+    TurnCommitted, TurnStats, Usage, attachment, next_session_sequence, replace_parts, rewind,
 };
 
 /// Steer 切段封口前一段 streaming assistant 时一并落库的用量与吞吐快照。
@@ -15,6 +15,7 @@ use super::{
 pub struct SteerSealStats {
     pub usage: Usage,
     pub turn_stats: TurnStats,
+    pub context_input_estimate: Option<ContextInputEstimate>,
 }
 
 impl Database {
@@ -95,6 +96,11 @@ impl Database {
         }
         // 先写旧片段最终 parts，再封口旧 assistant 与它的文件 scope。
         replace_parts(&transaction, previous_assistant_id, previous_parts, now)?;
+        let estimate_json = if seal.usage.context_tokens().is_some() {
+            seal.context_input_estimate.and_then(|est| est.to_json())
+        } else {
+            None
+        };
         let closed = transaction.execute(
             r#"UPDATE agent_message
                SET status = 'complete',
@@ -106,7 +112,8 @@ impl Database {
                    turn_output_tokens = COALESCE(?5, turn_output_tokens),
                    decode_ms = COALESCE(?6, decode_ms),
                    turn_duration_ms = COALESCE(?7, turn_duration_ms),
-                   completed_at_ms = ?8
+                   completed_at_ms = ?8,
+                   context_input_estimate_json = ?11
                WHERE external_id = ?9 AND session_id = ?10 AND status = 'streaming'"#,
             params![
                 seal.usage.input,
@@ -119,6 +126,7 @@ impl Database {
                 now,
                 previous_assistant_id,
                 session_id,
+                estimate_json,
             ],
         )?;
         if closed == 0 {
@@ -259,6 +267,11 @@ impl Database {
             return Err(DbError::MessageNotStreaming);
         }
         replace_parts(&transaction, previous_assistant_id, previous_parts, now)?;
+        let estimate_json = if seal.usage.context_tokens().is_some() {
+            seal.context_input_estimate.and_then(|est| est.to_json())
+        } else {
+            None
+        };
         let closed = transaction.execute(
             r#"UPDATE agent_message
                SET status = 'complete',
@@ -270,7 +283,8 @@ impl Database {
                    turn_output_tokens = COALESCE(?5, turn_output_tokens),
                    decode_ms = COALESCE(?6, decode_ms),
                    turn_duration_ms = COALESCE(?7, turn_duration_ms),
-                   completed_at_ms = ?8
+                   completed_at_ms = ?8,
+                   context_input_estimate_json = ?11
                WHERE external_id = ?9 AND session_id = ?10 AND status = 'streaming'"#,
             params![
                 seal.usage.input,
@@ -283,6 +297,7 @@ impl Database {
                 now,
                 previous_assistant_id,
                 session_id,
+                estimate_json,
             ],
         )?;
         if closed == 0 {

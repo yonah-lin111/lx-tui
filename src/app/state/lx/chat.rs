@@ -208,6 +208,8 @@ pub struct ChatStatus {
     pub session_cost_priced_requests: u64,
     /// 按来源（Main / Subagents / BTW）拆分的费用构成（hover tooltip 数据源）。
     pub session_cost_breakdown: SessionCostBreakdownStatus,
+    /// 最近有效同一步模型请求的实测用量与结构化输入估算（Native / Hybrid 主会话悬停 tooltip 数据源）。
+    pub context_usage: Option<crate::db::chat::ContextUsageView>,
 }
 
 /// 当前流式请求正在退避重试的实时状态（收到有效内容或流结束时自动清空）。
@@ -335,6 +337,13 @@ pub struct LxChat {
     pub follow_bottom: bool,
     /// 上下文占用分子：最近一次**同模型**请求的输入 + 输出 token；None 表示未知（整段隐藏）。
     pub context_tokens: Option<u64>,
+    /// 最近一次有效同一步模型请求的权威上下文快照（实测输入/输出 + 对应结构化输入估算）。
+    pub context_usage: crate::db::chat::ContextUsageView,
+    /// 当前在途逻辑模型步的待绑定估算（仅 `begin_step` 写入，收到有效 usage 后才提升为 `context_usage`）。
+    pub pending_step_estimate: Option<crate::db::chat::ContextInputEstimate>,
+    /// 各助手消息持久化/最新确认的结构化输入估算（按 `message_id` 索引，重载与 `/compact` 边界重算共用）。
+    pub message_context_estimates:
+        std::collections::HashMap<String, crate::db::chat::ContextInputEstimate>,
     /// 该占用分子对应模型（切换模型时分子清空）。
     pub last_tokens_model: Option<String>,
     /// 当前流式模型响应内分帧到达的 usage 聚合槽（`ResponseFinished` 时重置）：
@@ -517,6 +526,9 @@ impl LxChat {
             committing_spans: crate::app::markdown::TrackedSpans::default(),
             follow_bottom: true,
             context_tokens: None,
+            context_usage: crate::db::chat::ContextUsageView::default(),
+            pending_step_estimate: None,
+            message_context_estimates: std::collections::HashMap::new(),
             last_tokens_model: None,
             step_usage: Usage::default(),
             omitted_turns_notice: None,
@@ -697,6 +709,7 @@ impl LxChat {
         self.committing_spans.clear();
         self.messages.clear();
         self.message_times.clear();
+        self.message_context_estimates.clear();
         self.image_originals.clear();
         self.notices.clear();
         self.standalone_context_injections.clear();

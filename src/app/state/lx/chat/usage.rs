@@ -118,6 +118,8 @@ impl LxChat {
     /// 清空上下文占用分子（切模型/新建会话）。
     pub fn input_tokens_reset(&mut self) {
         self.context_tokens = None;
+        self.context_usage = crate::db::chat::ContextUsageView::default();
+        self.pending_step_estimate = None;
         self.last_tokens_model = None;
         self.step_usage = Usage::default();
     }
@@ -163,10 +165,33 @@ impl LxChat {
             session_cost_total_requests: self.session_cost_total_requests,
             session_cost_priced_requests: self.session_cost_priced_requests,
             session_cost_breakdown: breakdown_to_status(self.session_cost_breakdown),
+            context_usage: self.context_tokens.map(|total| {
+                if self.context_usage.context_tokens().is_some() {
+                    self.context_usage
+                } else {
+                    crate::db::chat::ContextUsageView {
+                        input: Some(total),
+                        output: None,
+                        estimate: None,
+                    }
+                }
+            }),
         };
     }
 
-    /// 合并同一次模型响应内分帧到达的 usage，并立即刷新上下文占用。
+    /// 开始一次新的逻辑模型采样步：登记待绑定的输入估算并清空本步临时用量聚合槽，
+    /// 不立刻替换已展示的 `context_tokens` / `context_usage`（直到收到有效 usage 才提升）。
+    pub fn begin_step(&mut self, estimate: crate::db::chat::ContextInputEstimate) {
+        self.pending_step_estimate = Some(estimate);
+        self.step_usage = Usage::default();
+    }
+
+    /// 同一逻辑请求退避重试：只清空前一次失败尝试的临时用量聚合槽，保留当前请求估算。
+    pub fn on_retry_attempt(&mut self) {
+        self.step_usage = Usage::default();
+    }
+
+    /// 合并同一次模型响应内分帧到达的 usage，并立即刷新上下文占用与同一步估算快照。
     ///
     /// 只认最后一次模型响应的单步快照：`context_tokens = input + output`，绝不跨
     /// 工具步累加 input。分帧字段后到者覆盖先到者（Anthropic 的 input 在
@@ -186,12 +211,42 @@ impl LxChat {
         }
         if let Some(context) = self.step_usage.context_tokens() {
             self.context_tokens = Some(context);
+            let input = self
+                .step_usage
+                .input
+                .map(|v| u64::try_from(v.max(0)).unwrap_or(u64::MAX));
+            let output = self
+                .step_usage
+                .output
+                .map(|v| u64::try_from(v.max(0)).unwrap_or(u64::MAX));
+            let estimate = self.pending_step_estimate;
+            self.context_usage = crate::db::chat::ContextUsageView {
+                input,
+                output,
+                estimate,
+            };
+            if let Some(est) = estimate
+                && let Some(assistant_id) = self.active_assistant_id_for_usage()
+            {
+                self.message_context_estimates.insert(assistant_id, est);
+            }
         }
     }
 
-    /// 一次模型响应结束：清空单步聚合槽，避免上一步的 output 混进下一步。
+    fn active_assistant_id_for_usage(&self) -> Option<String> {
+        if let Some(id) = &self.stream_assistant {
+            return Some(id.clone());
+        }
+        match &self.request {
+            super::RequestState::Streaming { assistant_id, .. } => Some(assistant_id.clone()),
+            _ => None,
+        }
+    }
+
+    /// 一次模型响应结束或分段重置：同步清空单步聚合槽与待绑定估算，保留最后已确认的有效组合。
     pub fn reset_step_usage(&mut self) {
         self.step_usage = Usage::default();
+        self.pending_step_estimate = None;
     }
 
     /// 按当前消息列表与生效的 `/compact` 检查点边界重算上下文占用。
@@ -217,18 +272,38 @@ impl LxChat {
                 && boundary.is_none_or(|upto| message.sequence > upto)
                 && (message.input_tokens.is_some() || message.output_tokens.is_some())
         });
-        self.context_tokens = recent.and_then(|message| {
+        let matched = recent.and_then(|message| {
             if let Some(expected) = active_model_label
                 && let Some(actual) = message.model_label.as_deref()
                 && actual != expected
             {
                 return None;
             }
-            let input = message.input_tokens.unwrap_or(0).max(0);
-            let output = message.output_tokens.unwrap_or(0).max(0);
-            Some(u64::try_from(input.saturating_add(output)).unwrap_or(u64::MAX))
+            let input_opt = message
+                .input_tokens
+                .map(|v| u64::try_from(v.max(0)).unwrap_or(u64::MAX));
+            let output_opt = message
+                .output_tokens
+                .map(|v| u64::try_from(v.max(0)).unwrap_or(u64::MAX));
+            let total = input_opt
+                .unwrap_or(0)
+                .saturating_add(output_opt.unwrap_or(0));
+            let estimate = self.message_context_estimates.get(&message.id).copied();
+            Some((
+                total,
+                crate::db::chat::ContextUsageView {
+                    input: input_opt,
+                    output: output_opt,
+                    estimate,
+                },
+            ))
         });
-        if self.context_tokens.is_none() {
+        if let Some((total, view)) = matched {
+            self.context_tokens = Some(total);
+            self.context_usage = view;
+        } else {
+            self.context_tokens = None;
+            self.context_usage = crate::db::chat::ContextUsageView::default();
             self.last_tokens_model = None;
         }
     }

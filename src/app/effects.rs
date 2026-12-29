@@ -389,6 +389,8 @@ pub enum Effect {
         stats: crate::db::chat::TurnStats,
         /// 中断细分原因（如 `user_cancelled` / `hook_stopped` / `token_budget` / `step_limit`）。
         interrupt_reason: Option<String>,
+        /// 该助手消息最后有效步的结构化输入估算（无对应估算或无有效用量时为 None）。
+        context_input_estimate: Option<crate::db::chat::ContextInputEstimate>,
     },
     /// 流中 checkpoint：完整 parts 快照幂等覆盖 streaming 行（≤500ms/4KiB 合并）。
     CheckpointChatTurn {

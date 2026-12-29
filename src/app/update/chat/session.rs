@@ -637,6 +637,14 @@ pub fn on_session_loaded_with_intent(
         .iter()
         .map(|message| (message.external_id.clone(), message.created_at_ms))
         .collect();
+    target.lx.chat.message_context_estimates = messages
+        .iter()
+        .filter_map(|message| {
+            message
+                .context_input_estimate
+                .map(|est| (message.external_id.clone(), est))
+        })
+        .collect();
     target.lx.chat.rebuild_steered_user_messages(messages);
     target.lx.set_project_root(project_root);
     target.lx.chat.notices = notices

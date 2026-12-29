@@ -458,6 +458,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
                     phase_label: "Working...".into(),
                     output_tokens: 42,
                     context_tokens: Some(1_200),
+                    context_usage: None,
                     parts: vec![LivePartSnapshot {
                         position: 0,
                         kind: "text".into(),
@@ -622,6 +623,7 @@ fn late_user_message_in_snapshot_always_orders_before_assistant_and_closes_think
                     phase_label: "Working...".into(),
                     output_tokens: 10,
                     context_tokens: None,
+                    context_usage: None,
                     parts: vec![
                         LivePartSnapshot {
                             position: 0,
@@ -831,6 +833,7 @@ fn context_usage_updated_refreshes_first_turn_status_and_tracks_latest_step() {
                 session_id: "sess-first".into(),
                 generation: 1,
                 context_tokens: 4_200,
+                context_usage: None,
             },
         }]),
     ));
@@ -848,6 +851,7 @@ fn context_usage_updated_refreshes_first_turn_status_and_tracks_latest_step() {
                 session_id: "sess-first".into(),
                 generation: 1,
                 context_tokens: 9_800,
+                context_usage: None,
             },
         }]),
     ));
@@ -1726,4 +1730,83 @@ fn b13_reconcile_remaps_thinking_toggled_by_stable_identity_and_clears_shifted_s
         state.lx_selection.is_none(),
         "B-13: 前缀位移时必须清理旧选区，避免错位高亮"
     );
+}
+
+#[test]
+fn context_feedback_snapshot_updates_same_total_breakdown_and_clears_stale_on_legacy_frame() {
+    use crate::db::chat::{ContextInputEstimate, ContextUsageView};
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-ctx".into());
+
+    let est_a = ContextInputEstimate::v1(40, 20, 10, 15, 10, 5, 8, false);
+    let usage_a = ContextUsageView {
+        input: Some(100),
+        output: Some(8),
+        estimate: Some(est_a),
+    };
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::ContextUsageUpdated {
+                session_id: "sess-ctx".into(),
+                generation: 1,
+                context_tokens: 108,
+                context_usage: Some(usage_a),
+            },
+        }]),
+    ));
+    let chat = &state.pane_anywhere(pane).expect("pane").lx.chat;
+    assert_eq!(chat.context_tokens, Some(108));
+    assert_eq!(chat.context_usage, usage_a);
+
+    // 相同总数 108 但输入/输出与分项变化：必须刷新而非被等值去重吞掉。
+    let est_b = ContextInputEstimate::v1(40, 20, 0, 25, 10, 5, 6, true);
+    let usage_b = ContextUsageView {
+        input: Some(106),
+        output: Some(2),
+        estimate: Some(est_b),
+    };
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 2,
+            timestamp_ms: 2_000,
+            event: DaemonEvent::ContextUsageUpdated {
+                session_id: "sess-ctx".into(),
+                generation: 1,
+                context_tokens: 108,
+                context_usage: Some(usage_b),
+            },
+        }]),
+    ));
+    let chat = &state.pane_anywhere(pane).expect("pane").lx.chat;
+    assert_eq!(chat.context_usage, usage_b);
+
+    // 旧协议帧缺少 context_usage：必须清掉旧估算，不能拼新总数与旧内容。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 3,
+            timestamp_ms: 3_000,
+            event: DaemonEvent::ContextUsageUpdated {
+                session_id: "sess-ctx".into(),
+                generation: 1,
+                context_tokens: 200,
+                context_usage: None,
+            },
+        }]),
+    ));
+    let chat = &state.pane_anywhere(pane).expect("pane").lx.chat;
+    assert_eq!(chat.context_tokens, Some(200));
+    assert_eq!(chat.context_usage.estimate, None);
+    assert_eq!(chat.context_usage.input, Some(200));
 }

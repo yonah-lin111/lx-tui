@@ -444,3 +444,113 @@ fn replace_mcp_snapshot_honors_deferred_mode_on_cold_start() {
         "cold-start replace_mcp_snapshot must not dump deferred tools into request.tools"
     );
 }
+
+#[test]
+fn estimate_input_breakdown_tracks_seven_buckets_summary_shift_and_sentinel_privacy() {
+    use crate::chat::events::{ChatRequest, ModelImage, ModelItem, RequestPurpose};
+    use crate::db::chat::ModelSnapshot;
+
+    let sentinel = "SENTINEL_SECRET_PROMPT_DO_NOT_LEAK_94821";
+    let mut req = ChatRequest {
+        turns: Vec::new(),
+        items: vec![
+            ModelItem::UserText(format!("<compact_summary>{sentinel}</compact_summary>")),
+            ModelItem::UserText("hello user question".into()),
+            ModelItem::AssistantSignedText {
+                text: "assistant answer".into(),
+                provider_metadata_json: "opaque-sig-should-not-count".into(),
+            },
+            ModelItem::AssistantToolCall {
+                call_id: "c1".into(),
+                name: "read".into(),
+                input: serde_json::json!({"path": sentinel}),
+                provider_metadata_json: None,
+            },
+            ModelItem::ToolResult {
+                call_id: "c1".into(),
+                content: "tool result body".into(),
+                is_error: false,
+                images: vec![ModelImage {
+                    mime: "image/png".into(),
+                    bytes: std::sync::Arc::new(vec![1, 2, 3, 4]),
+                }],
+            },
+        ],
+        model: ModelSnapshot {
+            provider: "p".into(),
+            model: "m".into(),
+            variant: None,
+        },
+        variant_params: None,
+        purpose: RequestPurpose::Chat,
+        system_prompt: Some(format!("System rules {sentinel}")),
+        tools: std::sync::Arc::new(Vec::new()),
+        cache: Default::default(),
+    };
+
+    // 1. 无 has_compact_prompt 时，手写同名标签不得算进 summary（归入 user_context）。
+    let ctx_no_summary = ModelContext::new(req.clone(), std::path::PathBuf::from("/tmp"));
+    let before_est = ctx_no_summary.estimated_tokens();
+    let next_req = ctx_no_summary.next_request();
+    let b0 = ctx_no_summary.estimate_input_breakdown(&next_req);
+    assert_eq!(b0.summary, 0, "user-typed tag must not count as summary");
+    assert!(b0.system > 0);
+    assert!(b0.tool_definitions > 0);
+    assert!(b0.user_context > 0);
+    assert!(b0.assistant > 0);
+    assert!(b0.tool_calls > 0);
+    assert!(b0.tool_results > 0);
+    assert!(b0.media_incomplete, "tool image must set media_incomplete");
+    assert_eq!(
+        ctx_no_summary.estimated_tokens(),
+        before_est,
+        "estimated_tokens must remain unchanged"
+    );
+
+    // 哨兵串绝不泄漏到估算 JSON。
+    let json = b0.to_json().expect("json");
+    assert!(
+        !json.contains(sentinel),
+        "sentinel leaked into json: {json}"
+    );
+
+    // 2. has_compact_prompt=true 时 items[0] 计入 summary；Hook 前插后索引同步右移，仍精确计入 summary。
+    req.items[0] = ModelItem::UserText("real persisted summary".repeat(4));
+    let mut ctx_with_summary =
+        ModelContext::new(req, std::path::PathBuf::from("/tmp")).with_initial_compact_summary(true);
+    let r1 = ctx_with_summary.next_request();
+    let b1 = ctx_with_summary.estimate_input_breakdown(&r1);
+    assert!(b1.summary > 0);
+
+    // 模拟在仅含 summary 项前插入 Hook 上下文：initial_summary_index 应从 0 平移到 1。
+    let mut ctx_shift = ModelContext::new(
+        ChatRequest {
+            items: vec![ModelItem::UserText("real persisted summary".repeat(4))],
+            ..ctx_with_summary.next_request()
+        },
+        std::path::PathBuf::from("/tmp"),
+    )
+    .with_initial_compact_summary(true);
+    let r1_shift = ctx_shift.next_request();
+    let b1_shift = ctx_shift.estimate_input_breakdown(&r1_shift);
+    ctx_shift.insert_hook_context_before_last_user("hook injected prefix".into());
+    assert_eq!(ctx_shift.initial_summary_index, Some(1));
+    let r2 = ctx_shift.next_request();
+    let b2 = ctx_shift.estimate_input_breakdown(&r2);
+    assert_eq!(
+        b2.summary, b1_shift.summary,
+        "summary bucket must follow shifted index"
+    );
+
+    // 3. 正式前缀替换后：旧 summary 清除，仅新 summary 计一次。
+    ctx_with_summary.apply_completed_prefix_compact(
+        "new compact summary".into(),
+        "gpt-5".into(),
+        2,
+        0,
+    );
+    let r3 = ctx_with_summary.next_request();
+    let b3 = ctx_with_summary.estimate_input_breakdown(&r3);
+    assert!(b3.summary > 0);
+    assert_eq!(ctx_with_summary.initial_summary_index, None);
+}

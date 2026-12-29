@@ -353,6 +353,14 @@ pub trait AgentHost: Send {
         }
     }
 
+    /// 主对话/Hybrid 单步模型请求发包前通知宿主本步的结构化输入估算（默认空操作，不阻塞）。
+    fn notify_model_step_started(
+        &mut self,
+        _step: u64,
+        _estimate: crate::db::chat::ContextInputEstimate,
+    ) {
+    }
+
     /// 申请进入 Plan 模式；回执丢失等价于取消。
     fn enter_plan(
         &mut self,
@@ -790,7 +798,16 @@ where
         {
             return interrupted_turn_with_reason("hook_stopped", usage, billing, throughput);
         }
-        let outcome = stream_one(context.next_request(), cancel.clone()).await;
+        let request = context.next_request();
+        if matches!(
+            request.purpose,
+            crate::chat::events::RequestPurpose::Chat
+                | crate::chat::events::RequestPurpose::HybridChat
+        ) {
+            let estimate = context.estimate_input_breakdown(&request);
+            host.notify_model_step_started(model_attempt_number as u64, estimate);
+        }
+        let outcome = stream_one(request, cancel.clone()).await;
         let step_u = step_usage(&outcome.deltas);
         hooks::post_model_request(
             &mut host,

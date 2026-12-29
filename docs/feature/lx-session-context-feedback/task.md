@@ -99,11 +99,11 @@
 
 ### P4.1 请求装配与用量绑定
 
-- [ ] 从 `event/chat/stream_start.rs:583–612` 的 `assembled.has_compact_prompt` 把真实摘要位置带入 `ModelContext`；前插同步移位，前缀替换清旧标记。测试 Hybrid 没有前缀计划、用户手写标签、旧摘要被新摘要替换，不重复计数。不要只改测试用 `AssembledTurn`。
-- [ ] 统一 `begin_step/reset_step_usage`，检查 `event/chat/steer.rs:209,399,684,976`、`finish_response`、`close_stream` 和 `Retrying`：同一请求重试清临时用量、保留请求估算；新采样或新片段清 pending。不得把上一次失败尝试的输出或用量带入新组合。
-- [ ] 在 `chat/agent_loop/context.rs`、`auto_compact.rs` 和 `mod.rs:780–812` 附近复用已有估算函数。创建最终请求一次，对 `RequestPurpose::Chat/HybridChat` 分类，其他调用无新增统计。按设计 §5.1 覆盖七桶、图片、空工具、签名正文、合成用户项和已清理占位。断言估算前后发给 transport 的内容一致，原有 `estimated_tokens()`、预算阈值和扣减结果不变。
-- [ ] `AgentHost` 默认通知不引入额外等待；`EventHost` 使用现有 sender 在流增量前投递当前采样元数据。`ChatNetEvent` 新内部边界不被批处理越过，校验 key、片段和步号；CLI、旁路和子任务保持原行为。核查 `event/chat`、daemon 及测试的穷尽匹配。
-- [ ] `app/state/lx/chat/usage.rs` 与 `app/update/chat/mod.rs` 分开 pending 与 latest。开始新采样不立即替换已显示数据。下列为状态测试预期，所有实测口径仍用 `Usage::context_tokens()`：
+- [x] `event/chat/stream_start.rs` 在移走 `assembled.request` 前读取 `assembled.has_compact_prompt` 传入 `ModelContext::with_initial_compact_summary`；`initial_summary_index` 随 Hook 前插右移、随前缀替换/自动压缩清除。
+- [x] `app/state/lx/chat/usage.rs` 统一 `begin_step`、`on_retry_attempt`（`Retrying` 清临时用量、保留估算）、`absorb_usage_delta` 与 `reset_step_usage`（同步清 pending）。
+- [x] `ModelContext::estimate_input_breakdown` 对最终 `ChatRequest` 分类七桶，复用 `estimate_tools_chars` / `item_chars`，不改 `estimated_tokens()` 或预算阈值，工具结果带图置 `media_incomplete=true`。
+- [x] `AgentHost::notify_model_step_started` + `ChatNetEvent::StepStarted` 仅对 `Chat/HybridChat` 生效，已补齐 `event/chat` 与 daemon 全部分支。
+- [x] `app/state/lx/chat/tests.rs` 与 `chat/agent_loop/tests/context.rs` 已验证分帧、无用量步、同总数不同内容、重试、索引平移与哨兵隐私零泄漏。
 
 | 顺序 | 期望 |
 |---|---|
@@ -116,10 +116,10 @@
 
 ### P4.2 终态、重载和 daemon
 
-- [ ] `src/db/chat/finish.rs:234–279` 在原幂等事务写入新列；`src/db/chat/steer.rs:15–18,99–125,266` 两条分段路径都携带同一份封口明细。通过现有 finish effect/结算参数或同层专用结构传递，不塞入累计 `billing` 或 `TurnStats.output_tokens`。若最后一步无 usage，使用最新有实测的同一组合，无对应估算则写 NULL。
-- [ ] `db/chat/mod.rs`、`app/update/chat/view.rs`、`app/state/lx/chat/usage.rs` 在加载消息、重算可用边界、回滚时一起恢复。旧记录只用原 input/output；无分项不凭当前配置或 UI 正文重建历史请求。损坏 JSON 不阻断整个会话。
-- [ ] `daemon/coordinator/engine/background.rs:379–388`、`coordinator.rs:614–625`、`live_state.rs`：同步总量及内容差异。`ContextUsageUpdated`、`LiveTurnSnapshot`、`TurnSegmentStarted`、`SessionExecutionSettled` 增可选字段；老消息 serde 缺字段可读。`app/update/chat/daemon.rs` 和 `daemon/projection.rs` 处理新旧帧，拒绝过期或不符的明细。测试重连、跨窗格、同总数不同输入输出、正式压缩重置、重载期间旧帧和终态未触发全量加载。
-- [ ] 核实落盘扩展只包含允许字段；引入一段唯一的哨兵提示词/工具参数，断言新增列与上下文统计事件序列化值均不含该串。不可扩大常规日志记录范围。
+- [x] `src/db/chat/finish.rs` 与 `src/db/chat/steer.rs` 在写 `input_tokens/output_tokens` 同事务写入 `context_input_estimate_json`（仅有效用量时写入）。
+- [x] `app/update/chat/session.rs` 与 `app/state/lx/chat/usage.rs` 按原压缩边界恢复 `context_usage`；坏 JSON 与未知版本保守降级为 `None`。
+- [x] `daemon/protocol.rs`、`live_state.rs`、`coordinator.rs`、`background.rs`、`app/update/chat/daemon.rs`、`projection.rs` 同步 `ContextUsageView`，支持同总数不同内容刷新与旧帧清估算。
+- [x] 哨兵提示词/工具参数测试证实估算 JSON 与事件序列化均零泄漏；P4 测试（`steer` 6 + `context` 11 + `chat::tests` 18 + `daemon_sync` 20 = 55 passed）全部通过。
 
 ## P5. Tooltip 交互与降级
 

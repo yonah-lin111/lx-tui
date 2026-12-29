@@ -747,7 +747,9 @@ pub(crate) fn handle_subagent_net_event(
             }
             false
         }
-        ChatNetEvent::SessionCost { .. } | ChatNetEvent::UsageCommitted { .. } => false,
+        ChatNetEvent::SessionCost { .. }
+        | ChatNetEvent::UsageCommitted { .. }
+        | ChatNetEvent::StepStarted { .. } => false,
     }
 }
 

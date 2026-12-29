@@ -35,6 +35,7 @@ pub struct LiveTurnBuffer {
     pub phase_label: String,
     pub output_tokens: u64,
     pub context_tokens: Option<u64>,
+    pub context_usage: Option<crate::db::chat::ContextUsageView>,
     pub parts: Vec<LivePartSnapshot>,
     pub tools: Vec<LiveToolSnapshot>,
     pub context_injections: Vec<LiveContextInjectionSnapshot>,
@@ -79,6 +80,7 @@ impl LiveTurnBuffer {
             phase_label: crate::ui::text::chat::LOADING_LABEL.to_string(),
             output_tokens: 0,
             context_tokens: None,
+            context_usage: None,
             parts: Vec::new(),
             tools: Vec::new(),
             context_injections: Vec::new(),
@@ -148,12 +150,17 @@ impl LiveTurnBuffer {
         self.output_tokens = output_tokens;
     }
 
-    /// 更新当前轮次最新一步的上下文占用（仅在值变化时返回 `true`）。
-    pub fn set_context_tokens(&mut self, context_tokens: u64) -> bool {
-        if self.context_tokens == Some(context_tokens) {
+    /// 更新当前轮次最新一步的上下文占用与分项估算（总数或内容任一变化均返回 `true`）。
+    pub fn set_context_usage(
+        &mut self,
+        context_tokens: u64,
+        context_usage: Option<crate::db::chat::ContextUsageView>,
+    ) -> bool {
+        if self.context_tokens == Some(context_tokens) && self.context_usage == context_usage {
             return false;
         }
         self.context_tokens = Some(context_tokens);
+        self.context_usage = context_usage;
         true
     }
 
@@ -257,6 +264,7 @@ impl LiveTurnBuffer {
             phase_label: self.phase_label.clone(),
             output_tokens: self.output_tokens,
             context_tokens: self.context_tokens,
+            context_usage: self.context_usage,
             parts: self.parts.clone(),
             tools: self.tools.clone(),
             context_injections: self.context_injections.clone(),

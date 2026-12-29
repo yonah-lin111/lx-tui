@@ -740,13 +740,14 @@ impl Persistence {
                 billing,
                 stats,
                 interrupt_reason,
+                context_input_estimate,
             } => {
                 // workspace 按窗格当前归属解析（关闭窗格后仍按原 workspace 完成写入）。
                 let workspace = state
                     .chat_session_key_for_pane(key.pane)
                     .unwrap_or_else(|| std::path::PathBuf::from(""));
                 let success = self.with_db(|db| {
-                    db.finish_with_billing_stats_and_reason(
+                    db.finish_with_billing_stats_reason_and_estimate(
                         &workspace,
                         &assistant_id,
                         Some(&parts),
@@ -755,6 +756,7 @@ impl Persistence {
                         billing,
                         stats,
                         interrupt_reason.as_deref(),
+                        context_input_estimate,
                     )
                 });
                 update::on_finish_ack(state, &key, success.is_some())

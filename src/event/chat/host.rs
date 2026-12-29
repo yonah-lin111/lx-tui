@@ -225,6 +225,20 @@ pub(crate) struct EventHost {
 }
 
 impl AgentHost for EventHost {
+    fn notify_model_step_started(
+        &mut self,
+        step: u64,
+        estimate: crate::db::chat::ContextInputEstimate,
+    ) {
+        let _ = self
+            .sender
+            .send(AppEvent::ChatNet(super::ChatNetEvent::StepStarted {
+                key: self.key.clone(),
+                step,
+                estimate,
+            }));
+    }
+
     fn notify_auto_compact(
         &mut self,
         notice: &crate::chat::compact::AutoCompactNotice,

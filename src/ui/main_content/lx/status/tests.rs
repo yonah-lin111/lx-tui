@@ -31,6 +31,7 @@ fn status(
         session_cost_total_requests: 0,
         session_cost_priced_requests: 0,
         session_cost_breakdown: Default::default(),
+        context_usage: None,
     }
 }
 

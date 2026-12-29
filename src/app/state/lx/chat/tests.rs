@@ -597,3 +597,68 @@ fn effective_selection_prefers_valid_pane_selection() {
         "窗格选择失效时走 fallback 链"
     );
 }
+
+#[test]
+fn context_usage_pending_split_frame_retry_and_same_total_refresh() {
+    use crate::db::chat::{ContextInputEstimate, ContextUsageView, Usage};
+
+    let mut chat = LxChat::new();
+    let est_a = ContextInputEstimate::v1(40, 20, 10, 15, 10, 5, 8, false);
+    chat.begin_step(est_a);
+    // 开始新采样步时不立即改变已显示快照。
+    assert_eq!(chat.context_tokens, None);
+    assert_eq!(chat.context_usage, ContextUsageView::default());
+
+    // 步 A：先到 input=100，后到 output=8（分帧合并，同属 est_a）。
+    chat.absorb_usage_delta(&Usage {
+        input: Some(100),
+        ..Default::default()
+    });
+    assert_eq!(chat.context_tokens, Some(100));
+    assert_eq!(chat.context_usage.input, Some(100));
+    assert_eq!(chat.context_usage.output, None);
+    assert_eq!(chat.context_usage.estimate, Some(est_a));
+
+    chat.absorb_usage_delta(&Usage {
+        output: Some(8),
+        cache_read: Some(80),
+        reasoning: Some(30),
+        ..Default::default()
+    });
+    // 缓存命中与 reasoning 不额外加到 context_tokens。
+    assert_eq!(chat.context_tokens, Some(108));
+    assert_eq!(chat.context_usage.input, Some(100));
+    assert_eq!(chat.context_usage.output, Some(8));
+    assert_eq!(chat.context_usage.estimate, Some(est_a));
+
+    // A 结束，步 B 估算 est_b 但没有 usage：上次有效显示仍为 108 和 est_a。
+    chat.reset_step_usage();
+    let est_b = ContextInputEstimate::v1(40, 20, 0, 30, 10, 5, 5, false);
+    chat.begin_step(est_b);
+    chat.reset_step_usage();
+    assert_eq!(chat.context_tokens, Some(108));
+    assert_eq!(chat.context_usage.estimate, Some(est_a));
+
+    // 步 C：同请求重试只清临时 step_usage、保留 est_c；收到 106+2=108 时刷新到 C。
+    let est_c = ContextInputEstimate::v1(40, 20, 0, 25, 10, 5, 6, true);
+    chat.begin_step(est_c);
+    chat.step_usage.input = Some(999);
+    chat.on_retry_attempt();
+    assert_eq!(chat.step_usage, Usage::default());
+    assert_eq!(chat.pending_step_estimate, Some(est_c));
+    chat.absorb_usage_delta(&Usage {
+        input: Some(106),
+        output: Some(2),
+        ..Default::default()
+    });
+    assert_eq!(chat.context_tokens, Some(108));
+    assert_eq!(chat.context_usage.input, Some(106));
+    assert_eq!(chat.context_usage.output, Some(2));
+    assert_eq!(chat.context_usage.estimate, Some(est_c));
+
+    // 切模型/正式压缩清空。
+    chat.input_tokens_reset();
+    assert_eq!(chat.context_tokens, None);
+    assert_eq!(chat.context_usage, ContextUsageView::default());
+    assert_eq!(chat.pending_step_estimate, None);
+}

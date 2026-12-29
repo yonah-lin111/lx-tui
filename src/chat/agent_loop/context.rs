@@ -43,6 +43,8 @@ pub struct ModelContext {
     /// 通过 `push_user_context` 注入的合成 `UserText` 索引集合（如后台汇报/预算提醒/Hook 上下文），
     /// 自动压缩保留“最近真实人类用户输入”时必须跳过这些合成项。
     pub(super) synthetic_user_indices: std::collections::BTreeSet<usize>,
+    /// 装配初始 `Assembly.has_compact_prompt` 在 `items` 中的索引（Hook 前插同步移位，压缩替换清零）。
+    pub(super) initial_summary_index: Option<usize>,
     /// 当前会话所在的子 agent 深度（根会话为 0，子为 1，孙为 2）。
     pub(super) subagent_depth: usize,
     /// 允许派发子 agent 的最大深度（到达后不再声明控制工具）。
@@ -108,6 +110,7 @@ impl ModelContext {
             last_failed_compact_tokens: None,
             soft_compact_warned: false,
             synthetic_user_indices: std::collections::BTreeSet::new(),
+            initial_summary_index: None,
             // 默认按“第一层子 agent、不可再派发”处理：未显式配置深度的调用方
             // （旧测试与旧路径）不会意外获得递归控制工具。
             subagent_depth: 1,
@@ -492,6 +495,12 @@ impl ModelContext {
         self.completed_prefix_plan.as_ref()
     }
 
+    /// 标记装配阶段是否已将正式压缩摘要作为 `items[0]` 注入（随前插移位、随前缀替换清除）。
+    pub fn with_initial_compact_summary(mut self, has_compact_prompt: bool) -> Self {
+        self.initial_summary_index = (has_compact_prompt && !self.items.is_empty()).then_some(0);
+        self
+    }
+
     /// 主动失效当前完整历史轮正式压缩候选计划（切段、前缀结构变更或拒绝提交时调用）。
     pub fn invalidate_completed_prefix_plan(&mut self) {
         self.completed_prefix_plan = None;
@@ -520,6 +529,7 @@ impl ModelContext {
             }
         }
         self.synthetic_user_indices = shifted;
+        self.initial_summary_index = None;
         self.compact_summary = Some(summary);
         self.compact_summary_model_label = Some(model_label);
         self.completed_prefix_plan = None;
@@ -815,6 +825,11 @@ impl ModelContext {
         }
         shifted.insert(pos);
         self.synthetic_user_indices = shifted;
+        if let Some(idx) = self.initial_summary_index
+            && idx >= pos
+        {
+            self.initial_summary_index = Some(idx + 1);
+        }
     }
 
     /// 追加一条工具结果（与前面的调用成对；失败结果带 `is_error`）。

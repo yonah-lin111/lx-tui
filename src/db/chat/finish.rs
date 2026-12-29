@@ -218,6 +218,40 @@ impl Database {
         )
     }
 
+    /// 终态提交（含账单、整轮吞吐、中断原因与最后有效步的输入构成估算）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_with_billing_stats_reason_and_estimate(
+        &self,
+        workspace: &Path,
+        assistant_message_id: &str,
+        parts: Option<&[ChatPart]>,
+        outcome: &TurnOutcome,
+        usage: Usage,
+        billing: Usage,
+        stats: TurnStats,
+        interrupt_reason: Option<&str>,
+        context_input_estimate: Option<super::ContextInputEstimate>,
+    ) -> Result<()> {
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let transaction = self.write_transaction()?;
+        self.finish_in_tx_with_reason_and_estimate(
+            &transaction,
+            &workspace_external,
+            assistant_message_id,
+            parts,
+            outcome,
+            usage,
+            billing,
+            stats,
+            interrupt_reason,
+            context_input_estimate,
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn finish_in_tx_with_reason(
         &self,
@@ -230,6 +264,34 @@ impl Database {
         billing: Usage,
         stats: TurnStats,
         interrupt_reason: Option<&str>,
+    ) -> Result<()> {
+        self.finish_in_tx_with_reason_and_estimate(
+            transaction,
+            workspace_external,
+            assistant_message_id,
+            parts,
+            outcome,
+            usage,
+            billing,
+            stats,
+            interrupt_reason,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_in_tx_with_reason_and_estimate(
+        &self,
+        transaction: &rusqlite::Transaction<'_>,
+        workspace_external: &str,
+        assistant_message_id: &str,
+        parts: Option<&[ChatPart]>,
+        outcome: &TurnOutcome,
+        usage: Usage,
+        billing: Usage,
+        stats: TurnStats,
+        interrupt_reason: Option<&str>,
+        context_input_estimate: Option<super::ContextInputEstimate>,
     ) -> Result<()> {
         let now = now_ms();
         // 已终态：同结果幂等返回，不重复累计 usage。
@@ -267,6 +329,11 @@ impl Database {
             ),
             TurnOutcome::Failed { error_code } => ("failed", None, Some(error_code.clone())),
         };
+        let estimate_json = if usage.context_tokens().is_some() {
+            context_input_estimate.and_then(|est| est.to_json())
+        } else {
+            None
+        };
         transaction.execute(
             r#"UPDATE agent_message
                SET status = ?1, stop_reason = ?2, error_code = ?3,
@@ -275,7 +342,8 @@ impl Database {
                    completed_at_ms = ?8,
                    turn_output_tokens = COALESCE(?9, turn_output_tokens),
                    decode_ms = COALESCE(?10, decode_ms),
-                   turn_duration_ms = COALESCE(?11, turn_duration_ms)
+                   turn_duration_ms = COALESCE(?11, turn_duration_ms),
+                   context_input_estimate_json = ?13
                WHERE external_id = ?12 AND status = 'streaming'"#,
             params![
                 status,
@@ -290,6 +358,7 @@ impl Database {
                 stats.decode_ms,
                 stats.duration_ms,
                 assistant_message_id,
+                estimate_json,
             ],
         )?;
         // session 聚合只计实际返回的 usage；None 不贡献假 0。账单口径用整轮 billing。

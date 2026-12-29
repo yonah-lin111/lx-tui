@@ -418,6 +418,9 @@ fn begin_steer_turn_persists_sealed_assistant_usage_and_stats() {
             decode_ms: Some(3_680),
             duration_ms: None,
         },
+        context_input_estimate: Some(crate::db::chat::ContextInputEstimate::v1(
+            4000, 6000, 3000, 5000, 7000, 1000, 16000, false,
+        )),
     };
     let steered = database
         .begin_steer_turn_with_stats(
@@ -447,6 +450,9 @@ fn begin_steer_turn_persists_sealed_assistant_usage_and_stats() {
             decode_ms: Some(1_900),
             duration_ms: None,
         },
+        context_input_estimate: Some(crate::db::chat::ContextInputEstimate::v1(
+            4000, 6000, 0, 8000, 9000, 1500, 12000, true,
+        )),
     };
     let report_turn = database
         .begin_steer_report_turn_with_stats(

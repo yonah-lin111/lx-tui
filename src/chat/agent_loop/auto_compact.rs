@@ -235,6 +235,83 @@ impl ModelContext {
         u64::try_from(chars.div_ceil(4)).unwrap_or(u64::MAX)
     }
 
+    /// 按发送给模型的最终 `ChatRequest` 计算七类结构化输入估算（仅用于状态栏 tooltip，
+    /// 不修改请求体、不改变 `estimated_tokens()` 或任何压缩预算阈值）。
+    pub(crate) fn estimate_input_breakdown(
+        &self,
+        request: &crate::chat::events::ChatRequest,
+    ) -> crate::db::chat::ContextInputEstimate {
+        let system_chars = request.resolve_system_prompt().chars().count();
+        let tool_defs_chars = if !self.tools_explicitly_disabled {
+            estimate_tools_chars(&request.declared_tools())
+        } else {
+            0
+        };
+        let mut summary_chars = 0usize;
+        let mut user_context_chars = 0usize;
+        let mut assistant_chars = 0usize;
+        let mut tool_calls_chars = 0usize;
+        let mut tool_results_chars = 0usize;
+        let mut media_incomplete = false;
+
+        // `compact_summary` 在 `next_request()` 中固定前插为 `request.items[0]`；
+        // 否则仅按装配来源 `initial_summary_index` 认定，绝不扫描用户正文猜标签。
+        let summary_item_index = if self.compact_summary.is_some() {
+            (!request.items.is_empty()).then_some(0)
+        } else {
+            self.initial_summary_index
+        };
+
+        if !request.items.is_empty() {
+            for (idx, item) in request.items.iter().enumerate() {
+                if Some(idx) == summary_item_index {
+                    summary_chars = summary_chars.saturating_add(item_chars(item));
+                    continue;
+                }
+                match item {
+                    ModelItem::UserText(_) | ModelItem::UserContent { .. } => {
+                        user_context_chars = user_context_chars.saturating_add(item_chars(item));
+                    }
+                    ModelItem::AssistantText(_)
+                    | ModelItem::AssistantSignedText { .. }
+                    | ModelItem::AssistantReasoning { .. } => {
+                        assistant_chars = assistant_chars.saturating_add(item_chars(item));
+                    }
+                    ModelItem::AssistantToolCall { .. } => {
+                        tool_calls_chars = tool_calls_chars.saturating_add(item_chars(item));
+                    }
+                    ModelItem::ToolResult { images, .. } => {
+                        tool_results_chars = tool_results_chars.saturating_add(item_chars(item));
+                        if !images.is_empty() {
+                            media_incomplete = true;
+                        }
+                    }
+                }
+            }
+        } else {
+            for turn in &request.turns {
+                let chars = turn.text.chars().count();
+                if turn.role == "assistant" {
+                    assistant_chars = assistant_chars.saturating_add(chars);
+                } else {
+                    user_context_chars = user_context_chars.saturating_add(chars);
+                }
+            }
+        }
+
+        let to_tok = |chars: usize| u64::try_from(chars.div_ceil(4)).unwrap_or(u64::MAX);
+        crate::db::chat::ContextInputEstimate::v1(
+            to_tok(system_chars),
+            to_tok(tool_defs_chars),
+            to_tok(summary_chars),
+            to_tok(user_context_chars),
+            to_tok(assistant_chars),
+            to_tok(tool_calls_chars),
+            to_tok(tool_results_chars),
+            media_incomplete,
+        )
+    }
+
     /// 预测下一次发包占用：优先「同模型实测锚点 + 尚未被实测覆盖的尾部增量」，
     /// 无有效锚点时回退完整请求估算（绝不重复累加实测已覆盖的 `AssistantText` 与工具参数）。
     pub(crate) fn predicted_next_tokens(&self) -> u64 {
@@ -317,6 +394,7 @@ impl ModelContext {
         strip_orphaned_leading_tool_results(&mut kept);
         self.items = kept;
         self.synthetic_user_indices.clear();
+        self.initial_summary_index = None;
         self.compact_summary = Some(summary);
         self.compact_summary_model_label = None;
         self.completed_prefix_plan = None;
@@ -343,6 +421,7 @@ impl ModelContext {
             };
             remove_item_or_pair(&mut self.items, remove_at);
             self.synthetic_user_indices.clear();
+            self.initial_summary_index = None;
             self.completed_prefix_plan = None;
         }
         self.measured_anchor = None;

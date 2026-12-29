@@ -798,6 +798,7 @@ pub fn on_turn_committed(
                 billing: crate::db::chat::Usage::default(),
                 stats: crate::db::chat::TurnStats::default(),
                 interrupt_reason: None,
+                context_input_estimate: None,
             });
         crate::app::update::mark_pane_layout_dirty(state, pane);
         return true;
@@ -932,6 +933,7 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
                 code,
                 delay_ms,
             } => {
+                target.lx.chat.on_retry_attempt();
                 changed |= target
                     .lx
                     .chat
@@ -1189,6 +1191,12 @@ pub fn on_stream_finished_with_interrupt_reason(
             error_code: code.clone(),
         },
     };
+    let context_input_estimate = state.pane_anywhere(key.pane).and_then(|p| {
+        p.lx.chat
+            .message_context_estimates
+            .get(&assistant_id)
+            .copied()
+    });
     state
         .effects
         .push(crate::app::effects::Effect::FinishChatTurn {
@@ -1206,6 +1214,7 @@ pub fn on_stream_finished_with_interrupt_reason(
             interrupt_reason: matches!(reason, StopReason::Cancelled)
                 .then_some(interrupt_reason)
                 .flatten(),
+            context_input_estimate,
         });
     if usage_updated {
         refresh_lx_status(state, key.pane);

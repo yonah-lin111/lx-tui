@@ -610,19 +610,25 @@ impl SessionCoordinator {
         });
     }
 
-    /// 更新并广播当前轮次最新一步的上下文 token 占用（值未变化时跳过广播）。
-    pub fn emit_context_usage(&self, session_id: &str, context_tokens: u64) {
+    /// 更新并广播当前轮次最新一步的上下文 token 占用与分项估算（总数与内容均未变化时跳过广播）。
+    pub fn emit_context_usage(
+        &self,
+        session_id: &str,
+        context_tokens: u64,
+        context_usage: Option<crate::db::chat::ContextUsageView>,
+    ) {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
             return;
         };
-        if !run.live.set_context_tokens(context_tokens) {
+        if !run.live.set_context_usage(context_tokens, context_usage) {
             return;
         }
         self.inner.bus.publish(DaemonEvent::ContextUsageUpdated {
             session_id: session_id.to_string(),
             generation: run.live.generation,
             context_tokens,
+            context_usage,
         });
     }
 
@@ -709,6 +715,7 @@ impl SessionCoordinator {
             if let Some(run) = st.active.get_mut(session_id) {
                 if clear_context_tokens {
                     run.live.context_tokens = None;
+                    run.live.context_usage = None;
                 }
                 if notice.trim_anchor.is_some() {
                     run.live.upsert_trim_notice(notice.clone());

@@ -585,6 +585,12 @@ pub enum ChatNetEvent {
         key: RequestKey,
         deltas: Vec<ChatDelta>,
     },
+    /// 主对话 / Hybrid 单步模型请求发包前的结构化输入估算（不可被增量合批越过）。
+    StepStarted {
+        key: RequestKey,
+        step: u64,
+        estimate: crate::db::chat::ContextInputEstimate,
+    },
     /// 整轮结束（含终态原因、最后一次响应 usage、整轮 billing 与吞吐）。
     Finished {
         key: RequestKey,
@@ -1327,6 +1333,15 @@ pub fn handle_net_event(
     }
     match event {
         ChatNetEvent::SessionCost { .. } => false,
+        ChatNetEvent::StepStarted { key, estimate, .. } => {
+            // 仅校验当前活跃流归属后登记 pending 估算，不改当前展示。
+            if active_assistant_id(state, &key).is_some()
+                && let Some(target) = state.pane_mut_anywhere(key.pane)
+            {
+                target.lx.chat.begin_step(estimate);
+            }
+            false
+        }
         ChatNetEvent::UsageCommitted { session_id } => {
             let affected = persistence
                 .database()

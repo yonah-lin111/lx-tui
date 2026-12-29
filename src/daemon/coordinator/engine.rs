@@ -947,6 +947,22 @@ fn handle_engine_event(
                         coordinator.emit_session_cost_changed(&root_sid);
                     }
                 }
+                ChatNetEvent::StepStarted {
+                    key,
+                    step,
+                    estimate,
+                } => {
+                    chat::handle_net_event(
+                        state,
+                        streams,
+                        persistence,
+                        ChatNetEvent::StepStarted {
+                            key,
+                            step,
+                            estimate,
+                        },
+                    );
+                }
             }
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
         }

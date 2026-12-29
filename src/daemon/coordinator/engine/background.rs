@@ -378,7 +378,13 @@ pub(super) fn mirror_deltas_after_state_update(
             }
             crate::chat::events::ChatDelta::Usage(usage) => {
                 if let Some(ctx_tokens) = pane.lx.chat.context_tokens {
-                    coordinator.emit_context_usage(&key.session, ctx_tokens);
+                    let ctx_usage = pane
+                        .lx
+                        .chat
+                        .context_usage
+                        .context_tokens()
+                        .map(|_| pane.lx.chat.context_usage);
+                    coordinator.emit_context_usage(&key.session, ctx_tokens, ctx_usage);
                 }
                 if let Some(out) = usage.output.and_then(|v| u64::try_from(v).ok()) {
                     coordinator.apply_phase(

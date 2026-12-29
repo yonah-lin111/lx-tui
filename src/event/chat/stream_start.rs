@@ -582,6 +582,7 @@ pub(super) fn start_stream(
     }
     let turn_context = assembled.turn_context;
     let synthetic_user_indices = assembled.synthetic_user_indices;
+    let has_compact_prompt = assembled.has_compact_prompt;
     let mut request = assembled.request;
     if let Err(code) = timeline::hydrate_item_images(
         state,
@@ -609,6 +610,7 @@ pub(super) fn start_stream(
     prepared.context = prepared
         .context
         .with_synthetic_user_indices(synthetic_user_indices)
+        .with_initial_compact_summary(has_compact_prompt)
         .with_completed_prefix_plan(completed_prefix_plan)
         .with_context_limit(frozen.context_limit)
         .with_output_reserve(frozen.output_limit)

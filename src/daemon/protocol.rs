@@ -231,6 +231,8 @@ pub struct LiveTurnSnapshot {
     pub output_tokens: u64,
     #[serde(default)]
     pub context_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_usage: Option<crate::db::chat::ContextUsageView>,
     pub parts: Vec<LivePartSnapshot>,
     pub tools: Vec<LiveToolSnapshot>,
     #[serde(default)]
@@ -506,6 +508,8 @@ pub enum DaemonEvent {
         session_id: String,
         generation: u64,
         context_tokens: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context_usage: Option<crate::db::chat::ContextUsageView>,
     },
     /// 某会话族的 `usage_log` 已落库：通知客户端按绝对快照刷新底栏金额与来源构成（不传浮点增量、不改聊天 revision）。
     SessionCostChanged { session_id: String },

@@ -29,6 +29,7 @@ fn seal_stats_of(
             decode_ms: (throughput.decode_ms > 0).then_some(throughput.decode_ms),
             duration_ms: None,
         },
+        context_input_estimate: None,
     }
 }
 
@@ -447,7 +448,7 @@ pub(crate) fn deliver_with_stats(
     throughput: crate::chat::agent_loop::TurnThroughput,
     reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
 ) -> bool {
-    let seal = seal_stats_of(usage, throughput);
+    let mut seal = seal_stats_of(usage, throughput);
     // 子 agent 的轮次复用 EventHost：它的 pending 在自己的 run.chat 里，steer 需要
     // 同步切 DB 片段并更新 handle 的 assistant/user 锚点，不能走主对话的窗格路径。
     if streams.subagents.contains_key(&key.session) {
@@ -457,6 +458,12 @@ pub(crate) fn deliver_with_stats(
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     };
+    seal.context_input_estimate = state.pane_anywhere(key.pane).and_then(|p| {
+        p.lx.chat
+            .message_context_estimates
+            .get(&assistant_id)
+            .copied()
+    });
     if state
         .pane_anywhere(key.pane)
         .is_none_or(|pane| pane.lx.chat.session_id.as_deref() != Some(key.session.as_str()))

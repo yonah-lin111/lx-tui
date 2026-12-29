@@ -458,6 +458,13 @@ pub fn attach_live_turn_snapshot(
     target.lx.chat.clear_retry();
     if let Some(context_tokens) = live.context_tokens {
         target.lx.chat.context_tokens = Some(context_tokens);
+        target.lx.chat.context_usage =
+            live.context_usage
+                .unwrap_or(crate::db::chat::ContextUsageView {
+                    input: Some(context_tokens),
+                    output: None,
+                    estimate: None,
+                });
     }
     if target.lx.chat.session_title.is_none() && !live.title.trim().is_empty() {
         target.lx.chat.session_title = Some(live.title.clone());
