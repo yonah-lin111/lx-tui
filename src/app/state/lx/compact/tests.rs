@@ -18,6 +18,7 @@ fn checkpoint(id: &str, sequence: i64, active: bool) -> CompactNoticeView {
         kind: CompactNoticeKind::Manual,
         header_meta: None,
         detail_meta: None,
+        trim_anchor: None,
     }
 }
 
@@ -232,4 +233,98 @@ fn derive_context_trimmed_groups_by_cleared_timestamp_and_skips_rewind() {
     assert!(!v.summary.contains("spec_03"));
     assert!(!v.active);
     assert!(v.auto);
+}
+
+#[test]
+fn derive_context_trimmed_anchored_groups_by_batch_and_omits_rewound_anchor() {
+    use crate::db::chat::{ToolCallRecord, TrimAnchor};
+
+    let anchor_live = TrimAnchor {
+        batch_id: "trim-live".into(),
+        assistant_id: "a2".into(),
+        before_position: 3,
+        ordinal: 0,
+        left_call_id: Some("c-left".into()),
+    };
+    let anchor_rewound = TrimAnchor {
+        batch_id: "trim-rewound".into(),
+        assistant_id: "a-deleted".into(),
+        before_position: 1,
+        ordinal: 0,
+        left_call_id: None,
+    };
+
+    let mk_tool = |id: &str, anchor: Option<TrimAnchor>| ToolCallRecord {
+        call_id: id.into(),
+        message_id: "a1".into(),
+        name: "read".into(),
+        arguments_json: r#"{"path":"foo.rs"}"#.into(),
+        position: 0,
+        status: "completed".into(),
+        result_json: None,
+        error_text: None,
+        started_at_ms: 1_000,
+        completed_at_ms: Some(1_100),
+        duration_ms: Some(100),
+        model_output: Some("x".repeat(4_000)),
+        provider_metadata_json: None,
+        context_cleared_at_ms: Some(2_000),
+        context_trim_anchor: anchor,
+    };
+
+    let m1 = ChatMessage {
+        external_id: "a1".into(),
+        sequence: 1,
+        turn_index: 0,
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "complete".into(),
+        model_provider: None,
+        model_id: None,
+        variant: None,
+        stop_reason: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        created_at_ms: 1_000,
+        completed_at_ms: Some(1_500),
+        turn_stats: crate::db::chat::TurnStats::default(),
+        turn_context: None,
+        user_shell: None,
+        subagent_reports: None,
+        parts: Vec::new(),
+        tools: vec![
+            mk_tool("t1", Some(anchor_live.clone())),
+            mk_tool("t2", Some(anchor_rewound)),
+        ],
+        attachments: Vec::new(),
+        context_injections: Vec::new(),
+        context_input_estimate: None,
+    };
+    let m2 = ChatMessage {
+        external_id: "a2".into(),
+        sequence: 5,
+        turn_index: 1,
+        tools: Vec::new(),
+        ..m1.clone()
+    };
+
+    let views = derive_context_trimmed_views(&[m1, m2]);
+    assert_eq!(
+        views.len(),
+        1,
+        "rewound anchor must be omitted, not reattached"
+    );
+    assert_eq!(views[0].id, "trim-live");
+    assert_eq!(views[0].sequence, 5);
+    assert_eq!(views[0].trim_anchor, Some(anchor_live));
+
+    // next_trim_ordinal 按片段最大 ordinal + 1 递增。
+    let mut compact = LxCompact::default();
+    assert_eq!(compact.next_trim_ordinal("a2"), 0);
+    compact.upsert_in_order(views[0].clone());
+    assert_eq!(compact.next_trim_ordinal("a2"), 1);
+    assert_eq!(compact.next_trim_ordinal("other"), 0);
 }

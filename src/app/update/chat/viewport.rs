@@ -530,8 +530,7 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
             state.pane_mut_anywhere(pane).is_some_and(|target| {
                 target
                     .lx
-                    .chat
-                    .toggle_summary_group(&message_id, &anchor_call_id)
+                    .toggle_summary_group_bounded(&message_id, &anchor_call_id)
             })
         }
     };

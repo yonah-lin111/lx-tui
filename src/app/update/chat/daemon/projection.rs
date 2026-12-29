@@ -550,6 +550,10 @@ pub fn attach_live_turn_snapshot(
         msg.upsert_context_injection(inj.position, inj.id.clone(), inj.content.clone());
     }
     msg.steps.sort_by_key(AssistantStepView::position);
+    // 先还原消息与步骤，再合并本执行期已提交的锚定清理卡片（按 ID 幂等去重）。
+    for notice in &live.trim_notices {
+        target.lx.compact.upsert_in_order(notice.clone());
+    }
     // 投影在途待决审批/提问到当前窗格，确保中途接入的终端可直接协同放行。
     for (request_id, prompt) in &live.pending_attentions {
         project_attention_to_pane(

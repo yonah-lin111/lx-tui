@@ -338,6 +338,7 @@ fn compact_body_hits_text_only() {
         kind: crate::app::state::CompactNoticeKind::Manual,
         header_meta: None,
         detail_meta: None,
+        trim_anchor: None,
     }]);
     let area = Rect::new(0, 0, 60, 20);
     let mut cache = cache();

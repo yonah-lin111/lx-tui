@@ -704,10 +704,15 @@ impl SessionCoordinator {
         revision: Option<u64>,
         clear_context_tokens: bool,
     ) {
-        if clear_context_tokens {
+        if clear_context_tokens || notice.trim_anchor.is_some() {
             let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(run) = st.active.get_mut(session_id) {
-                run.live.context_tokens = None;
+                if clear_context_tokens {
+                    run.live.context_tokens = None;
+                }
+                if notice.trim_anchor.is_some() {
+                    run.live.upsert_trim_notice(notice.clone());
+                }
             }
         }
         self.inner.bus.publish(DaemonEvent::CompactNoticeUpdated {

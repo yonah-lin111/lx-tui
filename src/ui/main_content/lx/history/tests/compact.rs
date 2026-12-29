@@ -17,6 +17,7 @@ fn checkpoint(sequence: i64, active: bool) -> crate::app::state::CompactNoticeVi
         kind: crate::app::state::CompactNoticeKind::Manual,
         header_meta: None,
         detail_meta: None,
+        trim_anchor: None,
     }
 }
 
@@ -616,20 +617,24 @@ fn in_turn_and_context_trimmed_render_single_line_and_expand() {
 }
 
 #[test]
-#[ignore = "P2.1 red baseline: enabled in P3"]
 fn trim_stays_between_steps() {
     use crate::app::state::{CompactNoticeView, ToolCallView, ToolStatus, ToolSummary};
+    use crate::db::chat::TrimAnchor;
 
     let mut msg = message("assistant", "streaming", Vec::new());
     msg.id = "msg-trim-1".into();
     msg.sequence = 1;
     msg.turn_index = 1;
-    msg.steps.push(AssistantStepView::Tool {
+    msg.steps.push(AssistantStepView::Part {
         position: 0,
+        part: text_part("Step A before trim"),
+    });
+    msg.steps.push(AssistantStepView::Tool {
+        position: 1,
         call: ToolCallView {
             call_id: "call-a".into(),
-            name: "edit".into(),
-            position: 0,
+            name: "read".into(),
+            position: 1,
             arguments_json: r#"{"path":"alpha.rs"}"#.into(),
             status: ToolStatus::Completed,
             summary: Some(Box::new(ToolSummary {
@@ -642,8 +647,15 @@ fn trim_stays_between_steps() {
             model_output: None,
         },
     });
-    // 清理发生在 Tool A 之后，随后向同一消息追加 Tool B 与正文 C。
-    let trimmed = CompactNoticeView::from_context_trimmed(
+    // 清理发生在 call-a 之后（before_position = 2），随后向同一消息追加 call-b 与正文 C。
+    let trimmed = CompactNoticeView::from_context_trimmed_anchored(
+        TrimAnchor {
+            batch_id: "trim-batch-1".into(),
+            assistant_id: "msg-trim-1".into(),
+            before_position: 2,
+            ordinal: 0,
+            left_call_id: Some("call-a".into()),
+        },
         1_700_000_000_300,
         1,
         1,
@@ -652,11 +664,11 @@ fn trim_stays_between_steps() {
         vec!["read old.rs (-4k tok)".into()],
     );
     msg.steps.push(AssistantStepView::Tool {
-        position: 1,
+        position: 2,
         call: ToolCallView {
             call_id: "call-b".into(),
-            name: "write".into(),
-            position: 1,
+            name: "read".into(),
+            position: 2,
             arguments_json: r#"{"path":"beta.rs"}"#.into(),
             status: ToolStatus::Completed,
             summary: Some(Box::new(ToolSummary {
@@ -670,7 +682,7 @@ fn trim_stays_between_steps() {
         },
     });
     msg.steps.push(AssistantStepView::Part {
-        position: 2,
+        position: 3,
         part: text_part("Answer after trim"),
     });
 
@@ -678,9 +690,11 @@ fn trim_stays_between_steps() {
     lx.chat.messages = vec![msg];
     lx.compact.replace(vec![trimmed]);
 
+    // 1. 流式中：Step A < Context trimmed < Answer C，且左右两侧同类工具分别成组不被合并吞卡。
     let area = Rect::new(0, 0, 80, 24);
     let mut grid = Grid::new(area);
-    render(&mut grid, area, &lx, 0, &mut cache());
+    let mut pane_cache = cache();
+    render(&mut grid, area, &lx, 0, &mut pane_cache);
     let rendered: String = (area.y..area.bottom())
         .map(|y| {
             (area.x..area.right())
@@ -689,16 +703,73 @@ fn trim_stays_between_steps() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let pos_a = rendered.find("alpha.rs").expect("Tool A rendered");
+    let pos_a = rendered
+        .find("Step A before trim")
+        .expect("Step A rendered");
     let pos_trim = rendered
         .find("Context trimmed")
         .expect("trim card rendered");
-    let pos_b = rendered.find("beta").expect("Tool B rendered");
     let pos_c = rendered
         .find("Answer after trim")
         .expect("Answer C rendered");
     assert!(
-        pos_a < pos_trim && pos_trim < pos_b && pos_b < pos_c,
-        "expected A < trim < B < C, got:\n{rendered}"
+        pos_a < pos_trim && pos_trim < pos_c,
+        "expected Step A < trim < Answer C while streaming, got:\n{rendered}"
+    );
+    // 两侧的 read 工具各自独立成摘要组，不会跨 trim 卡片合并为 1 组。
+    let left_group = lx
+        .chat
+        .scan_summary_group_in_range(0, &lx.chat.messages[0], 1, 0, 2)
+        .expect("left summary group");
+    assert_eq!(left_group.end, 2);
+    let right_group = lx
+        .chat
+        .scan_summary_group_in_range(0, &lx.chat.messages[0], 2, 2, 4)
+        .expect("right summary group");
+    assert_eq!(right_group.start, 2);
+    assert_eq!(right_group.end, 3);
+
+    // 2. 展开左侧摘要组不影响右侧摘要组，且展开后仍满足 alpha.rs < trim < Answer C。
+    assert!(lx.toggle_summary_group_bounded("msg-trim-1", "call-a"));
+    assert!(lx.chat.summary_is_expanded("msg-trim-1", "call-a"));
+    assert!(!lx.chat.summary_is_expanded("msg-trim-1", "call-b"));
+    let mut grid2 = Grid::new(area);
+    render(&mut grid2, area, &lx, 0, &mut pane_cache);
+    let rendered2: String = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| grid2.cell(x, y).ch)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pos_alpha = rendered2.find("alpha.rs").expect("alpha.rs expanded");
+    let pos_trim2 = rendered2
+        .find("Context trimmed")
+        .expect("trim still rendered");
+    let pos_c2 = rendered2
+        .find("Answer after trim")
+        .expect("Answer C still rendered");
+    assert!(
+        pos_alpha < pos_trim2 && pos_trim2 < pos_c2,
+        "expected alpha.rs < trim < Answer C after expand, got:\n{rendered2}"
+    );
+
+    // 3. 结算为 complete 后顺序不变，且不会重复渲染为独立末尾条目。
+    lx.chat.messages[0].status = "complete".into();
+    let mut grid3 = Grid::new(area);
+    render(&mut grid3, area, &lx, 0, &mut pane_cache);
+    let rendered3: String = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| grid3.cell(x, y).ch)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        rendered3.matches("Context trimmed").count(),
+        1,
+        "anchored trim must render exactly once:\n{rendered3}"
     );
 }

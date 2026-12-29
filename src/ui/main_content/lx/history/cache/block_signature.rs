@@ -140,6 +140,16 @@ pub(crate) fn compact_block_signature(
     hash.write_u8(notice.kind as u8);
     hash.write_str(notice.header_meta.as_deref().unwrap_or(""));
     hash.write_str(notice.detail_meta.as_deref().unwrap_or(""));
+    if let Some(anchor) = &notice.trim_anchor {
+        hash.write_u8(1);
+        hash.write_str(&anchor.batch_id);
+        hash.write_str(&anchor.assistant_id);
+        hash.write_i64(anchor.before_position);
+        hash.write_u64(anchor.ordinal);
+        hash.write_str(anchor.left_call_id.as_deref().unwrap_or(""));
+    } else {
+        hash.write_u8(0);
+    }
     hash.write_u8(u8::from(expanded));
     hash.finish()
 }

@@ -136,6 +136,17 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         {
             standalone_inj += 1;
         }
+        // 带锚点的 `Context trimmed` 卡片由对应助手消息的 `steps()` 内联渲染，
+        // 外层时间线直接跳过（缺目标消息的临时快照也挂起不另推独立条目）。
+        while checkpoint < source.checkpoints.len()
+            && matches!(
+                source.checkpoints[checkpoint].kind,
+                crate::app::state::CompactNoticeKind::ContextTrimmed
+            )
+            && source.checkpoints[checkpoint].trim_anchor.is_some()
+        {
+            checkpoint += 1;
+        }
         let next_message = source.messages.get(message).map(|item| item.sequence);
         let next_notice = source.notices.get(notice).map(|item| item.sequence);
         let next_standalone_inj = source

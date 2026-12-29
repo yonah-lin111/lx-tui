@@ -460,8 +460,13 @@ impl Builder<'_> {
         });
     }
 
-    /// compact 检查点条目。
-    fn compact(&mut self, source: HistorySource<'_>, index: usize) {
+    /// 产出单条 compact/trim 卡片块并登记点击面（复用于独立条目与消息内联步骤间隙，不另推 `SnapEntry`）。
+    pub(super) fn emit_compact_block(
+        &mut self,
+        source: HistorySource<'_>,
+        index: usize,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
         let start = self.rows;
         let notice = &source.checkpoints[index];
         let expanded = source.compact.is_expanded(&notice.id);
@@ -492,12 +497,20 @@ impl Builder<'_> {
                 clickable: true,
             });
         }
+        blocks.push(block);
+    }
+
+    /// compact 检查点条目。
+    fn compact(&mut self, source: HistorySource<'_>, index: usize) {
+        let start = self.rows;
+        let mut blocks = Vec::with_capacity(1);
+        self.emit_compact_block(source, index, &mut blocks);
         self.snapshot.entries.push(SnapEntry {
             start,
             end: self.rows,
             kind: SnapEntryKind::Compact(index),
             id: source.checkpoints.get(index).map(|item| item.id.clone()),
-            blocks: vec![block],
+            blocks,
         });
     }
 

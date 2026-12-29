@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::app::state::lx::chat::ChatMessageView;
-use crate::db::chat::{ChatMessage, CompactCheckpoint};
+use crate::db::chat::{ChatMessage, CompactCheckpoint, TrimAnchor};
 
 /// 压缩/清理卡片类型：决定标题、折叠样式（多行预览 vs Style A 单行折叠）与 `/rewind` 资格。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -54,6 +54,9 @@ pub struct CompactNoticeView {
     pub header_meta: Option<String>,
     /// 展开态 `├─` 元信息覆写行（如 `deepseek-v4.1-flash · in-turn only · ~810k / 1M tok`）；`None` 时按 `kind` 推导。
     pub detail_meta: Option<String>,
+    /// `Context trimmed` 在助手消息步骤间的定位锚点；非 trim 或旧库记录为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_anchor: Option<TrimAnchor>,
 }
 
 impl CompactNoticeView {
@@ -84,6 +87,7 @@ impl CompactNoticeView {
             kind,
             header_meta: None,
             detail_meta: None,
+            trim_anchor: None,
         }
     }
 
@@ -109,6 +113,7 @@ impl CompactNoticeView {
             kind: CompactNoticeKind::AutoInTurn,
             header_meta: None,
             detail_meta: None,
+            trim_anchor: None,
         }
     }
 
@@ -149,6 +154,7 @@ impl CompactNoticeView {
             kind: CompactNoticeKind::AutoInTurn,
             header_meta: None,
             detail_meta: Some(meta_parts.join(" · ")),
+            trim_anchor: None,
         }
     }
 
@@ -160,6 +166,52 @@ impl CompactNoticeView {
         saved_tokens: u64,
         reason: Option<&str>,
         tool_lines: Vec<String>,
+    ) -> Self {
+        Self::build_context_trimmed(
+            format!("trim-{cleared_at_ms}"),
+            cleared_at_ms,
+            sequence,
+            tool_count,
+            saved_tokens,
+            reason,
+            tool_lines,
+            None,
+        )
+    }
+
+    /// 带步骤间隙锚点的 `Context trimmed` 卡片（`id` 使用权威 `anchor.batch_id`）。
+    pub fn from_context_trimmed_anchored(
+        anchor: TrimAnchor,
+        cleared_at_ms: i64,
+        sequence: i64,
+        tool_count: usize,
+        saved_tokens: u64,
+        reason: Option<&str>,
+        tool_lines: Vec<String>,
+    ) -> Self {
+        let id = anchor.batch_id.clone();
+        Self::build_context_trimmed(
+            id,
+            cleared_at_ms,
+            sequence,
+            tool_count,
+            saved_tokens,
+            reason,
+            tool_lines,
+            Some(anchor),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_context_trimmed(
+        id: String,
+        cleared_at_ms: i64,
+        sequence: i64,
+        tool_count: usize,
+        saved_tokens: u64,
+        reason: Option<&str>,
+        tool_lines: Vec<String>,
+        trim_anchor: Option<TrimAnchor>,
     ) -> Self {
         let tool_word = if tool_count == 1 { "tool" } else { "tools" };
         let output_word = if tool_count == 1 {
@@ -187,7 +239,7 @@ impl CompactNoticeView {
             ));
         }
         Self {
-            id: format!("trim-{cleared_at_ms}"),
+            id,
             sequence,
             model_label: String::new(),
             created_at_ms: cleared_at_ms,
@@ -200,6 +252,7 @@ impl CompactNoticeView {
             kind: CompactNoticeKind::ContextTrimmed,
             header_meta: Some(header_meta),
             detail_meta: Some(detail_parts.join(" · ")),
+            trim_anchor,
         }
     }
 
@@ -244,33 +297,84 @@ pub fn format_compact_tokens(tokens: u64) -> String {
     }
 }
 
-/// 从已持久化的消息工具调用（`context_cleared_at_ms`）按批次时间戳推导 `Context trimmed` 卡片。
+/// 从已持久化的消息工具调用（`context_cleared_at_ms` / `context_trim_anchor`）推导 `Context trimmed` 卡片。
 ///
-/// 同一轮次一次 Micro-Compact 清理的所有工具共享精确的 `cleared_at_ms`；
-/// 重启与 `/resume` 后可直接从 DB 已落盘字段无损恢复，无需新增数据库迁移。
+/// - 带 `context_trim_anchor` 的新行按 `anchor.batch_id` 分组，在本会话按 `anchor.assistant_id` 解析消息；
+///   若锚消息已被 `/rewind` 删除，不改挂到幸存的旧工具上。
+/// - `context_trim_anchor` 为 `None` 的旧行保持按 `cleared_at_ms` 合批与原时间规则推导。
 pub fn derive_context_trimmed_views(messages: &[ChatMessage]) -> Vec<CompactNoticeView> {
-    let mut batches: BTreeMap<i64, Vec<(i64, &crate::db::chat::ToolCallRecord)>> = BTreeMap::new();
+    let mut legacy_batches: BTreeMap<i64, Vec<(i64, &crate::db::chat::ToolCallRecord)>> =
+        BTreeMap::new();
+    let mut anchored_batches: BTreeMap<
+        String,
+        (TrimAnchor, i64, Vec<&crate::db::chat::ToolCallRecord>),
+    > = BTreeMap::new();
     for msg in messages {
         for tool in &msg.tools {
-            if let Some(ts) = tool.context_cleared_at_ms {
-                batches.entry(ts).or_default().push((msg.sequence, tool));
+            let Some(ts) = tool.context_cleared_at_ms else {
+                continue;
+            };
+            if let Some(anchor) = &tool.context_trim_anchor {
+                anchored_batches
+                    .entry(anchor.batch_id.clone())
+                    .and_modify(|(_, batch_ts, items)| {
+                        *batch_ts = (*batch_ts).min(ts);
+                        items.push(tool);
+                    })
+                    .or_insert_with(|| (anchor.clone(), ts, vec![tool]));
+            } else {
+                legacy_batches
+                    .entry(ts)
+                    .or_default()
+                    .push((msg.sequence, tool));
             }
         }
     }
-    let mut out = Vec::with_capacity(batches.len());
-    for (cleared_at_ms, items) in batches {
+
+    let mut out = Vec::with_capacity(anchored_batches.len() + legacy_batches.len());
+    for (_, (anchor, cleared_at_ms, items)) in anchored_batches {
+        // 锚消息已被 /rewind 删除时不改挂给旧工具或末条消息。
+        let Some(target_msg) = messages
+            .iter()
+            .find(|m| m.external_id == anchor.assistant_id)
+        else {
+            continue;
+        };
+        let mut total_saved_tokens = 0u64;
+        let mut tool_lines = Vec::with_capacity(items.len());
+        for tool in &items {
+            let saved_tok = estimate_tool_saved_tokens(
+                tool.model_output.as_deref(),
+                tool.result_json.as_deref(),
+            );
+            total_saved_tokens = total_saved_tokens.saturating_add(saved_tok);
+            tool_lines.push(format_trimmed_tool_line(
+                &tool.name,
+                &tool.arguments_json,
+                saved_tok,
+            ));
+        }
+        out.push(CompactNoticeView::from_context_trimmed_anchored(
+            anchor,
+            cleared_at_ms,
+            target_msg.sequence,
+            items.len(),
+            total_saved_tokens,
+            None,
+            tool_lines,
+        ));
+    }
+
+    for (cleared_at_ms, items) in legacy_batches {
         let mut total_saved_tokens = 0u64;
         let mut tool_lines = Vec::with_capacity(items.len());
         let mut fallback_seq = 0i64;
         for (msg_seq, tool) in &items {
             fallback_seq = fallback_seq.max(*msg_seq);
-            let raw_bytes = tool
-                .model_output
-                .as_deref()
-                .filter(|text| !text.is_empty())
-                .or(tool.result_json.as_deref().filter(|text| !text.is_empty()))
-                .map_or(0, str::len);
-            let saved_tok = u64::try_from(raw_bytes.div_ceil(4)).unwrap_or(u64::MAX);
+            let saved_tok = estimate_tool_saved_tokens(
+                tool.model_output.as_deref(),
+                tool.result_json.as_deref(),
+            );
             total_saved_tokens = total_saved_tokens.saturating_add(saved_tok);
             tool_lines.push(format_trimmed_tool_line(
                 &tool.name,
@@ -294,10 +398,35 @@ pub fn derive_context_trimmed_views(messages: &[ChatMessage]) -> Vec<CompactNoti
             tool_lines,
         ));
     }
+    sort_compact_notices(&mut out);
     out
 }
 
-/// 从内存消息视图按本次清理的 `call_ids` 直接构造单张 `Context trimmed` 卡片（避免事件循环同步全量读库）。
+/// 从内存消息视图按本次实际新标记的 `call_ids` 与权威锚点构造单张 `Context trimmed` 卡片。
+pub fn build_anchored_context_trimmed_view(
+    messages: &[ChatMessageView],
+    call_ids: &[String],
+    cleared_at_ms: i64,
+    sequence: i64,
+    anchor: TrimAnchor,
+) -> Option<CompactNoticeView> {
+    if call_ids.is_empty() {
+        return None;
+    }
+    let (tool_count, total_saved_tokens, tool_lines, _) =
+        summarize_live_trimmed_tools(messages, call_ids);
+    Some(CompactNoticeView::from_context_trimmed_anchored(
+        anchor,
+        cleared_at_ms,
+        sequence,
+        tool_count,
+        total_saved_tokens,
+        None,
+        tool_lines,
+    ))
+}
+
+/// 从内存消息视图按本次清理的 `call_ids` 直接构造单张 `Context trimmed` 卡片（旧无锚点路径/子代理用）。
 pub fn build_live_context_trimmed_view(
     messages: &[ChatMessageView],
     call_ids: &[String],
@@ -306,6 +435,34 @@ pub fn build_live_context_trimmed_view(
     if call_ids.is_empty() {
         return None;
     }
+    let (tool_count, total_saved_tokens, tool_lines, fallback_seq) =
+        summarize_live_trimmed_tools(messages, call_ids);
+    let sequence = messages
+        .last()
+        .map_or(fallback_seq, |m| m.sequence)
+        .max(fallback_seq);
+    Some(CompactNoticeView::from_context_trimmed(
+        cleared_at_ms,
+        sequence,
+        tool_count,
+        total_saved_tokens,
+        None,
+        tool_lines,
+    ))
+}
+
+fn estimate_tool_saved_tokens(model_output: Option<&str>, result_json: Option<&str>) -> u64 {
+    let raw_bytes = model_output
+        .filter(|text| !text.is_empty())
+        .or(result_json.filter(|text| !text.is_empty()))
+        .map_or(0, str::len);
+    u64::try_from(raw_bytes.div_ceil(4)).unwrap_or(u64::MAX)
+}
+
+fn summarize_live_trimmed_tools(
+    messages: &[ChatMessageView],
+    call_ids: &[String],
+) -> (usize, u64, Vec<String>, i64) {
     let id_set: HashSet<&str> = call_ids.iter().map(String::as_str).collect();
     let mut total_saved_tokens = 0u64;
     let mut tool_lines = Vec::with_capacity(call_ids.len());
@@ -316,13 +473,10 @@ pub fn build_live_context_trimmed_view(
                 continue;
             }
             fallback_seq = fallback_seq.max(msg.sequence);
-            let raw_bytes = tool
-                .model_output
-                .as_deref()
-                .filter(|text| !text.is_empty())
-                .or(tool.result_json.as_deref().filter(|text| !text.is_empty()))
-                .map_or(0, str::len);
-            let saved_tok = u64::try_from(raw_bytes.div_ceil(4)).unwrap_or(u64::MAX);
+            let saved_tok = estimate_tool_saved_tokens(
+                tool.model_output.as_deref(),
+                tool.result_json.as_deref(),
+            );
             total_saved_tokens = total_saved_tokens.saturating_add(saved_tok);
             tool_lines.push(format_trimmed_tool_line(
                 &tool.name,
@@ -336,18 +490,27 @@ pub fn build_live_context_trimmed_view(
     } else {
         tool_lines.len()
     };
-    let sequence = messages
-        .last()
-        .map_or(fallback_seq, |m| m.sequence)
-        .max(fallback_seq);
-    Some(CompactNoticeView::from_context_trimmed(
-        cleared_at_ms,
-        sequence,
-        tool_count,
-        total_saved_tokens,
-        None,
-        tool_lines,
-    ))
+    (tool_count, total_saved_tokens, tool_lines, fallback_seq)
+}
+
+fn sort_compact_notices(checkpoints: &mut [CompactNoticeView]) {
+    checkpoints.sort_by(|a, b| {
+        a.sequence
+            .cmp(&b.sequence)
+            .then_with(|| {
+                let ka = a
+                    .trim_anchor
+                    .as_ref()
+                    .map(|x| (x.before_position, x.ordinal));
+                let kb = b
+                    .trim_anchor
+                    .as_ref()
+                    .map(|x| (x.before_position, x.ordinal));
+                ka.cmp(&kb)
+            })
+            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+            .then_with(|| a.id.cmp(&b.id))
+    });
 }
 
 fn format_trimmed_tool_line(name: &str, arguments_json: &str, saved_tok: u64) -> String {
@@ -481,30 +644,119 @@ impl LxCompact {
 
     /// 替换检查点列表（会话重载/压缩成功后回填）；保留仍存在的展开状态。
     pub fn replace(&mut self, mut checkpoints: Vec<CompactNoticeView>) {
-        checkpoints.sort_by(|a, b| {
-            a.sequence
-                .cmp(&b.sequence)
-                .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        sort_compact_notices(&mut checkpoints);
         let ids: Vec<&str> = checkpoints.iter().map(|item| item.id.as_str()).collect();
         self.expanded.retain(|id| ids.contains(&id.as_str()));
         self.checkpoints = checkpoints;
     }
 
-    /// 按 id 幂等写入或更新单条检查点/清理卡片，并保持按 `(sequence, created_at_ms, id)` 升序。
+    /// 按 id 幂等写入或更新单条检查点/清理卡片，并保持确定性升序。
     pub fn upsert_in_order(&mut self, view: CompactNoticeView) {
         if let Some(existing) = self.checkpoints.iter_mut().find(|c| c.id == view.id) {
             *existing = view;
         } else {
             self.checkpoints.push(view);
         }
-        self.checkpoints.sort_by(|a, b| {
-            a.sequence
-                .cmp(&b.sequence)
-                .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-                .then_with(|| a.id.cmp(&b.id))
+        sort_compact_notices(&mut self.checkpoints);
+    }
+
+    /// 返回该助手消息片段下一批次清理的权威递增序号（`max(ordinal) + 1`，首批为 0）。
+    pub fn next_trim_ordinal(&self, assistant_id: &str) -> u64 {
+        self.checkpoints
+            .iter()
+            .filter_map(|c| c.trim_anchor.as_ref())
+            .filter(|a| a.assistant_id == assistant_id)
+            .map(|a| a.ordinal)
+            .max()
+            .map_or(0, |max_ord| max_ord.saturating_add(1))
+    }
+
+    /// 返回锚定在指定助手消息内的全部 `Context trimmed` 卡片（含在 `checkpoints` 中的原始下标），
+    /// 按 `(before_position, ordinal, batch_id)` 升序排列。
+    pub fn inline_trims_for_message(&self, assistant_id: &str) -> Vec<(usize, &CompactNoticeView)> {
+        let mut items: Vec<(usize, &CompactNoticeView)> = self
+            .checkpoints
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                matches!(c.kind, CompactNoticeKind::ContextTrimmed)
+                    && c.trim_anchor
+                        .as_ref()
+                        .is_some_and(|a| a.assistant_id == assistant_id)
+            })
+            .collect();
+        items.sort_by(|(_, a), (_, b)| {
+            let aa = a.trim_anchor.as_ref();
+            let bb = b.trim_anchor.as_ref();
+            let ka = aa.map(|x| (x.before_position, x.ordinal, x.batch_id.as_str()));
+            let kb = bb.map(|x| (x.before_position, x.ordinal, x.batch_id.as_str()));
+            ka.cmp(&kb)
         });
+        items
+    }
+
+    /// 返回指定助手消息中最新一次锚定清理的 `before_position`（用于流增量防跨界合并）。
+    pub fn latest_trim_boundary(&self, assistant_id: &str) -> Option<i64> {
+        self.checkpoints
+            .iter()
+            .filter(|c| matches!(c.kind, CompactNoticeKind::ContextTrimmed))
+            .filter_map(|c| c.trim_anchor.as_ref())
+            .filter(|a| a.assistant_id == assistant_id)
+            .map(|a| a.before_position)
+            .max()
+    }
+
+    /// 按原始步骤解析单条锚定清理卡片的切分位置 `cut`（`< cut` 在左，`>= cut` 在右）。
+    ///
+    /// 若锚点记录了紧邻左侧的父工具 `left_call_id` 且该工具在 `raw` 中已就位，
+    /// 优先以该工具当前已确认位置 `+ 1` 为界，避免 `push_tool_at`/`sync_tool_position`
+    /// 顺延后卡片漂移；否则退回保存的 `before_position`。
+    pub fn resolved_trim_cut(
+        raw: &[crate::app::state::AssistantStepView],
+        anchor: &TrimAnchor,
+    ) -> i64 {
+        if let Some(left_id) = anchor.left_call_id.as_deref()
+            && let Some(pos) = raw.iter().find_map(|step| match step {
+                crate::app::state::AssistantStepView::Tool { position, call }
+                    if call.call_id == left_id =>
+                {
+                    Some(*position)
+                }
+                _ => None,
+            })
+        {
+            return pos.saturating_add(1);
+        }
+        anchor.before_position
+    }
+
+    /// 计算原始 `message.steps` 上包含 `step_index` 的清理分段 `[lo, hi)`（半开区间）。
+    ///
+    /// 无锚定清理时返回 `(0, message.steps.len())`；有锚定清理时只在按 `position`
+    /// 排序的原始 `message.steps` 上二分，与快照分段使用完全相同的边界规则。
+    pub fn trim_segment_bounds(
+        &self,
+        message: &ChatMessageView,
+        step_index: usize,
+    ) -> (usize, usize) {
+        let raw = &message.steps;
+        let trims = self.inline_trims_for_message(&message.id);
+        if trims.is_empty() {
+            return (0, raw.len());
+        }
+        let mut lo = 0usize;
+        for (_, notice) in trims {
+            let Some(anchor) = notice.trim_anchor.as_ref() else {
+                continue;
+            };
+            let cut = Self::resolved_trim_cut(raw, anchor);
+            let hi = raw.partition_point(|step| step.position() < cut).max(lo);
+            if step_index < hi {
+                return (lo, hi);
+            }
+            lo = hi;
+        }
+        (lo, raw.len())
     }
 
     /// 会话解绑/切换：清空全部状态。

@@ -73,8 +73,8 @@ pub use chat::{
     UserShellView, WebSearchDetailView, WorkModeToolDetailView,
 };
 pub use compact::{
-    CompactNoticeKind, CompactNoticeView, LxCompact, build_live_context_trimmed_view,
-    derive_context_trimmed_views, format_compact_tokens,
+    CompactNoticeKind, CompactNoticeView, LxCompact, build_anchored_context_trimmed_view,
+    build_live_context_trimmed_view, derive_context_trimmed_views, format_compact_tokens,
 };
 pub use composer::DetailComposer;
 pub use connect::{
@@ -978,6 +978,21 @@ impl Lx {
                 self.apply_history_entry(&draft);
             }
         }
+    }
+
+    /// 主会话切换工具摘要组展开状态：严格限定在当前锚定 `Context trimmed` 分段 `[lo, hi)` 内，
+    /// 避免点左组清掉右组的展开或思考状态。
+    pub fn toggle_summary_group_bounded(&mut self, message_id: &str, anchor_key: &str) -> bool {
+        let Some((msg_idx, anchor_step)) =
+            self.chat.find_summary_anchor_index(message_id, anchor_key)
+        else {
+            return false;
+        };
+        let (lo, hi) = self
+            .compact
+            .trim_segment_bounds(&self.chat.messages[msg_idx], anchor_step);
+        self.chat
+            .toggle_summary_group_in_range(message_id, anchor_key, lo, hi)
     }
 }
 

@@ -257,6 +257,19 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
         hash.write_str(&checkpoint.summary);
         hash.write_u8(u8::from(checkpoint.active));
         hash.write_u8(u8::from(checkpoint.auto));
+        hash.write_u8(checkpoint.kind as u8);
+        hash.write_str(checkpoint.header_meta.as_deref().unwrap_or(""));
+        hash.write_str(checkpoint.detail_meta.as_deref().unwrap_or(""));
+        if let Some(anchor) = &checkpoint.trim_anchor {
+            hash.write_u8(1);
+            hash.write_str(&anchor.batch_id);
+            hash.write_str(&anchor.assistant_id);
+            hash.write_i64(anchor.before_position);
+            hash.write_u64(anchor.ordinal);
+            hash.write_str(anchor.left_call_id.as_deref().unwrap_or(""));
+        } else {
+            hash.write_u8(0);
+        }
         hash.write_u8(u8::from(
             source
                 .compact

@@ -194,6 +194,7 @@ fn compact_at_bottom_is_selected_before_recap_or_user_turn() {
                 kind: crate::app::state::CompactNoticeKind::Manual,
                 header_meta: None,
                 detail_meta: None,
+                trim_anchor: None,
             }]);
     }
 
@@ -366,6 +367,7 @@ fn rewind_still_selects_newer_system_event_when_earlier_background_shell_is_runn
                 kind: crate::app::state::CompactNoticeKind::Manual,
                 header_meta: None,
                 detail_meta: None,
+                trim_anchor: None,
             }]);
     }
 
@@ -406,6 +408,7 @@ fn inactive_compact_checkpoint_is_ignored_when_selecting_latest() {
                 kind: crate::app::state::CompactNoticeKind::Manual,
                 header_meta: None,
                 detail_meta: None,
+                trim_anchor: None,
             }]);
     }
 

@@ -125,10 +125,26 @@ impl LxChat {
         message: &ChatMessageView,
         start: usize,
     ) -> Option<SummaryGroupSpan> {
+        self.scan_summary_group_in_range(message_index, message, start, 0, message.steps.len())
+    }
+
+    /// 在原始步骤区间 `[range_lo, range_hi)` 内从 `start` 位置扫描一段摘要组（严禁跨清理边界）。
+    pub fn scan_summary_group_in_range(
+        &self,
+        message_index: usize,
+        message: &ChatMessageView,
+        start: usize,
+        range_lo: usize,
+        range_hi: usize,
+    ) -> Option<SummaryGroupSpan> {
         if message.role == "user" {
             return None;
         }
         let steps = &message.steps;
+        let bound_hi = range_hi.min(steps.len());
+        if start < range_lo || start >= bound_hi {
+            return None;
+        }
         let first_step = steps.get(start)?;
 
         let first_tool_index = match first_step {
@@ -143,7 +159,8 @@ impl LxChat {
             ) || is_absorbable_inline_hook(message, step) =>
             {
                 let mut probe = start;
-                while let Some(step) = steps.get(probe) {
+                while probe < bound_hi {
+                    let step = &steps[probe];
                     match step {
                         AssistantStepView::Part { part, .. }
                             if part.kind == PartKind::Reasoning =>
@@ -157,6 +174,9 @@ impl LxChat {
                         }
                         _ => break,
                     }
+                }
+                if probe >= bound_hi {
+                    return None;
                 }
                 match steps.get(probe) {
                     Some(AssistantStepView::Tool { call, .. })
@@ -187,8 +207,9 @@ impl LxChat {
 
         let mut last_absorbed_end = first_tool_index + 1;
         let mut cursor = last_absorbed_end;
-        // 任何可见正文均截断摘要组，避免流式先露出再被后续工具吸回导致闪现。
-        while let Some(step) = steps.get(cursor) {
+        // 任何可见正文均截断摘要组，且不得越过 `bound_hi`。
+        while cursor < bound_hi {
+            let step = &steps[cursor];
             match step {
                 AssistantStepView::Tool { call, .. }
                     if self.is_summary_collapsible_tool(message, call) =>
@@ -200,8 +221,6 @@ impl LxChat {
                     if !expanded && self.reasoning_expanded(message_index, cursor) {
                         break;
                     }
-                    // 一旦进入大折叠，后续未手动展开的思考（流式中或已完成）立即纳入组尾，
-                    // 避免先在折叠行下方跳出再被下一工具吸回导致滚动条抖动。
                     last_absorbed_end = cursor + 1;
                     cursor += 1;
                 }
@@ -210,7 +229,6 @@ impl LxChat {
                     cursor += 1;
                 }
                 _ if is_bridge_step(message, step) => {
-                    // 仅透传桥接，不把末尾孤立空白文本或外挂工具 Hook 强行算进组尾。
                     cursor += 1;
                 }
                 _ => break,
@@ -227,13 +245,35 @@ impl LxChat {
     }
 
     /// 切换某个工具摘要组的展开状态；返回是否命中有效消息与可折叠锚点工具。
-    ///
-    /// 无论展开或收起，均基于当前实时 `message.steps` 计算 `anchor_key` 所属最大连续
-    /// `(Reasoning | NormalInlineHook | CollapsibleTool)` 区间（含中间桥接的不可见空白正文
-    /// 与挂载到工具的 Hook，并吸收尾部思考块与正常非工具 Hook），清理区间内其它可折叠工具
-    /// 残留的 `summary:<other_key>` 槽位（防止并组后在 `detail_expanded` 留下孤儿条目）；
-    /// 收起时额外清理区间内手动切换过的思考块记录，防止组内曾手动展开的思考块被单独遗留在组外。
     pub fn toggle_summary_group(&mut self, message_id: &str, anchor_key: &str) -> bool {
+        let bound_hi = self
+            .messages
+            .iter()
+            .find(|m| m.id == message_id)
+            .map_or(0, |m| m.steps.len());
+        self.toggle_summary_group_in_range(message_id, anchor_key, 0, bound_hi)
+    }
+
+    /// 查找摘要组锚点在指定消息内的 `(message_index, step_index)`（供主会话按清理段计算边界）。
+    pub fn find_summary_anchor_index(
+        &self,
+        message_id: &str,
+        anchor_key: &str,
+    ) -> Option<(usize, usize)> {
+        let message_index = self.messages.iter().position(|m| m.id == message_id)?;
+        let anchor_step =
+            self.find_summary_anchor_step(&self.messages[message_index], anchor_key)?;
+        Some((message_index, anchor_step))
+    }
+
+    /// 在原始步骤区间 `[range_lo, range_hi)` 内切换工具摘要组展开状态（清理不越界）。
+    pub fn toggle_summary_group_in_range(
+        &mut self,
+        message_id: &str,
+        anchor_key: &str,
+        range_lo: usize,
+        range_hi: usize,
+    ) -> bool {
         let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
             return false;
         };
@@ -242,6 +282,11 @@ impl LxChat {
         else {
             return false;
         };
+        let bound_hi = range_hi.min(self.messages[message_index].steps.len());
+        let bound_lo = range_lo.min(bound_hi);
+        if anchor_step < bound_lo || anchor_step >= bound_hi {
+            return false;
+        }
         let slot = summary_slot(anchor_key);
         let now_expanded = self.toggle_detail(message_id, &slot);
 
@@ -249,7 +294,7 @@ impl LxChat {
         let steps = &message.steps;
         let mut start = anchor_step;
         let mut probe = anchor_step;
-        while probe > 0 {
+        while probe > bound_lo {
             let prev = &steps[probe - 1];
             match prev {
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
@@ -268,7 +313,8 @@ impl LxChat {
         }
         let mut last_absorbed_end = anchor_step + 1;
         let mut cursor = last_absorbed_end;
-        while let Some(step) = steps.get(cursor) {
+        while cursor < bound_hi {
+            let step = &steps[cursor];
             match step {
                 AssistantStepView::Tool { call, .. }
                     if self.is_summary_collapsible_tool(message, call) =>

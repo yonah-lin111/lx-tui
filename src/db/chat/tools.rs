@@ -451,6 +451,94 @@ impl Database {
         transaction.commit()?;
         Ok(updated)
     }
+
+    /// Micro-Compact 锚定落库：在单事务内校验会话与 streaming assistant 归属、核对目标调用均存在，
+    /// 仅更新 `context_cleared_at_ms IS NULL` 的行并写入同一份小型 `TrimAnchor` JSON，
+    /// 返回本次实际新标记的 `call_id` 列表（去重、保序；原 `result_json` / `model_output` 不变）。
+    pub fn mark_tool_calls_context_cleared_anchored(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        call_ids: &[String],
+        cleared_at_ms: i64,
+        anchor: &TrimAnchor,
+    ) -> Result<Vec<String>> {
+        if call_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let anchor_json = anchor.to_json().ok_or(DbError::InvalidToolTransition)?;
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let transaction = self.write_transaction()?;
+        let owned: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                params![session_id, workspace_external],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if owned.is_none() {
+            return Err(DbError::SessionMissing);
+        }
+        // 校验锚点确属该会话正在流式输出的 assistant 消息。
+        let anchor_valid: Option<i64> = transaction
+            .query_row(
+                r#"SELECT id FROM agent_message
+                   WHERE session_id = ?1 AND external_id = ?2
+                     AND role = 'assistant' AND status = 'streaming'"#,
+                params![session_id, &anchor.assistant_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if anchor_valid.is_none() {
+            return Err(DbError::InvalidToolTransition);
+        }
+
+        // 去重保序。
+        let mut seen = std::collections::HashSet::with_capacity(call_ids.len());
+        let unique_ids: Vec<&str> = call_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| seen.insert(*id))
+            .collect();
+
+        // 先校验全部请求调用均归属本会话；任一缺失则整批失败回滚，避免宣称已同步。
+        {
+            let mut check_stmt = transaction
+                .prepare("SELECT 1 FROM agent_tool_call WHERE session_id = ?1 AND call_id = ?2")?;
+            for call_id in &unique_ids {
+                let exists: Option<i64> = check_stmt
+                    .query_row(params![session_id, call_id], |row| row.get(0))
+                    .optional()?;
+                if exists.is_none() {
+                    return Err(DbError::ToolCallMissing);
+                }
+            }
+        }
+
+        let mut newly_marked = Vec::new();
+        {
+            let mut update_stmt = transaction.prepare(
+                r#"UPDATE agent_tool_call
+                   SET context_cleared_at_ms = ?1, context_trim_anchor_json = ?2
+                   WHERE session_id = ?3 AND call_id = ?4 AND context_cleared_at_ms IS NULL"#,
+            )?;
+            for call_id in &unique_ids {
+                let changed = update_stmt.execute(params![
+                    cleared_at_ms,
+                    &anchor_json,
+                    session_id,
+                    call_id
+                ])?;
+                if changed > 0 {
+                    newly_marked.push((*call_id).to_string());
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(newly_marked)
+    }
 }
 
 /// 列名顺序固定：call_id, message_id, name, arguments_json, position, status,

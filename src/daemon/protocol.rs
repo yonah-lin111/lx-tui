@@ -244,6 +244,9 @@ pub struct LiveTurnSnapshot {
     pub plan_bound_docs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+    /// 本执行期已提交的锚定 `Context trimmed` 卡片（按当前执行期限制，重连水合按 ID 去重）。
+    #[serde(default)]
+    pub trim_notices: Vec<crate::app::state::CompactNoticeView>,
 }
 
 /// `GET /api/sessions/:id/snapshot` 响应体：带 `snapshot_seq` 防止 SSE 竞态丢/重帧。

@@ -259,6 +259,7 @@ fn recap_is_prohibited_when_compact_is_at_bottom() {
             kind: crate::app::state::CompactNoticeKind::Manual,
             header_meta: None,
             detail_meta: None,
+            trim_anchor: None,
         }]);
     for turn in [0, 1, 2] {
         target.lx.recap.on_turn_completed(turn);

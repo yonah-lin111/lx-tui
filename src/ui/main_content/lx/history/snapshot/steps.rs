@@ -12,7 +12,8 @@ use super::super::{CardCols, CardKind, folds_of, tool, tool_summary};
 use super::{CardRegion, SnapBlock, legacy};
 
 impl super::Builder<'_> {
-    /// assistant/用户消息的步骤时间线（含折叠摘要组、同名合并组、工具卡片、内联 Hook 合并组与 thinking 头部）。
+    /// assistant/用户消息的步骤时间线（含折叠摘要组、同名合并组、工具卡片、内联 Hook 合并组、
+    /// 内联锚定 `Context trimmed` 卡片与 thinking 头部）。
     pub(super) fn steps(
         &mut self,
         source: HistorySource<'_>,
@@ -21,7 +22,7 @@ impl super::Builder<'_> {
         blocks: &mut Vec<SnapBlock>,
     ) {
         let mut has_previous = false;
-        let order: Vec<usize> = message
+        let full_order: Vec<usize> = message
             .display_step_indices()
             .into_iter()
             .filter(|&idx| {
@@ -32,16 +33,101 @@ impl super::Builder<'_> {
                 )
             })
             .collect();
+        let inline_trims = source.compact.inline_trims_for_message(&message.id);
+        if inline_trims.is_empty() {
+            self.emit_order_segment(
+                source,
+                message_index,
+                message,
+                &full_order,
+                0,
+                message.steps.len(),
+                &mut has_previous,
+                blocks,
+            );
+            return;
+        }
+
+        // 只在按 position 排序的原始 `message.steps` 上二分，绝不对重排后的 `full_order` 二分。
+        let raw = &message.steps;
+        let mut lo = 0usize;
+        for (cp_index, notice) in inline_trims {
+            let Some(anchor) = notice.trim_anchor.as_ref() else {
+                continue;
+            };
+            let cut = crate::app::state::LxCompact::resolved_trim_cut(raw, anchor);
+            let hi = raw.partition_point(|step| step.position() < cut).max(lo);
+            if lo < hi {
+                let seg_order: Vec<usize> = full_order
+                    .iter()
+                    .copied()
+                    .filter(|&idx| idx >= lo && idx < hi)
+                    .collect();
+                self.emit_order_segment(
+                    source,
+                    message_index,
+                    message,
+                    &seg_order,
+                    lo,
+                    hi,
+                    &mut has_previous,
+                    blocks,
+                );
+            }
+            if has_previous {
+                self.spacer();
+            }
+            has_previous = true;
+            self.emit_compact_block(source, cp_index, blocks);
+            lo = hi;
+        }
+        if lo < raw.len() {
+            let seg_order: Vec<usize> = full_order
+                .iter()
+                .copied()
+                .filter(|&idx| idx >= lo && idx < raw.len())
+                .collect();
+            self.emit_order_segment(
+                source,
+                message_index,
+                message,
+                &seg_order,
+                lo,
+                raw.len(),
+                &mut has_previous,
+                blocks,
+            );
+        }
+    }
+
+    /// 按指定原始步骤区间 `[range_lo, range_hi)` 发射一段显示步骤（摘要/同类组/Hook 组均不越界）。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_order_segment(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        order: &[usize],
+        range_lo: usize,
+        range_hi: usize,
+        has_previous: &mut bool,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
         let mut cursor = 0usize;
         while cursor < order.len() {
             let step_index = order[cursor];
-            if let Some(group) =
-                tool_summary::scan_group(source, message_index, message, step_index)
-            {
-                if has_previous {
+            if let Some(group) = tool_summary::scan_group_in_range(
+                source,
+                message_index,
+                message,
+                step_index,
+                range_lo,
+                range_hi,
+            ) {
+                if *has_previous {
                     self.spacer();
                 }
-                has_previous = true;
+                *has_previous = true;
                 let count = group.end - group.start;
                 let header_start = self.rows;
                 self.emit_summary_header(
@@ -107,7 +193,7 @@ impl super::Builder<'_> {
                         message_index,
                         message,
                         &order[cursor..end],
-                        &mut has_previous,
+                        has_previous,
                         blocks,
                     );
                     cursor = end;
@@ -124,14 +210,14 @@ impl super::Builder<'_> {
             {
                 k += 1;
             }
-            let range_end = step_index + (k - cursor);
+            let range_end = (step_index + (k - cursor)).min(range_hi);
             let next_raw = self.emit_one_or_same_tool_group(
                 source,
                 message_index,
                 message,
                 step_index,
                 range_end,
-                &mut has_previous,
+                has_previous,
                 blocks,
             );
             cursor += next_raw.saturating_sub(step_index).max(1);

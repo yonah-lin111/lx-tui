@@ -43,6 +43,7 @@ pub struct LiveTurnBuffer {
     pub work_mode_epoch: u64,
     pub plan_bound_docs: Vec<String>,
     pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+    pub trim_notices: Vec<crate::app::state::CompactNoticeView>,
 }
 
 impl LiveTurnBuffer {
@@ -86,6 +87,16 @@ impl LiveTurnBuffer {
             work_mode_epoch: 0,
             plan_bound_docs: Vec::new(),
             pending_build_review: None,
+            trim_notices: Vec::new(),
+        }
+    }
+
+    /// 按 ID 幂等记录本执行期已提交的锚定清理卡片。
+    pub fn upsert_trim_notice(&mut self, notice: crate::app::state::CompactNoticeView) {
+        if let Some(existing) = self.trim_notices.iter_mut().find(|n| n.id == notice.id) {
+            *existing = notice;
+        } else {
+            self.trim_notices.push(notice);
         }
     }
 
@@ -254,6 +265,7 @@ impl LiveTurnBuffer {
             work_mode_epoch: self.work_mode_epoch,
             plan_bound_docs: self.plan_bound_docs.clone(),
             pending_build_review: self.pending_build_review.clone(),
+            trim_notices: self.trim_notices.clone(),
         }
     }
 }

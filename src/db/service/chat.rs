@@ -341,6 +341,25 @@ impl Persistence {
         db.mark_tool_calls_context_cleared(workspace, session_id, call_ids, cleared_at_ms)
     }
 
+    /// Micro-Compact 锚定落库：写入 `context_trim_anchor_json` 并返回本次实际新标记的调用集合。
+    pub fn mark_tool_calls_context_cleared_anchored(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        call_ids: &[String],
+        cleared_at_ms: i64,
+        anchor: &crate::db::chat::TrimAnchor,
+    ) -> crate::db::Result<Vec<String>> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.mark_tool_calls_context_cleared_anchored(
+            workspace,
+            session_id,
+            call_ids,
+            cleared_at_ms,
+            anchor,
+        )
+    }
+
     /// 记录一次工具调用的 pending 行（可选复用流内预分配的时间线位置）。
     #[allow(clippy::too_many_arguments)]
     pub fn begin_tool_call_at(

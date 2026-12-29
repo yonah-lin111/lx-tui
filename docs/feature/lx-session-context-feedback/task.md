@@ -74,31 +74,24 @@
 
 ### P3.1 事件到事务
 
-- [ ] `src/event/chat/host.rs:182–187,247–269,665–711`：入队只生成批次 ID；收到后校验 `active_assistant_id(state,key)`，取权威 `streaming_message`、`sequence`、`next_position()`、可选左邻父工具 ID 和该片段已确认最大序号的下一值。先处理前序增量。App、DB、daemon 使用同一值，禁止各终端自行调用 `now_ms()` 求顺序。
-- [ ] `src/db/service/chat.rs:333`、`src/db/chat/tools.rs:413–449`：保留 CLI/子任务旧接口，锚定主轮路径共用标记逻辑。校验 workspace/session/assistant/streaming 归属。批次去重、序列化一次，事务内标记并返回新标记集合。更新语义草案：
-
-```sql
-UPDATE agent_tool_call
-SET context_cleared_at_ms=?1, context_trim_anchor_json=?2
-WHERE session_id=?3 AND call_id=?4 AND context_cleared_at_ms IS NULL;
-```
-
-- [ ] 不改 `result_json/model_output`。既有已标记行保持不变，重复全命中不产生新卡；新的请求包含找不到的调用时，不视为已成功持久化。DB 故障保持 `micro_compact.rs:318–331` 的“先持久化失败就跳过内存清理”语义。确认空批、部分重复、重复批次、其他会话同名调用和过期 generation 均无幽灵卡。
-- [ ] 构卡只算新标记集合。`src/app/state/lx/compact.rs` 抽共用的统计和定位逻辑，`CompactNoticeView.trim_anchor` 用 serde 默认值。保留 `ContextTrimmed` 展开详情、旧 ID、`active=false` 和现有节省量算法；同一张卡按 ID 在各窗格 upsert。
+- [x] `src/event/chat/host.rs`：入队分配 `batch_id`；收到后经 `active_assistant_id` 校验权威执行窗格与 streaming assistant，冻结 `sequence`/`before_position`/`next_trim_ordinal`/`left_call_id`，主轮权威构卡并按 ID 幂等 upsert 至同会话各窗格。
+- [x] `src/db/service/chat.rs`、`src/db/chat/tools.rs`：保留旧接口，新增 `mark_tool_calls_context_cleared_anchored` 单事务校验会话与 streaming assistant 归属、去重保序、一次序列化并仅更新 `context_cleared_at_ms IS NULL` 行，返回 `newly_marked`。
+- [x] 不改 `result_json/model_output`；缺失调用整批回滚，已标记行不重复统计，空新标记不插幽灵卡。
+- [x] `src/app/state/lx/compact.rs` 抽共用统计与定位逻辑（`from_context_trimmed_anchored`、`build_anchored_context_trimmed_view`、`next_trim_ordinal`、`resolved_trim_cut`、`trim_segment_bounds`），`CompactNoticeView.trim_anchor` 使用 `#[serde(default)]`。
 
 ### P3.2 恢复、同步与顺序
 
-- [ ] `db/chat/mod.rs` 与 `db/chat/tools.rs` 的批量 SELECT/解码同序；按新锚点 ID 分组，旧行才按毫秒合批。新位置按消息 ID 解析，既不挂在旧工具上，也不按最后一条消息补位置。排序按间隙和片段内序号，不依赖只精确到毫秒的时间。
-- [ ] `db/service/chat_load.rs:299–302`、`event/chat/rewind.rs:613–621`、`app/update/chat/compact.rs:439` 统一入口。旧批次在时间明确时尽力推导，歧义时按旧顺序；新锚点消息被撤销后不改挂旧轮。普通检查点刷新不丢卡，不把 `AutoInTurn` 或正式 compact 也改为内联。
-- [ ] `daemon/coordinator/engine.rs:1183–1205` 去掉 `format!("trim-{cleared_at_ms}")` 反查，按真实事件 ID 找卡。`coordinator.rs`、`live_state.rs`、`protocol.rs` 加执行期投影和默认空快照；`app/update/chat/daemon.rs`、`daemon/projection.rs` 按 ID 去重。验证 DB 先、SSE 先、重连中途挂载、分段、终态对账、旧帧、旧客户端缺字段。不要为 trim 清空已有实测数字。
+- [x] `derive_context_trimmed_views` 按新锚点 `batch_id` 分组并按 `assistant_id` 解析消息；锚消息被 `/rewind` 删除时省略卡片不改挂旧工具；旧行保持 `trim-{ms}` 合批。
+- [x] `LxCompact::replace` / `upsert_in_order` 按 `(sequence, (before_position, ordinal), created_at_ms, id)` 确定性排序，不改动 `AutoInTurn` 或正式 compact。
+- [x] `daemon/coordinator/engine.rs` 改为按 `batch_id` 反查；`LiveTurnSnapshot` / `LiveTurnBuffer` / `coordinator.rs` / `daemon/projection.rs` 同步 `trim_notices` 并按 ID 幂等去重。
 
 ### P3.3 快照与分组边界
 
-- [ ] `history/timeline.rs` 只保留非内联项；`history/snapshot.rs` 用原检查点索引构造内联块，复用系统卡绘制、展开和点击区域，不重复生成独立条目或尾部空行。`MessageRows`、`CardRegion`、代码块置顶范围与滚动上限从同份快照产出。
-- [ ] `history/snapshot/steps.rs` 和 `history/tool_summary.rs` 复用原始步骤范围，只在按 position 排序的原始 `steps` 上二分，绝不在显示索引上二分。零步骤、位置 0、稀疏 position、工具落库后顺延、同毫秒多卡、最后一步之后均覆盖；跨边界的 Hook/auto-cd 随父工具显示。卡两侧同名工具不得合并，摘要折叠不吞卡。
-- [ ] `app/state/lx/chat/queries.rs:122,236`：首工具探测、尾部扫描、反向清理和展开状态清除都限制在当前段内；同步 `app/update/chat/viewport.rs:534` 与 `sticky.rs:104`。点左组不能清右组的折叠或思考状态。无锚点的 BTW/子代理/外部详情行为不变。
-- [ ] `app/state/lx/chat/stream.rs:73–119`：若末尾正好是清理边界，后续同 kind 文本不能追加到旧 part；验证新 part 后连续增量仍合并，签名元数据和 reasoning 正常收尾。代理实际请求不多出任何 trim 文本、消息、工具或假注入。
-- [ ] `history/cache/signature.rs` 等覆盖锚点和显示内容；新增、替换和展开使旧几何失效。相同位置重复事件不重复登记点击区。对比冷/热缓存行数、折叠命中和重新换行，确认只有快照添加块间空行。
+- [x] `history/timeline.rs` 外层跳过带锚点的 `ContextTrimmed`；`history/snapshot.rs` 抽出 `emit_compact_block` 复用于消息内联步骤间隙，不另推 `SnapEntry`。
+- [x] `history/snapshot/steps.rs` 与 `history/tool_summary.rs` 仅在按 `position` 排序的原始 `message.steps` 上二分并按 `[lo, hi)` 分段，左右两侧同类工具与摘要组不跨界合并。
+- [x] `app/state/lx/chat/queries.rs` 新增 `scan_summary_group_in_range` / `toggle_summary_group_in_range`，`Lx::toggle_summary_group_bounded` 接入 `viewport.rs` 与 `sticky.rs`。
+- [x] `app/state/lx/chat/stream.rs` 新增 `append_stream_delta_with_boundary` 并接入 `app/update/chat/mod.rs`，阻断跨清理边界的 `push_str` 合并。
+- [x] `history/cache/signature.rs` 与 `block_signature.rs` 纳入 `trim_anchor` 指纹；P3 回归（98 passed，含 `trim_stays_between_steps` 转绿）全部通过。
 
 **P3 通过条件**：每次清理一次显示；追加 100 个增量，已完成左右邻接关系不变；拖动滚动条、缩放、展开、失败、中断、同轮多次清理、`/resume` 和 daemon 重连都不漂移。禁止用恒定的屏幕 y 坐标作唯一断言，按逻辑块和行范围判定。
 

@@ -873,23 +873,23 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
     if project_root.is_some() {
         target.lx.chat.project_root.clone_from(&project_root);
     }
-    if !matches!(
-        &target.lx.chat.request,
+    let assistant_id = match &target.lx.chat.request {
         RequestState::Streaming {
             key: active,
-            ..
-        } if active == key
-    ) {
-        return false;
-    }
+            assistant_id,
+        } if active == key => assistant_id.clone(),
+        _ => return false,
+    };
     let mut changed = false;
     for delta in deltas {
         match delta {
             ChatDelta::Part(part) => {
-                changed |= target.lx.chat.append_stream_delta(
+                let trim_boundary = target.lx.compact.latest_trim_boundary(&assistant_id);
+                changed |= target.lx.chat.append_stream_delta_with_boundary(
                     part.kind,
                     &part.text,
                     part.metadata.clone(),
+                    trim_boundary,
                 );
             }
             ChatDelta::Usage(usage) => {

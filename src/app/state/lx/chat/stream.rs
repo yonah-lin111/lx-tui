@@ -65,6 +65,18 @@ impl LxChat {
         text: &str,
         metadata: Option<serde_json::Value>,
     ) -> bool {
+        self.append_stream_delta_with_boundary(kind, text, metadata, None)
+    }
+
+    /// 追加/合并一个流式 delta part；当 `min_merge_position` 存在且末尾块 `position < boundary`
+    /// 时禁止把新文本合并回清理边界左侧的旧 part，首次新内容开新 part，后续照常合并。
+    pub fn append_stream_delta_with_boundary(
+        &mut self,
+        kind: PartKind,
+        text: &str,
+        metadata: Option<serde_json::Value>,
+        min_merge_position: Option<i64>,
+    ) -> bool {
         let cleared_retry = self.clear_retry();
         let now = crate::db::now_ms();
         let Some(message) = self.streaming_message_mut() else {
@@ -94,8 +106,15 @@ impl LxChat {
             });
             return true;
         }
-        // 相邻同 kind 的纯文本增量：只改原 part，position 不变。
-        if metadata.is_none()
+        // 相邻同 kind 的纯文本增量：只改原 part，position 不变（不得越过清理边界）。
+        let crossed_trim = min_merge_position.is_some_and(|bound| {
+            message
+                .steps
+                .last()
+                .is_some_and(|last| last.position() < bound)
+        });
+        if !crossed_trim
+            && metadata.is_none()
             && let Some(last) = message.steps.last_mut()
             && let Some(part) = last.part_mut()
             && part.kind == kind

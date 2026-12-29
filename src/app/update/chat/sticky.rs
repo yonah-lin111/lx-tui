@@ -100,8 +100,7 @@ pub fn collapse_sticky_summary(
             target.lx.chat.suppressed_prompt_header = None;
             target
                 .lx
-                .chat
-                .toggle_summary_group(message_id, anchor_call_id)
+                .toggle_summary_group_bounded(message_id, anchor_call_id)
         }
         StickyTargetSurface::TaskAgents => {
             let active = target

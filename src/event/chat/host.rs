@@ -181,6 +181,8 @@ pub enum AgentHostEvent {
     /// Micro-Compact 非破坏性落库：标记指定工具调用在模型上下文中已折叠。
     MarkToolsContextCleared {
         key: RequestKey,
+        /// 入队前分配的批次唯一 ID（与权威锚点共用，供 daemon 直接定位）。
+        batch_id: String,
         call_ids: Vec<String>,
         cleared_at_ms: i64,
         reply: oneshot::Sender<Result<(), HostError>>,
@@ -251,12 +253,14 @@ impl AgentHost for EventHost {
     ) -> impl std::future::Future<Output = Result<(), HostError>> + Send {
         let sender = self.sender.clone();
         let key = self.key.clone();
+        let batch_id = crate::db::new_external_id("trim");
         let call_ids = call_ids.to_vec();
         async move {
             let (reply, receiver) = oneshot::channel();
             let _ = sender.send(AppEvent::AgentHost(
                 AgentHostEvent::MarkToolsContextCleared {
                     key,
+                    batch_id,
                     call_ids,
                     cleared_at_ms,
                     reply,
@@ -664,44 +668,117 @@ pub fn handle_agent_host_event(
         }
         AgentHostEvent::MarkToolsContextCleared {
             key,
+            batch_id,
             call_ids,
             cleared_at_ms,
             reply,
         } => {
             let mut ui_changed = false;
             let outcome = if let Some(workspace) = streams.db_workspaces.get(&key).cloned() {
-                match persistence.mark_tool_calls_context_cleared(
-                    &workspace,
-                    &key.session,
-                    &call_ids,
-                    cleared_at_ms,
-                ) {
-                    Ok(_) => {
-                        let mut dirty_panes = Vec::new();
-                        for pane_id in state.all_pane_ids() {
-                            if let Some(target) = state.pane_mut_anywhere(pane_id)
-                                && target.lx.chat.session_id.as_deref()
-                                    == Some(key.session.as_str())
-                                && let Some(card) =
-                                    crate::app::state::build_live_context_trimmed_view(
-                                        &target.lx.chat.messages,
-                                        &call_ids,
-                                        cleared_at_ms,
-                                    )
-                            {
-                                target.lx.compact.upsert_in_order(card);
-                                dirty_panes.push(pane_id);
+                if !streams.subagents.contains_key(&key.session) {
+                    // Native / Hybrid 主轮：校验权威执行窗格与 streaming assistant，冻结单份 TrimAnchor。
+                    let frozen = super::active_assistant_id(state, &key).and_then(|assistant_id| {
+                        let pane = state.pane_anywhere(key.pane)?;
+                        let msg = pane
+                            .lx
+                            .chat
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.id == assistant_id)?;
+                        let before_position = msg.next_position();
+                        let ordinal = pane.lx.compact.next_trim_ordinal(&assistant_id);
+                        let left_call_id = left_parent_tool_call_id(msg, before_position);
+                        let anchor = crate::db::chat::TrimAnchor {
+                            batch_id: batch_id.clone(),
+                            assistant_id,
+                            before_position,
+                            ordinal,
+                            left_call_id,
+                        };
+                        Some((msg.sequence, anchor))
+                    });
+                    if let Some((sequence, anchor)) = frozen {
+                        match persistence.mark_tool_calls_context_cleared_anchored(
+                            &workspace,
+                            &key.session,
+                            &call_ids,
+                            cleared_at_ms,
+                            &anchor,
+                        ) {
+                            Ok(newly_marked) => {
+                                if !newly_marked.is_empty()
+                                    && let Some(card) = state
+                                        .pane_anywhere(key.pane)
+                                        .and_then(|auth| {
+                                            crate::app::state::lx::build_anchored_context_trimmed_view(
+                                                &auth.lx.chat.messages,
+                                                &newly_marked,
+                                                cleared_at_ms,
+                                                sequence,
+                                                anchor,
+                                            )
+                                        })
+                                {
+                                    let mut dirty_panes = Vec::new();
+                                    for pane_id in state.all_pane_ids() {
+                                        if let Some(target) = state.pane_mut_anywhere(pane_id)
+                                            && target.lx.chat.session_id.as_deref()
+                                                == Some(key.session.as_str())
+                                        {
+                                            target.lx.compact.upsert_in_order(card.clone());
+                                            dirty_panes.push(pane_id);
+                                        }
+                                    }
+                                    for pane_id in dirty_panes {
+                                        crate::app::update::mark_pane_layout_dirty(state, pane_id);
+                                        ui_changed = true;
+                                    }
+                                }
+                                Ok(())
                             }
+                            Err(err) => Err(HostError::Failed {
+                                code: err.code().to_string(),
+                            }),
                         }
-                        for pane_id in dirty_panes {
-                            crate::app::update::mark_pane_layout_dirty(state, pane_id);
-                            ui_changed = true;
-                        }
-                        Ok(())
+                    } else {
+                        Err(HostError::Cancelled)
                     }
-                    Err(err) => Err(HostError::Failed {
-                        code: err.code().to_string(),
-                    }),
+                } else {
+                    // 子代理会话保持原有无锚点路径。
+                    match persistence.mark_tool_calls_context_cleared(
+                        &workspace,
+                        &key.session,
+                        &call_ids,
+                        cleared_at_ms,
+                    ) {
+                        Ok(_) => {
+                            let mut dirty_panes = Vec::new();
+                            for pane_id in state.all_pane_ids() {
+                                if let Some(target) = state.pane_mut_anywhere(pane_id)
+                                    && target.lx.chat.session_id.as_deref()
+                                        == Some(key.session.as_str())
+                                    && let Some(card) =
+                                        crate::app::state::build_live_context_trimmed_view(
+                                            &target.lx.chat.messages,
+                                            &call_ids,
+                                            cleared_at_ms,
+                                        )
+                                {
+                                    target.lx.compact.upsert_in_order(card);
+                                    dirty_panes.push(pane_id);
+                                }
+                            }
+                            for pane_id in dirty_panes {
+                                crate::app::update::mark_pane_layout_dirty(state, pane_id);
+                                ui_changed = true;
+                            }
+                            Ok(())
+                        }
+                        Err(err) => Err(HostError::Failed {
+                            code: err.code().to_string(),
+                        }),
+                    }
                 }
             } else {
                 Err(HostError::Cancelled)
@@ -715,5 +792,23 @@ pub fn handle_agent_host_event(
         | AgentHostEvent::FinishManualCd { .. }) => {
             super::cwd_switch::handle_host_event(state, streams, persistence, other)
         }
+    }
+}
+
+/// 返回触发清理时紧邻 `before_position` 左侧的父工具 `call_id`（仅当左侧显示单元为工具时有值）。
+fn left_parent_tool_call_id(
+    msg: &crate::app::state::ChatMessageView,
+    before_position: i64,
+) -> Option<String> {
+    let last = msg
+        .steps
+        .iter()
+        .rev()
+        .find(|step| step.position() < before_position)?;
+    match last {
+        crate::app::state::AssistantStepView::Tool { call, .. } => Some(call.call_id.clone()),
+        crate::app::state::AssistantStepView::Hook { event, .. } => event.tool_call_id.clone(),
+        crate::app::state::AssistantStepView::Part { .. }
+        | crate::app::state::AssistantStepView::ContextInjection { .. } => None,
     }
 }
