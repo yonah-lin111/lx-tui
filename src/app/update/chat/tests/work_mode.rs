@@ -1139,3 +1139,168 @@ fn plan_context_compact_and_switch_only_options_work_cleanly() {
             .any(|e| matches!(e, Effect::BeginChatTurn { .. }))
     );
 }
+
+#[test]
+fn explicit_build_execution_recognizer_table() {
+    use crate::app::update::chat::work_mode::is_explicit_build_execution_command;
+    use crate::chat::work_mode::ReviewedFile;
+
+    let two_md = ReviewBody::Documents {
+        files: vec![
+            ReviewedFile {
+                path: "docs/feature/demo/design.md".into(),
+                sha256: "aaa".into(),
+                bytes: 100,
+            },
+            ReviewedFile {
+                path: "docs/feature/demo/task.md".into(),
+                sha256: "bbb".into(),
+                bytes: 100,
+            },
+        ],
+    };
+    let one_md = ReviewBody::Documents {
+        files: vec![ReviewedFile {
+            path: "docs/feature/demo/design.md".into(),
+            sha256: "aaa".into(),
+            bytes: 100,
+        }],
+    };
+    let proposal = ReviewBody::Proposal {
+        text: "Step 1 -> Step 2".into(),
+    };
+
+    // 正例
+    assert!(is_explicit_build_execution_command(
+        "根据 这两个 md 执行任务",
+        &two_md
+    ));
+    assert!(is_explicit_build_execution_command("批准并执行", &two_md));
+    assert!(is_explicit_build_execution_command(
+        "approve and build",
+        &proposal
+    ));
+    assert!(is_explicit_build_execution_command(
+        "根据 design.md 和 task.md 执行任务",
+        &two_md
+    ));
+    let template = "\
+## Supplementary Requirements
+
+- Requirements:
+  - 根据 这两个 md 执行任务
+  - 必须使用代码检索mcp（codegraph、codebase memory）
+  - 编写代码需要在 .worktrees 新建git工作区执行，在工作区执行任务，任务执行完成后询问用户是否合并
+  - agent完成一个task就提交一次
+  - agent执行完成后必须编写测试代码进行测试
+  - 需要大量搜索时，可以委派explore，最大并行 3 个，不要委派其他类型的subagent
+";
+    assert!(is_explicit_build_execution_command(template, &two_md));
+
+    // 反例：文档数不匹配
+    assert!(!is_explicit_build_execution_command(
+        "根据 这两个 md 执行任务",
+        &one_md
+    ));
+    assert!(!is_explicit_build_execution_command(
+        "根据 这两个 md 执行任务",
+        &proposal
+    ));
+
+    // 反例：模糊、否定、问句、条件、引用、标题、未知约束、先改方案
+    for rejected in [
+        "好",
+        "继续",
+        "可以",
+        "先不要执行",
+        "如果我说批准并执行呢？",
+        "先改设计再执行",
+        "按方案执行，但先等我确认",
+        "> 批准并执行",
+        "# Execute Task",
+        "```text\n批准并执行\n```",
+        "## Supplementary Requirements\n\n- Requirements:\n  - 批准并执行\n  - 顺便把整个架构重写一下",
+        "## Supplementary Requirements\n\n- Requirements:\n  - 批准并执行\n  - approve and build",
+    ] {
+        assert!(
+            !is_explicit_build_execution_command(rejected, &two_md),
+            "must reject: {rejected:?}"
+        );
+    }
+}
+
+#[test]
+fn direct_composer_explicit_execution_emits_approve_and_rejects_non_direct_sources() {
+    use crate::chat::work_mode::{BuildReviewDecision, ReviewedFile};
+
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    let req = BuildReviewRequest {
+        request_id: "rev-direct-1".into(),
+        session_id: "sess-direct-1".into(),
+        epoch: 3,
+        title: "Two-doc plan".into(),
+        body: ReviewBody::Documents {
+            files: vec![
+                ReviewedFile {
+                    path: "docs/feature/x/design.md".into(),
+                    sha256: "h1".into(),
+                    bytes: 42,
+                },
+                ReviewedFile {
+                    path: "docs/feature/x/task.md".into(),
+                    sha256: "h2".into(),
+                    bytes: 42,
+                },
+            ],
+        },
+        content_version: "ver-direct-1".into(),
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.work_mode = WorkMode::Plan;
+        target.lx.work_mode_epoch = 3;
+        target.lx.chat.session_id = Some("sess-direct-1".into());
+        target.lx.pending_build_review = Some(req.clone());
+        target.lx.replace_input("根据 这两个 md 执行任务");
+    }
+    state.effects.clear();
+
+    // 1. 真实主输入框直接提交：只发一次 ApproveAndBuildWithMessage（原稿完整透传），绝不发 RequestChanges 或 BeginChatTurn。
+    assert!(try_send(&mut state, pane));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ResolveBuildReview {
+            request_id,
+            epoch: 3,
+            content_version,
+            decision: BuildReviewDecision::ApproveAndBuildWithMessage { message },
+            ..
+        } if request_id == "rev-direct-1"
+            && content_version == "ver-direct-1"
+            && message == "根据 这两个 md 执行任务"
+    )));
+    assert!(!state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ResolveBuildReview {
+            decision: BuildReviewDecision::RequestChanges { .. },
+            ..
+        } | Effect::BeginChatTurn { .. }
+    )));
+
+    // 2. 合成轮（非直接主输入框提交）即使文本完全一致也不得自动批准。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.pending_build_review = Some(req);
+        target.lx.replace_input("根据 这两个 md 执行任务");
+    }
+    state.effects.clear();
+    assert!(crate::app::update::chat::try_send_synthetic(&mut state, pane));
+    assert!(!state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ResolveBuildReview {
+            decision: BuildReviewDecision::ApproveAndBuildWithMessage { .. },
+            ..
+        }
+    )));
+}

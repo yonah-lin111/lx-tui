@@ -460,6 +460,29 @@ fn try_send_internal(
     ) else {
         return true;
     };
+    // 真实主输入框直接提交 + Plan 待审提案有效 + 无附件 + 非忙碌 + 命中受限明确执行句：
+    // 直接复用正式审批事务（ApproveAndBuildWithMessage），不作废提案也不开启额外 Plan 轮。
+    if origin == SendOrigin::DirectComposer
+        && attachments.is_empty()
+        && !work_mode::is_session_busy_for_build(state, pane)
+        && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
+            let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
+            let req = target.lx.pending_build_review.as_ref()?;
+            let same_session =
+                target.lx.chat.session_id.as_deref() == Some(req.session_id.as_str());
+            let same_epoch = req.epoch == target.lx.work_mode_epoch;
+            let local_entry = matches!(
+                target.lx.entry,
+                crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+            );
+            (in_plan && same_session && same_epoch && local_entry && !draft.is_empty())
+                .then(|| req.clone())
+        })
+        && work_mode::is_explicit_build_execution_command(&draft, &req.body)
+    {
+        return work_mode::submit_direct_build_approval(state, pane, req, draft);
+    }
+
     // 发送已通过全部校验：若 Plan 模式存在未决 Build Approval 提案，在此自动作废（保留
     // `plan_bound_docs`），并通过 `<turn_context><runtime_context>` 系统注入告知模型，
     // 避免无效斜杠命令/缺模型/附件错误提前销毁提案。
