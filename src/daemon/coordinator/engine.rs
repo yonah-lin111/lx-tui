@@ -848,6 +848,9 @@ fn handle_engine_event(
                             ("failed".into(), None, Some(code))
                         }
                     };
+                    // 先释放本轮流与执行权，再广播 SessionExecutionSettled，
+                    // 确保客户端收到终态并触发快速撤回/后续操作时不会与尚未释放的 stream 抢锁。
+                    streams.finish(&key);
                     coordinator.settle_run_with_stats(
                         &key.session,
                         status,
@@ -860,7 +863,6 @@ fn handle_engine_event(
                         None,
                         rev,
                     );
-                    streams.finish(&key);
                     if let Some(rec) = chat::flush_post_turn_standalone_injection(
                         state,
                         streams,

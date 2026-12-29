@@ -160,6 +160,36 @@ impl DaemonClient {
         Ok(val["cancelled"].as_bool().unwrap_or(false))
     }
 
+    /// 受保护的定向取消（供未答快速撤回专用）；旧版 Daemon 不支持该路由（404/405）时安全返回 `Ok(false)`，
+    /// 绝不降级为无条件 `cancel_session`。
+    pub async fn cancel_session_if_matches(
+        &self,
+        session_id: &str,
+        expected_generation: u64,
+        expected_assistant_message_id: &str,
+    ) -> Result<bool, String> {
+        let info = self.resolve_service().await?;
+        let url = format!("{}/api/sessions/{session_id}/cancel-turn", base_url(&info));
+        let body = serde_json::json!({
+            "expected_generation": expected_generation,
+            "expected_assistant_message_id": expected_assistant_message_id,
+        });
+        let resp = self
+            .send_authed(
+                "cancel_session_if_matches",
+                self.http.post(&url).bearer_auth(&info.token).json(&body),
+            )
+            .await?;
+        if matches!(
+            resp.status(),
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED
+        ) {
+            return Ok(false);
+        }
+        let val: serde_json::Value = parse_json_response(resp).await?;
+        Ok(val["cancelled"].as_bool().unwrap_or(false))
+    }
+
     /// 向运行中会话注入引导/排队消息。
     pub async fn submit_steer(
         &self,

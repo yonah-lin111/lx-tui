@@ -421,12 +421,27 @@ pub fn on_finish_ack(
         if let Some(target) = state.pane_mut_anywhere(key.pane) {
             target.lx.chat.request = RequestState::Idle;
             target.lx.chat.clear_turn_loading_state();
+            if matches!(reason, crate::chat::events::StopReason::Cancelled)
+                && let Some(tb) = target.lx.chat.pending_take_back.as_mut()
+                && tb.session_id.as_deref() == Some(key.session.as_str())
+                && (tb.local_generation == key.generation
+                    || tb.daemon_generation == Some(key.generation))
+            {
+                tb.settled_interrupted = true;
+                tb.expected_revision = Some(target.lx.chat.revision);
+            } else {
+                target.lx.chat.clear_take_back_tracking();
+            }
         }
-        super::pending_actions::flush_pending_actions(state, key.pane);
+        let take_back_dispatched = super::stop::maybe_dispatch_take_back(state, key.pane);
+        if !take_back_dispatched {
+            super::pending_actions::flush_pending_actions(state, key.pane);
+        }
         let blocked_by_shell = state
             .pane_anywhere(key.pane)
             .is_some_and(|target| target.lx.chat.has_running_shell());
-        let promoted = !blocked_by_shell
+        let promoted = !take_back_dispatched
+            && !blocked_by_shell
             && matches!(reason, crate::chat::events::StopReason::Complete)
             && promote_after_finish(state, key.pane);
         if !promoted {

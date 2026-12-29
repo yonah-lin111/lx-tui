@@ -54,6 +54,13 @@ pub enum DaemonClientEvent {
         local_generation: u64,
         error: String,
     },
+    /// 受保护的未答快速撤回定向取消回执。
+    TakeBackCancelAck {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        expected_generation: u64,
+        accepted: bool,
+    },
     /// 客户端向 Daemon 转发流中 steer 失败（如轮次刚好结束导致 409 或网络错误）：
     /// 若本地已回 Idle 则立即升格为下一轮；若仍在流中则将对应槽位降级为 `None` 避免后续 `Esc` 误发取消。
     SteerSubmitFailed {

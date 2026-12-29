@@ -281,6 +281,33 @@ pub struct FrozenSystemTail {
     pub last_announced_mcp: Option<String>,
 }
 
+/// 本窗格直接发送的当前轮次来源与冻结草稿（供未答双击 Esc 快速撤回核验）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectTurnCandidate {
+    pub local_generation: u64,
+    pub frozen_draft: String,
+    pub frozen_spans: crate::app::markdown::TrackedSpans,
+    pub session_id: Option<String>,
+    pub user_message_id: Option<String>,
+    pub assistant_message_id: Option<String>,
+    pub daemon_generation: Option<u64>,
+}
+
+/// 已触发的未答轮快速撤回一次性意图（等待取消确认与中断结算后执行受保护 DB 事务）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingTakeBack {
+    pub local_generation: u64,
+    pub session_id: Option<String>,
+    pub user_message_id: Option<String>,
+    pub assistant_message_id: Option<String>,
+    pub daemon_generation: Option<u64>,
+    pub expected_revision: Option<u64>,
+    pub frozen_draft: String,
+    pub frozen_spans: crate::app::markdown::TrackedSpans,
+    pub cancel_acked: bool,
+    pub settled_interrupted: bool,
+}
+
 /// 当前会话族按来源（Main / Subagents / BTW）拆分的费用快照。
 #[derive(Debug, Clone)]
 pub struct LxChat {
@@ -404,6 +431,10 @@ pub struct LxChat {
     pub session_cost_priced_requests: u64,
     /// 当前会话族按来源（Main / Subagents / BTW）拆分的费用快照。
     pub session_cost_breakdown: crate::db::chat::SessionCostBreakdown,
+    /// 本窗格直接发送的当前轮次候选（非直接发送/切会话/完成后清空）。
+    pub direct_turn_candidate: Option<DirectTurnCandidate>,
+    /// 已武装的未答快速撤回意图（仅发起窗格持有，一次性消费）。
+    pub pending_take_back: Option<PendingTakeBack>,
 }
 
 pub use crate::ui::style::SESSION_TITLE_PALETTE_COUNT;
@@ -527,6 +558,67 @@ impl LxChat {
             session_cost_total_requests: 0,
             session_cost_priced_requests: 0,
             session_cost_breakdown: crate::db::chat::SessionCostBreakdown::default(),
+            direct_turn_candidate: None,
+            pending_take_back: None,
+        }
+    }
+
+    /// 清理当前轮直接发送追踪与待撤回意图（切会话/清页/换轮/取消失败时调用）。
+    pub fn clear_take_back_tracking(&mut self) {
+        self.direct_turn_candidate = None;
+        self.pending_take_back = None;
+    }
+
+    /// 判断当前主轮是否为本窗格直接发送且尚无非空正文、无任何工具调用的未答轮。
+    ///
+    /// 纯思考（reasoning）仍算未答；任意非空 text part（含 commentary）或任意 tool 步骤均视为已答。
+    pub fn is_current_direct_turn_unanswered(&self, current_input: &str) -> bool {
+        let Some(candidate) = self.direct_turn_candidate.as_ref() else {
+            return false;
+        };
+        if !self.pending_steers.is_empty() || !self.queue.is_empty() {
+            return false;
+        }
+        match &self.request {
+            RequestState::Committing { generation, .. } => {
+                if *generation != candidate.local_generation {
+                    return false;
+                }
+                current_input.trim().is_empty()
+                    || current_input.trim() == candidate.frozen_draft.trim()
+            }
+            RequestState::Streaming {
+                key,
+                assistant_id,
+                ..
+            } => {
+                if key.generation != candidate.local_generation
+                    && candidate.daemon_generation != Some(key.generation)
+                {
+                    return false;
+                }
+                if !current_input.trim().is_empty() {
+                    return false;
+                }
+                let expected_aid = candidate
+                    .assistant_message_id
+                    .as_deref()
+                    .unwrap_or(assistant_id.as_str());
+                let Some(assistant) = self
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.id == expected_aid && m.role == "assistant")
+                else {
+                    return false;
+                };
+                let answered = assistant
+                    .text_parts()
+                    .any(|p| !p.content.trim().is_empty())
+                    || assistant.tools().next().is_some();
+                !answered
+            }
+            _ => false,
         }
     }
 

@@ -5,16 +5,20 @@
 //! `recovery_required`，绝不谎报原子成功。
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
-use crate::app::effects::RewindRequest;
-use crate::app::state::RewindAction;
+use crate::app::effects::{Effect, RewindRequest};
+use crate::app::state::{AppState, RewindAction};
+use crate::app::toast::{Toast, ToastKind};
 use crate::db::chat::rewind::{
     FileAvailability, OP_FAILED, OP_FILES_RESTORED, OP_RECOVERY_REQUIRED, OP_RESTORING,
     RestorePath, RestorePlan, RewindCommit,
 };
 use crate::db::{Database, DbError};
+use crate::event::Persistence;
 use crate::git::{self, WorktreeIdentity};
 use crate::platform::{RawImage, RawKind, read_raw};
+use crate::tiling::PaneId;
 
 use super::RewindOutcome;
 
@@ -513,6 +517,176 @@ fn rewrite_missing_image_refs(
         out.replace_range(start..end, &replacement);
     }
     out
+}
+
+/// 执行受保护的未答末轮快速撤回：
+/// 1. 取得非阻塞 session 锁；
+/// 2. 先校验附件可读性（读取失败或图片原图与托管副本均不可用时直接中止，零删除）；
+/// 3. 调用 `take_back_unanswered_turn` 精确删末轮用户/助手对（不回滚文件、不写 Rewind notice）；
+/// 4. 仅在发起窗格草稿为空时回填原稿与受保护 span；其他窗格只同步历史。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn handle_take_back_unanswered_turn(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    user_message_id: &str,
+    assistant_message_id: &str,
+    expected_revision: u64,
+    frozen_draft: &str,
+    frozen_spans: &crate::app::markdown::TrackedSpans,
+) -> bool {
+    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
+        return false;
+    };
+    let Some(db) = persistence.database() else {
+        return false;
+    };
+    let _guard = match crate::platform::try_lock_session(session_id) {
+        Ok(Some(g)) => g,
+        Ok(None) | Err(_) => {
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    "Session is busy; kept interrupted turn",
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return true;
+        }
+    };
+
+    // 先验证附件元数据可读且所有图片附件至少有原图或托管副本可用；绝不静默丢附件后删除消息。
+    let attachments = match db.load_message_attachments(user_message_id) {
+        Ok(list) => list,
+        Err(err) => {
+            tracing::warn!(%err, message = %user_message_id, "take-back aborted: attachment load failed");
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    "Cannot restore attachments; kept interrupted turn",
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return true;
+        }
+    };
+    for att in &attachments {
+        if att.kind != crate::db::chat::MessageAttachmentKind::Image {
+            continue;
+        }
+        let orig = {
+            let p = Path::new(&att.label);
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                workspace.join(p)
+            }
+        };
+        let managed_ok = att
+            .source_path
+            .as_deref()
+            .is_some_and(|s| Path::new(s).is_file());
+        if !orig.is_file() && !managed_ok {
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    "Cannot restore image attachment; kept interrupted turn",
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return true;
+        }
+    }
+
+    let req = crate::db::chat::TakeBackUnansweredTurn {
+        session_id: session_id.to_string(),
+        user_message_id: user_message_id.to_string(),
+        assistant_message_id: assistant_message_id.to_string(),
+        expected_revision: i64::try_from(expected_revision).unwrap_or(0),
+    };
+    let committed = match persistence.take_back_unanswered_turn(&workspace, &req) {
+        Ok(ok) => ok,
+        Err(err) => {
+            tracing::debug!(%err, session = %session_id, "take-back rejected by db guard");
+            return false;
+        }
+    };
+
+    let base_text = if frozen_draft.trim().is_empty() {
+        committed.user_text.as_str()
+    } else {
+        frozen_draft
+    };
+    let restored_text = rewrite_missing_image_refs(&workspace, base_text, &attachments);
+
+    // 仅发起窗格恢复可编辑草稿（若期间已输入新草稿则绝不覆盖）。
+    if let Some(target) = state.pane_mut_anywhere(pane)
+        && target.lx.chat.session_id.as_deref() == Some(session_id)
+    {
+        if committed.session_deleted {
+            target.lx.chat.session_id = None;
+            target.lx.chat.messages.clear();
+            target.lx.chat.notices.clear();
+            target.lx.chat.revision = 0;
+        } else {
+            target.lx.chat.revision = u64::try_from(committed.new_revision).unwrap_or(0);
+            target
+                .lx
+                .chat
+                .messages
+                .retain(|m| m.id != user_message_id && m.id != assistant_message_id);
+        }
+        if target.lx.input.trim().is_empty() || target.lx.input.trim() == frozen_draft.trim() {
+            let _ = frozen_spans;
+            target.lx.replace_input(&restored_text);
+        }
+    }
+    crate::app::update::mark_pane_layout_dirty(state, pane);
+
+    // 同进程其他挂载该会话的窗格仅同步历史，绝不回填草稿。
+    for other in state.all_lx_pane_ids() {
+        if other == pane {
+            continue;
+        }
+        let matches = state
+            .pane_anywhere(other)
+            .is_some_and(|p| p.lx.chat.session_id.as_deref() == Some(session_id));
+        if !matches {
+            continue;
+        }
+        if committed.session_deleted {
+            if let Some(p) = state.pane_mut_anywhere(other) {
+                p.lx.chat.session_id = None;
+                p.lx.chat.messages.clear();
+                p.lx.chat.notices.clear();
+                p.lx.chat.revision = 0;
+            }
+        } else {
+            let expected_generation = state
+                .pane_anywhere(other)
+                .map_or(0, |p| p.lx.chat.generation_counter);
+            state.effects.push(Effect::LoadChatSession {
+                pane: other,
+                session_id: session_id.to_string(),
+                intent: crate::app::effects::LoadChatIntent::Reconcile {
+                    expected_generation,
+                    min_revision: Some(u64::try_from(committed.new_revision).unwrap_or(0)),
+                },
+            });
+        }
+        crate::app::update::mark_pane_layout_dirty(state, other);
+    }
+    true
 }
 
 #[cfg(test)]

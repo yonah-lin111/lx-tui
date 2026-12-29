@@ -172,6 +172,16 @@ impl Persistence {
         db.commit_rewind(workspace, commit)
     }
 
+    /// 受保护的未答末轮快速撤回事务。
+    pub fn take_back_unanswered_turn(
+        &self,
+        workspace: &Path,
+        req: &crate::db::chat::TakeBackUnansweredTurn,
+    ) -> crate::db::Result<crate::db::chat::TakeBackCommitted> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.take_back_unanswered_turn(workspace, req)
+    }
+
     /// 清理无引用的镜像。
     pub fn prune_rewind_images(&self, session_id: &str) -> crate::db::Result<usize> {
         let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;

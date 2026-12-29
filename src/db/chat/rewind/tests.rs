@@ -825,3 +825,128 @@ fn report_batch_turn_creates_capturing_scope_and_allows_file_mutations() {
         .expect("scope present");
     assert_eq!(sealed_scope.state, SCOPE_COMPLETE);
 }
+
+#[test]
+fn take_back_unanswered_turn_removes_exact_pair_and_rejects_answered_or_stale() {
+    let (database, workspace) = temp("take-back");
+    let t1 = database
+        .begin_turn(&workspace, None, "first turn", &model())
+        .expect("begin t1");
+    database
+        .finish(
+            &workspace,
+            &t1.assistant_message_id,
+            &[crate::db::chat::ChatPart {
+                position: 0,
+                kind: "text".into(),
+                content: "first reply".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            }],
+            &TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            Usage::default(),
+        )
+        .expect("finish t1");
+
+    // 第二轮：仅 reasoning 后 interrupted -> 允许精确撤回，保留第一轮与模式，不写 Rewind notice。
+    let t2 = database
+        .begin_turn(&workspace, Some(&t1.session_id), "second draft", &model())
+        .expect("begin t2");
+    database
+        .finish(
+            &workspace,
+            &t2.assistant_message_id,
+            &[crate::db::chat::ChatPart {
+                position: 0,
+                kind: "reasoning".into(),
+                content: "still thinking".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            }],
+            &TurnOutcome::Interrupted,
+            Usage::default(),
+        )
+        .expect("finish t2 interrupted");
+    let rev = t2.revision;
+
+    // 错误 revision 被拒绝且零删除。
+    let wrong_rev = database.take_back_unanswered_turn(
+        &workspace,
+        &TakeBackUnansweredTurn {
+            session_id: t1.session_id.clone(),
+            user_message_id: t2.user_message_id.clone(),
+            assistant_message_id: t2.assistant_message_id.clone(),
+            expected_revision: rev + 99,
+        },
+    );
+    assert!(wrong_rev.is_err());
+
+    // 正确参数精确删除第二轮，保留第一轮且无 Rewind notice。
+    let committed = database
+        .take_back_unanswered_turn(
+            &workspace,
+            &TakeBackUnansweredTurn {
+                session_id: t1.session_id.clone(),
+                user_message_id: t2.user_message_id.clone(),
+                assistant_message_id: t2.assistant_message_id.clone(),
+                expected_revision: rev,
+            },
+        )
+        .expect("take back t2");
+    assert_eq!(committed.user_text, "second draft");
+    assert!(!committed.session_deleted);
+    assert_eq!(committed.new_revision, rev + 1);
+    let after = database
+        .load_chat_session(&workspace, &t1.session_id)
+        .expect("load after")
+        .expect("session survives");
+    assert_eq!(after.len(), 2);
+    assert!(
+        database
+            .load_notices(&workspace, &t1.session_id)
+            .expect("notices")
+            .is_empty()
+    );
+
+    // 第三轮已有非空正文 -> 即使 interrupted 也必须拒绝撤回。
+    let t3 = database
+        .begin_turn(&workspace, Some(&t1.session_id), "third draft", &model())
+        .expect("begin t3");
+    database
+        .finish(
+            &workspace,
+            &t3.assistant_message_id,
+            &[crate::db::chat::ChatPart {
+                position: 0,
+                kind: "text".into(),
+                content: "partial answer".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            }],
+            &TurnOutcome::Interrupted,
+            Usage::default(),
+        )
+        .expect("finish t3");
+    let rev3 = t3.revision;
+    assert!(
+        database
+            .take_back_unanswered_turn(
+                &workspace,
+                &TakeBackUnansweredTurn {
+                    session_id: t1.session_id.clone(),
+                    user_message_id: t3.user_message_id.clone(),
+                    assistant_message_id: t3.assistant_message_id.clone(),
+                    expected_revision: rev3,
+                },
+            )
+            .is_err()
+    );
+}

@@ -204,6 +204,7 @@ impl DaemonBridge {
                             matches!(p.lx.entry, LxEntry::Native | LxEntry::Hybrid)
                         })
                 }
+                Effect::CancelDaemonTurnForTakeBack { .. } => has_client,
                 Effect::CancelChatStream { key }
                 | Effect::AnswerApproval { key, .. }
                 | Effect::AnswerAsk { key, .. }
@@ -416,6 +417,53 @@ impl DaemonBridge {
                                 ));
                             }
                         }
+                    });
+                }
+                Effect::CancelDaemonTurnForTakeBack {
+                    pane,
+                    session_id,
+                    expected_generation,
+                    expected_assistant_message_id,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        let _ = sender.send(super::app_event::AppEvent::Daemon(
+                            DaemonClientEvent::TakeBackCancelAck {
+                                pane,
+                                session_id,
+                                expected_generation,
+                                accepted: false,
+                            },
+                        ));
+                        continue;
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        let accepted = match client
+                            .cancel_session_if_matches(
+                                &session_id,
+                                expected_generation,
+                                &expected_assistant_message_id,
+                            )
+                            .await
+                        {
+                            Ok(ok) => ok,
+                            Err(err) => {
+                                tracing::warn!(
+                                    %err,
+                                    session = %session_id,
+                                    "daemon cancel_session_if_matches failed"
+                                );
+                                false
+                            }
+                        };
+                        let _ = tx.send(super::app_event::AppEvent::Daemon(
+                            DaemonClientEvent::TakeBackCancelAck {
+                                pane,
+                                session_id,
+                                expected_generation,
+                                accepted,
+                            },
+                        ));
                     });
                 }
                 Effect::CancelChatStream { key } => {

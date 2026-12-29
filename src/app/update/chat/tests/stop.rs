@@ -40,6 +40,22 @@ fn open_stop_panel(state: &mut AppState, pane: PaneId, availability: StopAvailab
 #[test]
 fn first_escape_arms_and_second_opens_panel_without_stopping() {
     let (mut state, pane, _key) = streaming_state("sess-stop-panel");
+    // 已产出非空正文的轮次：第二次 Esc 仍打开停止面板而非走未答快速撤回。
+    if let Some(target) = state.pane_mut_anywhere(pane)
+        && let Some(assistant) = target.lx.chat.messages.last_mut()
+    {
+        assistant.steps.push(crate::app::state::AssistantStepView::Part {
+            position: 0,
+            part: crate::app::state::ChatPartView {
+                kind: crate::chat::events::PartKind::Text,
+                content: "Working on it...".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        });
+    }
     state.effects.clear();
     assert!(escape_stop(&mut state, pane), "首次 Esc 待命");
     assert!(state.effects.is_empty(), "首次 Esc 不停止");
@@ -366,4 +382,257 @@ fn stop_panel_escape_closes_without_clearing_draft() {
     let target = state.pane_anywhere(pane).unwrap();
     assert!(target.lx.slash.is_none());
     assert_eq!(target.lx.input, "keep me");
+}
+
+fn make_msg(
+    id: &str,
+    sequence: i64,
+    role: &str,
+    status: &str,
+    parts: Vec<(crate::chat::events::PartKind, &str)>,
+) -> crate::app::state::ChatMessageView {
+    crate::app::state::ChatMessageView {
+        id: id.into(),
+        sequence,
+        kind: "chat".into(),
+        role: role.into(),
+        status: status.into(),
+        turn_index: 0,
+        shell: None,
+        steps: parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, (kind, content))| crate::app::state::AssistantStepView::Part {
+                position: i as i64,
+                part: crate::app::state::ChatPartView {
+                    kind,
+                    content: content.into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            })
+            .collect(),
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_context: None,
+    }
+}
+
+#[test]
+fn double_esc_unanswered_direct_turn_cancels_without_stop_panel_and_dispatches_take_back() {
+    let (mut state, pane, key) = streaming_state("sess-tb-local");
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.input.clear();
+        target.lx.chat.revision = 4;
+        target.lx.chat.messages = vec![
+            make_msg(
+                "u1",
+                1,
+                "user",
+                "complete",
+                vec![(crate::chat::events::PartKind::Text, "draft prompt")],
+            ),
+            make_msg(
+                "a1",
+                2,
+                "assistant",
+                "streaming",
+                vec![
+                    // 纯思考 + 空白文本仍算未答
+                    (crate::chat::events::PartKind::Reasoning, "thinking deeply..."),
+                    (crate::chat::events::PartKind::Text, "   \n "),
+                ],
+            ),
+        ];
+        target.lx.chat.request = crate::app::state::RequestState::Streaming {
+            key: key.clone(),
+            assistant_id: "a1".into(),
+        };
+        target.lx.chat.direct_turn_candidate =
+            Some(crate::app::state::lx::chat::DirectTurnCandidate {
+                local_generation: key.generation,
+                frozen_draft: "draft prompt".into(),
+                frozen_spans: Default::default(),
+                session_id: Some("sess-tb-local".into()),
+                user_message_id: Some("u1".into()),
+                assistant_message_id: Some("a1".into()),
+                daemon_generation: None,
+            });
+    }
+    state.effects.clear();
+
+    // 第一次 Esc 待命；第二次 Esc 直接定向取消且不开停止面板。
+    assert!(stop_panel::escape_stop(&mut state, pane));
+    assert!(state.pane_anywhere(pane).unwrap().lx.slash.is_none());
+    assert!(stop_panel::escape_stop(&mut state, pane));
+    assert!(
+        state.pane_anywhere(pane).unwrap().lx.slash.is_none(),
+        "未答直接轮双击 Esc 不得打开 Stop 面板"
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .chat
+            .pending_take_back
+            .is_some()
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::CancelChatStream { key: k } if *k == key
+    )));
+
+    // 收到 Cancelled finish ack 后，派发受保护的 TakeBackUnansweredTurn 效应。
+    state.effects.clear();
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.request =
+        crate::app::state::RequestState::Finishing {
+            key: key.clone(),
+            reason: crate::chat::events::StopReason::Cancelled,
+        };
+    assert!(crate::app::update::chat::steer::on_finish_ack(
+        &mut state, &key, true
+    ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::TakeBackUnansweredTurn {
+            session_id,
+            user_message_id,
+            assistant_message_id,
+            frozen_draft,
+            ..
+        } if session_id == "sess-tb-local"
+            && user_message_id == "u1"
+            && assistant_message_id == "a1"
+            && frozen_draft == "draft prompt"
+    )));
+}
+
+#[test]
+fn double_esc_with_nonblank_text_falls_back_to_stop_panel() {
+    let (mut state, pane, key) = streaming_state("sess-tb-answered");
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.input.clear();
+        target.lx.chat.messages = vec![make_msg(
+            "a1",
+            2,
+            "assistant",
+            "streaming",
+            vec![(crate::chat::events::PartKind::Text, "Starting analysis...")],
+        )];
+        target.lx.chat.request = crate::app::state::RequestState::Streaming {
+            key: key.clone(),
+            assistant_id: "a1".into(),
+        };
+        target.lx.chat.direct_turn_candidate =
+            Some(crate::app::state::lx::chat::DirectTurnCandidate {
+                local_generation: key.generation,
+                frozen_draft: "draft".into(),
+                frozen_spans: Default::default(),
+                session_id: Some("sess-tb-answered".into()),
+                user_message_id: Some("u1".into()),
+                assistant_message_id: Some("a1".into()),
+                daemon_generation: None,
+            });
+    }
+    assert!(stop_panel::escape_stop(&mut state, pane));
+    assert!(stop_panel::escape_stop(&mut state, pane));
+    assert!(matches!(
+        state.pane_anywhere(pane).unwrap().lx.slash,
+        Some(SlashPanel::Stop(_))
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .chat
+            .pending_take_back
+            .is_none()
+    );
+}
+
+#[test]
+fn daemon_take_back_requires_both_ack_and_settled_and_rejects_false_ack() {
+    let (mut state, pane, key) = streaming_state("sess-tb-daemon");
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.input.clear();
+        target.lx.chat.session_id = Some("sess-tb-daemon".into());
+        target.lx.chat.revision = 7;
+        target.lx.chat.pending_take_back = Some(crate::app::state::lx::chat::PendingTakeBack {
+            local_generation: key.generation,
+            session_id: Some("sess-tb-daemon".into()),
+            user_message_id: Some("u1".into()),
+            assistant_message_id: Some("a1".into()),
+            daemon_generation: Some(9),
+            expected_revision: Some(7),
+            frozen_draft: "hello".into(),
+            frozen_spans: Default::default(),
+            cancel_acked: false,
+            settled_interrupted: true,
+        });
+    }
+    state.effects.clear();
+    // 取消拒绝（accepted=false）：清空意图，绝不派发删除事务。
+    assert!(stop_panel::on_daemon_take_back_cancel_ack(
+        &mut state,
+        pane,
+        "sess-tb-daemon",
+        9,
+        false
+    ));
+    assert!(state.effects.is_empty());
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .chat
+            .pending_take_back
+            .is_none()
+    );
+
+    // 取消接受（accepted=true）且已 settled：派发 TakeBackUnansweredTurn。
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.pending_take_back =
+        Some(crate::app::state::lx::chat::PendingTakeBack {
+            local_generation: key.generation,
+            session_id: Some("sess-tb-daemon".into()),
+            user_message_id: Some("u1".into()),
+            assistant_message_id: Some("a1".into()),
+            daemon_generation: Some(9),
+            expected_revision: Some(7),
+            frozen_draft: "hello".into(),
+            frozen_spans: Default::default(),
+            cancel_acked: false,
+            settled_interrupted: true,
+        });
+    assert!(stop_panel::on_daemon_take_back_cancel_ack(
+        &mut state,
+        pane,
+        "sess-tb-daemon",
+        9,
+        true
+    ));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::TakeBackUnansweredTurn {
+            session_id,
+            user_message_id,
+            assistant_message_id,
+            ..
+        } if session_id == "sess-tb-daemon" && user_message_id == "u1" && assistant_message_id == "a1"
+    )));
 }

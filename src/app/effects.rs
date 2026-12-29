@@ -250,6 +250,23 @@ pub enum Effect {
     CancelChatStream {
         key: crate::app::state::lx::RequestKey,
     },
+    /// 受保护的 Daemon 定向取消（仅未答快速撤回使用；按 generation + assistant_message_id 校验）。
+    CancelDaemonTurnForTakeBack {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        expected_generation: u64,
+        expected_assistant_message_id: String,
+    },
+    /// 执行受保护的未答末轮快速撤回事务并恢复发起端草稿（不回滚文件、不写 Rewind notice）。
+    TakeBackUnansweredTurn {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        user_message_id: String,
+        assistant_message_id: String,
+        expected_revision: u64,
+        frozen_draft: String,
+        frozen_spans: crate::app::markdown::TrackedSpans,
+    },
     /// 提交一次 `ask` 作答；事件层据此唤醒 agent loop。
     ///
     /// `call_id` 是防串台的唯一凭据：UI 面板可能已被新提问替换，旧面板的迟到提交

@@ -707,6 +707,8 @@ impl Persistence {
             | Effect::ReloadDiskConfig { .. }
             | Effect::RevealInFileManager { .. }
             | Effect::CancelChatStream { .. }
+            | Effect::CancelDaemonTurnForTakeBack { .. }
+            | Effect::TakeBackUnansweredTurn { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerAsyncAsk { .. }
             | Effect::DismissAsyncAsk { .. }
@@ -795,6 +797,8 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::ReloadDiskConfig { .. }
             | Effect::RevealInFileManager { .. }
             | Effect::CancelChatStream { .. }
+            | Effect::CancelDaemonTurnForTakeBack { .. }
+            | Effect::TakeBackUnansweredTurn { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerAsyncAsk { .. }
             | Effect::DismissAsyncAsk { .. }

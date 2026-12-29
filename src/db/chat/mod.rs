@@ -47,7 +47,7 @@ pub use recap::{MessageRecap, RecapCommit};
 pub use rewind::{
     FileAvailability, ImageRecord, ImageWrite, LatestTurn, NoticeRecord, ObservedWrite,
     OperationRecord, PathMutationWrite, PreparedTicket, RestorePath, RestorePlan, RewindCommit,
-    RewindCommitted, TurnScopeRecord,
+    RewindCommitted, TakeBackCommitted, TakeBackUnansweredTurn, TurnScopeRecord,
 };
 pub use steer::SteerSealStats;
 pub use subagent::{

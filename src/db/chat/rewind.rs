@@ -1043,6 +1043,195 @@ pub(super) fn begin_turn_scope(
     Ok(())
 }
 
+/// 未答用户轮快速撤回输入（仅限精确末轮用户+助手消息对，不回滚文件、不写 Rewind 提示）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakeBackUnansweredTurn {
+    pub session_id: String,
+    pub user_message_id: String,
+    pub assistant_message_id: String,
+    pub expected_revision: i64,
+}
+
+/// 未答用户轮快速撤回结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakeBackCommitted {
+    pub user_text: String,
+    pub session_deleted: bool,
+    pub new_revision: i64,
+}
+
+impl Database {
+    /// 受保护的末轮未答快速撤回事务：
+    /// - 校验 workspace 归属、无未完成 rewind、`revision == expected_revision`；
+    /// - 校验末两条消息精确为 `(user_message_id, assistant_message_id)`、同 `turn_index`、助手 `interrupted`；
+    /// - 校验助手无非空 `text` part、无任何 `tool` part；
+    /// - 校验 `user_sequence` 之后无独立时间线切换/检查点/待审提案；
+    /// - 仅删除该精确消息对及其从属元数据，不恢复文件、不回滚模式/权限/绑定文档、不写 Rewind 提示；
+    /// - 首轮删空且无独立保留记录时移除空会话；否则推进 `revision`。
+    pub fn take_back_unanswered_turn(
+        &self,
+        workspace: &Path,
+        req: &TakeBackUnansweredTurn,
+    ) -> Result<TakeBackCommitted> {
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let transaction = self.write_transaction()?;
+        let owned: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                params![req.session_id, workspace_external],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if owned.is_none() {
+            return Err(DbError::SessionMissing);
+        }
+        let unfinished_ops: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM agent_rewind_operation WHERE session_id = ?1 AND phase <> ?2",
+            params![req.session_id, OP_COMMITTED],
+            |row| row.get(0),
+        )?;
+        if unfinished_ops > 0 {
+            return Err(DbError::RewindTargetChanged);
+        }
+        let revision: i64 = transaction.query_row(
+            "SELECT revision FROM agent_session WHERE external_id = ?1",
+            params![req.session_id],
+            |row| row.get(0),
+        )?;
+        if revision != req.expected_revision {
+            return Err(DbError::RewindTargetChanged);
+        }
+
+        // 严格核对最后两条消息必须是目标 user + interrupted assistant 对且同 turn_index。
+        let mut stmt = transaction.prepare(
+            r#"SELECT external_id, role, kind, status, turn_index, sequence
+               FROM agent_message
+               WHERE session_id = ?1
+               ORDER BY sequence DESC, id DESC
+               LIMIT 2"#,
+        )?;
+        let tail: Vec<(String, String, String, String, i64, i64)> = stmt
+            .query_map(params![req.session_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop(stmt);
+        if tail.len() != 2 {
+            return Err(DbError::RewindTargetChanged);
+        }
+        let (a_id, a_role, _a_kind, a_status, a_turn, _a_seq) = &tail[0];
+        let (u_id, u_role, u_kind, _u_status, u_turn, u_seq) = &tail[1];
+        if a_id != &req.assistant_message_id
+            || a_role != "assistant"
+            || a_status != "interrupted"
+            || u_id != &req.user_message_id
+            || u_role != "user"
+            || u_kind == "user_shell"
+            || a_turn != u_turn
+        {
+            return Err(DbError::RewindTargetChanged);
+        }
+
+        // 核对助手无非空正文且无任何工具调用。
+        let has_answered_part: i64 = transaction.query_row(
+            r#"SELECT COUNT(*) FROM agent_message_part
+               WHERE message_id = ?1
+                 AND (kind = 'tool' OR (kind = 'text' AND TRIM(content) <> ''))"#,
+            params![req.assistant_message_id],
+            |row| row.get(0),
+        )?;
+        if has_answered_part > 0 {
+            return Err(DbError::RewindTargetChanged);
+        }
+
+        // 核对本轮序列及之后不存在独立切换、检查点或挂起审批。
+        let extra_events: i64 = transaction.query_row(
+            r#"SELECT
+                (SELECT COUNT(*) FROM agent_model_switch WHERE session_id = ?1 AND sequence >= ?2)
+              + (SELECT COUNT(*) FROM agent_permission_switch WHERE session_id = ?1 AND sequence >= ?2)
+              + (SELECT COUNT(*) FROM agent_compact_checkpoint WHERE session_id = ?1 AND sequence >= ?2)
+              + (SELECT COUNT(*) FROM agent_work_mode_switch WHERE session_id = ?1 AND sequence >= ?2)
+              + (SELECT COUNT(*) FROM agent_build_review WHERE session_id = ?1 AND status = 'pending')"#,
+            params![req.session_id, u_seq],
+            |row| row.get(0),
+        )?;
+        if extra_events > 0 {
+            return Err(DbError::RewindTargetChanged);
+        }
+
+        let user_text: String = transaction
+            .query_row(
+                "SELECT content FROM agent_message_part WHERE message_id = ?1 AND kind = 'text' ORDER BY position LIMIT 1",
+                params![req.user_message_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or_default();
+
+        // 只删除该精确消息对及其从属记录，绝不恢复工作区文件或写 Rewind notice。
+        transaction.execute(
+            "DELETE FROM agent_turn_file_scope WHERE session_id = ?1 AND user_message_id = ?2",
+            params![req.session_id, req.user_message_id],
+        )?;
+        transaction.execute(
+            "DELETE FROM agent_message WHERE session_id = ?1 AND external_id IN (?2, ?3)",
+            params![req.session_id, req.user_message_id, req.assistant_message_id],
+        )?;
+
+        let remaining_messages: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM agent_message WHERE session_id = ?1",
+            params![req.session_id],
+            |row| row.get(0),
+        )?;
+        if remaining_messages == 0 {
+            let standalone_kept: i64 = transaction.query_row(
+                r#"SELECT
+                    (SELECT COUNT(*) FROM agent_model_switch WHERE session_id = ?1)
+                  + (SELECT COUNT(*) FROM agent_permission_switch WHERE session_id = ?1)
+                  + (SELECT COUNT(*) FROM agent_compact_checkpoint WHERE session_id = ?1)
+                  + (SELECT COUNT(*) FROM agent_work_mode_switch WHERE session_id = ?1)
+                  + (SELECT COUNT(*) FROM agent_build_review WHERE session_id = ?1)
+                  + (SELECT COUNT(*) FROM agent_session WHERE parent_session_id = ?1)"#,
+                params![req.session_id],
+                |row| row.get(0),
+            )?;
+            if standalone_kept == 0 {
+                transaction.execute(
+                    "DELETE FROM agent_session WHERE external_id = ?1",
+                    params![req.session_id],
+                )?;
+                transaction.commit()?;
+                return Ok(TakeBackCommitted {
+                    user_text,
+                    session_deleted: true,
+                    new_revision: revision.saturating_add(1),
+                });
+            }
+        }
+
+        let new_revision = revision.saturating_add(1);
+        transaction.execute(
+            "UPDATE agent_session SET revision = ?1, updated_at_ms = ?2 WHERE external_id = ?3",
+            params![new_revision, crate::db::now_ms(), req.session_id],
+        )?;
+        transaction.commit()?;
+        Ok(TakeBackCommitted {
+            user_text,
+            session_deleted: false,
+            new_revision,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

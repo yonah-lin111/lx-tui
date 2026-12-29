@@ -1109,6 +1109,44 @@ impl SessionCoordinator {
         true
     }
 
+    /// 受保护的定向取消（供未答快速撤回专用）：
+    /// 在同一把状态锁内校验 `generation`、`assistant_message_id`、无待决交互、无非空正文且无工具，
+    /// 任一不符返回 `false` 且绝不取消当前轮次。
+    pub fn cancel_session_if_matches(
+        &self,
+        session_id: &str,
+        expected_generation: u64,
+        expected_assistant_message_id: &str,
+    ) -> bool {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(run) = st.active.get_mut(session_id) else {
+            return false;
+        };
+        let answered = run
+            .live
+            .parts
+            .iter()
+            .any(|p| p.kind == "text" && !p.content.trim().is_empty())
+            || !run.live.tools.is_empty();
+        if run.live.generation != expected_generation
+            || run.live.assistant_message_id != expected_assistant_message_id
+            || run.live.is_steered
+            || !run.live.pending_attentions.is_empty()
+            || answered
+        {
+            return false;
+        }
+        let _ = run.cancel_tx.send(true);
+        if let Ok(guard) = self.inner.engine_tx.lock()
+            && let Some(engine_tx) = guard.as_ref()
+        {
+            let _ = engine_tx.send(engine::EngineCommand::Cancel {
+                session_id: session_id.to_string(),
+            });
+        }
+        true
+    }
+
     /// 结算并释放活跃轮次（释放内存投影与跨进程锁，广播 `SessionExecutionSettled`）。
     #[allow(clippy::too_many_arguments)]
     pub fn settle_run(

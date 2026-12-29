@@ -626,6 +626,7 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
             effect,
             Effect::StartChatStream { .. }
                 | Effect::CancelChatStream { .. }
+                | Effect::TakeBackUnansweredTurn { .. }
                 | Effect::BackgroundRunningShell { .. }
                 | Effect::AnswerAsk { .. }
                 | Effect::AnswerAsyncAsk { .. }
@@ -787,6 +788,27 @@ pub fn pump_chat_streams(
                 // D9：同时停止本轮新建的进程与当前正在等待/交互的进程
                 // （此前启动、本轮未操作的旧服务保持运行）。
                 stop_turn_processes(streams, &key);
+            }
+            Effect::TakeBackUnansweredTurn {
+                pane,
+                session_id,
+                user_message_id,
+                assistant_message_id,
+                expected_revision,
+                frozen_draft,
+                frozen_spans,
+            } => {
+                changed |= rewind::handle_take_back_unanswered_turn(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    &user_message_id,
+                    &assistant_message_id,
+                    expected_revision,
+                    &frozen_draft,
+                    &frozen_spans,
+                );
             }
             Effect::AnswerAsk {
                 key,

@@ -219,7 +219,7 @@ fn apply_plan_command_inner(
             t.lx.slash = None;
             t.lx.replace_input(prompt);
         }
-        return super::try_send(state, pane);
+        return super::try_send_from_plan_command(state, pane);
     }
     if !preserve_input && let Some(t) = state.pane_mut_anywhere(pane) {
         t.lx.clear();

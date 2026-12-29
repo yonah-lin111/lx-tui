@@ -169,6 +169,23 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
             let cancelled = ctx.coordinator.cancel_session(sid);
             JsonResponse::ok(&serde_json::json!({ "cancelled": cancelled }))
         }
+        ("POST", ["api", "sessions", sid, "cancel-turn"]) => {
+            #[derive(serde::Deserialize)]
+            struct CancelTurnPayload {
+                expected_generation: u64,
+                expected_assistant_message_id: String,
+            }
+            let payload: CancelTurnPayload = match serde_json::from_slice(&req.body) {
+                Ok(p) => p,
+                Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),
+            };
+            let cancelled = ctx.coordinator.cancel_session_if_matches(
+                sid,
+                payload.expected_generation,
+                &payload.expected_assistant_message_id,
+            );
+            JsonResponse::ok(&serde_json::json!({ "cancelled": cancelled }))
+        }
         ("POST", ["api", "sessions", sid, "steer"]) => {
             let payload: SteerRequest = match serde_json::from_slice(&req.body) {
                 Ok(p) => p,

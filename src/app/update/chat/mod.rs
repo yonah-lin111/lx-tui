@@ -242,16 +242,31 @@ pub use web::{
 };
 pub use web_report::on_web_report_finished;
 
+/// 聊天提交来源：用于区分真实主输入框直接发送与内部/队列/合成触发（供 T4 未答撤回与 T6 直接授权）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendOrigin {
+    DirectComposer,
+    PlanCommand,
+    Queued,
+    DaemonPrebuilt,
+    Synthetic,
+}
+
 /// 尝试发送：校验 Native 入口、非空草稿、请求空闲与有效模型后冻结快照并入队效应。
 ///
 /// 返回是否产生状态变化。DB ack 成功后才清草稿；失败保留草稿可重试。
 pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
-    try_send_internal(state, pane, None, true, true)
+    try_send_internal(state, pane, None, true, true, SendOrigin::DirectComposer)
+}
+
+/// 供 `/plan [task]` 内部转发使用：记入历史并跟底，但不视为直接主输入框提交。
+pub(super) fn try_send_from_plan_command(state: &mut AppState, pane: PaneId) -> bool {
+    try_send_internal(state, pane, None, true, true, SendOrigin::PlanCommand)
 }
 
 /// 供排队出队（`user_shell::drain_queue`）使用：后台自动发送下一条聊天，不抢走用户阅读视口。
 pub(super) fn try_send_queued(state: &mut AppState, pane: PaneId) -> bool {
-    try_send_internal(state, pane, None, true, false)
+    try_send_internal(state, pane, None, true, false, SendOrigin::Queued)
 }
 
 /// 供共享 Daemon 无头引擎使用：携带客户端已准备好的附件列表提交本轮对话，
@@ -267,12 +282,13 @@ pub(crate) fn try_send_with_prebuilt_attachments(
         (!prebuilt.is_empty()).then_some(prebuilt),
         true,
         false,
+        SendOrigin::DaemonPrebuilt,
     )
 }
 
 /// 供合成唤醒/汇报轮使用（如 Preview 提交结果）：提交轮次但不写入全局 `prompt_history`。
 pub(crate) fn try_send_synthetic(state: &mut AppState, pane: PaneId) -> bool {
-    try_send_internal(state, pane, None, false, false)
+    try_send_internal(state, pane, None, false, false, SendOrigin::Synthetic)
 }
 
 /// 供合成唤醒/汇报轮使用（携带预构建附件）：提交轮次但不写入全局 `prompt_history`。
@@ -287,6 +303,7 @@ pub(crate) fn try_send_synthetic_with_prebuilt_attachments(
         (!prebuilt.is_empty()).then_some(prebuilt),
         false,
         false,
+        SendOrigin::Synthetic,
     )
 }
 
@@ -296,6 +313,7 @@ fn try_send_internal(
     prebuilt_attachments: Option<Vec<crate::db::chat::MessageAttachmentInput>>,
     record_history: bool,
     user_initiated: bool,
+    origin: SendOrigin,
 ) -> bool {
     // shell 分派必须早于入口/模型/busy 检查：本地命令不需要模型，模型忙时照常执行。
     if user_shell::try_submit_user_shell(state, pane) {
@@ -499,6 +517,26 @@ fn try_send_internal(
     )
     .map(|entry| entry.spans)
     .unwrap_or_default();
+    target.lx.chat.pending_take_back = None;
+    if origin == SendOrigin::DirectComposer
+        && matches!(
+            target.lx.entry,
+            crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
+        )
+    {
+        target.lx.chat.direct_turn_candidate =
+            Some(crate::app::state::lx::chat::DirectTurnCandidate {
+                local_generation: generation,
+                frozen_draft: draft.clone(),
+                frozen_spans: target.lx.chat.committing_spans.clone(),
+                session_id: session_id.clone(),
+                user_message_id: None,
+                assistant_message_id: None,
+                daemon_generation: None,
+            });
+    } else {
+        target.lx.chat.direct_turn_candidate = None;
+    }
     if user_initiated {
         target.lx.chat.snap_follow_bottom();
     }
@@ -616,6 +654,21 @@ pub fn on_turn_committed(
         .effective_selection(&models)
         .map(|selection| models.model_display_name(&selection.provider, &selection.model));
     target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
+    if let Some(candidate) = target.lx.chat.direct_turn_candidate.as_mut()
+        && candidate.local_generation == generation
+    {
+        candidate.session_id = Some(committed.session_id.clone());
+        candidate.user_message_id = Some(committed.user_message_id.clone());
+        candidate.assistant_message_id = Some(committed.assistant_message_id.clone());
+    }
+    if let Some(tb) = target.lx.chat.pending_take_back.as_mut()
+        && tb.local_generation == generation
+    {
+        tb.session_id = Some(committed.session_id.clone());
+        tb.user_message_id = Some(committed.user_message_id.clone());
+        tb.assistant_message_id = Some(committed.assistant_message_id.clone());
+        tb.expected_revision = Some(target.lx.chat.revision);
+    }
     target.lx.chat.messages.push(ChatMessageView {
         sequence: committed.user_sequence,
         id: committed.user_message_id.clone(),

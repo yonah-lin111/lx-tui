@@ -239,6 +239,29 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             target.lx.chat.committing_spans.clear();
             target.lx.chat.session_id = Some(session_id.clone());
             target.lx.chat.pending_lazy_load = false;
+            if let Some(candidate) = target.lx.chat.direct_turn_candidate.as_mut()
+                && candidate.local_generation == local_generation
+            {
+                candidate.session_id = Some(session_id.clone());
+                candidate.daemon_generation = Some(daemon_generation);
+                candidate.user_message_id = Some(user_message_id.clone());
+                candidate.assistant_message_id = Some(assistant_message_id.clone());
+            }
+            let mut deferred_cancel_target = None;
+            if let Some(tb) = target.lx.chat.pending_take_back.as_mut()
+                && tb.local_generation == local_generation
+            {
+                tb.session_id = Some(session_id.clone());
+                tb.daemon_generation = Some(daemon_generation);
+                tb.user_message_id = Some(user_message_id.clone());
+                tb.assistant_message_id = Some(assistant_message_id.clone());
+                tb.cancel_acked = false;
+                deferred_cancel_target = Some((
+                    session_id.clone(),
+                    daemon_generation,
+                    assistant_message_id.clone(),
+                ));
+            }
             if was_committing {
                 target.lx.chat.turn_elapsed_ms = None;
                 target.lx.chat.reset_loading_display();
@@ -308,6 +331,14 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                     session_id,
                 });
             }
+            if let Some((sid, gen_id, aid)) = deferred_cancel_target {
+                state.effects.push(Effect::CancelDaemonTurnForTakeBack {
+                    pane,
+                    session_id: sid,
+                    expected_generation: gen_id,
+                    expected_assistant_message_id: aid,
+                });
+            }
             crate::app::update::mark_pane_layout_dirty(state, pane);
             super::refresh_lx_status(state, pane);
             true
@@ -325,6 +356,18 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             );
             true
         }
+        DaemonClientEvent::TakeBackCancelAck {
+            pane,
+            session_id,
+            expected_generation,
+            accepted,
+        } => super::stop::on_daemon_take_back_cancel_ack(
+            state,
+            pane,
+            &session_id,
+            expected_generation,
+            accepted,
+        ),
         DaemonClientEvent::SteerSubmitFailed {
             pane,
             session_id,
@@ -1179,17 +1222,38 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     if revision > 0 {
                         target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
                     }
+                    if status == "interrupted"
+                        && let Some(tb) = target.lx.chat.pending_take_back.as_mut()
+                        && tb.session_id.as_deref() == Some(session_id.as_str())
+                        && (tb.daemon_generation == Some(generation)
+                            || tb.local_generation == generation)
+                    {
+                        tb.settled_interrupted = true;
+                        if revision > 0 {
+                            tb.expected_revision = Some(u64::try_from(revision).unwrap_or(0));
+                        }
+                    } else {
+                        target.lx.chat.clear_take_back_tracking();
+                    }
                     target.lx.chat.recompute_context_tokens(&target.lx.compact);
                     expected_generation = target.lx.chat.generation_counter;
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
+                let take_back_dispatched = super::stop::maybe_dispatch_take_back(state, pane);
+                let take_back_waiting = state
+                    .pane_anywhere(pane)
+                    .is_some_and(|t| t.lx.chat.pending_take_back.is_some());
                 let blocked_by_shell = state
                     .pane_anywhere(pane)
                     .is_some_and(|target| target.lx.chat.has_running_shell());
-                let promoted = if status == "complete" && !blocked_by_shell {
+                let promoted = if !take_back_dispatched
+                    && !take_back_waiting
+                    && status == "complete"
+                    && !blocked_by_shell
+                {
                     super::steer::promote_after_finish(state, pane)
                 } else {
-                    if status != "complete" {
+                    if status != "complete" && !take_back_dispatched && !take_back_waiting {
                         super::steer::restore_pending_to_input(state, pane);
                     }
                     false
@@ -1197,7 +1261,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 super::refresh_lx_status(state, pane);
                 // 轮次落库完成后静默对账一次完整 DB 历史，确保多终端富工具卡片/文件 diff/用量完全一致，
                 // 同时保留用户当前的阅读位置、展开态、选区与草稿队列。
-                if !promoted {
+                if !promoted && !take_back_dispatched && !take_back_waiting {
                     let min_revision = (revision > 0).then(|| u64::try_from(revision).unwrap_or(0));
                     state.effects.push(Effect::LoadChatSession {
                         pane,

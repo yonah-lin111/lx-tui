@@ -7,6 +7,7 @@ mod recovery;
 mod restore;
 
 pub use recovery::recover_startup;
+pub(super) use restore::handle_take_back_unanswered_turn;
 
 use crate::app::effects::Effect;
 use crate::app::state::{AppState, RewindAction};
