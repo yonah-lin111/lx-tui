@@ -534,7 +534,7 @@ async fn url_elicitation_accept_decline_cancel_and_completed_notice() {
 }
 
 #[tokio::test]
-async fn background_non_external_task_tab_shows_pane_local_toast() {
+async fn background_non_external_task_tab_queues_without_toast() {
     let fixture = HybridFixture::new("elicit-bg-toast");
     let (mut state, key, _persistence, mut streams, _tx, _rx) = setup_harness(&fixture);
     let pane = key.pane;
@@ -560,7 +560,7 @@ async fn background_non_external_task_tab_shows_pane_local_toast() {
         client,
     );
 
-    // 停留在 Processes 标签页 -> 权限与提问到达时均应弹窗格内英文 toast。
+    // 停留在 Processes 标签页 -> 权限、Form 与 URL 提问到达时仅入队，不弹任何 toast。
     state.pane_mut_anywhere(pane).expect("pane").lx.task = Some(TaskPage {
         tab: TaskTab::Processes,
         ..Default::default()
@@ -590,22 +590,10 @@ async fn background_non_external_task_tab_shows_pane_local_toast() {
         },
         perm_tx,
     ));
-    let toast_msg = state
-        .pane_anywhere(pane)
-        .expect("pane")
-        .lx
-        .toast
-        .as_ref()
-        .expect("toast")
-        .message
-        .clone();
-    assert_eq!(
-        toast_msg,
-        crate::ui::text::lx_external_needs_approval("opencode · BG Worker")
-    );
+    assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
+    assert!(state.toast.is_none());
+    assert_eq!(state.pane_anywhere(pane).expect("pane").lx.approvals.len(), 1);
 
-    // 清空 toast 后发 Form 提问，同样触发 needs_answer toast。
-    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
     let schema =
         serde_json::json!({ "type": "object", "properties": { "q": { "type": "string" } } });
     let form = parse_elicitation_form("Question", &schema).expect("form");
@@ -627,31 +615,12 @@ async fn background_non_external_task_tab_shows_pane_local_toast() {
         },
         ask_tx,
     ));
-    let toast_msg2 = state
-        .pane_anywhere(pane)
-        .expect("pane")
-        .lx
-        .toast
-        .as_ref()
-        .expect("toast2")
-        .message
-        .clone();
-    assert_eq!(
-        toast_msg2,
-        crate::ui::text::lx_external_needs_answer("opencode · BG Worker")
-    );
+    assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
+    assert!(state.toast.is_none());
+    assert!(state.pane_anywhere(pane).expect("pane").lx.ask.is_some());
 
-    // 切换到 External 标签页后不再弹后台 toast。
-    let p = state.pane_mut_anywhere(pane).expect("pane");
-    p.lx.toast = None;
-    p.lx.task = Some(TaskPage {
-        tab: TaskTab::External,
-        ..Default::default()
-    });
-    let (ask_tx2, _ask_rx2) = oneshot::channel();
-    let schema2 =
-        serde_json::json!({ "type": "object", "properties": { "q": { "type": "string" } } });
-    let form2 = parse_elicitation_form("Question 2", &schema2).expect("form2");
+    // URL 授权同样只入队 approvals，不弹 toast。
+    let (url_tx, _url_rx) = oneshot::channel();
     assert!(elicitation::handle_elicitation_asked(
         &mut state,
         &mut streams,
@@ -661,15 +630,18 @@ async fn background_non_external_task_tab_shows_pane_local_toast() {
             rpc_id: serde_json::json!(12),
             session_id: Some("ses".into()),
             tool_call_id: None,
-            mode: AcpElicitationMode::Form {
-                message: "Question 2".into(),
-                requested_schema: schema2,
-                form: form2,
+            mode: AcpElicitationMode::Url {
+                elicitation_id: "el-url-1".into(),
+                url: "https://example.com/auth".into(),
+                host: "example.com".into(),
+                message: "Open browser".into(),
             },
         },
-        ask_tx2,
+        url_tx,
     ));
     assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
+    assert!(state.toast.is_none());
+    assert_eq!(state.pane_anywhere(pane).expect("pane").lx.approvals.len(), 2);
 
     shutdown_all_for_exit(&mut streams, None).await;
 }

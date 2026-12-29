@@ -113,7 +113,7 @@ fn two_panes_on_same_session_receive_identical_deltas_and_settle_together() {
 }
 
 #[test]
-fn background_attention_raises_pane_toast_once_and_updates_status() {
+fn background_attention_updates_status_without_toast_or_overwrite() {
     let mut state = ready_state("bg");
     let pane = focus_pane(&state);
     state
@@ -123,7 +123,19 @@ fn background_attention_raises_pane_toast_once_and_updates_status() {
         .chat
         .session_id = Some("sess-fg".into());
 
-    let ev = EventEnvelope {
+    // 预置无关 toast：后台等待事件不得覆盖或清空已有提示。
+    crate::app::update::show_lx_toast(
+        &mut state,
+        pane,
+        crate::app::toast::Toast::new(
+            crate::app::toast::ToastKind::Default,
+            "keep existing toast",
+            Some(pane),
+            std::time::Instant::now(),
+        ),
+    );
+
+    let ev_approval = EventEnvelope {
         seq: 10,
         timestamp_ms: 5_000,
         event: DaemonEvent::AttentionRaised {
@@ -138,38 +150,98 @@ fn background_attention_raises_pane_toast_once_and_updates_status() {
             },
         },
     };
+    let ev_ask = EventEnvelope {
+        seq: 11,
+        timestamp_ms: 5_100,
+        event: DaemonEvent::AttentionRaised {
+            session_id: "sess-bg-2".into(),
+            workspace: "/ws".into(),
+            title: "Ask session".into(),
+            request_id: "req-100".into(),
+            prompt: AttentionPrompt::AskUser {
+                questions: vec![crate::chat::tools::AskQuestion {
+                    id: "q1".into(),
+                    header: "Scope".into(),
+                    question: "Continue?".into(),
+                    options: vec![],
+                    multi_select: false,
+                }],
+                required: vec![true],
+                source: None,
+                question: "Continue?".into(),
+                options: vec![],
+                allow_custom: true,
+            },
+        },
+    };
     assert!(on_daemon_client_event(
         &mut state,
-        DaemonClientEvent::Events(vec![ev.clone()])
+        DaemonClientEvent::Events(vec![ev_approval.clone(), ev_ask])
     ));
     assert_eq!(
         state.daemon.status_for("sess-bg"),
         Some(SessionRunStatus::NeedsApproval)
     );
-    let toast = state
-        .pane_anywhere(pane)
-        .expect("pane")
-        .lx
-        .toast
-        .as_ref()
-        .expect("background attention must show pane toast");
-    assert!(toast.message.contains("Deploy checks"));
-    assert!(toast.message.contains("needs approval"));
-
-    // 清掉 toast 后，相同 request_id 不得重复提醒。
-    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
-    let ev_dup = EventEnvelope { seq: 11, ..ev };
-    on_daemon_client_event(&mut state, DaemonClientEvent::Events(vec![ev_dup]));
-    assert!(
-        state.pane_anywhere(pane).expect("pane").lx.toast.is_none(),
-        "同一 request_id 不得重复弹 toast"
+    assert_eq!(
+        state.daemon.status_for("sess-bg-2"),
+        Some(SessionRunStatus::NeedsInput)
     );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some("keep existing toast"),
+        "后台等待事件不得覆盖现有无关 toast"
+    );
+    assert!(state.toast.is_none());
 
-    // 批复消解后恢复为 Running。
+    // 空槽下重复事件与异步提问事件均不新增任何 toast。
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    let ev_dup = EventEnvelope {
+        seq: 12,
+        ..ev_approval
+    };
+    let ev_async_add = EventEnvelope {
+        seq: 13,
+        timestamp_ms: 5_200,
+        event: DaemonEvent::AsyncAskAdded {
+            session_id: "sess-fg".into(),
+            generation: 1,
+            call_id: "async-1".into(),
+            questions: vec![crate::chat::tools::AskQuestion {
+                id: "q2".into(),
+                header: "Async".into(),
+                question: "Pick one".into(),
+                options: vec![],
+                multi_select: false,
+            }],
+        },
+    };
+    let ev_async_resolved = EventEnvelope {
+        seq: 14,
+        timestamp_ms: 5_300,
+        event: DaemonEvent::AsyncAskResolved {
+            session_id: "sess-fg".into(),
+            call_id: "async-1".into(),
+            answers: None,
+        },
+    };
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![ev_dup, ev_async_add, ev_async_resolved]),
+    );
+    assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
+    assert!(state.toast.is_none());
+
+    // 批复消解后恢复为 Running，同样不弹 toast。
     on_daemon_client_event(
         &mut state,
         DaemonClientEvent::Events(vec![EventEnvelope {
-            seq: 12,
+            seq: 15,
             timestamp_ms: 5_500,
             event: DaemonEvent::AttentionResolved {
                 session_id: "sess-bg".into(),
@@ -181,6 +253,145 @@ fn background_attention_raises_pane_toast_once_and_updates_status() {
         state.daemon.status_for("sess-bg"),
         Some(SessionRunStatus::Running)
     );
+    assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
+    assert!(state.toast.is_none());
+}
+
+#[test]
+fn work_mode_updated_toasts_only_on_real_mode_change() {
+    let mut state = ready_state("wm-toast");
+    let pane = focus_pane(&state);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-wm".into());
+
+    // 1. Build -> Plan：真实模式切换，在目标窗格弹一次提示。
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-wm".into(),
+                work_mode: crate::chat::work_mode::WorkMode::Plan,
+                work_mode_epoch: 2,
+                bound_docs: vec![],
+                pending_build_review: None,
+                open_review_panel: false,
+            },
+        }]),
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(crate::ui::text::work_mode::LX_WORK_MODE_ENTERED_PLAN)
+    );
+    assert!(state.toast.is_none());
+
+    // 2. 同模式重绑文档 / 打开审批面板 / 同 epoch 回声均不弹新提示。
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    let req = crate::chat::work_mode::BuildReviewRequest::new(
+        "sess-wm".into(),
+        "rev-1".into(),
+        3,
+        "Plan".into(),
+        crate::chat::work_mode::ReviewBody::Proposal {
+            text: "steps".into(),
+        },
+    );
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 2,
+                timestamp_ms: 1_100,
+                event: DaemonEvent::WorkModeUpdated {
+                    session_id: "sess-wm".into(),
+                    work_mode: crate::chat::work_mode::WorkMode::Plan,
+                    work_mode_epoch: 3,
+                    bound_docs: vec!["docs/plan.md".into()],
+                    pending_build_review: None,
+                    open_review_panel: false,
+                },
+            },
+            EventEnvelope {
+                seq: 3,
+                timestamp_ms: 1_200,
+                event: DaemonEvent::WorkModeUpdated {
+                    session_id: "sess-wm".into(),
+                    work_mode: crate::chat::work_mode::WorkMode::Plan,
+                    work_mode_epoch: 3,
+                    bound_docs: vec!["docs/plan.md".into()],
+                    pending_build_review: Some(req),
+                    open_review_panel: true,
+                },
+            },
+        ]),
+    );
+    assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
+    assert!(matches!(
+        state.pane_anywhere(pane).expect("pane").lx.slash,
+        Some(crate::app::state::SlashPanel::BuildReview(_))
+    ));
+
+    // 3. Plan -> Build：真实切换，弹一次 Build 提示。
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 4,
+            timestamp_ms: 1_300,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-wm".into(),
+                work_mode: crate::chat::work_mode::WorkMode::Build,
+                work_mode_epoch: 4,
+                bound_docs: vec![],
+                pending_build_review: None,
+                open_review_panel: false,
+            },
+        }]),
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(crate::ui::text::work_mode::LX_WORK_MODE_RETURNED_BUILD_EMPTY)
+    );
+    assert!(state.toast.is_none());
+
+    // 4. 过期 epoch（2 < 4）直接丢弃，不切模式也不弹提示。
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 5,
+            timestamp_ms: 1_400,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-wm".into(),
+                work_mode: crate::chat::work_mode::WorkMode::Plan,
+                work_mode_epoch: 2,
+                bound_docs: vec![],
+                pending_build_review: None,
+                open_review_panel: false,
+            },
+        }]),
+    );
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.work_mode,
+        crate::chat::work_mode::WorkMode::Build
+    );
+    assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
 }
 
 #[test]

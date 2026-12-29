@@ -124,11 +124,3 @@ pub fn lx_external_from_source(source: &str) -> String {
 pub fn lx_external_ask_queued(count: usize) -> String {
     format!("+{count} queued")
 }
-
-/// In-pane toast when an external agent waits on a background TaskTab (not taking input focus).
-pub fn lx_external_needs_approval(name: &str) -> String {
-    format!("{name} needs approval — press Esc or switch to External")
-}
-pub fn lx_external_needs_answer(name: &str) -> String {
-    format!("{name} needs your answer — press Esc or switch to External")
-}

@@ -7,8 +7,7 @@ use std::collections::HashSet;
 
 use tokio::sync::oneshot;
 
-use crate::app::state::{AppState, ApprovalState, ExternalApprovalOption, RequestKey, TaskTab};
-use crate::app::toast::{Toast, ToastKind};
+use crate::app::state::{AppState, ApprovalState, ExternalApprovalOption, RequestKey};
 use crate::chat::hybrid::{
     AcpPermissionDecision, AcpPermissionOption, AcpPermissionRequest, ExternalAgentStatus,
     ExternalTranscriptItem,
@@ -184,27 +183,10 @@ pub(crate) fn handle_permission_asked(
         }
         return false;
     };
-    let notify_bg = target_pane
-        .lx
-        .task
-        .as_ref()
-        .is_some_and(|t| t.tab != TaskTab::External);
     target_pane.lx.approvals.retain(|a| a.call_id != call_id);
     target_pane.lx.approvals.push_back(approval);
 
     sync_waiting_interaction(state, streams, pane, agent_id);
-    if notify_bg {
-        crate::app::update::show_lx_toast(
-            state,
-            pane,
-            Toast::new(
-                ToastKind::Warning,
-                crate::ui::text::lx_external_needs_approval(&source),
-                Some(pane),
-                std::time::Instant::now(),
-            ),
-        );
-    }
     true
 }
 

@@ -5,7 +5,7 @@
 //!   作答后经 `ParsedElicitationForm::encode_answers` 编码回传 `accept` + `content`；
 //! - URL 模式校验后入队 `pane.lx.approvals`（`exturl:<agent_id>:<rpc_id>`），
 //!   确认打开时推入 `Effect::OpenBrowser` 并回传 `accept`（`Accept { content: None }`）；
-//! - 非 `External` 后台标签页停留时不抢占焦点，仅在窗格内弹英文 toast 提醒。
+//! - 外部 Form/URL 请求仅入队对应交互面板并更新等待态，不再在后台标签页弹出 toast 提醒。
 
 use std::collections::HashSet;
 
@@ -14,9 +14,7 @@ use tokio::sync::oneshot;
 use crate::app::effects::Effect;
 use crate::app::state::{
     AppState, ApprovalState, AskState, ExternalApprovalKind, ExternalUrlDecision, Lx, RequestKey,
-    TaskTab,
 };
-use crate::app::toast::{Toast, ToastKind};
 use crate::chat::hybrid::acp::{
     AcpElicitationDecision, AcpElicitationMode, AcpElicitationRequest, ParsedElicitationForm,
 };
@@ -123,26 +121,9 @@ pub(crate) fn handle_elicitation_asked(
                 target_pane.lx.slash = None;
             }
             remove_ask_by_call_id(&mut target_pane.lx, &call_id);
-            let notify_bg = target_pane
-                .lx
-                .task
-                .as_ref()
-                .is_some_and(|t| t.tab != TaskTab::External);
             target_pane.lx.push_ask(ask);
 
             sync_waiting_interaction(state, streams, pane, agent_id);
-            if notify_bg {
-                crate::app::update::show_lx_toast(
-                    state,
-                    pane,
-                    Toast::new(
-                        ToastKind::Warning,
-                        crate::ui::text::lx_external_needs_answer(&source),
-                        Some(pane),
-                        std::time::Instant::now(),
-                    ),
-                );
-            }
             true
         }
         AcpElicitationMode::Url {
@@ -203,27 +184,10 @@ pub(crate) fn handle_elicitation_asked(
                 return false;
             };
 
-            let notify_bg = target_pane
-                .lx
-                .task
-                .as_ref()
-                .is_some_and(|t| t.tab != TaskTab::External);
             target_pane.lx.approvals.retain(|a| a.call_id != call_id);
             target_pane.lx.approvals.push_back(approval);
 
             sync_waiting_interaction(state, streams, pane, agent_id);
-            if notify_bg {
-                crate::app::update::show_lx_toast(
-                    state,
-                    pane,
-                    Toast::new(
-                        ToastKind::Warning,
-                        crate::ui::text::lx_external_needs_approval(&source),
-                        Some(pane),
-                        std::time::Instant::now(),
-                    ),
-                );
-            }
             true
         }
     }

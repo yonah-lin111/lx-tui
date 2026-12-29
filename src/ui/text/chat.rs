@@ -63,26 +63,6 @@ pub const SESSION_FAVORITE_STAR: &str = "★";
 pub const LX_DAEMON_VERSION_DRIFT_TOAST: &str =
     "Connected to previous daemon version; will upgrade when active tasks finish";
 
-/// 后台会话等待沙箱审批时的窗格内提示文案。
-pub fn daemon_attention_approval_toast(title: &str) -> String {
-    let short = crate::ui::text::truncate_to_width(title.trim(), 32);
-    if short.is_empty() {
-        "Background session needs approval".to_string()
-    } else {
-        format!("Session \"{short}\" needs approval")
-    }
-}
-
-/// 后台会话等待用户输入（`ask`）时的窗格内提示文案。
-pub fn daemon_attention_input_toast(title: &str) -> String {
-    let short = crate::ui::text::truncate_to_width(title.trim(), 32);
-    if short.is_empty() {
-        "Background session needs input".to_string()
-    } else {
-        format!("Session \"{short}\" needs input")
-    }
-}
-
 /// 联网搜索阶段文案：`Searching the web: "query"`。
 ///
 /// `extra` 是同一次调用里第一条之外的查询条数（批量检索时让用户知道还有几路在跑）。

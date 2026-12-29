@@ -3,8 +3,7 @@
 //! 职责：
 //! - 维护全局 `state.daemon.active_sessions`（驱动 `/resume` 列表实时 loading 与 `!`/`?`）；
 //! - 按 `session_id` 将流式增量、工具更新、审批/提问与终态扇出到所有挂载该会话的窗格；
-//! - 后台会话遇到 `AttentionRaised` 且当前聚焦窗格未展示该会话时，向活跃 `lx` 窗格派发
-//!   去重后的非侵入式英文窗格内 toast（遵循 lx toast 归属规范）。
+//! - 工作模式发生真实切换时向对应绑定 `lx` 窗格派发一次窗格内英文提示，等待类交互不弹 toast。
 
 mod projection;
 pub use projection::attach_live_turn_snapshot;
@@ -985,22 +984,6 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 crate::app::update::mark_pane_layout_dirty(state, pane);
             }
 
-            // 后台会话阻塞提醒：仅当当前聚焦窗格未展示该会话且本 request_id 未提示过时弹出非侵入式英文 toast。
-            let focused_shows_session = state.active_pane().is_some_and(|p| {
-                p.view == crate::app::state::PaneView::Lx
-                    && p.lx.chat.session_id.as_deref() == Some(session_id.as_str())
-            });
-            if !focused_shows_session && state.daemon.claim_notification(&request_id) {
-                let msg = match prompt {
-                    AttentionPrompt::SandboxApproval { .. } => {
-                        text::chat::daemon_attention_approval_toast(&title)
-                    }
-                    AttentionPrompt::AskUser { .. } => {
-                        text::chat::daemon_attention_input_toast(&title)
-                    }
-                };
-                show_active_lx_notice(state, ToastKind::Warning, msg);
-            }
             sync_open_history_live_statuses(state);
             true
         }
@@ -1008,7 +991,6 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             session_id,
             request_id,
         } => {
-            state.daemon.notified_requests.remove(&request_id);
             if let Some(summary) = state.daemon.active_sessions.get_mut(&session_id) {
                 summary.status = SessionRunStatus::Running;
             }
@@ -1459,7 +1441,9 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 if stale {
                     continue;
                 }
+                let mut mode_changed = false;
                 if let Some(target) = state.pane_mut_anywhere(pane) {
+                    mode_changed = target.lx.work_mode != work_mode;
                     target.lx.work_mode = work_mode;
                     target.lx.work_mode_epoch = work_mode_epoch;
                     target.lx.plan_bound_docs = bound_docs.clone();
@@ -1472,6 +1456,21 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     {
                         target.lx.slash = None;
                     }
+                }
+                if mode_changed {
+                    let msg = match work_mode {
+                        crate::chat::work_mode::WorkMode::Plan => {
+                            text::work_mode::LX_WORK_MODE_ENTERED_PLAN
+                        }
+                        crate::chat::work_mode::WorkMode::Build => {
+                            text::work_mode::LX_WORK_MODE_RETURNED_BUILD_EMPTY
+                        }
+                    };
+                    crate::app::update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(ToastKind::Default, msg, Some(pane), Instant::now()),
+                    );
                 }
                 if open_review_panel && let Some(req) = pending_build_review.as_ref() {
                     super::work_mode::open_build_review_panel(state, pane, req.clone());

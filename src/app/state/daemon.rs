@@ -1,6 +1,6 @@
 //! 本地共享 Daemon 的客户端 UI 状态（纯数据，无 IO）。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::daemon::{SessionActivitySummary, SessionRunStatus};
 
@@ -21,8 +21,6 @@ pub struct DaemonUiState {
     pub daemon_pid: Option<u32>,
     /// 全局所有运行中 / 待审批 / 待提问的会话状态表（按 `session_id` 索引）。
     pub active_sessions: HashMap<String, SessionActivitySummary>,
-    /// 已弹出过后台阻塞提醒 toast 的 `request_id` 集合（防止重连水合重复提示）。
-    pub notified_requests: HashSet<String>,
     /// Daemon 侧各会话当前运行中的后台 Shell 进程数（与本地 `!cmd` 进程数合并展示）。
     pub session_process_counts: HashMap<String, usize>,
 }
@@ -48,10 +46,5 @@ impl DaemonUiState {
         self.active_sessions
             .values()
             .any(|s| s.status == SessionRunStatus::Running)
-    }
-
-    /// 尝试标记某 `request_id` 已提醒；首次返回 `true`，重复返回 `false`。
-    pub fn claim_notification(&mut self, request_id: &str) -> bool {
-        self.notified_requests.insert(request_id.to_string())
     }
 }
