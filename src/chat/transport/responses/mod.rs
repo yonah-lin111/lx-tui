@@ -239,6 +239,8 @@ pub struct Decoder {
     response_finished: bool,
     /// `item_id -> output_index`：arguments 事件只带 `item_id` 时用它定位调用。
     item_indexes: Vec<(String, usize)>,
+    /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
+    stream_failure: Option<super::StreamFailure>,
 }
 
 impl StreamDecoder for Decoder {
@@ -414,11 +416,22 @@ impl StreamDecoder for Decoder {
             }
             "response.failed" => {
                 self.finished = true;
-                let message = value
+                let error_obj = value
                     .get("response")
-                    .and_then(|response| response.get("error"))
+                    .and_then(|response| response.get("error"));
+                let message = error_obj
                     .and_then(|error| json_str(error, "message"))
                     .unwrap_or("response failed");
+                let status = error_obj.and_then(|error| {
+                    super::stream_failure::json_http_status(error, "status")
+                        .or_else(|| super::stream_failure::json_http_status(error, "status_code"))
+                        .or_else(|| super::stream_failure::json_http_status(error, "code"))
+                });
+                let error_type = error_obj.and_then(|error| json_str(error, "type"));
+                let error_code = error_obj.and_then(|error| json_str(error, "code"));
+                self.stream_failure = Some(super::stream_failure::classify_stream_error(
+                    status, error_type, error_code, message,
+                ));
                 out.push(ChatDelta::Finished {
                     reason: StopReason::Failed {
                         code: truncate(message),
@@ -430,7 +443,21 @@ impl StreamDecoder for Decoder {
             }
             "error" => {
                 self.finished = true;
-                let message = json_str(&value, "message").unwrap_or("stream error");
+                let error_obj = value
+                    .get("error")
+                    .filter(|v| v.is_object())
+                    .unwrap_or(&value);
+                let message = json_str(error_obj, "message")
+                    .or_else(|| json_str(&value, "message"))
+                    .unwrap_or("stream error");
+                let status = super::stream_failure::json_http_status(error_obj, "status")
+                    .or_else(|| super::stream_failure::json_http_status(error_obj, "status_code"))
+                    .or_else(|| super::stream_failure::json_http_status(error_obj, "code"));
+                let error_type = json_str(error_obj, "type").filter(|t| *t != "error");
+                let error_code = json_str(error_obj, "code");
+                self.stream_failure = Some(super::stream_failure::classify_stream_error(
+                    status, error_type, error_code, message,
+                ));
                 return Err(format!("api error: {}", truncate(message)));
             }
             // 其余事件（created/in_progress/output_item.done 等）忽略。
@@ -449,6 +476,10 @@ impl StreamDecoder for Decoder {
 
     fn has_open_tool_input(&self) -> bool {
         self.calls.has_open()
+    }
+
+    fn stream_failure(&self) -> Option<super::StreamFailure> {
+        self.stream_failure
     }
 }
 

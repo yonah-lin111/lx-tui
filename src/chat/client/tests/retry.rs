@@ -1232,3 +1232,528 @@ async fn http_429_gemini_rate_limit_and_retry_after_quota_retry_end_to_end() {
     assert_eq!(outcome.stop, StopReason::Complete);
     assert_eq!(served.load(Ordering::SeqCst), 3);
 }
+
+#[tokio::test]
+async fn stream_retry_429_then_gateway_500_then_success() {
+    let first_body = r#"{"error":{"message":"rate limited temporarily"}}"#;
+    let first = format!(
+        "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0.02\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        first_body.len(),
+        first_body
+    );
+    // 脱敏合成的流内网关 500 帧：成功建立 HTTP 200 SSE 后仅收到 error.message。
+    let second_body = "data: {\"error\":{\"message\":\"upstream-gw — [500]: Internal Server Error (request_id: req-demo-0001) (HTTP 500)\"}}\n\n";
+    let second = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        second_body.len(),
+        second_body
+    );
+    let ok_body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let third = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        ok_body.len(),
+        ok_body
+    );
+    let (base, served) = spawn_scripted_http(vec![first, second, third]).await;
+    let (_tx, rx) = no_cancel();
+    let mut retrying_count = 0usize;
+    let mut subagent_req = request();
+    subagent_req.purpose =
+        crate::chat::events::RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer);
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_stream(
+            "openai-compatible",
+            &base,
+            Some("k"),
+            Duration::from_secs(5),
+            subagent_req,
+            rx,
+            |batch| {
+                for delta in batch {
+                    if matches!(delta, ChatDelta::Retrying { .. }) {
+                        retrying_count += 1;
+                    }
+                }
+            },
+        ),
+    )
+    .await
+    .expect("completes within timeout");
+    assert_eq!(outcome.stop, StopReason::Complete);
+    assert_eq!(served.load(Ordering::SeqCst), 3);
+    assert_eq!(retrying_count, 2);
+    let finished_count = outcome
+        .deltas
+        .iter()
+        .filter(|d| matches!(d, ChatDelta::Finished { .. }))
+        .count();
+    assert_eq!(finished_count, 1);
+}
+
+#[test]
+fn stream_failure_classification_and_veto_matrix() {
+    use crate::chat::client::retry::should_retry_attempt_for_purpose;
+    use crate::chat::events::RequestPurpose;
+    use crate::chat::transport::StreamFailure;
+
+    let transient_meta = AttemptMeta {
+        stream_failure: Some(StreamFailure::Transient { status: 500 }),
+        ..AttemptMeta::default()
+    };
+    let fail = StopReason::Failed {
+        code: "api error: transient".into(),
+    };
+
+    // 1. 允许的用途：Chat / HybridChat / Subagent / SubagentFinalSummary
+    for purpose in [
+        RequestPurpose::Chat,
+        RequestPurpose::HybridChat,
+        RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
+        RequestPurpose::SubagentFinalSummary,
+    ] {
+        assert!(
+            should_retry_attempt_for_purpose(&[], &fail, &transient_meta, 0, 0, purpose),
+            "purpose {purpose:?} should allow in-stream transient retry"
+        );
+    }
+
+    // 2. 非目标用途：ExecTurn / Btw / CompactSummary / Report 一律不获得新增重试资格
+    for purpose in [
+        RequestPurpose::ExecTurn,
+        RequestPurpose::Btw,
+        RequestPurpose::CompactSummary,
+        RequestPurpose::Report,
+    ] {
+        assert!(
+            !should_retry_attempt_for_purpose(&[], &fail, &transient_meta, 0, 0, purpose),
+            "purpose {purpose:?} must not retry in-stream errors"
+        );
+    }
+
+    // 3. x-should-retry=false 否决；x-should-retry=true 不能把 Unknown 升级为可试
+    let veto_header = AttemptMeta {
+        should_retry_header: Some(false),
+        ..transient_meta.clone()
+    };
+    assert!(!should_retry_attempt_for_purpose(
+        &[],
+        &fail,
+        &veto_header,
+        0,
+        0,
+        RequestPurpose::Chat
+    ));
+    let unknown_with_true = AttemptMeta {
+        should_retry_header: Some(true),
+        stream_failure: Some(StreamFailure::Unknown),
+        ..AttemptMeta::default()
+    };
+    assert!(!should_retry_attempt_for_purpose(
+        &[],
+        &fail,
+        &unknown_with_true,
+        0,
+        0,
+        RequestPurpose::Chat
+    ));
+
+    // 4. 未闭合工具输入、非零用量、费用、签名、已产出内容均关闭流内重试
+    let open_tool_meta = AttemptMeta {
+        open_tool_input: true,
+        ..transient_meta.clone()
+    };
+    assert!(!should_retry_attempt_for_purpose(
+        &[],
+        &fail,
+        &open_tool_meta,
+        0,
+        0,
+        RequestPurpose::Chat
+    ));
+    let exposed_cases: Vec<ChatDelta> = vec![
+        ChatDelta::Part(crate::chat::events::PartDelta {
+            kind: PartKind::Text,
+            text: "hi".into(),
+            metadata: None,
+        }),
+        ChatDelta::Part(crate::chat::events::PartDelta {
+            kind: PartKind::Reasoning,
+            text: "hmm".into(),
+            metadata: None,
+        }),
+        ChatDelta::Part(crate::chat::events::PartDelta {
+            kind: PartKind::Reasoning,
+            text: String::new(),
+            metadata: Some(serde_json::json!({"signature": "sig"})),
+        }),
+        ChatDelta::ReasoningEnded { item_id: None },
+        ChatDelta::ToolInputStarted {
+            call_id: "c1".into(),
+            name: "read".into(),
+            ordinal: 0,
+        },
+        ChatDelta::ToolInputDelta {
+            call_id: "c1".into(),
+            chunk: "{".into(),
+        },
+        ChatDelta::ToolInputEnded {
+            call_id: "c1".into(),
+            arguments_json: "{}".into(),
+            provider_metadata_json: None,
+        },
+        ChatDelta::ResponseFinished {
+            stop: crate::chat::events::ModelStepStop::Final,
+        },
+        ChatDelta::Usage(crate::db::chat::Usage {
+            input: Some(12),
+            ..Default::default()
+        }),
+        ChatDelta::StepCost(0.001),
+        ChatDelta::Finished {
+            reason: StopReason::Complete,
+        },
+    ];
+    for delta in exposed_cases {
+        assert!(
+            !should_retry_attempt_for_purpose(
+                std::slice::from_ref(&delta),
+                &fail,
+                &transient_meta,
+                0,
+                0,
+                RequestPurpose::Chat
+            ),
+            "exposed state must block in-stream retry: {delta:?}"
+        );
+    }
+
+    // 5. 单独的失败 Finished 不算已暴露成功产出
+    let failed_finished = ChatDelta::Finished {
+        reason: fail.clone(),
+    };
+    assert!(should_retry_attempt_for_purpose(
+        &[failed_finished],
+        &fail,
+        &transient_meta,
+        0,
+        0,
+        RequestPurpose::Chat
+    ));
+}
+
+#[tokio::test]
+async fn stream_failure_five_transports_chat_and_subagent_matrix() {
+    use crate::chat::events::RequestPurpose;
+
+    fn http_sse(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+    }
+
+    let ok_openai = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let ok_responses = concat!(
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
+    );
+    let ok_anthropic = concat!(
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+        "data: {\"type\":\"message_stop\"}\n\n",
+    );
+    let ok_google = concat!(
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+    );
+
+    // (transport, transient_sse, terminal_sse, ok_sse)
+    let cases = vec![
+        (
+            "openai",
+            "data: {\"error\":{\"status\":503,\"message\":\"upstream busy\"}}\n\n",
+            "data: {\"error\":{\"type\":\"invalid_api_key\",\"message\":\"bad key [500] (HTTP 500)\"}}\n\n",
+            ok_openai,
+        ),
+        (
+            "openai-compatible",
+            // 无末尾空行：测试 EOF flush 路径
+            "data: {\"error\":{\"message\":\"gw — [502]: Bad Gateway (HTTP 502)\"}}",
+            "data: {\"error\":{\"message\":\"gw — [403]: Forbidden (HTTP 500)\"}}\n\n",
+            ok_openai,
+        ),
+        (
+            "openai-responses",
+            // response.failed 出口
+            "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"temporary failure\"}}}\n\n",
+            "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"too long (HTTP 500)\"}}}\n\n",
+            ok_responses,
+        ),
+        (
+            "openai-responses",
+            // type=error 出口
+            "data: {\"type\":\"error\",\"error\":{\"type\":\"server_error\",\"message\":\"upstream error\"}}\n\n",
+            "data: {\"type\":\"error\",\"message\":\"500 tokens limit reached\"}\n\n",
+            ok_responses,
+        ),
+        (
+            "anthropic",
+            "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+            // 普通 api_error 无额外证据不补试
+            "data: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"internal error\"}}\n\n",
+            ok_anthropic,
+        ),
+        (
+            "google",
+            "data: {\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"The service is currently unavailable.\"}}\n\n",
+            // 无速率限制线索的 RESOURCE_EXHAUSTED 不自动重发
+            "data: {\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"Quota exhausted.\"}}\n\n",
+            ok_google,
+        ),
+    ];
+
+    for (transport, transient_sse, terminal_sse, ok_sse) in cases {
+        for purpose in [
+            RequestPurpose::Chat,
+            RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer),
+        ] {
+            // 1. 临时错误 -> 重试 1 次成功
+            let (base, served) =
+                spawn_scripted_http(vec![http_sse(transient_sse), http_sse(ok_sse)]).await;
+            let (_tx, rx) = no_cancel();
+            let mut req = request();
+            req.purpose = purpose;
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(5),
+                run_stream(
+                    transport,
+                    &base,
+                    Some("k"),
+                    Duration::from_secs(5),
+                    req,
+                    rx,
+                    |_| {},
+                ),
+            )
+            .await
+            .expect("completes within timeout");
+            assert_eq!(
+                outcome.stop,
+                StopReason::Complete,
+                "transport={transport} purpose={purpose:?} transient should recover"
+            );
+            assert_eq!(
+                served.load(Ordering::SeqCst),
+                2,
+                "transport={transport} purpose={purpose:?} should send exactly 2 requests"
+            );
+
+            // 2. 终结/未知错误 -> 只发送 1 次
+            let (base, served) =
+                spawn_scripted_http(vec![http_sse(terminal_sse), http_sse(ok_sse)]).await;
+            let (_tx, rx) = no_cancel();
+            let mut req = request();
+            req.purpose = purpose;
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(5),
+                run_stream(
+                    transport,
+                    &base,
+                    Some("k"),
+                    Duration::from_secs(5),
+                    req,
+                    rx,
+                    |_| {},
+                ),
+            )
+            .await
+            .expect("completes within timeout");
+            assert!(
+                matches!(outcome.stop, StopReason::Failed { .. }),
+                "transport={transport} purpose={purpose:?} terminal should fail"
+            );
+            assert_eq!(
+                served.load(Ordering::SeqCst),
+                1,
+                "transport={transport} purpose={purpose:?} terminal must not retry"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn stream_failure_non_target_purpose_and_budget_cap_and_responses_linger() {
+    use crate::chat::events::RequestPurpose;
+
+    let transient_sse = "data: {\"error\":{\"status\":503,\"message\":\"busy\"}}\n\n";
+    let transient_http = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        transient_sse.len(),
+        transient_sse
+    );
+
+    // 1. ExecTurn / Btw / CompactSummary / Report 不重试流内错误
+    for purpose in [
+        RequestPurpose::ExecTurn,
+        RequestPurpose::Btw,
+        RequestPurpose::CompactSummary,
+        RequestPurpose::Report,
+    ] {
+        let (base, served) =
+            spawn_scripted_http(vec![transient_http.clone(), transient_http.clone()]).await;
+        let (_tx, rx) = no_cancel();
+        let mut req = request();
+        req.purpose = purpose;
+        let outcome = run_stream(
+            "openai-compatible",
+            &base,
+            Some("k"),
+            Duration::from_secs(5),
+            req,
+            rx,
+            |_| {},
+        )
+        .await;
+        assert!(matches!(outcome.stop, StopReason::Failed { .. }));
+        assert_eq!(
+            served.load(Ordering::SeqCst),
+            1,
+            "non-target purpose {purpose:?} must not retry in-stream failure"
+        );
+    }
+
+    // 2. 持续流内 503 最多发送 6 次（首次 + 5 次重试），仅 1 个最终 Finished
+    let (base, served) = spawn_scripted_http(vec![transient_http; 8]).await;
+    let (_tx, rx) = no_cancel();
+    let mut retrying_count = 0usize;
+    let mut sub_req = request();
+    sub_req.purpose = RequestPurpose::SubagentFinalSummary;
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(15),
+        run_stream(
+            "openai-compatible",
+            &base,
+            Some("k"),
+            Duration::from_secs(5),
+            sub_req,
+            rx,
+            |batch| {
+                for d in batch {
+                    if matches!(d, ChatDelta::Retrying { .. }) {
+                        retrying_count += 1;
+                    }
+                }
+            },
+        ),
+    )
+    .await
+    .expect("completes within timeout");
+    assert!(matches!(outcome.stop, StopReason::Failed { .. }));
+    assert_eq!(served.load(Ordering::SeqCst), 6);
+    assert_eq!(retrying_count, 5);
+    assert_eq!(
+        outcome
+            .deltas
+            .iter()
+            .filter(|d| matches!(d, ChatDelta::Finished { .. }))
+            .count(),
+        1
+    );
+
+    // 3. Responses `response.failed` 后连接挂起：立即结束本次尝试，不覆写成 timeout
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let linger_handle = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut buf = [0_u8; 4096];
+        let _ = stream.read(&mut buf).await;
+        let frame = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"invalid_request_error\",\"message\":\"bad param\"}}}\n\n";
+        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let _ = stream.write_all(headers.as_bytes()).await;
+        let _ = stream
+            .write_all(format!("{:X}\r\n{}\r\n", frame.len(), frame).as_bytes())
+            .await;
+        let _ = stream.flush().await;
+        // 故意挂起超过 idle_timeout，验证客户端提前返回且不等待超时。
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    });
+    let (_tx, rx) = no_cancel();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(2),
+        run_stream(
+            "openai-responses",
+            &format!("http://127.0.0.1:{port}"),
+            Some("k"),
+            Duration::from_millis(250),
+            request(),
+            rx,
+            |_| {},
+        ),
+    )
+    .await
+    .expect("returns immediately without hitting idle timeout");
+    linger_handle.abort();
+    assert_eq!(
+        outcome.stop,
+        StopReason::Failed {
+            code: "bad param".into()
+        }
+    );
+    assert_eq!(
+        outcome
+            .deltas
+            .iter()
+            .filter(|d| matches!(d, ChatDelta::Finished { .. }))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn subagent_stream_retry_cancels_cleanly_during_backoff() {
+    let transient_sse =
+        "data: {\"error\":{\"status\":503,\"message\":\"temporarily unavailable\"}}\n\n";
+    let transient_http = format!(
+        "HTTP/1.1 200 OK\r\nRetry-After: 5\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        transient_sse.len(),
+        transient_sse
+    );
+    let (base, served) = spawn_scripted_http(vec![transient_http.clone(), transient_http]).await;
+    let (tx, rx) = watch::channel(false);
+    let mut sub_req = request();
+    sub_req.purpose =
+        crate::chat::events::RequestPurpose::Subagent(crate::chat::agent::AgentRole::Explorer);
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(2),
+        run_stream(
+            "openai-compatible",
+            &base,
+            Some("k"),
+            Duration::from_secs(5),
+            sub_req,
+            rx,
+            |batch| {
+                if batch
+                    .iter()
+                    .any(|d| matches!(d, ChatDelta::Retrying { .. }))
+                {
+                    let _ = tx.send(true);
+                }
+            },
+        ),
+    )
+    .await
+    .expect("cancels immediately during backoff");
+    assert_eq!(outcome.stop, StopReason::Cancelled);
+    assert_eq!(served.load(Ordering::SeqCst), 1);
+}

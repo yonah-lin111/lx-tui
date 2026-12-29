@@ -4,7 +4,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::HeaderMap;
 
-use crate::chat::events::{ChatDelta, StopReason};
+use crate::chat::events::{ChatDelta, RequestPurpose, StopReason};
+use crate::chat::transport::StreamFailure;
 
 /// 常规临时故障（429/5xx/断连）的最大重试次数（对齐 Codex `DEFAULT_STREAM_MAX_RETRIES = 5`）。
 pub(super) const MAX_RETRIES: u32 = 5;
@@ -28,6 +29,21 @@ pub(super) struct AttemptMeta {
     pub retry_after: Option<Duration>,
     /// 响应体是否命中不可重试的终结错误（配额耗尽、上下文超限、鉴权/模型错误等）。
     pub terminal_error: bool,
+    /// 流内上游协议错误帧的尝试级分类（`None` 表示非流内错误帧）。
+    pub stream_failure: Option<StreamFailure>,
+    /// 结束本次尝试时解码器是否仍持有未闭合的工具参数。
+    pub open_tool_input: bool,
+}
+
+/// 仅主对话与子代理采样请求获得流内临时故障重试资格。
+pub(super) fn supports_in_stream_retry(purpose: RequestPurpose) -> bool {
+    matches!(
+        purpose,
+        RequestPurpose::Chat
+            | RequestPurpose::HybridChat
+            | RequestPurpose::Subagent(_)
+            | RequestPurpose::SubagentFinalSummary
+    )
 }
 
 /// 错误码是否属于请求超时（含细分传输原因后缀 `timeout · <detail>`）。
@@ -35,16 +51,17 @@ pub(super) fn is_timeout_code(code: &str) -> bool {
     code == "timeout" || code.starts_with("timeout · ")
 }
 
-/// 判定本次尝试失败后是否应继续重试。
+/// 判定本次尝试失败后是否应继续重试（带请求用途门控）。
 ///
 /// `deltas` 是本次调用累计的增量（跨尝试累积），一旦出现任一输出或工具输入增量，
 /// 立即永久关闭重试（避免重复输出或重复触发文件副作用）。
-pub(super) fn should_retry_attempt(
+pub(super) fn should_retry_attempt_for_purpose(
     deltas: &[ChatDelta],
     reason: &StopReason,
     meta: &AttemptMeta,
     attempt: u32,
     timeout_retries: u32,
+    purpose: RequestPurpose,
 ) -> bool {
     if attempt >= MAX_RETRIES || has_produced_output(deltas) {
         return false;
@@ -55,6 +72,16 @@ pub(super) fn should_retry_attempt(
     if is_timeout_code(code) && timeout_retries >= MAX_TIMEOUT_RETRIES {
         return false;
     }
+    if let Some(failure) = meta.stream_failure {
+        if !supports_in_stream_retry(purpose) {
+            return false;
+        }
+        return matches!(failure, StreamFailure::Transient { .. })
+            && !meta.terminal_error
+            && meta.should_retry_header != Some(false)
+            && !meta.open_tool_input
+            && !has_exposed_stream_state(deltas);
+    }
     if let Some(explicit) = meta.should_retry_header {
         return explicit;
     }
@@ -62,6 +89,24 @@ pub(super) fn should_retry_attempt(
         return false;
     }
     is_transient_code(code)
+}
+
+#[cfg(test)]
+pub(super) fn should_retry_attempt(
+    deltas: &[ChatDelta],
+    reason: &StopReason,
+    meta: &AttemptMeta,
+    attempt: u32,
+    timeout_retries: u32,
+) -> bool {
+    should_retry_attempt_for_purpose(
+        deltas,
+        reason,
+        meta,
+        attempt,
+        timeout_retries,
+        RequestPurpose::Chat,
+    )
 }
 
 /// 返回本次重试展示用的有效最大次数（对齐总预算，混合故障下保持单调）。
@@ -104,6 +149,33 @@ pub(super) fn has_produced_output(deltas: &[ChatDelta]) -> bool {
     })
 }
 
+/// 流内错误重试分支专用：除真实内容/工具外，非零用量、费用或非失败终态也保守停下，
+/// 防止前一次尝试已暴露的状态污染下一次尝试。
+fn has_exposed_stream_state(deltas: &[ChatDelta]) -> bool {
+    if has_produced_output(deltas) {
+        return true;
+    }
+    deltas.iter().any(|delta| match delta {
+        ChatDelta::Usage(u) => {
+            u.input.is_some_and(|v| v > 0)
+                || u.output.is_some_and(|v| v > 0)
+                || u.cache_read.is_some_and(|v| v > 0)
+                || u.cache_write.is_some_and(|v| v > 0)
+                || u.reasoning.is_some_and(|v| v > 0)
+                || u.reported_cost_nano_usd.is_some_and(|v| v > 0)
+        }
+        ChatDelta::StepCost(cost) => cost.is_finite() && *cost > 0.0,
+        ChatDelta::Finished { reason } => !matches!(reason, StopReason::Failed { .. }),
+        ChatDelta::Part(part) => part.metadata.is_some(),
+        ChatDelta::Retrying { .. }
+        | ChatDelta::ReasoningEnded { .. }
+        | ChatDelta::ToolInputStarted { .. }
+        | ChatDelta::ToolInputDelta { .. }
+        | ChatDelta::ToolInputEnded { .. }
+        | ChatDelta::ResponseFinished { .. } => false,
+    })
+}
+
 /// 错误码是否属于可安全重试的临时故障（仅在零输出时由上层调用）。
 pub(super) fn is_transient_code(code: &str) -> bool {
     if matches!(
@@ -134,7 +206,7 @@ pub(super) fn is_terminal_error(status: u16, detail: &str) -> bool {
 }
 
 /// 识别不可重试的终结错误，并结合 HTTP 429 是否携带 `Retry-After` 区分临时限流与硬配额耗尽。
-pub(super) fn is_terminal_http_error(status: u16, detail: &str, has_retry_after: bool) -> bool {
+pub(crate) fn is_terminal_http_error(status: u16, detail: &str, has_retry_after: bool) -> bool {
     let lower = detail.to_ascii_lowercase();
     if matches!(status, 402 | 403 | 429 | 500..=599) {
         const HARD_BILLING_KEYWORDS: [&str; 4] = [
@@ -212,7 +284,7 @@ pub(crate) fn is_reliable_context_overflow_code(detail: &str) -> bool {
 }
 
 /// 响应体是否带有临时速率限流线索（RPM/TPM/retryDelay 等），用于避免 429 误判终态。
-fn is_rate_limit_hint(lower: &str) -> bool {
+pub(crate) fn is_rate_limit_hint(lower: &str) -> bool {
     const RATE_LIMIT_HINTS: [&str; 14] = [
         "per minute",
         "per_minute",

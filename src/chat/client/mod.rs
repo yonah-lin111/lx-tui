@@ -20,7 +20,7 @@ use super::transport::tools::{TOOLS_UNSUPPORTED_CODE, is_tools_unsupported_statu
 use super::transport::{self, TransportRequest};
 
 mod headers;
-mod retry;
+pub(crate) mod retry;
 pub(crate) use retry::is_reliable_context_overflow_code;
 
 /// 一次流式请求的最终结果（恰好一个终态）。
@@ -333,12 +333,13 @@ pub async fn run_stream_with_log(
         // 只在“本响应零真实输出、零工具输入”时重试：已有 partial 说明请求已被接受，
         // 重试会导致重复内容；已出现工具输入说明可能有文件副作用，绝不重试。
         let retryable = !*cancel.borrow()
-            && retry::should_retry_attempt(
+            && retry::should_retry_attempt_for_purpose(
                 &attempt_deltas,
                 &reason,
                 &meta,
                 attempt,
                 timeout_retries,
+                request.purpose,
             );
         if !retryable {
             deltas = attempt_deltas;
@@ -662,7 +663,7 @@ async fn stream_once_inner(
         let mut meta = retry::AttemptMeta {
             should_retry_header: retry::parse_should_retry(headers),
             retry_after: retry::parse_retry_after(headers, std::time::SystemTime::now()),
-            terminal_error: false,
+            ..retry::AttemptMeta::default()
         };
         // 错误体使用短超时，避免 5xx 响应体挂起导致白等 300s。
         let body_timeout = ERROR_BODY_TIMEOUT.min(idle_timeout);
@@ -701,6 +702,13 @@ async fn stream_once_inner(
         );
         return (StopReason::Failed { code }, meta);
     }
+    // 成功建流前保留适用的显式否决与等待提示头，供流内错误帧分类使用。
+    let stream_headers = response.headers();
+    let stream_base_meta = retry::AttemptMeta {
+        should_retry_header: retry::parse_should_retry(stream_headers),
+        retry_after: retry::parse_retry_after(stream_headers, std::time::SystemTime::now()),
+        ..retry::AttemptMeta::default()
+    };
     // 逐 chunk 喂入 SSE 解析器。
     let mut stream = response.bytes_stream();
     let mut parser = SseParser::new();
@@ -803,7 +811,19 @@ async fn stream_once_inner(
                 on_delta,
                 timing,
             ) {
-                Ok(()) => {}
+                Ok(()) => {
+                    // Responses `response.failed` 等明确失败终态：及时结束本次尝试，
+                    // 防止连接迟迟不关闭时被空闲超时覆写，且复用已有 Finished 不补第二个。
+                    if let Some(reason @ StopReason::Failed { .. }) =
+                        deltas.iter().rev().find_map(|delta| match delta {
+                            ChatDelta::Finished { reason } => Some(reason.clone()),
+                            _ => None,
+                        })
+                    {
+                        let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref());
+                        return (reason, meta);
+                    }
+                }
                 Err(code) => {
                     tracing::warn!(
                         target: "lx::agent::request",
@@ -813,6 +833,7 @@ async fn stream_once_inner(
                         frame_bytes = frame.data.len(),
                         "agent stream frame decode failed"
                     );
+                    let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref());
                     return (
                         finalize_partial(
                             decoder.as_mut(),
@@ -821,7 +842,7 @@ async fn stream_once_inner(
                             on_delta,
                             timing,
                         ),
-                        retry::AttemptMeta::default(),
+                        meta,
                     );
                 }
             }
@@ -846,6 +867,7 @@ async fn stream_once_inner(
                 frame_bytes = frame.data.len(),
                 "agent stream frame decode failed"
             );
+            let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref());
             return (
                 finalize_partial(
                     decoder.as_mut(),
@@ -854,7 +876,7 @@ async fn stream_once_inner(
                     on_delta,
                     timing,
                 ),
-                retry::AttemptMeta::default(),
+                meta,
             );
         }
     }
@@ -884,7 +906,8 @@ async fn stream_once_inner(
         ChatDelta::Finished { reason } => Some(reason.clone()),
         _ => None,
     }) {
-        return (reason, retry::AttemptMeta::default());
+        let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref());
+        return (reason, meta);
     }
     let reason = if decoder.has_completion() {
         StopReason::Complete
@@ -900,6 +923,21 @@ async fn stream_once_inner(
         "agent stream eof"
     );
     (reason, retry::AttemptMeta::default())
+}
+
+/// 从流内解码器提取尝试级错误分类与未闭合工具状态，合并响应头否决信息。
+fn collect_stream_meta(
+    base: &retry::AttemptMeta,
+    decoder: &dyn transport::StreamDecoder,
+) -> retry::AttemptMeta {
+    let failure = decoder.stream_failure();
+    retry::AttemptMeta {
+        should_retry_header: base.should_retry_header,
+        retry_after: base.retry_after,
+        terminal_error: matches!(failure, Some(transport::StreamFailure::Terminal)),
+        stream_failure: failure,
+        open_tool_input: decoder.has_open_tool_input(),
+    }
 }
 
 /// 解码一帧并累计正文大小；新增量即时回调 `on_delta`（打字机效果）。

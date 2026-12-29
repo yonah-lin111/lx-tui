@@ -8,7 +8,10 @@ pub mod anthropic;
 pub mod google;
 pub mod openai;
 pub mod responses;
+pub(crate) mod stream_failure;
 pub mod tools;
+
+pub use stream_failure::StreamFailure;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -207,6 +210,12 @@ pub trait StreamDecoder {
     /// 是否仍有未闭合的工具参数（EOF/中断时校验：半截参数不得执行）。
     fn has_open_tool_input(&self) -> bool {
         false
+    }
+
+    /// 若本次尝试因上游协议错误帧失败，返回提取的尝试级错误分类；
+    /// `None` 表示并非上游错误帧（不可与已识别但不可判定的 `Unknown` 混用）。
+    fn stream_failure(&self) -> Option<StreamFailure> {
+        None
     }
 }
 

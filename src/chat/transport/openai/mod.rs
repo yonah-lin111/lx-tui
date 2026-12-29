@@ -328,6 +328,8 @@ pub struct Decoder {
     calls: ToolCallBuffer,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
+    /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
+    stream_failure: Option<super::StreamFailure>,
 }
 
 impl StreamDecoder for Decoder {
@@ -336,10 +338,17 @@ impl StreamDecoder for Decoder {
             serde_json::from_str(frame).map_err(|error| format!("invalid json: {error}"))?;
         let mut out = Vec::new();
         // 错误响应（HTTP 200 但 body 是错误 JSON）。
-        if let Some(message) = value
-            .get("error")
-            .and_then(|error| json_str(error, "message"))
+        if let Some(error) = value.get("error")
+            && let Some(message) = json_str(error, "message")
         {
+            let status = super::stream_failure::json_http_status(error, "status")
+                .or_else(|| super::stream_failure::json_http_status(error, "status_code"))
+                .or_else(|| super::stream_failure::json_http_status(error, "code"));
+            let error_type = json_str(error, "type");
+            let error_code = json_str(error, "code");
+            self.stream_failure = Some(super::stream_failure::classify_stream_error(
+                status, error_type, error_code, message,
+            ));
             return Err(format!("api error: {}", truncate_code(message)));
         }
         // usage：可选字段，可能与 finish_reason 同帧（部分 OpenAI 兼容端点如此），
@@ -470,6 +479,10 @@ impl StreamDecoder for Decoder {
 
     fn has_open_tool_input(&self) -> bool {
         self.calls.has_open()
+    }
+
+    fn stream_failure(&self) -> Option<super::StreamFailure> {
+        self.stream_failure
     }
 }
 

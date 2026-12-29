@@ -39,21 +39,21 @@
 
 ### R1.1 先证实漏判
 
-- [ ] 复用 `src/chat/client/tests/mod.rs`、`tests/retry.rs` 的本地 mock，拟增 `stream_retry_429_then_gateway_500_then_success`。首个响应非成功 429 且有短等待提示，第二个响应成功建流后发 `error.message`，仅含脱敏 `[500] … (HTTP 500)` 网关形状，第三个正常。旧实现应在第二次失败；断言不是解析失败、取消或次数耗尽。用本地合成事件，绝不重发真实用户请求。
-- [ ] 对 `openai`、`openai-compatible`、`openai-responses`、`anthropic`、`google` 各做主、子两组；单列 `response.failed` 和 `type=error`、常规 SSE 和 EOF 补帧。每个适配器至少覆盖明确临时错误与不可重试错误；新增夹具不得含用户日志正文、地址、真实 ID 或凭据。
+- [x] 已增 `stream_retry_429_then_gateway_500_then_success`（红测失败于第 2 次流内 500，修复后转绿：3 次发送、2 次 `Retrying`、1 次 `Finished`）。
+- [x] 已覆盖 `openai`、`openai-compatible`、`openai-responses`（`response.failed` + `type=error` + 连接挂起）、`anthropic`、`google` 五格式主/子两组与 EOF 补帧、终结否决。
 
 ### R1.2 最小改动
 
-- [ ] 在 `src/chat/transport/mod.rs` 定义尝试级分类，加入 `StreamDecoder` 默认访问器。四个解码器在已解析的错误事件提取分类，不对成功帧重复解析。支持错误码、类型、终结语义与严格双标记回退，截断前判断，不扫描普通回答。保留既有用户错误文本，不对所有 `api error:` 开放重试。
-- [ ] `src/chat/client/mod.rs:657–709,796–888` 将流内失败分类和否决信息传回 `AttemptMeta`，覆盖常规解码错误、EOF 补帧错误、`Finished(Failed)` 三处。保留未闭合工具状态和冲刷后的真实产出，不产生两个 `Finished`。显式失败不被后续 EOF/超时覆写。
-- [ ] `src/chat/client/retry.rs` 在既有安全判断下加入新分类。按用途限于 `Chat / HybridChat / Subagent(_) / SubagentFinalSummary`。原预算和退避循环保持一个，不新增 agent loop 重试；取消、已产出、已有工具输入、非零用量/费用、明确终结或冲突信号都不得进入新增分支。`ExecTurn`、BTW、标题、compact、report 不新增重试。
-- [ ] 保持当前逻辑请求的模型、工具快照与上下文不变。保留 `Retrying` 展示和取消，最终只结算一次本地 usage 和子轮；成功不先发失败报告，耗尽仍正常报告失败。不要把“本地只结算一次”表述成供应商不收费的保证。
+- [x] 已在 `src/chat/transport/stream_failure.rs` 与 `src/chat/transport/mod.rs` 定义 `StreamFailure` 及 `StreamDecoder::stream_failure()`，四个解码器在已解析错误出口记录分类，保留原错误文案。
+- [x] 已在 `src/chat/client/mod.rs` 保留 200 响应头否决/等待提示并将流内分类与 `has_open_tool_input` 传回 `AttemptMeta`，`response.failed` 立即结束尝试且不补第二个 `Finished`。
+- [x] 已在 `src/chat/client/retry.rs` 按 `RequestPurpose`（`Chat/HybridChat/Subagent/SubagentFinalSummary`）门控流内重试，复用单循环预算并保守拦截已产出/工具输入/非零用量/费用/签名/否决头。
+- [x] 保持当前逻辑请求的模型、工具快照与上下文不变，保留 `Retrying` 展示与取消语义。
 
 ### R1.3 回归门槛
 
-- [ ] R1.1 复现转绿：3 次请求、2 个重试通知、1 个最终完成。连续临时故障最多 6 次发送；检查混合超时/HTTP/流内错误不会各自重新计数。退避中取消、父轮停止或关闭时不发下一次请求，不复活子任务。
-- [ ] 逐一验证正文、思考、签名、工具开始/分片/结束、半截工具参数、成功终态、非零用量、账单硬限、上下文超限、501、未知错误、正文出现数字 500、标记冲突、服务端明确不重试。断言本次新增路径不产生额外请求。保持既有普通网络重试和用量单帧测试。
-- [ ] 通过模拟主轮、子轮的运行测试观测：退避不提前标记 failed，终态只有一次；成功只产一份成功报告，耗尽只产一份失败报告并按原规则唤醒。复核 `event/chat/background_reports/tests.rs:677` 的失败提前唤醒、`app/update/chat/tests/retry.rs` 的重试清理。核对 `320c` 真实报告仍按 P1 只读进行，不更改历史状态。
+- [x] `chat::client::tests::retry`（34 passed）：覆盖 429->流内 500->成功、五格式主/子矩阵、6 次上限、非目标用途、`response.failed` 挂起、退避取消与全套否决项。
+- [x] 逐项验证正文、思考、签名、工具输入、非零用量/费用、`x-should-retry=false`、`x-should-retry=true` 不升级 `Unknown`、终结错误与冲突标记。
+- [x] `event::chat::background_reports::tests`（9 passed）与 `app::update::chat::tests::retry`（4 passed）全部通过。
 
 ## P2. 先补复现与最小迁移
 

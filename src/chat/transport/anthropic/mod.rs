@@ -510,6 +510,8 @@ pub struct Decoder {
     blocks: Vec<Option<BlockKind>>,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
+    /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
+    stream_failure: Option<super::StreamFailure>,
 }
 
 /// content block 的类型（只区分本解码器需要特殊处理的三种）。
@@ -797,7 +799,21 @@ impl StreamDecoder for Decoder {
             }
             "error" => {
                 self.finished = true;
-                let message = json_str(&value, "message").unwrap_or("stream error");
+                let error_obj = value
+                    .get("error")
+                    .filter(|v| v.is_object())
+                    .unwrap_or(&value);
+                let message = json_str(error_obj, "message")
+                    .or_else(|| json_str(&value, "message"))
+                    .unwrap_or("stream error");
+                let status = super::stream_failure::json_http_status(error_obj, "status")
+                    .or_else(|| super::stream_failure::json_http_status(error_obj, "status_code"))
+                    .or_else(|| super::stream_failure::json_http_status(error_obj, "code"));
+                let error_type = json_str(error_obj, "type").filter(|t| *t != "error");
+                let error_code = json_str(error_obj, "code");
+                self.stream_failure = Some(super::stream_failure::classify_stream_error(
+                    status, error_type, error_code, message,
+                ));
                 return Err(format!("api error: {}", truncate(message)));
             }
             "ping" | "message_start_ignored" => {}
@@ -816,6 +832,10 @@ impl StreamDecoder for Decoder {
 
     fn has_open_tool_input(&self) -> bool {
         self.calls.has_open()
+    }
+
+    fn stream_failure(&self) -> Option<super::StreamFailure> {
+        self.stream_failure
     }
 }
 
