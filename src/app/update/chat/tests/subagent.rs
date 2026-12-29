@@ -181,6 +181,7 @@ fn loaded_transcript_only_fills_unloaded_runs() {
         turn_stats: Default::default(),
         turn_context: None,
         context_injections: Vec::new(),
+        context_input_estimate: None,
     }];
     assert!(update::on_subagent_loaded(
         &mut state, pane, "sub-h", &messages
@@ -219,6 +220,7 @@ fn corrupted_report_json_decodes_to_empty_reports() {
             tools: Vec::new(),
             attachments: Vec::new(),
             context_injections: Vec::new(),
+            context_input_estimate: None,
             turn_stats: Default::default(),
             turn_context: None,
         },

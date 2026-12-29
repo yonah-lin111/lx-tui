@@ -44,6 +44,7 @@ fn msg(
         turn_stats: Default::default(),
         turn_context: None,
         context_injections: Vec::new(),
+        context_input_estimate: None,
     }
 }
 
@@ -63,6 +64,7 @@ fn heavy_tool(idx: usize) -> ToolCallRecord {
         model_output: Some(format!("TOOL_OUT_{idx}_") + &"X".repeat(1900)),
         provider_metadata_json: None,
         context_cleared_at_ms: None,
+        context_trim_anchor: None,
     }
 }
 

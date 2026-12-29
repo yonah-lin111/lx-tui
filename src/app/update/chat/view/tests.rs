@@ -33,6 +33,7 @@ fn tool(position: i64, call_id: &str, name: &str, status: &str) -> ToolCallRecor
         model_output: None,
         provider_metadata_json: None,
         context_cleared_at_ms: None,
+        context_trim_anchor: None,
     }
 }
 
@@ -63,6 +64,7 @@ fn message(parts: Vec<ChatPart>, tools: Vec<ToolCallRecord>) -> ChatMessage {
         turn_stats: Default::default(),
         turn_context: None,
         context_injections: Vec::new(),
+        context_input_estimate: None,
     }
 }
 

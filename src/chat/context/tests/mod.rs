@@ -55,6 +55,7 @@ fn message(
         turn_stats: Default::default(),
         turn_context: None,
         context_injections: Vec::new(),
+        context_input_estimate: None,
     }
 }
 
@@ -96,6 +97,7 @@ fn tool(
         model_output: None,
         provider_metadata_json: None,
         context_cleared_at_ms: None,
+        context_trim_anchor: None,
     }
 }
 

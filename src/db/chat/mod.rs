@@ -59,7 +59,9 @@ pub use tools::{
     INTERRUPTED_ERROR_CODE, MAX_TOOL_ARGUMENT_BYTES, MAX_TOOL_RESULT_BYTES, ToolCallRecord,
     ToolCallResult, ToolCallTicket, ToolTerminalStatus,
 };
-pub use usage::Usage;
+pub use usage::{
+    CONTEXT_INPUT_ESTIMATE_VERSION, ContextInputEstimate, ContextUsageView, TrimAnchor, Usage,
+};
 pub use usage_card::*;
 pub use user_shell::{MAX_USER_SHELL_OUTPUT_BYTES, UserShellCommitted, UserShellRecord};
 pub use view_map::{
@@ -155,6 +157,8 @@ pub struct ChatMessage {
     pub attachments: Vec<MessageAttachmentMeta>,
     /// 该消息的轮中工具边界上下文注入记录（按 `(message_id, position)` 有序；仅助手消息非空）。
     pub context_injections: Vec<ContextInjectionRecord>,
+    /// 该助手消息最后有效模型步的输入构成估算（v59 新增；旧行或未采集为 None）。
+    pub context_input_estimate: Option<ContextInputEstimate>,
 }
 
 /// 一条消息内的一个内容块。
@@ -281,13 +285,15 @@ impl Database {
                       variant, stop_reason, error_code, input_tokens, output_tokens,
                       cache_read_tokens, cache_write_tokens, created_at_ms, completed_at_ms,
                       kind, user_shell_json, subagent_report_json,
-                      turn_output_tokens, decode_ms, turn_duration_ms, turn_context
+                      turn_output_tokens, decode_ms, turn_duration_ms, turn_context,
+                      context_input_estimate_json
                FROM agent_message WHERE session_id = ?1 ORDER BY sequence"#,
         )?;
         let mut messages: Vec<ChatMessage> = statement
             .query_map(params![session_id], |row| {
                 let json: Option<String> = row.get(17)?;
                 let subagent_reports: Option<String> = row.get(18)?;
+                let estimate_json: Option<String> = row.get(23)?;
                 Ok(ChatMessage {
                     external_id: row.get(0)?,
                     sequence: row.get(1)?,
@@ -318,6 +324,9 @@ impl Database {
                     tools: Vec::new(),
                     attachments: Vec::new(),
                     context_injections: Vec::new(),
+                    context_input_estimate: estimate_json
+                        .as_deref()
+                        .and_then(ContextInputEstimate::from_json),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -352,7 +361,8 @@ impl Database {
         let mut tools_statement = self.conn.prepare(
             r#"SELECT call_id, message_id, name, arguments_json, position, status,
                       result_json, error_text, started_at_ms, completed_at_ms, duration_ms,
-                      model_output, provider_metadata_json, context_cleared_at_ms
+                      model_output, provider_metadata_json, context_cleared_at_ms,
+                      context_trim_anchor_json
                FROM agent_tool_call WHERE session_id = ?1
                ORDER BY message_id, position"#,
         )?;

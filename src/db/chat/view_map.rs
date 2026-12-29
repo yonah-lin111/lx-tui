@@ -61,6 +61,7 @@ pub fn chat_message_tool_views(
                 model_output: call.model_output.clone(),
                 provider_metadata_json: None,
                 context_cleared_at_ms: None,
+                context_trim_anchor: None,
             }),
             crate::app::state::AssistantStepView::Part { .. }
             | crate::app::state::AssistantStepView::Hook { .. }
@@ -148,6 +149,7 @@ pub fn chat_message_views_to_db(
                     _ => None,
                 })
                 .collect(),
+            context_input_estimate: None,
             turn_stats: Default::default(),
             turn_context: message.turn_context.clone(),
         })

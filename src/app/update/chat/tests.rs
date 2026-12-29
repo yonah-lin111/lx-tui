@@ -886,6 +886,7 @@ fn session_loaded_rebuilds_view_and_selection() {
             turn_stats: Default::default(),
             turn_context: None,
             context_injections: Vec::new(),
+            context_input_estimate: None,
         },
         crate::db::chat::ChatMessage {
             external_id: "a1".into(),
@@ -921,6 +922,7 @@ fn session_loaded_rebuilds_view_and_selection() {
             turn_stats: Default::default(),
             turn_context: None,
             context_injections: Vec::new(),
+            context_input_estimate: None,
         },
     ];
     assert!(on_session_loaded(

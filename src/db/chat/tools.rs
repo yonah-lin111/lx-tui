@@ -9,7 +9,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{Database, DbError, Result, new_external_id, now_ms};
+use super::{Database, DbError, Result, TrimAnchor, new_external_id, now_ms};
 
 /// 工具参数 JSON 单次上限（1 MiB）：防止 SSE 参数片段无限堆积撑爆内存与库。
 pub const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
@@ -41,6 +41,8 @@ pub struct ToolCallRecord {
     pub provider_metadata_json: Option<String>,
     /// Micro-Compact 非破坏性上下文清理时间戳（毫秒）；v57 新增，非 None 时跨轮回放渲染紧凑占位符。
     pub context_cleared_at_ms: Option<i64>,
+    /// Micro-Compact 清理卡在助手步骤间的持久化定位锚点（v59 新增；旧行为 None）。
+    pub context_trim_anchor: Option<TrimAnchor>,
 }
 
 /// pending 落库成功后的执行票据；只有持有 ticket 才能推进该次调用。
@@ -379,7 +381,8 @@ impl Database {
         let mut statement = self.conn.prepare(
             r#"SELECT t.call_id, t.message_id, t.name, t.arguments_json, t.position, t.status,
                       t.result_json, t.error_text, t.started_at_ms, t.completed_at_ms, t.duration_ms,
-                      t.model_output, t.provider_metadata_json, t.context_cleared_at_ms
+                      t.model_output, t.provider_metadata_json, t.context_cleared_at_ms,
+                      t.context_trim_anchor_json
                FROM agent_tool_call t
                JOIN agent_message m ON m.external_id = t.message_id
                WHERE t.session_id = ?1
@@ -452,8 +455,9 @@ impl Database {
 
 /// 列名顺序固定：call_id, message_id, name, arguments_json, position, status,
 /// result_json, error_text, started_at_ms, completed_at_ms, duration_ms, model_output,
-/// provider_metadata_json。
+/// provider_metadata_json, context_cleared_at_ms, context_trim_anchor_json。
 pub(super) fn read_tool_call_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ToolCallRecord> {
+    let anchor_json: Option<String> = row.get(14)?;
     Ok(ToolCallRecord {
         call_id: row.get(0)?,
         message_id: row.get(1)?,
@@ -469,6 +473,7 @@ pub(super) fn read_tool_call_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
         model_output: row.get(11)?,
         provider_metadata_json: row.get(12)?,
         context_cleared_at_ms: row.get(13)?,
+        context_trim_anchor: anchor_json.as_deref().and_then(TrimAnchor::from_json),
     })
 }
 

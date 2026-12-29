@@ -375,6 +375,7 @@ fn db_tool(
         model_output: None,
         provider_metadata_json: None,
         context_cleared_at_ms: None,
+        context_trim_anchor: None,
     }
 }
 
@@ -767,6 +768,7 @@ fn v07_db_record_resume_replay_matches_live_collapse_and_preserves_edit() {
         turn_stats: Default::default(),
         turn_context: None,
         context_injections: Vec::new(),
+        context_input_estimate: None,
     };
 
     let replayed = view_message_of(&db_msg, &ModelsSnapshot::default());

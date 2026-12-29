@@ -95,6 +95,7 @@ fn db_message(
         tools: Vec::new(),
         attachments: Vec::new(),
         context_injections: Vec::new(),
+        context_input_estimate: None,
         turn_stats: Default::default(),
         turn_context: None,
     }

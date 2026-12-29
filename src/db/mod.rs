@@ -44,8 +44,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// 当前 Schema 版本；v58 为 `usage_log` 新增 `agent` 列与外部 Agent 增量同步游标表。
-pub const SCHEMA_VERSION: i64 = 58;
+/// 当前 Schema 版本；v59 为 `agent_tool_call` 新增 `context_trim_anchor_json`、为 `agent_message` 新增 `context_input_estimate_json`。
+pub const SCHEMA_VERSION: i64 = 59;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]

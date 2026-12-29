@@ -59,16 +59,16 @@
 
 ### P2.1 先证明问题
 
-- [ ] `src/ui/main_content/lx/history/tests/compact.rs`：构造 assistant `m`，已显示工具 A，插入清理卡，向**同一消息**追加工具 B 与正文 C。分别在执行中、结算后、模拟重载后断言 `A < trim < B < C`；旧逻辑应出现 `A < B < C < trim`。先以现有 API 写能运行的复现，记录失败断言，不能以编译失败代替红测。
-- [ ] `src/ui/tooltip/tests.rs`：按 `lx_session_cost_tooltip_hits_exact_amount_rect_and_renders_source_breakdown` 的 Buffer 用例，定位已有数字，先断言该位置有悬停目标；旧实现无该目标。保留费用区计时、命中和窄屏基线。
-- [ ] `src/app/state/lx/compact/tests.rs` 保留 `derive_context_trimmed_groups_by_cleared_timestamp_and_skips_rewind`，覆盖旧格式。已有 `in_turn_and_context_trimmed_render_single_line_and_expand` 不得替代跨步位置测试。
+- [x] 已在 `src/ui/main_content/lx/history/tests/compact.rs` 添加红测 `trim_stays_between_steps` 并确认旧逻辑失败（暂标 `#[ignore]`，P3 启用转绿）。
+- [x] 已在 `src/ui/tooltip/tests.rs` 添加红测 `lx_context_tooltip_hits` 并确认旧逻辑在 `(14, 23)` 无悬停目标而失败（暂标 `#[ignore]`，P5 启用转绿）。
+- [x] 已保留并验证 `app::state::lx::compact::tests`（9 passed，含 `derive_context_trimmed_groups_by_cleared_timestamp_and_skips_rewind`）。
 
 ### P2.2 原子升级与类型
 
-- [ ] 核对 `src/db/mod.rs:48`、`src/db/migration.rs:377–386` 与新库初始化路径。当前是 v58，未冲突时新增 `src/db/migration/v59_context_feedback.rs` 与同名子目录 `tests.rs`；创建前检查路径不存在。若版本已占，顺延并同步所有引用和断言，不复用已发布版本号。
-- [ ] `agent_tool_call.context_trim_anchor_json TEXT NULL` 和 `agent_message.context_input_estimate_json TEXT NULL` 同次增量迁移。沿用 `column_exists`、`write_transaction`、`ensure_no_foreign_key_violation`、`pragma_update` 和显式提交，禁止覆盖已有列内容或整表重建。
-- [ ] 在 `db/chat` 现有纯数据模块定义小型结构并由 `mod.rs` 导出。锚点含 `batch_id/assistant_id/before_position/ordinal`；估算只含版本、七个数字和可选媒体标记。新版字段按 `Option` 读取；写入有效范围和非空 ID，缺失、坏 JSON、未知版本保守降级。补齐 `ChatMessage`、`ToolCallRecord` 映射与直接构造的测试夹具，禁止给旧数据伪造分项。
-- [ ] 临时数据库覆盖空库、v58 有行、已有一列、重复启动、迁移失败回滚。对照升级前后 `PRAGMA user_version; PRAGMA integrity_check; PRAGMA foreign_key_check;`、消息数/工具数以及原始结果字段未变。验证旧行新增列为 NULL。绝不在真实开发库上跑该迁移或回退脚本。
+- [x] 已将 `SCHEMA_VERSION` 推进至 `59`，新增 `src/db/migration/v59_context_feedback.rs` 与 `v59_context_feedback/tests.rs` 并接入 `src/db/migration.rs`。
+- [x] 同次增量事务幂等新增 `agent_tool_call.context_trim_anchor_json TEXT` 与 `agent_message.context_input_estimate_json TEXT`，含外键检查与 `user_version=59`。
+- [x] 已在 `src/db/chat/usage.rs` 定义并由 `src/db/chat/mod.rs` 导出 `TrimAnchor`、`ContextInputEstimate`（`v1`）、`ContextUsageView`；已补齐 `ChatMessage` / `ToolCallRecord` 映射与全部测试夹具，损坏 JSON 与未知版本均保守降级为 `None`。
+- [x] `db::migration::v59_context_feedback`（2 passed）：覆盖新库、v58 有行且已有一列升级、重复启动、`integrity_check` / `foreign_key_check`、原 `result_json`/`model_output` 不变及坏 JSON 降级。
 
 ## P3. 每批 `Context trimmed` 固定在步骤间隙
 

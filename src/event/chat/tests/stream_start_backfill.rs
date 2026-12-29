@@ -43,6 +43,7 @@ fn db_msg(id: &str, seq: i64, turn: i64, role: &str, status: &str) -> ChatMessag
         turn_stats: Default::default(),
         turn_context: None,
         context_injections: Vec::new(),
+        context_input_estimate: None,
     }
 }
 
@@ -66,6 +67,7 @@ fn db_tool(
         model_output: Some(model_output.into()),
         provider_metadata_json: provider_meta.map(str::to_string),
         context_cleared_at_ms: cleared_at,
+        context_trim_anchor: None,
         started_at_ms: 1_000,
         completed_at_ms: Some(1_500),
         duration_ms: Some(500),

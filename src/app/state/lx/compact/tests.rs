@@ -186,6 +186,7 @@ fn derive_context_trimmed_groups_by_cleared_timestamp_and_skips_rewind() {
             model_output: None,
             provider_metadata_json: None,
             context_cleared_at_ms: cleared_at,
+            context_trim_anchor: None,
         }
     };
     let msg = crate::db::chat::ChatMessage {
@@ -218,6 +219,7 @@ fn derive_context_trimmed_groups_by_cleared_timestamp_and_skips_rewind() {
         ],
         attachments: Vec::new(),
         context_injections: Vec::new(),
+        context_input_estimate: None,
     };
     let views = derive_context_trimmed_views(&[msg]);
     assert_eq!(views.len(), 1);

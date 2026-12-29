@@ -417,6 +417,7 @@ fn parallel_tool_batch_replay_matches_in_turn_order_and_splits_consecutive_tool_
         model_output: Some(format!("body-{id}")),
         provider_metadata_json: None,
         context_cleared_at_ms: None,
+        context_trim_anchor: None,
     };
 
     // 第 1 批（并发 3 个 read，同一毫秒段启动）：started=1000..1002, completed=1020..1025
@@ -536,6 +537,7 @@ fn replay_keeps_intra_step_serial_calls_in_same_batch() {
         model_output: Some(format!("body-{id}")),
         provider_metadata_json: None,
         context_cleared_at_ms: None,
+        context_trim_anchor: None,
     };
 
     let model = ModelSnapshot {

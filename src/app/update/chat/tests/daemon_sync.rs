@@ -1648,6 +1648,7 @@ fn b13_reconcile_remaps_thinking_toggled_by_stable_identity_and_clears_shifted_s
             tools: Vec::new(),
             attachments: Vec::new(),
             context_injections: Vec::new(),
+            context_input_estimate: None,
         },
         ChatMessage {
             sequence: 1,
@@ -1694,6 +1695,7 @@ fn b13_reconcile_remaps_thinking_toggled_by_stable_identity_and_clears_shifted_s
             tools: Vec::new(),
             attachments: Vec::new(),
             context_injections: Vec::new(),
+            context_input_estimate: None,
         },
     ];
 

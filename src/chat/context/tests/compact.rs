@@ -337,6 +337,7 @@ fn plan_completed_prefix_rejects_negative_cases() {
         model_output: None,
         provider_metadata_json: None,
         context_cleared_at_ms: None,
+        context_trim_anchor: None,
         started_at_ms: 1,
         completed_at_ms: None,
         duration_ms: None,

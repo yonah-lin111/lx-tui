@@ -38,6 +38,7 @@ fn message(id: &str, sequence: i64, turn: i64, role: &str, text: &str) -> ChatMe
         turn_stats: Default::default(),
         turn_context: None,
         context_injections: Vec::new(),
+        context_input_estimate: None,
     }
 }
 
@@ -64,6 +65,7 @@ fn tool(
         model_output: model_output.map(str::to_string),
         provider_metadata_json: None,
         context_cleared_at_ms: None,
+        context_trim_anchor: None,
     }
 }
 

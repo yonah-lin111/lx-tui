@@ -968,3 +968,56 @@ fn render_suppresses_tooltip_when_docs_or_prompt_command_panels_are_open() {
     assert!(state.prompt.text_paste_panel().is_some());
     assert!(!tooltip_visible(&state));
 }
+
+#[test]
+#[ignore = "P2.1 red baseline: enabled in P5"]
+fn lx_context_tooltip_hits() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut state = AppState::standalone_lx();
+    let pane_id = state.standalone_pane_id().expect("standalone pane");
+    {
+        let chat = &mut state.pane_mut_anywhere(pane_id).expect("pane").lx.chat;
+        chat.status.model_name = Some("TestModel".into());
+        chat.status.input_tokens = Some(45_200);
+        chat.status.context_limit = Some(200_000);
+    }
+
+    let screen = Rect::new(0, 0, 100, 24);
+    let view = ui::standalone::view(screen);
+    let lx = &state.pane_anywhere(pane_id).expect("pane").lx;
+
+    // 渲染 lx 页以从真实屏幕缓冲定位 "45.2k(23%)" 所在行列。
+    let backend = TestBackend::new(screen.width, screen.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    let mut pane_cache = crate::ui::main_content::lx::PaneCache::default();
+    terminal
+        .draw(|frame| {
+            crate::ui::main_content::lx::render(
+                view.main_content,
+                frame.buffer_mut(),
+                lx,
+                true,
+                None,
+                &mut pane_cache,
+            );
+        })
+        .expect("draw");
+    let buf = terminal.backend().buffer();
+    let mut hit_pos = None;
+    for y in view.main_content.y..view.main_content.bottom() {
+        let row: String = (view.main_content.x..view.main_content.right())
+            .map(|x| buf[(x, y)].symbol())
+            .collect();
+        if let Some(col) = row.find("45.2k(23%)") {
+            hit_pos = Some((view.main_content.x + col as u16, y));
+            break;
+        }
+    }
+    let (ctx_x, ctx_y) = hit_pos.expect("45.2k(23%) rendered in status bar");
+    assert!(
+        target_at(&view, &state, screen, ctx_x, ctx_y).is_some(),
+        "hovering 45.2k(23%) at ({ctx_x}, {ctx_y}) should produce a tooltip target"
+    );
+}

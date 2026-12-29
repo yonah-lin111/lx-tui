@@ -404,6 +404,7 @@ fn session_loaded_merges_parts_and_tools_by_position() {
             turn_stats: Default::default(),
             turn_context: None,
             context_injections: Vec::new(),
+            context_input_estimate: None,
         },
         crate::db::chat::ChatMessage {
             external_id: "a1".into(),
@@ -460,11 +461,13 @@ fn session_loaded_merges_parts_and_tools_by_position() {
                 model_output: None,
                 provider_metadata_json: None,
                 context_cleared_at_ms: None,
+                context_trim_anchor: None,
             }],
             attachments: Vec::new(),
             turn_stats: Default::default(),
             turn_context: None,
             context_injections: Vec::new(),
+            context_input_estimate: None,
         },
     ];
     assert!(on_session_loaded(

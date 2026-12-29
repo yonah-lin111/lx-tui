@@ -36,6 +36,7 @@ fn message(id: &str, role: &str, text: &str) -> ChatMessage {
         turn_stats: Default::default(),
         turn_context: None,
         context_injections: Vec::new(),
+        context_input_estimate: None,
     }
 }
 

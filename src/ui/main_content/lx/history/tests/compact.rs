@@ -614,3 +614,91 @@ fn in_turn_and_context_trimmed_render_single_line_and_expand() {
         "{expanded}"
     );
 }
+
+#[test]
+#[ignore = "P2.1 red baseline: enabled in P3"]
+fn trim_stays_between_steps() {
+    use crate::app::state::{CompactNoticeView, ToolCallView, ToolStatus, ToolSummary};
+
+    let mut msg = message("assistant", "streaming", Vec::new());
+    msg.id = "msg-trim-1".into();
+    msg.sequence = 1;
+    msg.turn_index = 1;
+    msg.steps.push(AssistantStepView::Tool {
+        position: 0,
+        call: ToolCallView {
+            call_id: "call-a".into(),
+            name: "edit".into(),
+            position: 0,
+            arguments_json: r#"{"path":"alpha.rs"}"#.into(),
+            status: ToolStatus::Completed,
+            summary: Some(Box::new(ToolSummary {
+                path: Some("alpha.rs".into()),
+                ..ToolSummary::default()
+            })),
+            error: None,
+            result_json: None,
+            detail: None,
+            model_output: None,
+        },
+    });
+    // 清理发生在 Tool A 之后，随后向同一消息追加 Tool B 与正文 C。
+    let trimmed = CompactNoticeView::from_context_trimmed(
+        1_700_000_000_300,
+        1,
+        1,
+        4_000,
+        Some("context pressure"),
+        vec!["read old.rs (-4k tok)".into()],
+    );
+    msg.steps.push(AssistantStepView::Tool {
+        position: 1,
+        call: ToolCallView {
+            call_id: "call-b".into(),
+            name: "write".into(),
+            position: 1,
+            arguments_json: r#"{"path":"beta.rs"}"#.into(),
+            status: ToolStatus::Completed,
+            summary: Some(Box::new(ToolSummary {
+                path: Some("beta.rs".into()),
+                ..ToolSummary::default()
+            })),
+            error: None,
+            result_json: None,
+            detail: None,
+            model_output: None,
+        },
+    });
+    msg.steps.push(AssistantStepView::Part {
+        position: 2,
+        part: text_part("Answer after trim"),
+    });
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![msg];
+    lx.compact.replace(vec![trimmed]);
+
+    let area = Rect::new(0, 0, 80, 24);
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut cache());
+    let rendered: String = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| grid.cell(x, y).ch)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pos_a = rendered.find("alpha.rs").expect("Tool A rendered");
+    let pos_trim = rendered
+        .find("Context trimmed")
+        .expect("trim card rendered");
+    let pos_b = rendered.find("beta").expect("Tool B rendered");
+    let pos_c = rendered
+        .find("Answer after trim")
+        .expect("Answer C rendered");
+    assert!(
+        pos_a < pos_trim && pos_trim < pos_b && pos_b < pos_c,
+        "expected A < trim < B < C, got:\n{rendered}"
+    );
+}
