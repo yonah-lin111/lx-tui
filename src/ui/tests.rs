@@ -923,9 +923,17 @@ fn active_workspace_name_highlights_without_initial_star() {
         .expect("beta x");
 
     assert_eq!(buf[(alpha_x, alpha_y)].fg, ratatui::style::Color::Reset);
-    assert!(!buf[(alpha_x, alpha_y)].modifier.contains(ratatui::style::Modifier::BOLD));
+    assert!(
+        !buf[(alpha_x, alpha_y)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
     assert_eq!(buf[(beta_x, beta_y)].fg, ratatui::style::Color::Cyan);
-    assert!(buf[(beta_x, beta_y)].modifier.contains(ratatui::style::Modifier::BOLD));
+    assert!(
+        buf[(beta_x, beta_y)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
     assert_eq!(buf[(beta_x, beta_y)].bg, ratatui::style::Color::Reset);
     assert!(lines[beta_y as usize].contains(text::AGENT_SELECTED_MARKER));
 
@@ -934,9 +942,17 @@ fn active_workspace_name_highlights_without_initial_star() {
     let lines2 = render_lines(&state);
     let buf2 = render_buffer(&state);
     assert_eq!(buf2[(alpha_x, alpha_y)].fg, ratatui::style::Color::Cyan);
-    assert!(buf2[(alpha_x, alpha_y)].modifier.contains(ratatui::style::Modifier::BOLD));
+    assert!(
+        buf2[(alpha_x, alpha_y)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
     assert_eq!(buf2[(beta_x, beta_y)].fg, ratatui::style::Color::Reset);
-    assert!(!buf2[(beta_x, beta_y)].modifier.contains(ratatui::style::Modifier::BOLD));
+    assert!(
+        !buf2[(beta_x, beta_y)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
     assert!(lines2[alpha_y as usize].contains(text::AGENT_SELECTED_MARKER));
 }
 
@@ -980,13 +996,23 @@ fn workspace_ask_marker_tracks_osc_blocked_build_review_and_collapsed_group() {
         &mut state,
         "child-waiting",
         "/repo/.worktrees/child-waiting",
-        git_info("/repo", "/repo/.worktrees/child-waiting", true, Some("feat/wait")),
+        git_info(
+            "/repo",
+            "/repo/.worktrees/child-waiting",
+            true,
+            Some("feat/wait"),
+        ),
     );
     push_git_workspace(
         &mut state,
         "child-active",
         "/repo/.worktrees/child-active",
-        git_info("/repo", "/repo/.worktrees/child-active", true, Some("feat/active")),
+        git_info(
+            "/repo",
+            "/repo/.worktrees/child-active",
+            true,
+            Some("feat/active"),
+        ),
     );
     state.active_workspace = 0;
 

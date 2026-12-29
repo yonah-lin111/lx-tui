@@ -54,7 +54,11 @@ fn active_remote_workspace_renders_diamond_magenta_error_and_hover_fg() {
     assert!(!buf[(icon_x, row_ok_y)].modifier.contains(Modifier::BOLD));
     // 当前激活的远程工作区名称使用亮洋红加粗，与未激活远程项区分。
     assert_eq!(buf[(icon_x + 2, row_ok_y)].fg, Color::LightMagenta);
-    assert!(buf[(icon_x + 2, row_ok_y)].modifier.contains(Modifier::BOLD));
+    assert!(
+        buf[(icon_x + 2, row_ok_y)]
+            .modifier
+            .contains(Modifier::BOLD)
+    );
 
     let bad_icon_x = (0..buf.area.width)
         .find(|&x| buf[(x, row_bad_y)].symbol() == text::WORKSPACE_REMOTE_ICON)

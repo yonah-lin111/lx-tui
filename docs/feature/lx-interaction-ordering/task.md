@@ -179,7 +179,13 @@
 
 ### 实施后需填写
 
-- [ ] T0 会话证据补充，实际修改文件和关键行号。
-- [ ] T1–T6 红测、绿测、命令、命中数量、失败或跳过原因。
-- [ ] 格式、Clippy、差异检查结果；说明是否仍有未验证的 daemon 版本、平台或交互场景。
-- [ ] 人工确认前不得声称 TUI 外观已验证；审批未通过前不得标记任何实施项完成。
+- [x] T0：`sess-18f598d0a30c9318-b25` 在本机默认开发/生产库未检出，保持设计文档证据分级；在 `.worktrees/lx-interaction-ordering`（分支 `feat/lx-interaction-ordering`）初始化 CodeGraph 与 Codebase Memory 索引并按 T0–T7 逐项提交。
+- [x] T1–T6 自动化验证：
+  - T1：`daemon_sync` 19/19、`hybrid::tests::elicitation` 8/8、`tests::ask` 89/89、`work_mode` 43/44（`work_mode_tool_surface_filters_plan_and_build_tools_strictly` 为基线已有无关失败）。
+  - T2：`left_panel` 67/67、`active_workspace_name_highlights_without_initial_star` 1/1、`long_waiting_workspace_name_keeps_ask_marker_visible` 1/1、`workspace_ask_marker_tracks_osc_blocked_build_review_and_collapsed_group` 1/1、`agent_state` 6/6、`sidebar_renders_duplicate_child_index_before_initial_marker` 1/1。
+  - T3：`history::tool::tree` 8/8、`history::tool::mcp` 18/18、`history::tool::web_search` 14/14、`tool_summary` 66/66（`cards` 2 项与 `tool_grouping` 6 项为基线已有无关失败）。
+  - T4：`tests::stop` 25/25、`take_back` 3/3、`db::chat::rewind` 19/19、`daemon::coordinator` 15/15。
+  - T5：`pending_actions` 10/10、`work_mode_compact` 9/9、`tests::thinking` 27/27、`model_switch` 42/42、`ask_async` 16/16、`event::chat::tests::guard` 3/3。
+  - T6：`explicit_build_execution_recognizer_table` 1/1、`direct_composer_explicit_execution_emits_approve_and_rejects_non_direct_sources` 1/1、`build_review` 8/8、`work_mode_compact` 9/9。
+- [x] 格式、Clippy 与差异检查：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`、`rtk git diff --check` 全部通过。
+- [ ] TUI 真实交互与外观待用户运行 `cargo run` 人工验收。

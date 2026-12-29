@@ -114,9 +114,7 @@ fn try_arm_unanswered_take_back(
         && matches!(&request, RequestState::Streaming { key, .. } if state.daemon.active_sessions.contains_key(&key.session));
     match request {
         RequestState::Streaming {
-            key,
-            assistant_id,
-            ..
+            key, assistant_id, ..
         } => {
             let aid = candidate
                 .assistant_message_id
@@ -139,14 +137,12 @@ fn try_arm_unanswered_take_back(
                 t.lx.chat.main_stopped = true;
             }
             if is_daemon_streaming {
-                state
-                    .effects
-                    .push(Effect::CancelDaemonTurnForTakeBack {
-                        pane,
-                        session_id: key.session,
-                        expected_generation: candidate.daemon_generation.unwrap_or(key.generation),
-                        expected_assistant_message_id: aid,
-                    });
+                state.effects.push(Effect::CancelDaemonTurnForTakeBack {
+                    pane,
+                    session_id: key.session,
+                    expected_generation: candidate.daemon_generation.unwrap_or(key.generation),
+                    expected_assistant_message_id: aid,
+                });
             } else {
                 state.effects.push(Effect::CancelChatStream { key });
             }
@@ -238,9 +234,7 @@ pub(crate) fn maybe_dispatch_take_back(state: &mut AppState, pane: PaneId) -> bo
         return false;
     }
     // 结算等待期间用户已输入新草稿：放弃自动撤回，绝不覆盖新输入。
-    if !target.lx.input.trim().is_empty()
-        && target.lx.input.trim() != tb.frozen_draft.trim()
-    {
+    if !target.lx.input.trim().is_empty() && target.lx.input.trim() != tb.frozen_draft.trim() {
         return false;
     }
     if let Some(assistant) = target
@@ -251,9 +245,7 @@ pub(crate) fn maybe_dispatch_take_back(state: &mut AppState, pane: PaneId) -> bo
         .rev()
         .find(|m| m.id == assistant_message_id && m.role == "assistant")
     {
-        let answered = assistant
-            .text_parts()
-            .any(|p| !p.content.trim().is_empty())
+        let answered = assistant.text_parts().any(|p| !p.content.trim().is_empty())
             || assistant.tools().next().is_some();
         if answered {
             return false;

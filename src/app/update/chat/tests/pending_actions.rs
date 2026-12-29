@@ -713,27 +713,31 @@ fn manual_compact_defers_model_thinking_permission_and_usage_until_finished() {
         target.lx.chat.session_id = Some("sess-compact-order".into());
         target.lx.chat.request = crate::app::state::RequestState::Idle;
         target.lx.compact.running = Some("op-compact-1".into());
-        target.lx.chat.messages.push(crate::app::state::ChatMessageView {
-            id: "m-1".into(),
-            sequence: 1,
-            kind: "chat".into(),
-            role: "user".into(),
-            status: "complete".into(),
-            turn_index: 0,
-            shell: None,
-            steps: Vec::new(),
-            model_label: None,
-            error_code: None,
-            input_tokens: None,
-            output_tokens: None,
-            cache_read_tokens: None,
-            turn_output_tokens: None,
-            decode_ms: None,
-            duration_ms: None,
-            reports: Vec::new(),
-            attachments: Vec::new(),
-            turn_context: None,
-        });
+        target
+            .lx
+            .chat
+            .messages
+            .push(crate::app::state::ChatMessageView {
+                id: "m-1".into(),
+                sequence: 1,
+                kind: "chat".into(),
+                role: "user".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: Vec::new(),
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            });
         target.lx.chat.selection = Some(ModelSelection {
             provider: "p1".into(),
             model: "m1".into(),

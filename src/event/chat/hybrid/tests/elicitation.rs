@@ -592,7 +592,10 @@ async fn background_non_external_task_tab_queues_without_toast() {
     ));
     assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
     assert!(state.toast.is_none());
-    assert_eq!(state.pane_anywhere(pane).expect("pane").lx.approvals.len(), 1);
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.approvals.len(),
+        1
+    );
 
     let schema =
         serde_json::json!({ "type": "object", "properties": { "q": { "type": "string" } } });
@@ -641,7 +644,10 @@ async fn background_non_external_task_tab_queues_without_toast() {
     ));
     assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
     assert!(state.toast.is_none());
-    assert_eq!(state.pane_anywhere(pane).expect("pane").lx.approvals.len(), 2);
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.approvals.len(),
+        2
+    );
 
     shutdown_all_for_exit(&mut streams, None).await;
 }

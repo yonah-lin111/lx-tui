@@ -497,7 +497,9 @@ fn group_body_is_one_line_when_collapsed_and_nests_children_when_expanded() {
         "展开后多行条目在合并组内触发智能 │ 分隔"
     );
     assert_eq!(
-        body_geometry(&call, &view, 80, true, true, false).toggle_cols.len(),
+        body_geometry(&call, &view, 80, true, true, false)
+            .toggle_cols
+            .len(),
         lines.len()
     );
 }

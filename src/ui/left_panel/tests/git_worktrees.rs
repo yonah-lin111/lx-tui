@@ -259,7 +259,11 @@ fn opened_git_worktree_connectors_stay_muted_and_names_use_non_bold_cyan() {
     let parent_name_x = sections.workspaces.x + 4;
     // 当前激活的父工作区名称使用强调色加粗高亮。
     assert_eq!(buf[(parent_name_x, parent_row)].fg, Color::Cyan);
-    assert!(buf[(parent_name_x, parent_row)].modifier.contains(Modifier::BOLD));
+    assert!(
+        buf[(parent_name_x, parent_row)]
+            .modifier
+            .contains(Modifier::BOLD)
+    );
 
     for (offset, conn_ch, name) in [(1u16, "├", "feature/x"), (2u16, "└", "notes")] {
         let y = parent_row + offset;

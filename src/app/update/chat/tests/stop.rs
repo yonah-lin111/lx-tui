@@ -44,17 +44,19 @@ fn first_escape_arms_and_second_opens_panel_without_stopping() {
     if let Some(target) = state.pane_mut_anywhere(pane)
         && let Some(assistant) = target.lx.chat.messages.last_mut()
     {
-        assistant.steps.push(crate::app::state::AssistantStepView::Part {
-            position: 0,
-            part: crate::app::state::ChatPartView {
-                kind: crate::chat::events::PartKind::Text,
-                content: "Working on it...".into(),
-                provider_metadata_json: None,
-                started_at_ms: None,
-                ended_at_ms: None,
-                completed_at_ms: None,
-            },
-        });
+        assistant
+            .steps
+            .push(crate::app::state::AssistantStepView::Part {
+                position: 0,
+                part: crate::app::state::ChatPartView {
+                    kind: crate::chat::events::PartKind::Text,
+                    content: "Working on it...".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            });
     }
     state.effects.clear();
     assert!(escape_stop(&mut state, pane), "首次 Esc 待命");
@@ -402,17 +404,19 @@ fn make_msg(
         steps: parts
             .into_iter()
             .enumerate()
-            .map(|(i, (kind, content))| crate::app::state::AssistantStepView::Part {
-                position: i as i64,
-                part: crate::app::state::ChatPartView {
-                    kind,
-                    content: content.into(),
-                    provider_metadata_json: None,
-                    started_at_ms: None,
-                    ended_at_ms: None,
-                    completed_at_ms: None,
+            .map(
+                |(i, (kind, content))| crate::app::state::AssistantStepView::Part {
+                    position: i as i64,
+                    part: crate::app::state::ChatPartView {
+                        kind,
+                        content: content.into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
                 },
-            })
+            )
             .collect(),
         model_label: None,
         error_code: None,
@@ -450,7 +454,10 @@ fn double_esc_unanswered_direct_turn_cancels_without_stop_panel_and_dispatches_t
                 "streaming",
                 vec![
                     // 纯思考 + 空白文本仍算未答
-                    (crate::chat::events::PartKind::Reasoning, "thinking deeply..."),
+                    (
+                        crate::chat::events::PartKind::Reasoning,
+                        "thinking deeply...",
+                    ),
                     (crate::chat::events::PartKind::Text, "   \n "),
                 ],
             ),
@@ -606,19 +613,23 @@ fn daemon_take_back_requires_both_ack_and_settled_and_rejects_false_ack() {
     );
 
     // 取消接受（accepted=true）且已 settled：派发 TakeBackUnansweredTurn。
-    state.pane_mut_anywhere(pane).unwrap().lx.chat.pending_take_back =
-        Some(crate::app::state::lx::chat::PendingTakeBack {
-            local_generation: key.generation,
-            session_id: Some("sess-tb-daemon".into()),
-            user_message_id: Some("u1".into()),
-            assistant_message_id: Some("a1".into()),
-            daemon_generation: Some(9),
-            expected_revision: Some(7),
-            frozen_draft: "hello".into(),
-            frozen_spans: Default::default(),
-            cancel_acked: false,
-            settled_interrupted: true,
-        });
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .chat
+        .pending_take_back = Some(crate::app::state::lx::chat::PendingTakeBack {
+        local_generation: key.generation,
+        session_id: Some("sess-tb-daemon".into()),
+        user_message_id: Some("u1".into()),
+        assistant_message_id: Some("a1".into()),
+        daemon_generation: Some(9),
+        expected_revision: Some(7),
+        frozen_draft: "hello".into(),
+        frozen_spans: Default::default(),
+        cancel_acked: false,
+        settled_interrupted: true,
+    });
     assert!(stop_panel::on_daemon_take_back_cancel_ack(
         &mut state,
         pane,

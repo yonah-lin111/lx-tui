@@ -762,15 +762,11 @@ fn compact_cjk_phrase(s: &str) -> String {
     normalize_phrase(s)
         .replace('（', "(")
         .replace('）', ")")
-        .replace('，', ",")
-        .replace('、', ",")
-        .replace(" ", "")
+        .replace(['，', '、'], ",")
+        .replace(' ', "")
 }
 
-fn is_explicit_execution_sentence(
-    raw: &str,
-    body: &crate::chat::work_mode::ReviewBody,
-) -> bool {
+fn is_explicit_execution_sentence(raw: &str, body: &crate::chat::work_mode::ReviewBody) -> bool {
     let norm = normalize_phrase(raw);
     let compact = compact_cjk_phrase(raw);
     // 通用明确执行句（纯文本提案与文档提案均适用）。

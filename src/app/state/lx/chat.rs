@@ -588,9 +588,7 @@ impl LxChat {
                     || current_input.trim() == candidate.frozen_draft.trim()
             }
             RequestState::Streaming {
-                key,
-                assistant_id,
-                ..
+                key, assistant_id, ..
             } => {
                 if key.generation != candidate.local_generation
                     && candidate.daemon_generation != Some(key.generation)
@@ -612,9 +610,7 @@ impl LxChat {
                 else {
                     return false;
                 };
-                let answered = assistant
-                    .text_parts()
-                    .any(|p| !p.content.trim().is_empty())
+                let answered = assistant.text_parts().any(|p| !p.content.trim().is_empty())
                     || assistant.tools().next().is_some();
                 !answered
             }

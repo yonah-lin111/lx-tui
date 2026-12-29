@@ -294,7 +294,9 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                         content_style,
                     ));
                 }
-                if !index_text.is_empty() && remaining_after_prefix.saturating_sub(ask_width) >= index_width {
+                if !index_text.is_empty()
+                    && remaining_after_prefix.saturating_sub(ask_width) >= index_width
+                {
                     spans.push(Span::styled(index_text, mark_style));
                 }
                 if !ask_suffix.is_empty() {

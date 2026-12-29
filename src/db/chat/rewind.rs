@@ -1184,7 +1184,11 @@ impl Database {
         )?;
         transaction.execute(
             "DELETE FROM agent_message WHERE session_id = ?1 AND external_id IN (?2, ?3)",
-            params![req.session_id, req.user_message_id, req.assistant_message_id],
+            params![
+                req.session_id,
+                req.user_message_id,
+                req.assistant_message_id
+            ],
         )?;
 
         let remaining_messages: i64 = transaction.query_row(

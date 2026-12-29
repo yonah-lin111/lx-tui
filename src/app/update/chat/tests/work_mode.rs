@@ -1295,7 +1295,9 @@ fn direct_composer_explicit_execution_emits_approve_and_rejects_non_direct_sourc
         target.lx.replace_input("根据 这两个 md 执行任务");
     }
     state.effects.clear();
-    assert!(crate::app::update::chat::try_send_synthetic(&mut state, pane));
+    assert!(crate::app::update::chat::try_send_synthetic(
+        &mut state, pane
+    ));
     assert!(!state.effects.iter().any(|e| matches!(
         e,
         Effect::ResolveBuildReview {

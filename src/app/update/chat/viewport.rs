@@ -374,14 +374,12 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
             expected_shown,
         } => {
             super::pin_lx_viewport(state, pane);
-            state
-                .pane_mut_anywhere(pane)
-                .is_some_and(|target| {
-                    target
-                        .lx
-                        .chat
-                        .expand_tool_more(&message_id, &call_id, section, expected_shown)
-                })
+            state.pane_mut_anywhere(pane).is_some_and(|target| {
+                target
+                    .lx
+                    .chat
+                    .expand_tool_more(&message_id, &call_id, section, expected_shown)
+            })
         }
         CardTarget::Thinking {
             message_index,

@@ -262,8 +262,8 @@ pub(super) fn body_geometry(
         tree::decorate_group_call(&mut layout.rows, call, None, width);
     }
     let all_cols = layout.row_cols();
-    let args_more_suffix = (view.arguments_more > 0)
-        .then(|| format!(" … {} more", view.arguments_more));
+    let args_more_suffix =
+        (view.arguments_more > 0).then(|| format!(" … {} more", view.arguments_more));
     let mut toggle_cols = Vec::with_capacity(all_cols.len());
     let mut more_row = None;
     for (idx, (row, cols)) in layout.rows.iter().zip(all_cols).enumerate() {
