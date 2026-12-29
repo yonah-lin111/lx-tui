@@ -970,25 +970,34 @@ fn render_suppresses_tooltip_when_docs_or_prompt_command_panels_are_open() {
 }
 
 #[test]
-#[ignore = "P2.1 red baseline: enabled in P5"]
 fn lx_context_tooltip_hits() {
+    use crate::db::chat::{ContextInputEstimate, ContextUsageView};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
     let mut state = AppState::standalone_lx();
     let pane_id = state.standalone_pane_id().expect("standalone pane");
+    let est = ContextInputEstimate::v1(4_000, 6_000, 3_000, 5_000, 7_000, 1_100, 16_000, false);
     {
         let chat = &mut state.pane_mut_anywhere(pane_id).expect("pane").lx.chat;
-        chat.status.model_name = Some("TestModel".into());
+        chat.status.model_name = Some("模型Test".into());
         chat.status.input_tokens = Some(45_200);
         chat.status.context_limit = Some(200_000);
+        chat.status.context_usage = Some(ContextUsageView {
+            input: Some(42_100),
+            output: Some(3_100),
+            estimate: Some(est),
+        });
+        chat.status.session_cost_micro_usd = 120_000;
+        chat.status.session_cost_total_requests = 2;
+        chat.status.session_cost_priced_requests = 2;
     }
 
     let screen = Rect::new(0, 0, 100, 24);
     let view = ui::standalone::view(screen);
     let lx = &state.pane_anywhere(pane_id).expect("pane").lx;
 
-    // 渲染 lx 页以从真实屏幕缓冲定位 "45.2k(23%)" 所在行列。
+    // 渲染 lx 页以从真实屏幕缓冲定位 "45.2k(23%)" 所在精确首尾列（含中文宽字符模型名）。
     let backend = TestBackend::new(screen.width, screen.height);
     let mut terminal = Terminal::new(backend).expect("terminal");
     let mut pane_cache = crate::ui::main_content::lx::PaneCache::default();
@@ -1005,19 +1014,143 @@ fn lx_context_tooltip_hits() {
         })
         .expect("draw");
     let buf = terminal.backend().buffer();
-    let mut hit_pos = None;
+    let mut hit_span = None;
+    let label = "45.2k(23%)";
+    let label_chars: Vec<String> = label.chars().map(|c| c.to_string()).collect();
     for y in view.main_content.y..view.main_content.bottom() {
-        let row: String = (view.main_content.x..view.main_content.right())
-            .map(|x| buf[(x, y)].symbol())
+        let cols: Vec<(u16, &str)> = (view.main_content.x..view.main_content.right())
+            .map(|x| (x, buf[(x, y)].symbol()))
             .collect();
-        if let Some(col) = row.find("45.2k(23%)") {
-            hit_pos = Some((view.main_content.x + col as u16, y));
+        if let Some(pos) = cols.windows(label_chars.len()).position(|win| {
+            win.iter()
+                .zip(label_chars.iter())
+                .all(|((_, sym), ch)| *sym == ch.as_str())
+        }) {
+            hit_span = Some((cols[pos].0, label_chars.len() as u16, y));
             break;
         }
     }
-    let (ctx_x, ctx_y) = hit_pos.expect("45.2k(23%) rendered in status bar");
-    assert!(
-        target_at(&view, &state, screen, ctx_x, ctx_y).is_some(),
-        "hovering 45.2k(23%) at ({ctx_x}, {ctx_y}) should produce a tooltip target"
+    let (ctx_x, ctx_w, ctx_y) = hit_span.expect("45.2k(23%) rendered in status bar");
+
+    // 1. 精确命中：首列与末列均命中 LxContext(pane_id)。
+    assert_eq!(
+        target_at(&view, &state, screen, ctx_x, ctx_y),
+        Some(TooltipTarget::LxContext(pane_id))
     );
+    assert_eq!(
+        target_at(&view, &state, screen, ctx_x + ctx_w - 1, ctx_y),
+        Some(TooltipTarget::LxContext(pane_id))
+    );
+    // 2. 邻近边界不误命中：左侧分隔符、右侧空白、上方行、模型名均不命中 LxContext。
+    assert_ne!(
+        target_at(&view, &state, screen, ctx_x.saturating_sub(1), ctx_y),
+        Some(TooltipTarget::LxContext(pane_id))
+    );
+    assert_ne!(
+        target_at(&view, &state, screen, ctx_x + ctx_w, ctx_y),
+        Some(TooltipTarget::LxContext(pane_id))
+    );
+    assert_ne!(
+        target_at(&view, &state, screen, ctx_x, ctx_y.saturating_sub(1)),
+        Some(TooltipTarget::LxContext(pane_id))
+    );
+    assert_ne!(
+        target_at(&view, &state, screen, view.main_content.x + 1, ctx_y),
+        Some(TooltipTarget::LxContext(pane_id))
+    );
+
+    // 3. 计时与渲染：399ms 不显示，400ms 显示完整实测 + 七类估算（英文，含 154.8k 剩余）。
+    let t0 = Instant::now();
+    let mut tip = Tooltip::new(TooltipTarget::LxContext(pane_id), t0);
+    assert!(!tip.reveal(t0 + std::time::Duration::from_millis(399)));
+    assert!(!tip.is_visible());
+    assert!(tip.reveal(t0 + std::time::Duration::from_millis(400)));
+    assert!(tip.is_visible());
+    state.tooltip = Some(tip);
+
+    let mut render_term = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+    let mut painted = None;
+    render_term
+        .draw(|frame| {
+            painted = render(frame, screen, &state, &view);
+        })
+        .unwrap();
+    let box_rect = painted.expect("context tooltip rendered");
+    let rbuf = render_term.backend().buffer();
+    let rendered: String = (box_rect.y..box_rect.bottom())
+        .map(|y| {
+            (box_rect.x..box_rect.right())
+                .map(|x| rbuf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("45.2k / 200k (23%)"), "{rendered}");
+    assert!(rendered.contains("Remaining: 154.8k"), "{rendered}");
+    assert!(rendered.contains("Input: 42.1k"), "{rendered}");
+    assert!(rendered.contains("Output: 3.1k"), "{rendered}");
+    assert!(rendered.contains("System"), "{rendered}");
+    assert!(rendered.contains("Tool definitions"), "{rendered}");
+    assert!(rendered.contains("Summary"), "{rendered}");
+    assert!(rendered.contains("User / context"), "{rendered}");
+    assert!(rendered.contains("Assistant"), "{rendered}");
+    assert!(rendered.contains("Tool calls"), "{rendered}");
+    assert!(rendered.contains("Tool results"), "{rendered}");
+
+    // 4. 费用单独归零清理不得关闭有效的上下文 tooltip。
+    crate::app::update::set_session_cost_breakdown_for_session(
+        &mut state,
+        "non-matching-session",
+        Default::default(),
+    );
+    assert_eq!(
+        state.tooltip.as_ref().map(|t| t.target),
+        Some(TooltipTarget::LxContext(pane_id))
+    );
+
+    // 5. 降级场景：缺 limit 不算百分比；超限剩余为 0；无估算仅显示实测（不绘空框/NaN）；极窄极矮隐藏。
+    {
+        let chat = &mut state.pane_mut_anywhere(pane_id).expect("pane").lx.chat;
+        chat.status.context_limit = None;
+        chat.status.context_usage = Some(ContextUsageView {
+            input: Some(45_200),
+            output: None,
+            estimate: None,
+        });
+    }
+    let no_limit = text::context_tooltip_lines(&state, pane_id, 40, 20).expect("measured only");
+    assert!(
+        no_limit[0].contains("45.2k") && !no_limit[0].contains('%'),
+        "{no_limit:?}"
+    );
+    assert!(
+        no_limit.iter().any(|l| l.contains("Output: —")),
+        "{no_limit:?}"
+    );
+    assert!(!no_limit.iter().any(|l| l.contains("NaN")), "{no_limit:?}");
+
+    {
+        let chat = &mut state.pane_mut_anywhere(pane_id).expect("pane").lx.chat;
+        chat.status.input_tokens = Some(250_000);
+        chat.status.context_limit = Some(200_000);
+        chat.status.context_usage = Some(ContextUsageView {
+            input: Some(240_000),
+            output: Some(10_000),
+            estimate: Some(ContextInputEstimate {
+                media_incomplete: true,
+                ..est
+            }),
+        });
+    }
+    let over = text::context_tooltip_lines(&state, pane_id, 40, 20).expect("over limit");
+    assert!(over.iter().any(|l| l.contains("Remaining: 0")), "{over:?}");
+    assert!(
+        over.iter()
+            .any(|l| l.contains("tool images not fully counted")),
+        "{over:?}"
+    );
+    // 矮屏降级为仅实测摘要（不截断 7 行表）；极窄放不下完整数字时返回 None。
+    let short = text::context_tooltip_lines(&state, pane_id, 40, 3).expect("short fallback");
+    assert_eq!(short.len(), 3, "{short:?}");
+    assert!(text::context_tooltip_lines(&state, pane_id, 8, 3).is_none());
 }

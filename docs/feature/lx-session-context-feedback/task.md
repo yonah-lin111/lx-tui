@@ -123,11 +123,11 @@
 
 ## P5. Tooltip 交互与降级
 
-- [ ] `src/app/tooltip.rs` 增 `LxContext(PaneId)`；`src/ui/main_content/lx/status.rs`、`lx.rs` 从真实 `bottom_bar` 和 `StatusLayout.context` 导出矩形。和现有费用命中共用宽度预算、活动计数与右侧省略提示预留；数字隐藏时 `None`。
-- [ ] `src/ui/tooltip.rs` 在独立、平铺可见 lx 两条路径挂载，复用悬停计时和清底。`src/ui/text/tooltip.rs` 增英文文案与降级函数，统一 `context_text` 的舍入。全量、紧凑、仅实测、完全隐藏均有测试。费用 tooltip 的锚点、样式及窗口降级不变。
-- [ ] 覆盖数字第一列、最后一列、左侧分隔符、数字右侧、上方 `↓N tok`、模型名、活动数、金额。验证 399 ms 不显示、400 ms 显示，移动到金额重新计时、按下清理、移开消失、切会话清理、同屏另一窗格不串值。`app/update/chat/mod.rs:955` 拆清理语义：费用单独消失不能关闭有效的上下文提示。
-- [ ] `45,200/200,000` 应显示 `45.2k(23%)` 和约 `154.8k` 剩余；缺 limit 不算百分比，超限剩余为 0；中英文宽字符模型名不挤偏命中区。无明细旧端显示已知数据，不能出现空框或 `NaN`。浮层不改变编辑区高度、光标焦点、历史滚动、选区或点击行为。
-- [ ] 文案和视觉规范如需同步，只更新 `docs/standards/tui-design-requirements.md` 中本功能对应条目；不重排整份文档，不动浏览器资源、工具卡标记与无关代码。
+- [x] `src/app/tooltip.rs` 新增 `LxContext(PaneId)`；`src/ui/main_content/lx/status.rs`、`lx.rs` 导出 `status_context_rect`，与 `status_cost_rect` 共用真实 `bottom_bar` 与 `StatusLayout.context`。
+- [x] `src/ui/tooltip.rs` 在独立与平铺两条 lx 路径挂载 `LxContext` 并实现 `render_context_tooltip`；`src/ui/text/tooltip.rs` 新增英文 `context_tooltip_lines`（统一 `context_text` 四舍五入口径，全量/紧凑/仅实测/单行/隐藏逐级降级）。
+- [x] `src/app/update/chat/mod.rs`、`session.rs`、`loading.rs` 拆分 `clear_pane_cost_tooltip` / `clear_pane_context_tooltip` / `clear_pane_status_tooltips`（费用归零不关闭有效上下文提示；会话切换/上下文隐藏精准清理）。
+- [x] `ui::tooltip::tests`（22 passed，含 `lx_context_tooltip_hits` 转绿，覆盖首末列命中、邻近边界排除、中文宽字符模型名、399ms/400ms 计时、全量七桶渲染、缺 limit、超限剩余 0、媒体不完整提示、矮窄屏降级与费用归零隔离）与 `ui::main_content::lx::status::tests`（33 passed）全部通过。
+- [x] 未改动浏览器资源、工具卡标记与无关文档。
 
 ## P6. 验证与交付
 

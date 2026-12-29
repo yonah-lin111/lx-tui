@@ -57,6 +57,9 @@ pub fn render(
     if let TooltipTarget::LxSessionCost(pane_id) = tooltip.target {
         return render_session_cost_tooltip(frame, screen, anchor, state, pane_id);
     }
+    if let TooltipTarget::LxContext(pane_id) = tooltip.target {
+        return render_context_tooltip(frame, screen, anchor, state, pane_id);
+    }
     let title = text::TOOLTIP_TITLE;
     let hint = text::tooltip_hint(tooltip.target, state);
     let area = rect(screen, anchor, title, hint)?;
@@ -360,15 +363,22 @@ pub(crate) fn targets(
             }
         }
     }
-    // lx 底部状态行右侧会话费用金额：独立全屏模式与平铺模式共用真实状态行几何。
+    // lx 底部状态行上下文数字与会话费用金额：独立全屏模式与平铺模式共用真实状态行几何。
     if state.standalone_lx {
         if let Some(pane_id) = state.standalone_pane_id()
             && let Some(pane) = state.pane_anywhere(pane_id)
             && !lx_overlay_blocks_cost_tooltip(&pane.lx)
-            && let Some(cost_area) =
-                ui::main_content::lx::status_cost_rect(view.main_content, &pane.lx)
         {
-            targets.push((TooltipTarget::LxSessionCost(pane_id), cost_area));
+            if let Some(ctx_area) =
+                ui::main_content::lx::status_context_rect(view.main_content, &pane.lx)
+            {
+                targets.push((TooltipTarget::LxContext(pane_id), ctx_area));
+            }
+            if let Some(cost_area) =
+                ui::main_content::lx::status_cost_rect(view.main_content, &pane.lx)
+            {
+                targets.push((TooltipTarget::LxSessionCost(pane_id), cost_area));
+            }
         }
     } else if view.main_content.width > 0
         && view.main_content.height > 0
@@ -382,6 +392,9 @@ pub(crate) fn targets(
                 && !lx_overlay_blocks_cost_tooltip(&pane.lx)
             {
                 let inner = Block::bordered().inner(pane_rect);
+                if let Some(ctx_area) = ui::main_content::lx::status_context_rect(inner, &pane.lx) {
+                    targets.push((TooltipTarget::LxContext(pane_id), ctx_area));
+                }
                 if let Some(cost_area) = ui::main_content::lx::status_cost_rect(inner, &pane.lx) {
                     targets.push((TooltipTarget::LxSessionCost(pane_id), cost_area));
                 }
@@ -398,6 +411,73 @@ fn lx_overlay_blocks_cost_tooltip(lx: &crate::app::state::Lx) -> bool {
         || lx.refer_panel().is_some()
         || lx.paste_panel().is_some()
         || lx.text_paste_panel().is_some()
+}
+
+/// 绘制 lx 状态栏上下文占用多行明细 tooltip（优先贴锚点左缘显示在正上方，放不下再翻下或逐级降级）。
+fn render_context_tooltip(
+    frame: &mut Frame<'_>,
+    screen: Rect,
+    anchor: Rect,
+    state: &AppState,
+    pane_id: crate::tiling::PaneId,
+) -> Option<Rect> {
+    if screen.width < 6 || screen.height < 3 {
+        return None;
+    }
+    let above_space = anchor.y.saturating_sub(screen.y);
+    let below_space = screen.bottom().saturating_sub(anchor.y.saturating_add(1));
+    let max_box_height = above_space.max(below_space).min(screen.height);
+    if max_box_height < 3 {
+        return None;
+    }
+    let max_inner_width = usize::from(screen.width.saturating_sub(4));
+    let max_inner_height = usize::from(max_box_height.saturating_sub(2));
+    let lines = text::context_tooltip_lines(state, pane_id, max_inner_width, max_inner_height)?;
+    let max_line_w = lines
+        .iter()
+        .map(|l| unicode_width::UnicodeWidthStr::width(l.as_str()))
+        .max()
+        .unwrap_or(0);
+    let width = u16::try_from(max_line_w.saturating_add(4))
+        .unwrap_or(u16::MAX)
+        .min(screen.width);
+    let height = u16::try_from(lines.len().saturating_add(2)).unwrap_or(u16::MAX);
+    if width < 4 || height > screen.height {
+        return None;
+    }
+    let y = if anchor.y >= screen.y.saturating_add(height) {
+        anchor.y.saturating_sub(height)
+    } else if anchor.y.saturating_add(1).saturating_add(height) <= screen.bottom() {
+        anchor.y.saturating_add(1)
+    } else {
+        return None;
+    };
+    let x = anchor
+        .x
+        .min(screen.right().saturating_sub(width))
+        .max(screen.x);
+    let area = Rect::new(x, y, width, height);
+    clear::render(frame, area);
+    let block = Block::bordered().border_style(style::muted());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return Some(area);
+    }
+    let rendered_lines: Vec<Line<'static>> = lines
+        .into_iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            let line_style = if idx == 0 {
+                style::text()
+            } else {
+                style::muted()
+            };
+            Line::from(Span::styled(format!(" {line}"), line_style))
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(rendered_lines), inner);
+    Some(area)
 }
 
 /// 绘制 lx 右下角会话费用多行明细 tooltip（优先贴右缘显示在金额正上方，放不下再翻下或隐藏）。

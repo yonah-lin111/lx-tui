@@ -118,6 +118,8 @@ pub enum TooltipTarget {
     },
     /// lx 底部状态行右侧会话累计费用金额（悬停展示 Main / Subagents / BTW 构成与计价覆盖率）。
     LxSessionCost(crate::tiling::PaneId),
+    /// lx 底部状态行上下文占用数字（仅 Native / Hybrid 主会话）。
+    LxContext(crate::tiling::PaneId),
 }
 
 /// Todo 工具栏按钮（渲染几何与命中、tooltip 目标共用一份定义）。

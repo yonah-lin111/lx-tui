@@ -110,6 +110,12 @@ pub(crate) fn status_cost_rect(area: Rect, lx: &Lx) -> Option<Rect> {
     status::status_cost_rect(lay.bottom_bar?, lx)
 }
 
+/// 底部状态行上下文占用数字的精确屏幕矩形（仅 Native / Hybrid 主会话）。
+pub(crate) fn status_context_rect(area: Rect, lx: &Lx) -> Option<Rect> {
+    let lay = layout(area, lx);
+    status::status_context_rect(lay.bottom_bar?, lx)
+}
+
 use grid::{CONTINUATION, Grid};
 
 #[cfg(test)]

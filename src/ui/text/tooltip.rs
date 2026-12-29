@@ -138,6 +138,7 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
             BlockButtonKind::Delete => "delete block",
         },
         TooltipTarget::LxSessionCost(_) => "Session cost",
+        TooltipTarget::LxContext(_) => "Context",
     }
 }
 
@@ -232,6 +233,152 @@ pub fn session_cost_tooltip_lines(
         .max()
         .unwrap_or(0);
     (compact_max <= max_inner_width).then_some(compact)
+}
+
+/// 生成 lx 状态栏上下文数字的英文 hover tooltip 明细（同一步实测用量 + 可选七类输入估算）。
+///
+/// 窄屏/低高逐级降级：全量对齐表 → 紧凑表 → 仅实测摘要 → 单行摘要 → 隐藏（绝不截断数字或绘空框）。
+pub fn context_tooltip_lines(
+    state: &AppState,
+    pane_id: crate::tiling::PaneId,
+    max_inner_width: usize,
+    max_inner_height: usize,
+) -> Option<Vec<String>> {
+    if max_inner_width == 0 || max_inner_height == 0 {
+        return None;
+    }
+    let pane = state.pane_anywhere(pane_id)?;
+    let status = &pane.lx.chat.status;
+    let used = status.input_tokens.filter(|&tokens| tokens > 0)?;
+    let limit = status.context_limit.filter(|&lim| lim > 0);
+    let usage = status
+        .context_usage
+        .unwrap_or(crate::db::chat::ContextUsageView {
+            input: Some(used),
+            output: None,
+            estimate: None,
+        });
+
+    let used_s = super::token_count_precise(used);
+    let (header_wide, header_compact, remaining_line) = match limit {
+        Some(lim) => {
+            // 与状态栏 `context_text` 使用完全相同的四舍五入口径。
+            let pct = (used.saturating_mul(100).saturating_add(lim / 2) / lim).min(100);
+            let lim_s = super::token_count_precise(lim);
+            let rem_s = super::token_count_precise(lim.saturating_sub(used));
+            (
+                format!("Context · {used_s} / {lim_s} ({pct}%)"),
+                format!("Context {used_s}/{lim_s} ({pct}%)"),
+                Some(format!("Remaining: {rem_s}")),
+            )
+        }
+        None => (
+            format!("Context · {used_s}"),
+            format!("Context {used_s}"),
+            None,
+        ),
+    };
+
+    let fmt_opt = |v: Option<u64>| match v {
+        Some(n) => super::token_count_precise(n),
+        None => "—".to_string(),
+    };
+    let io_line = format!(
+        "Input: {} · Output: {}",
+        fmt_opt(usage.input),
+        fmt_opt(usage.output)
+    );
+    let io_compact = format!(
+        "In {} · Out {}",
+        fmt_opt(usage.input),
+        fmt_opt(usage.output)
+    );
+
+    let fits = |lines: &[String]| -> bool {
+        lines.len() <= max_inner_height
+            && lines
+                .iter()
+                .all(|l| unicode_width::UnicodeWidthStr::width(l.as_str()) <= max_inner_width)
+    };
+
+    if let Some(est) = usage.estimate {
+        // 1. 全量对齐表（实测 + 七类估算）。
+        let mut wide = vec![header_wide.clone()];
+        if let Some(rem) = &remaining_line {
+            wide.push(rem.clone());
+        }
+        wide.push(io_line.clone());
+        wide.push("Estimated input breakdown".to_string());
+        for (label, val) in [
+            ("System", est.system),
+            ("Tool definitions", est.tool_definitions),
+            ("Summary", est.summary),
+            ("User / context", est.user_context),
+            ("Assistant", est.assistant),
+            ("Tool calls", est.tool_calls),
+            ("Tool results", est.tool_results),
+        ] {
+            wide.push(format!(
+                "{:<18}{:>10}",
+                label,
+                super::token_count_precise(val)
+            ));
+        }
+        if est.media_incomplete {
+            wide.push("Note: tool images not fully counted".to_string());
+        }
+        if fits(&wide) {
+            return Some(wide);
+        }
+
+        // 2. 紧凑表（简短列名，保留全部七类估算）。
+        let mut compact = vec![header_compact.clone()];
+        if let Some(rem) = &remaining_line {
+            compact.push(rem.clone());
+        }
+        compact.push(io_compact.clone());
+        compact.push("Est. input".to_string());
+        for (label, val) in [
+            ("System", est.system),
+            ("Tools", est.tool_definitions),
+            ("Summary", est.summary),
+            ("User", est.user_context),
+            ("Assistant", est.assistant),
+            ("Calls", est.tool_calls),
+            ("Results", est.tool_results),
+        ] {
+            compact.push(format!("{label} {}", super::token_count_precise(val)));
+        }
+        if est.media_incomplete {
+            compact.push("Images partial".to_string());
+        }
+        if fits(&compact) {
+            return Some(compact);
+        }
+    }
+
+    // 3. 仅实测摘要（旧库无估算，或窄屏/低高放不下七类估算时）。
+    let mut measured = vec![header_wide];
+    if let Some(rem) = &remaining_line {
+        measured.push(rem.clone());
+    }
+    measured.push(io_line);
+    if fits(&measured) {
+        return Some(measured);
+    }
+
+    let mut measured_compact = vec![header_compact.clone()];
+    if let Some(rem) = remaining_line {
+        measured_compact.push(rem);
+    }
+    measured_compact.push(io_compact);
+    if fits(&measured_compact) {
+        return Some(measured_compact);
+    }
+
+    // 4. 最小单行摘要；仍放不下时隐藏。
+    let single = vec![header_compact];
+    fits(&single).then_some(single)
 }
 
 /// 块命令面板条目（标签、预览）；标题带级别。

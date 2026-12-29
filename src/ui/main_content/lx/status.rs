@@ -556,6 +556,26 @@ pub(super) fn status_cost_rect(bar: Rect, lx: &Lx) -> Option<Rect> {
     (lay.cost.width > 0 && lay.cost.height > 0).then_some(lay.cost)
 }
 
+/// 底部状态行上下文占用数字的精确字符矩形（仅 Native / Hybrid 主会话，不含左侧分隔符与上方 `↓N tok`）。
+pub(super) fn status_context_rect(bar: Rect, lx: &Lx) -> Option<Rect> {
+    if bar.width == 0
+        || bar.height == 0
+        || lx.entry == crate::app::state::LxEntry::Automation
+        || lx.task.is_some()
+        || lx.chat.session_id.as_deref().is_some_and(|sid| {
+            crate::app::state::is_openclaw_session(sid) || crate::app::state::is_ai_web_session(sid)
+        })
+    {
+        return None;
+    }
+    let (effective, _, _, _) = effective_bar_for_status(bar, &lx.chat.status);
+    let tasks = lx.background_tasks;
+    let subagents = lx.agents.running_count();
+    let externals = lx.external_agents.running_count();
+    let lay = layout(effective, &lx.chat.status, tasks, subagents, externals);
+    (lay.context.width > 0 && lay.context.height > 0).then_some(lay.context)
+}
+
 /// 上下文占用文字（`当前用量(百分比)`，用量用一位小数的 token 短格式）；
 /// 无用量或零消耗返回 None（整段隐藏）；有消耗但缺少上下文上限时降级展示精确 token 数。
 ///

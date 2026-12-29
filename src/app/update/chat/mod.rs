@@ -953,7 +953,7 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
     changed
 }
 
-/// 清理指定窗格的右下角费用 hover tooltip（用于会话切换、视图重置或费用归零隐藏时）。
+/// 清理指定窗格的右下角费用 hover tooltip（仅用于费用归零隐藏；不得误关上下文 tooltip）。
 pub(super) fn clear_pane_cost_tooltip(state: &mut AppState, pane: PaneId) {
     if state
         .tooltip
@@ -962,6 +962,23 @@ pub(super) fn clear_pane_cost_tooltip(state: &mut AppState, pane: PaneId) {
     {
         state.tooltip = None;
     }
+}
+
+/// 清理指定窗格的上下文 hover tooltip（上下文读数隐藏或切模型/压缩清空时调用）。
+pub(super) fn clear_pane_context_tooltip(state: &mut AppState, pane: PaneId) {
+    if state
+        .tooltip
+        .as_ref()
+        .is_some_and(|tip| tip.target == crate::app::tooltip::TooltipTarget::LxContext(pane))
+    {
+        state.tooltip = None;
+    }
+}
+
+/// 清理指定窗格底栏全部 hover tooltip（会话切换、视图重置时调用）。
+pub(super) fn clear_pane_status_tooltips(state: &mut AppState, pane: PaneId) {
+    clear_pane_cost_tooltip(state, pane);
+    clear_pane_context_tooltip(state, pane);
 }
 
 /// 按会话 ID（主会话、子 Agent 或 BTW 子会话）向所有打开同一根会话的窗格累加单步费用。
