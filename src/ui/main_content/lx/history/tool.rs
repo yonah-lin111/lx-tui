@@ -103,11 +103,35 @@ pub(crate) struct RowSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CardRegion {
     pub section: CardSection,
+    /// `Some(expected_shown)` 表示该区域是 `… N more lines` 结果续页行，而非折叠切换区。
+    pub more_expected_shown: Option<usize>,
     pub card: RowSpan,
     /// 点击面的列范围口径（整行 / 芯片 / 逐行文字）。
     pub cols: CardCols,
     /// 点击是否真的会改变内容（false 时不登记点击面）。
     pub clickable: bool,
+}
+
+impl CardRegion {
+    fn toggle(section: CardSection, card: RowSpan, cols: CardCols, clickable: bool) -> Self {
+        Self {
+            section,
+            more_expected_shown: None,
+            card,
+            cols,
+            clickable,
+        }
+    }
+
+    fn more(section: CardSection, expected_shown: usize, offset: usize, cols: (u16, u16)) -> Self {
+        Self {
+            section,
+            more_expected_shown: Some(expected_shown),
+            card: RowSpan { offset, rows: 1 },
+            cols: CardCols::Text(vec![Some(cols)]),
+            clickable: true,
+        }
+    }
 }
 
 /// 工具步骤占用的渲染行数。
@@ -731,7 +755,9 @@ pub(super) fn has_expandable_content_with_group(
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             let layout =
                 web_search::layout_with_group(call, view, width, Folds::default(), in_group, false);
-            layout.queries_expandable || layout.result_expandable
+            layout.queries_expandable
+                || layout.result_expandable
+                || layout.result_more_row.is_some()
         }
         Some(crate::app::state::ToolDetailView::Cwd(_)) => cwd::has_more(call, width),
         Some(crate::app::state::ToolDetailView::WorkMode(_)) => work_mode::has_more(call, width),
@@ -789,7 +815,7 @@ fn web_search_regions(
     last: bool,
 ) -> Vec<CardRegion> {
     let layout = web_search::layout_with_group(call, view, width, folds, in_group, last);
-    split_regions(
+    let mut regions = split_regions(
         web_search::header_cols(call, view, width),
         layout.queries_rows,
         layout.result_rows,
@@ -797,7 +823,17 @@ fn web_search_regions(
         layout.result_cols,
         layout.queries_expandable,
         layout.result_expandable,
-    )
+    );
+    if let Some((local_row, cols)) = layout.result_more_row {
+        let more_offset = HEADER_ROWS + layout.queries_rows + local_row;
+        regions.push(CardRegion::more(
+            CardSection::Output,
+            view.result.len(),
+            more_offset,
+            cols,
+        ));
+    }
+    regions
 }
 
 /// 两块独立折叠卡片的点击面几何：第一块连同标题行，第二块紧随其后。
@@ -819,15 +855,15 @@ fn split_regions(
         && second_expandable
         && let Some(cols) = title_cols
     {
-        regions.push(CardRegion {
-            section: CardSection::Output,
-            card: RowSpan {
+        regions.push(CardRegion::toggle(
+            CardSection::Output,
+            RowSpan {
                 offset: 0,
                 rows: HEADER_ROWS,
             },
-            cols: CardCols::Text(vec![Some(cols)]),
-            clickable: true,
-        });
+            CardCols::Text(vec![Some(cols)]),
+            true,
+        ));
     }
     let mut offset = 0usize;
     if first_rows > 0 {
@@ -836,12 +872,12 @@ fn split_regions(
         cols.push(title_cols);
         cols.extend(first_cols);
         cols.resize(rows, None);
-        regions.push(CardRegion {
-            section: CardSection::Body,
-            card: RowSpan { offset: 0, rows },
-            cols: CardCols::Text(cols),
-            clickable: first_expandable,
-        });
+        regions.push(CardRegion::toggle(
+            CardSection::Body,
+            RowSpan { offset: 0, rows },
+            CardCols::Text(cols),
+            first_expandable,
+        ));
         offset = rows;
     }
     if second_rows > 0 {
@@ -856,12 +892,12 @@ fn split_regions(
         }
         cols.extend(second_cols);
         cols.resize(rows, None);
-        regions.push(CardRegion {
-            section: CardSection::Output,
-            card: RowSpan { offset, rows },
-            cols: CardCols::Text(cols),
-            clickable: second_expandable,
-        });
+        regions.push(CardRegion::toggle(
+            CardSection::Output,
+            RowSpan { offset, rows },
+            CardCols::Text(cols),
+            second_expandable,
+        ));
     }
     regions
 }
@@ -873,25 +909,25 @@ fn command_regions(
     blocks: command::Blocks,
     in_group: bool,
 ) -> Vec<CardRegion> {
-    let mut regions = vec![CardRegion {
-        section: CardSection::Body,
-        card: RowSpan {
+    let mut regions = vec![CardRegion::toggle(
+        CardSection::Body,
+        RowSpan {
             offset: HEADER_ROWS,
             rows: blocks.params,
         },
-        cols: CardCols::Text(blocks.params_cols),
-        clickable: command::params_expandable(call, width),
-    }];
+        CardCols::Text(blocks.params_cols),
+        command::params_expandable(call, width),
+    )];
     if blocks.output > 0 {
-        regions.push(CardRegion {
-            section: CardSection::Output,
-            card: RowSpan {
+        regions.push(CardRegion::toggle(
+            CardSection::Output,
+            RowSpan {
                 offset: HEADER_ROWS + blocks.params,
                 rows: blocks.output,
             },
-            cols: CardCols::Text(blocks.output_cols),
-            clickable: command::output_expandable_with_group(call, width, in_group),
-        });
+            CardCols::Text(blocks.output_cols),
+            command::output_expandable_with_group(call, width, in_group),
+        ));
     }
     regions
 }
@@ -926,15 +962,15 @@ pub(super) fn card_regions_with_group(
             let blocks = command::blocks_with_group(call, width, folds, in_group, last);
             if view.state.is_running() {
                 // 长任务：整卡都是「打开后台任务面板」的点击面。
-                return vec![CardRegion {
-                    section: CardSection::Body,
-                    card: RowSpan {
+                return vec![CardRegion::toggle(
+                    CardSection::Body,
+                    RowSpan {
                         offset: 0,
                         rows: HEADER_ROWS + blocks.params + blocks.output,
                     },
-                    cols: CardCols::Full,
-                    clickable: true,
-                }];
+                    CardCols::Full,
+                    true,
+                )];
             }
             command_regions(call, width, blocks, in_group)
         }
@@ -961,15 +997,15 @@ pub(super) fn card_regions_with_group(
                 subagent::body_cols(call, width, folds.body, in_group, last),
                 step_rows,
             );
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
                     offset: 0,
                     rows: step_rows,
                 },
                 cols,
-                clickable: true,
-            }]
+                true,
+            )]
         }
         Some(crate::app::state::ToolDetailView::Search(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
@@ -980,34 +1016,40 @@ pub(super) fn card_regions_with_group(
                 search::body_cols(call, view, width, folds.body, in_group, last),
                 step_rows,
             );
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
                     offset: 0,
                     rows: step_rows,
                 },
                 cols,
-                clickable: true,
-            }]
+                true,
+            )]
         }
         Some(crate::app::state::ToolDetailView::Mcp(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();
             }
-            let cols = card_text_cols(
-                mcp::header_cols(call, width),
-                mcp::body_cols(call, view, width, folds.body, in_group, last),
-                step_rows,
-            );
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
+            let geom = mcp::body_geometry(call, view, width, folds.body, in_group, last);
+            let cols = card_text_cols(mcp::header_cols(call, width), geom.toggle_cols, step_rows);
+            let mut regions = vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
                     offset: 0,
                     rows: step_rows,
                 },
                 cols,
-                clickable: true,
-            }]
+                true,
+            )];
+            if let Some((local_row, more_cols)) = geom.more_row {
+                regions.push(CardRegion::more(
+                    CardSection::Body,
+                    view.result.len(),
+                    HEADER_ROWS + local_row,
+                    more_cols,
+                ));
+            }
+            regions
         }
         Some(crate::app::state::ToolDetailView::Skill(_)) => Vec::new(),
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
@@ -1019,15 +1061,15 @@ pub(super) fn card_regions_with_group(
                 hybrid::body_cols(call, view, width, folds.body, in_group, last),
                 step_rows,
             );
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
                     offset: 0,
                     rows: step_rows,
                 },
                 cols,
-                clickable: true,
-            }]
+                true,
+            )]
         }
         Some(crate::app::state::ToolDetailView::External(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
@@ -1035,15 +1077,15 @@ pub(super) fn card_regions_with_group(
             }
             let cols =
                 external::card_cols(call, view, width, folds.body, in_group, last, step_rows);
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
                     offset: 0,
                     rows: step_rows,
                 },
                 cols,
-                clickable: true,
-            }]
+                true,
+            )]
         }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
@@ -1062,15 +1104,15 @@ pub(super) fn card_regions_with_group(
                 work_mode::body_cols(call, width, folds.body),
                 step_rows,
             );
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
                     offset: 0,
                     rows: step_rows,
                 },
                 cols,
-                clickable: true,
-            }]
+                true,
+            )]
         }
         None if work_mode::is_work_mode_tool_name(&call.name) => {
             if !work_mode::has_more(call, width) {
@@ -1081,15 +1123,15 @@ pub(super) fn card_regions_with_group(
                 work_mode::body_cols(call, width, folds.body),
                 step_rows,
             );
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
                     offset: 0,
                     rows: step_rows,
                 },
                 cols,
-                clickable: true,
-            }]
+                true,
+            )]
         }
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             // 展开前后行数不变就不登记：留下一个点了没反应的点击面只会误导。
@@ -1108,15 +1150,15 @@ pub(super) fn card_regions_with_group(
                 )
             };
             let cols = card_text_cols(header, body, step_rows);
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
                     offset: 0,
                     rows: step_rows,
                 },
                 cols,
-                clickable: true,
-            }]
+                true,
+            )]
         }
     }
 }

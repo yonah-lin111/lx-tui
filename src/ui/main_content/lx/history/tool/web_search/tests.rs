@@ -85,8 +85,17 @@ fn truncated_card_places_marker_in_result_body_not_title() {
         .map(|index| format!("line {index}…[truncated]"))
         .chain(std::iter::once("[...truncated]".to_string()))
         .collect();
+    let mut call_with_json = call();
+    call_with_json.result_json = Some(
+        serde_json::json!({
+            "tool": "web_search",
+            "text": (0..15).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n"),
+            "truncated": true,
+        })
+        .to_string(),
+    );
     view.result_more = 5;
-    let folded = render_with(&call(), &view, 100, Folds::default());
+    let folded = render_with(&call_with_json, &view, 100, Folds::default());
     let header = folded.lines().next().unwrap_or("");
     assert!(!header.contains(text::agent::SEARCH_TRUNCATED), "{header}");
     assert!(!header.contains("truncated"), "{header}");
@@ -97,7 +106,7 @@ fn truncated_card_places_marker_in_result_body_not_title() {
         "折叠态只允许在 more lines 行出现一次 [truncated]：{folded}"
     );
     let expanded = render_with(
-        &call(),
+        &call_with_json,
         &view,
         100,
         Folds {
@@ -471,16 +480,29 @@ fn three_line_result_with_omitted_lines_reports_exact_more_count_without_phantom
         "line 1…[truncated]".into(),
         "line 2".into(),
     ];
+    let mut call_with_json = call();
+    call_with_json.result_json = Some(
+        serde_json::json!({
+            "tool": "web_search",
+            "text": (0..13).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n"),
+            "truncated": true,
+        })
+        .to_string(),
+    );
     view.result_more = 10;
-    let folded_layout = layout(&call(), &view, 100, Folds::default());
+    let folded_layout = layout(&call_with_json, &view, 100, Folds::default());
     assert!(
         !folded_layout.result_expandable,
         "窗口内仅 3 行时展开不会多出内容，不应标记为可展开"
     );
-    let folded = render_with(&call(), &view, 100, Folds::default());
+    assert!(
+        folded_layout.result_more_row.is_some(),
+        "有 result_json 与余量时应产出独立续页行"
+    );
+    let folded = render_with(&call_with_json, &view, 100, Folds::default());
     assert!(
         folded.contains("… 10 more lines [truncated]"),
-        "应直接显示窗口外省略的 10 行而非 1 more line：{folded}"
+        "应直接显示窗口外省略的 10 行：{folded}"
     );
     assert!(
         folded.contains("line 0 with literal [truncated] token"),
@@ -490,4 +512,59 @@ fn three_line_result_with_omitted_lines_reports_exact_more_count_without_phantom
         folded.contains("line 1…"),
         "行尾截断剥离 [truncated] 后应保留省略号：{folded}"
     );
+}
+
+#[test]
+fn web_search_85_lines_paginates_40_80_85_and_separates_preview_from_more() {
+    let text = (1..=85)
+        .map(|i| format!("hit {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let raw = serde_json::json!({
+        "tool": "web_search",
+        "queries": ["rust ratatui"],
+        "text": text,
+    })
+    .to_string();
+    let mut v = WebSearchDetailView::from_parts(Some(&raw), r#"{"query":"rust ratatui"}"#)
+        .expect("web_search view");
+    assert_eq!(v.result.len(), 40);
+    assert_eq!(v.result_more, 45);
+
+    let mut c = call();
+    c.result_json = Some(raw.clone());
+    c.detail = Some(Box::new(ToolDetailView::WebSearch(v.clone())));
+
+    // 1. 折叠预览态：只显示物理预览隐藏行数（40 - 3 = 37），不把 45 混在一起，也不产出 ToolMore。
+    let folded = layout(&c, &v, 100, Folds::default());
+    assert!(folded.result_expandable);
+    assert!(folded.result_more_row.is_none());
+    let folded_text = render_with(&c, &v, 100, Folds::default());
+    assert!(folded_text.contains("… 37 more lines"), "{folded_text}");
+
+    // 2. 展开 Output 后：显示前 40 行 + 独立可点击的 `… 45 more lines`（ToolMore）。
+    let expanded_folds = Folds {
+        body: false,
+        output: true,
+    };
+    let expanded = layout(&c, &v, 100, expanded_folds);
+    assert!(expanded.result_more_row.is_some());
+    let total = rows(&c, &v, 100, expanded_folds);
+    let regions = super::super::card_regions(&c, 100, expanded_folds, total);
+    let more = regions
+        .iter()
+        .find(|r| r.more_expected_shown == Some(40))
+        .expect("must emit ToolMore region");
+    assert_eq!(more.section, crate::app::state::CardSection::Output);
+
+    // 3. 连续续页 40 -> 80 -> 85；收起后恢复 40。
+    assert!(v.expand_result_page(Some(&raw)));
+    assert_eq!(v.result.len(), 80);
+    assert_eq!(v.result_more, 5);
+    assert!(v.expand_result_page(Some(&raw)));
+    assert_eq!(v.result.len(), 85);
+    assert_eq!(v.result_more, 0);
+    v.reset_result_window();
+    assert_eq!(v.result.len(), 40);
+    assert_eq!(v.result_more, 45);
 }

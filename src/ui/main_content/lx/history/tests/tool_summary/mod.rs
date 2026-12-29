@@ -119,6 +119,7 @@ fn mcp(pos: i64, id: &str, qual: &str, srv: &str, st: ToolStatus) -> AssistantSt
         arguments_more: 0,
         result: vec!["ok".into()],
         result_more: 0,
+        result_truncated: false,
         images: Vec::new(),
         images_omitted: 0,
         duration_ms: Some(12),

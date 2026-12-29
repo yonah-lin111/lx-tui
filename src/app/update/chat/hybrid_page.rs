@@ -92,6 +92,14 @@ pub fn toggle_external_card(
             run.chat.toggle_section(&message_id, &call_id, section);
             true
         }
+        crate::app::state::CardTarget::ToolMore {
+            message_id,
+            call_id,
+            section,
+            expected_shown,
+        } => run
+            .chat
+            .expand_tool_more(&message_id, &call_id, section, expected_shown),
         crate::app::state::CardTarget::Thinking {
             message_index,
             step_index,

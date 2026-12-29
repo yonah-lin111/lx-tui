@@ -120,7 +120,12 @@ fn args_section(view: &McpDetailView) -> Option<Section> {
     Some(Section::fixed(vec![Node::new(spans)]))
 }
 
-fn result_section(view: &McpDetailView, width: u16, in_group: bool) -> Option<Section> {
+fn result_section(
+    call: &ToolCallView,
+    view: &McpDetailView,
+    width: u16,
+    in_group: bool,
+) -> Option<Section> {
     if view.result.is_empty() {
         return None;
     }
@@ -135,15 +140,28 @@ fn result_section(view: &McpDetailView, width: u16, in_group: bool) -> Option<Se
     if lines.is_empty() {
         return None;
     }
-    Some(Section::fixed(vec![Node::block(lines)]).with_omitted(view.result_more))
+    let can_paginate = call.result_json.is_some();
+    let omitted = if can_paginate { view.result_more } else { 0 };
+    let truncated = view.result_truncated || (!can_paginate && view.result_more > 0);
+    Some(
+        Section::fixed(vec![Node::block(lines)])
+            .with_omitted(omitted)
+            .with_truncated(truncated)
+            .with_paginate_more(true),
+    )
 }
 
-fn expanded_child_sections(view: &McpDetailView, width: u16, in_group: bool) -> Vec<Section> {
+fn expanded_child_sections(
+    call: &ToolCallView,
+    view: &McpDetailView,
+    width: u16,
+    in_group: bool,
+) -> Vec<Section> {
     let mut children = Vec::with_capacity(2);
     if let Some(args) = args_section(view) {
         children.push(args);
     }
-    if let Some(result) = result_section(view, width, in_group) {
+    if let Some(result) = result_section(call, view, width, in_group) {
         children.push(result);
     }
     children
@@ -160,7 +178,7 @@ pub(super) fn layout_with_group(
     let mut sections = Vec::with_capacity(3);
     sections.push(Section::fixed(vec![identity_node(call, view, width)]));
     if folds.body {
-        sections.extend(expanded_child_sections(view, width, in_group));
+        sections.extend(expanded_child_sections(call, view, width, in_group));
     }
     McpLayout {
         layout: if in_group {
@@ -195,7 +213,7 @@ pub(super) fn rows_with_group(
 
 /// 展开后是否真的多出可显示内容（存在非空参数或结果正文）。
 pub(super) fn has_more_with_group(
-    _call: &ToolCallView,
+    call: &ToolCallView,
     view: &McpDetailView,
     width: u16,
     in_group: bool,
@@ -203,7 +221,7 @@ pub(super) fn has_more_with_group(
     if width == 0 {
         return false;
     }
-    !expanded_child_sections(view, width, in_group).is_empty()
+    !expanded_child_sections(call, view, width, in_group).is_empty()
 }
 
 /// 标题行的文字列区间（与 [`draw`] 同文案）。
@@ -212,15 +230,22 @@ pub(super) fn header_cols(call: &ToolCallView, width: u16) -> Option<(u16, u16)>
     super::super::text_cols::segment_cols(&segments)
 }
 
-/// 正文逐行文字列区间（不含标题行）。
-pub(super) fn body_cols(
+/// MCP 正文区域的点击几何：区分普通折叠正文与结果续页提示行。
+pub(super) struct BodyGeometry {
+    pub(super) toggle_cols: Vec<Option<(u16, u16)>>,
+    /// 相对树体首行（不含标题行）的 `… N more lines` 续页提示行位置与文字列区间。
+    pub(super) more_row: Option<(usize, (u16, u16))>,
+}
+
+/// 正文逐行文字列区间与续页提示行（不含标题行）。
+pub(super) fn body_geometry(
     call: &ToolCallView,
     view: &McpDetailView,
     width: u16,
     expanded: bool,
     in_group: bool,
     last: bool,
-) -> Vec<Option<(u16, u16)>> {
+) -> BodyGeometry {
     let mut layout = layout_with_group(
         call,
         view,
@@ -236,7 +261,44 @@ pub(super) fn body_cols(
     if in_group {
         tree::decorate_group_call(&mut layout.rows, call, None, width);
     }
-    layout.row_cols()
+    let all_cols = layout.row_cols();
+    let args_more_suffix = (view.arguments_more > 0)
+        .then(|| format!(" … {} more", view.arguments_more));
+    let mut toggle_cols = Vec::with_capacity(all_cols.len());
+    let mut more_row = None;
+    for (idx, (row, cols)) in layout.rows.iter().zip(all_cols).enumerate() {
+        match row.hint() {
+            tree::RowHint::MoreResult => {
+                toggle_cols.push(None);
+                if let Some(c) = cols {
+                    more_row = Some((idx, c));
+                }
+            }
+            tree::RowHint::Truncated => {
+                toggle_cols.push(None);
+            }
+            tree::RowHint::None | tree::RowHint::TogglePreview => {
+                let adjusted = if let (Some((c0, c1)), Some(suffix)) = (cols, &args_more_suffix) {
+                    if row.segments.last().is_some_and(|s| s.text == *suffix) {
+                        let suffix_w =
+                            u16::try_from(unicode_width::UnicodeWidthStr::width(suffix.as_str()))
+                                .unwrap_or(0);
+                        let trimmed_end = c1.saturating_sub(suffix_w);
+                        (trimmed_end > c0).then_some((c0, trimmed_end))
+                    } else {
+                        Some((c0, c1))
+                    }
+                } else {
+                    cols
+                };
+                toggle_cols.push(adjusted);
+            }
+        }
+    }
+    BodyGeometry {
+        toggle_cols,
+        more_row,
+    }
 }
 
 /// 绘制 MCP 卡片；推进行数必须与 [`rows`] 严格相等。

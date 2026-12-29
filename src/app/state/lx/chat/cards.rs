@@ -12,6 +12,13 @@ pub enum CardTarget {
         call_id: String,
         section: CardSection,
     },
+    /// 工具卡片结果续页（点击 `… N more lines` 仅追加下一批，绝不关闭卡片）。
+    ToolMore {
+        message_id: String,
+        call_id: String,
+        section: CardSection,
+        expected_shown: usize,
+    },
     /// 思考块（按时间线步骤下标定位，与 [`super::LxChat::reasoning_expanded`] 同口径）。
     Thinking {
         message_index: usize,

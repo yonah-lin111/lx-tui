@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use crate::chat::tools::web_search::{DEFAULT_NUM_RESULTS, SearchDepth};
 
-/// 结果区保留的最大行数（更长的部分只计数，展开也补不回来）。
-const RESULT_LINES: usize = 40;
+/// 结果区单页行数（首批保留与每次点击 `more lines` 追加的步长）。
+pub const RESULT_PAGE_SIZE: usize = 40;
 
 /// 结果单行保留的最大字符数（超限截断并补 `…`；与渲染层取样上限共用）。
 pub const MAX_RESULT_LINE_CHARS: usize = 8_000;
@@ -107,10 +107,10 @@ impl WebSearchDetailView {
         view.result = content_lines
             .iter()
             .copied()
-            .take(RESULT_LINES)
+            .take(RESULT_PAGE_SIZE)
             .map(result_line)
             .collect();
-        view.result_more = content_lines.len().saturating_sub(RESULT_LINES);
+        view.result_more = content_lines.len().saturating_sub(RESULT_PAGE_SIZE);
         view.duration_ms = value.get("duration_ms").and_then(Value::as_u64);
         view.truncated = value
             .get("truncated")
@@ -128,6 +128,51 @@ impl WebSearchDetailView {
     /// 搜索深度是否为默认档（`auto`）。
     pub fn search_type_is_default(&self) -> bool {
         self.search_type == SearchDepth::default().as_str()
+    }
+
+    /// 从已落库 `result_json` 追加下一页结果行；无法再追加时转为静态截断态。
+    pub fn expand_result_page(&mut self, result_json: Option<&str>) -> bool {
+        let Some(raw) = result_json else {
+            if self.result_more > 0 {
+                self.result_more = 0;
+                self.truncated = true;
+                return true;
+            }
+            return false;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
+            if self.result_more > 0 {
+                self.result_more = 0;
+                self.truncated = true;
+                return true;
+            }
+            return false;
+        };
+        let text = value.get("text").and_then(Value::as_str).unwrap_or("");
+        let filtered: Vec<&str> = text
+            .lines()
+            .filter(|line| !is_truncation_marker_line(line))
+            .collect();
+        let shown = self.result.len();
+        if filtered.len() <= shown {
+            let changed = self.result_more > 0 || !self.truncated;
+            self.result_more = 0;
+            self.truncated = true;
+            return changed;
+        }
+        let next = filtered.len().min(shown.saturating_add(RESULT_PAGE_SIZE));
+        self.result = filtered[..next].iter().copied().map(result_line).collect();
+        self.result_more = filtered.len().saturating_sub(next);
+        true
+    }
+
+    /// 收起结果区时将分页窗口归零回首批 [`RESULT_PAGE_SIZE`] 行。
+    pub fn reset_result_window(&mut self) {
+        if self.result.len() > RESULT_PAGE_SIZE {
+            let dropped = self.result.len() - RESULT_PAGE_SIZE;
+            self.result.truncate(RESULT_PAGE_SIZE);
+            self.result_more = self.result_more.saturating_add(dropped);
+        }
     }
 
     /// 结果条数是否为默认值。

@@ -114,6 +114,10 @@ pub(crate) enum BlockSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CardSpanKind {
     Tool(CardSection),
+    ToolMore {
+        section: CardSection,
+        expected_shown: usize,
+    },
     ToolHooks,
 }
 

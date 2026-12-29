@@ -66,7 +66,7 @@ fn from_parts_caps_the_result_window_and_counts_the_rest() {
         .join("\n");
     let result_json = serde_json::json!({"tool": "web_search", "text": text}).to_string();
     let view = WebSearchDetailView::from_parts(Some(&result_json), "{}").expect("result");
-    assert_eq!(view.result.len(), RESULT_LINES);
+    assert_eq!(view.result.len(), RESULT_PAGE_SIZE);
     assert_eq!(view.result_more, 5);
     assert!(view.queries.is_empty());
 }

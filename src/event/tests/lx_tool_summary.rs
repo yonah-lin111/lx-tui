@@ -281,6 +281,7 @@ fn mcp_step(position: i64, call_id: &str, qual: &str, server: &str) -> Assistant
         arguments_more: 0,
         result: vec!["ok".into()],
         result_more: 0,
+        result_truncated: false,
         images: Vec::new(),
         images_omitted: 0,
         duration_ms: Some(12),

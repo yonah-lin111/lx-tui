@@ -82,6 +82,8 @@ pub(super) fn tool_signature(
             hash_lines(hash, &view.arguments);
             hash_lines(hash, &view.result);
             hash.write_usize(view.result_more);
+            hash.write_u8(u8::from(view.result_truncated));
+            hash.write_u8(u8::from(call.result_json.is_some()));
             hash.write_usize(view.arguments_more);
             hash.write_usize(
                 view.duration_ms
@@ -226,6 +228,7 @@ pub(super) fn tool_signature(
             hash.write_usize(view.result_more);
             hash.write_u64(view.duration_ms.unwrap_or(u64::MAX));
             hash.write_u8(u8::from(view.truncated));
+            hash.write_u8(u8::from(call.result_json.is_some()));
             hash.write_usize(view.queries.len());
             for query in &view.queries {
                 hash.write_str(query);

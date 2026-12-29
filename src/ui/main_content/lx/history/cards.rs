@@ -15,6 +15,13 @@ pub enum CardKind {
         section: CardSection,
         expanded: bool,
     },
+    /// 工具卡片结果续页提示行（仅追加下一批，不折叠卡片）。
+    ToolMore {
+        message_id: String,
+        call_id: String,
+        section: CardSection,
+        expected_shown: usize,
+    },
     Thinking {
         message_index: usize,
         step_index: usize,

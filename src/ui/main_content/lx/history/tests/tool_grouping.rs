@@ -806,6 +806,7 @@ fn adjacent_mcp_calls_merge_into_one_identity_group() {
                     arguments_more: 0,
                     result: vec![result.into()],
                     result_more: 0,
+                    result_truncated: false,
                     images: Vec::new(),
                     images_omitted: 0,
                     duration_ms: Some(duration_ms),

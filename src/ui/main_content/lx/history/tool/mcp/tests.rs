@@ -18,6 +18,7 @@ fn view() -> McpDetailView {
         arguments_more: 0,
         result: vec!["created `#42`".into()],
         result_more: 0,
+        result_truncated: false,
         images: vec![McpImageView {
             path: "/tmp/tool.png".into(),
             mime: "image/png".into(),
@@ -333,6 +334,15 @@ fn mcp_card_expands_args_and_muted_result_and_registers_click_region() {
     let mut v = view();
     v.arguments_more = 3;
     v.result_more = 4;
+    call.result_json = Some(
+        serde_json::json!({
+            "kind": "mcp",
+            "server": "github",
+            "tool": "create_issue",
+            "text": "created `#42`\nl2\nl3\nl4\nl5",
+        })
+        .to_string(),
+    );
     call.detail = Some(Box::new(ToolDetailView::Mcp(v.clone())));
 
     let collapsed = Folds::default();
@@ -393,6 +403,7 @@ fn mcp_card_expands_args_and_muted_result_and_registers_click_region() {
         arguments_more: 0,
         result: Vec::new(),
         result_more: 0,
+        result_truncated: false,
         images: Vec::new(),
         images_omitted: 0,
         duration_ms: Some(12),
@@ -486,7 +497,7 @@ fn group_body_is_one_line_when_collapsed_and_nests_children_when_expanded() {
         "展开后多行条目在合并组内触发智能 │ 分隔"
     );
     assert_eq!(
-        body_cols(&call, &view, 80, true, true, false).len(),
+        body_geometry(&call, &view, 80, true, true, false).toggle_cols.len(),
         lines.len()
     );
 }
@@ -601,4 +612,70 @@ fn grouped_mcp_mixed_status_colors_only_failed_and_interrupted_items_and_keeps_c
         "interrupted item text must be yellow"
     );
     assert!(lines[3].contains("gamma / create_issue — user aborted"));
+}
+
+#[test]
+fn mcp_more_lines_paginates_20_40_45_without_closing_and_handles_missing_source() {
+    let text = (1..=45)
+        .map(|i| format!("row {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let raw = serde_json::json!({
+        "kind": "mcp",
+        "server": "github",
+        "tool": "list",
+        "text": text,
+    })
+    .to_string();
+    let mut view = McpDetailView::from_parts(Some(&raw), "{}").expect("mcp view");
+    assert_eq!(view.result.len(), 20);
+    assert_eq!(view.result_more, 25);
+
+    let mut c = call(ToolStatus::Completed, None);
+    c.call_id = "mcp-page".into();
+    c.result_json = Some(raw.clone());
+    c.detail = Some(Box::new(ToolDetailView::Mcp(view.clone())));
+
+    let expanded = Folds {
+        body: true,
+        output: false,
+    };
+    let total = rows(&c, &view, 80, expanded);
+    let regions = super::super::card_regions(&c, 80, expanded, total);
+    let more_region = regions
+        .iter()
+        .find(|r| r.more_expected_shown == Some(20))
+        .expect("must emit dedicated ToolMore region for … 25 more lines");
+    assert_eq!(more_region.section, crate::app::state::CardSection::Body);
+    // 普通 toggle 区域必须把续页行排除（对应行 col 为 None），避免点击续页误关卡片。
+    let toggle_region = regions
+        .iter()
+        .find(|r| r.more_expected_shown.is_none())
+        .expect("toggle region");
+    if let crate::ui::main_content::lx::history::CardCols::Text(cols) = &toggle_region.cols {
+        assert_eq!(cols[more_region.card.offset], None);
+    }
+
+    // 模拟点击续页：20 -> 40 -> 45；收起后窗口归零回 20。
+    assert!(view.expand_result_page(Some(&raw)));
+    assert_eq!(view.result.len(), 40);
+    assert_eq!(view.result_more, 5);
+    assert!(view.expand_result_page(Some(&raw)));
+    assert_eq!(view.result.len(), 45);
+    assert_eq!(view.result_more, 0);
+    view.reset_result_window();
+    assert_eq!(view.result.len(), 20);
+    assert_eq!(view.result_more, 25);
+
+    // 缺少 result_json 的旧记录：显示静态不可点击的 [truncated]，绝不产出 ToolMore。
+    c.result_json = None;
+    c.detail = Some(Box::new(ToolDetailView::Mcp(view.clone())));
+    let total_no_src = rows(&c, &view, 80, expanded);
+    let regions_no_src = super::super::card_regions(&c, 80, expanded, total_no_src);
+    assert!(
+        regions_no_src
+            .iter()
+            .all(|r| r.more_expected_shown.is_none()),
+        "无落库原文不得产出可点 ToolMore"
+    );
 }

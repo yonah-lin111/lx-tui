@@ -30,8 +30,10 @@ pub(super) struct WebSearchLayout {
     pub(super) result_rows: usize,
     /// 查询块逐行文字列区间（只含查询行）。
     pub(super) queries_cols: Vec<Option<(u16, u16)>>,
-    /// 结果块逐行文字列区间（只含结果行）。
+    /// 结果块逐行文字列区间（只含结果行，不含续页/截断提示行）。
     pub(super) result_cols: Vec<Option<(u16, u16)>>,
+    /// 相对结果块首行的 `… N more lines` 续页提示行位置与文字列区间。
+    pub(super) result_more_row: Option<(usize, (u16, u16))>,
     pub(super) queries_expandable: bool,
     pub(super) result_expandable: bool,
 }
@@ -159,6 +161,7 @@ fn sanitize_result_line(line: &str) -> String {
 }
 
 fn result_section(
+    call: &ToolCallView,
     view: &WebSearchDetailView,
     width: u16,
     expanded: bool,
@@ -189,13 +192,17 @@ fn result_section(
     if lines.is_empty() {
         return None;
     }
+    let can_paginate = call.result_json.is_some();
+    let omitted = if can_paginate { view.result_more } else { 0 };
+    let truncated = view.truncated || (!can_paginate && view.result_more > 0);
     Some(
         Section::new(
             vec![Node::block(lines)],
             (!expanded).then(|| Preview::head(BLOCK_PREVIEW_ROWS)),
         )
-        .with_omitted(view.result_more)
-        .with_truncated(view.truncated),
+        .with_omitted(omitted)
+        .with_truncated(truncated)
+        .with_paginate_more(true),
     )
 }
 
@@ -219,7 +226,7 @@ pub(super) fn layout_with_group(
 ) -> WebSearchLayout {
     let folded_queries = queries_section(call, view, width, false);
     let nested_result = in_group && folded_queries.is_some();
-    let folded_result = result_section(view, width, false, nested_result);
+    let folded_result = result_section(call, view, width, false, nested_result);
     let queries_expandable = folded_queries.as_ref().is_some_and(|section| {
         let l = if nested_result && folded_result.is_some() {
             tree::layout_in_group(std::slice::from_ref(section), width, 1)
@@ -237,7 +244,7 @@ pub(super) fn layout_with_group(
         l.hidden > 0
     });
     let mut queries = queries_section(call, view, width, folds.body);
-    let result = result_section(view, width, folds.output, nested_result);
+    let result = result_section(call, view, width, folds.output, nested_result);
     if in_group && queries.is_none() && result.is_none() {
         queries = Some(Section::fixed(vec![Node::text(
             text::tool_status_label(call.status),
@@ -260,13 +267,28 @@ pub(super) fn layout_with_group(
     let mut queries_cols = Vec::new();
     let mut result_rows = 0usize;
     let mut result_cols = Vec::new();
+    let mut result_more_row = None;
     for (row, cols) in layout.rows.iter().zip(all_cols) {
         if has_queries && row.node_index() == Some(0) {
             queries_rows += 1;
             queries_cols.push(cols);
         } else {
+            let local_idx = result_rows;
             result_rows += 1;
-            result_cols.push(cols);
+            match row.hint() {
+                tree::RowHint::MoreResult => {
+                    result_cols.push(None);
+                    if let Some(c) = cols {
+                        result_more_row = Some((local_idx, c));
+                    }
+                }
+                tree::RowHint::Truncated => {
+                    result_cols.push(None);
+                }
+                tree::RowHint::None | tree::RowHint::TogglePreview => {
+                    result_cols.push(cols);
+                }
+            }
         }
     }
     WebSearchLayout {
@@ -275,6 +297,7 @@ pub(super) fn layout_with_group(
         result_rows,
         queries_cols,
         result_cols,
+        result_more_row,
         queries_expandable,
         result_expandable,
     }

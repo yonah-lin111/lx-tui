@@ -1035,6 +1035,17 @@ fn target_of(kind: &history::CardKind, anchor: (u16, u16)) -> CardTarget {
             call_id: call_id.clone(),
             section: *section,
         },
+        history::CardKind::ToolMore {
+            message_id,
+            call_id,
+            section,
+            expected_shown,
+        } => CardTarget::ToolMore {
+            message_id: message_id.clone(),
+            call_id: call_id.clone(),
+            section: *section,
+            expected_shown: *expected_shown,
+        },
         history::CardKind::Thinking {
             message_index,
             step_index,

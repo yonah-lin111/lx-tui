@@ -382,7 +382,13 @@ fn legacy(
             .into_iter()
             .map(|region| CardSpan {
                 call: 0,
-                kind: CardSpanKind::Tool(region.section),
+                kind: match region.more_expected_shown {
+                    Some(expected_shown) => CardSpanKind::ToolMore {
+                        section: region.section,
+                        expected_shown,
+                    },
+                    None => CardSpanKind::Tool(region.section),
+                },
                 expanded: folds.of(region.section),
                 offset: region.card.offset,
                 rows: region.card.rows,
@@ -1087,7 +1093,13 @@ impl Builder<'_> {
                             .into_iter()
                             .map(|region| CardSpan {
                                 call: 0,
-                                kind: CardSpanKind::Tool(region.section),
+                                kind: match region.more_expected_shown {
+                                    Some(expected_shown) => CardSpanKind::ToolMore {
+                                        section: region.section,
+                                        expected_shown,
+                                    },
+                                    None => CardSpanKind::Tool(region.section),
+                                },
                                 expanded: folds.of(region.section),
                                 offset: region.card.offset,
                                 rows: region.card.rows,
@@ -1238,6 +1250,15 @@ impl Builder<'_> {
                     call_id: call.call_id.clone(),
                     section,
                     expanded: span.expanded,
+                },
+                CardSpanKind::ToolMore {
+                    section,
+                    expected_shown,
+                } => CardKind::ToolMore {
+                    message_id: message.id.clone(),
+                    call_id: call.call_id.clone(),
+                    section,
+                    expected_shown,
                 },
                 CardSpanKind::ToolHooks => CardKind::ToolHooks {
                     call_id: call.call_id.clone(),

@@ -4,6 +4,9 @@
 
 use serde_json::Value;
 
+/// MCP 结果正文单页行数（首批展示与每次点击 `more lines` 追加的步长）。
+pub const RESULT_PAGE_SIZE: usize = 20;
+
 /// MCP 工具结果里的已归档图片（只展示元数据，不读字节）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpImageView {
@@ -23,9 +26,11 @@ pub struct McpDetailView {
     /// 格式化后的参数行（最多 20 行）。
     pub arguments: Vec<String>,
     pub arguments_more: usize,
-    /// 结果文本行（最多 20 行）。
+    /// 结果文本行（按 [`RESULT_PAGE_SIZE`] 分页展开）。
     pub result: Vec<String>,
     pub result_more: usize,
+    /// 上游结果是否已被截断（含截断标记行或已无更多落库文本）。
+    pub result_truncated: bool,
     pub images: Vec<McpImageView>,
     pub images_omitted: usize,
     /// 调用耗时（毫秒）；旧记录可能缺失。
@@ -70,6 +75,7 @@ impl McpDetailView {
             arguments_more: argument_more(arguments_json),
             result: Vec::new(),
             result_more: 0,
+            result_truncated: false,
             images: Vec::new(),
             images_omitted: 0,
             duration_ms: None,
@@ -118,8 +124,13 @@ impl McpDetailView {
             summary: argument_summary_of(arguments_json),
             arguments: argument_lines(arguments_json),
             arguments_more: argument_more(arguments_json),
-            result: text_lines(text),
-            result_more: text_more(text),
+            result: text_lines_limit(text, RESULT_PAGE_SIZE),
+            result_more: text_more_after(text, RESULT_PAGE_SIZE),
+            result_truncated: has_truncation_marker(text)
+                || value
+                    .get("truncated")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             images,
             images_omitted: value
                 .get("images_omitted")
@@ -137,8 +148,9 @@ impl McpDetailView {
             summary: argument_summary_of(arguments_json),
             arguments: argument_lines(arguments_json),
             arguments_more: argument_more(arguments_json),
-            result: text_lines(&result.text),
-            result_more: text_more(&result.text),
+            result: text_lines_limit(&result.text, RESULT_PAGE_SIZE),
+            result_more: text_more_after(&result.text, RESULT_PAGE_SIZE),
+            result_truncated: has_truncation_marker(&result.text),
             images: result
                 .images
                 .iter()
@@ -157,6 +169,59 @@ impl McpDetailView {
     /// 折叠标题里的参数摘要。
     pub fn argument_summary(&self) -> Option<String> {
         self.summary.clone()
+    }
+
+    /// 从已落库 `result_json` 追加下一页结果行；无法再追加时转为静态截断态，绝不产生无限 `more`。
+    pub fn expand_result_page(&mut self, result_json: Option<&str>) -> bool {
+        let Some(raw) = result_json else {
+            if self.result_more > 0 {
+                self.result_more = 0;
+                self.result_truncated = true;
+                return true;
+            }
+            return false;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
+            if self.result_more > 0 {
+                self.result_more = 0;
+                self.result_truncated = true;
+                return true;
+            }
+            return false;
+        };
+        let text = value.get("text").and_then(Value::as_str).unwrap_or("");
+        let filtered: Vec<&str> = text
+            .lines()
+            .filter(|line| !is_truncation_marker_line(line))
+            .collect();
+        let shown = self.result.len();
+        if filtered.len() <= shown {
+            let changed = self.result_more > 0 || !self.result_truncated;
+            self.result_more = 0;
+            self.result_truncated = true;
+            return changed;
+        }
+        let next = filtered.len().min(shown.saturating_add(RESULT_PAGE_SIZE));
+        self.result = filtered[..next].iter().map(|s| (*s).to_string()).collect();
+        self.result_more = filtered.len().saturating_sub(next);
+        if has_truncation_marker(text)
+            || value
+                .get("truncated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        {
+            self.result_truncated = true;
+        }
+        true
+    }
+
+    /// 收起卡片时将分页窗口归零回首批 [`RESULT_PAGE_SIZE`] 行。
+    pub fn reset_result_window(&mut self) {
+        if self.result.len() > RESULT_PAGE_SIZE {
+            let dropped = self.result.len() - RESULT_PAGE_SIZE;
+            self.result.truncate(RESULT_PAGE_SIZE);
+            self.result_more = self.result_more.saturating_add(dropped);
+        }
     }
 }
 
@@ -203,17 +268,21 @@ fn is_truncation_marker_line(line: &str) -> bool {
         || (trimmed.starts_with("[truncated at ") && trimmed.ends_with(" bytes]"))
 }
 
-fn text_lines(text: &str) -> Vec<String> {
+fn has_truncation_marker(text: &str) -> bool {
+    text.lines().any(is_truncation_marker_line)
+}
+
+fn text_lines_limit(text: &str, limit: usize) -> Vec<String> {
     text.lines()
         .filter(|line| !is_truncation_marker_line(line))
-        .take(20)
+        .take(limit)
         .map(str::to_string)
         .collect()
 }
 
-fn text_more(text: &str) -> usize {
+fn text_more_after(text: &str, limit: usize) -> usize {
     text.lines()
         .filter(|line| !is_truncation_marker_line(line))
         .count()
-        .saturating_sub(20)
+        .saturating_sub(limit)
 }

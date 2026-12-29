@@ -77,6 +77,15 @@ impl Node {
     }
 }
 
+/// 提示行语义：区分折叠预览提示、逻辑续页提示与不可点击的静态截断说明。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowHint {
+    None,
+    TogglePreview,
+    MoreResult,
+    Truncated,
+}
+
 /// 卡片里一个可独立折叠的块。
 #[derive(Debug, Clone)]
 pub(crate) struct Section {
@@ -85,8 +94,10 @@ pub(crate) struct Section {
     pub(crate) preview: Option<Preview>,
     /// 视图保留窗口之外已省略的逻辑行数（如 `web_search` / `mcp` 的 `result_more`）。
     pub(crate) omitted_lines: usize,
-    /// 该块内容在执行阶段是否已被截断（用于在 `… N more lines` 后追加 `[truncated]`）。
+    /// 该块内容在执行阶段是否已被截断（用于在 `… N more lines` 后追加 `[truncated]`，或单独展示不可点说明）。
     pub(crate) truncated: bool,
+    /// 是否将 `section_hidden`（预览物理行）与 `omitted_lines`（逻辑续页行）分开展示。
+    pub(crate) paginate_more: bool,
 }
 
 impl Section {
@@ -96,6 +107,7 @@ impl Section {
             preview,
             omitted_lines: 0,
             truncated: false,
+            paginate_more: false,
         }
     }
 
@@ -106,10 +118,11 @@ impl Section {
             preview: None,
             omitted_lines: 0,
             truncated: false,
+            paginate_more: false,
         }
     }
 
-    /// 标记视图窗口之外额外省略的行数（折叠态与 `section_hidden` 累加，展开态单独展示）。
+    /// 标记视图窗口之外额外省略的行数（普通块累加；`paginate_more` 块在展开态单独展示续页）。
     pub(crate) fn with_omitted(mut self, omitted_lines: usize) -> Self {
         self.omitted_lines = omitted_lines;
         self
@@ -118,6 +131,12 @@ impl Section {
     /// 标记该块在执行阶段被截断。
     pub(crate) fn with_truncated(mut self, truncated: bool) -> Self {
         self.truncated = truncated;
+        self
+    }
+
+    /// 开启分页模式：预览折叠优先展示物理隐藏行数，展开后按 `omitted_lines` / `truncated` 区分续页与静态截断。
+    pub(crate) fn with_paginate_more(mut self, paginate_more: bool) -> Self {
+        self.paginate_more = paginate_more;
         self
     }
 }
@@ -132,12 +151,19 @@ pub(crate) struct Row {
     node: Option<usize>,
     /// 是否该节点的**首个**物理行（决定 `├─`/`└─`；续行只能 `│`/空白）。
     first: bool,
+    /// 提示行语义（普通正文为 `RowHint::None`）。
+    hint: RowHint,
 }
 
 impl Row {
     /// 当前行所属逻辑节点下标（提示行/分隔行为 `None`）。
     pub(super) fn node_index(&self) -> Option<usize> {
         self.node
+    }
+
+    /// 当前行的提示语义。
+    pub(crate) fn hint(&self) -> RowHint {
+        self.hint
     }
 
     /// 合并组内相邻调用之间的竖线分隔行（`  │  `）。
@@ -148,6 +174,7 @@ impl Row {
             segments: Vec::new(),
             node: None,
             first: false,
+            hint: RowHint::None,
         }
     }
 
@@ -349,37 +376,86 @@ fn layout_with_roots(sections: &[Section], width: u16, root_nodes: Option<usize>
                 segments: line.segments.clone(),
                 node: Some(line.node),
                 first,
+                hint: RowHint::None,
             });
         }
-        let total_omitted = section_hidden.saturating_add(section.omitted_lines);
-        if total_omitted > 0 {
-            let hint_body = last_visible.map_or(root_body, node_width);
-            let base_hint = text::agent::file_diff_more_lines(total_omitted);
-            let hint = if section.truncated {
-                let with_trunc = format!("{base_hint} {}", text::agent::INLINE_TRUNCATED);
-                if unicode_width::UnicodeWidthStr::width(with_trunc.as_str()) <= hint_body {
-                    Some(with_trunc)
-                } else if unicode_width::UnicodeWidthStr::width(base_hint.as_str()) <= hint_body {
+        let hint_body = last_visible.map_or(root_body, node_width);
+        let hint_entry: Option<(String, RowHint)> = if section.paginate_more {
+            if section_hidden > 0 {
+                let base_hint = text::agent::file_diff_more_lines(section_hidden);
+                let text = if section.truncated {
+                    let with_trunc = format!("{base_hint} {}", text::agent::INLINE_TRUNCATED);
+                    if UnicodeWidthStr::width(with_trunc.as_str()) <= hint_body {
+                        Some(with_trunc)
+                    } else if UnicodeWidthStr::width(base_hint.as_str()) <= hint_body {
+                        Some(base_hint)
+                    } else {
+                        None
+                    }
+                } else if UnicodeWidthStr::width(base_hint.as_str()) <= hint_body {
                     Some(base_hint)
                 } else {
                     None
-                }
-            } else if unicode_width::UnicodeWidthStr::width(base_hint.as_str()) <= hint_body {
-                Some(base_hint)
+                };
+                text.map(|t| (t, RowHint::TogglePreview))
+            } else if section.omitted_lines > 0 {
+                let base_hint = text::agent::file_diff_more_lines(section.omitted_lines);
+                let text = if section.truncated {
+                    let with_trunc = format!("{base_hint} {}", text::agent::INLINE_TRUNCATED);
+                    if UnicodeWidthStr::width(with_trunc.as_str()) <= hint_body {
+                        Some(with_trunc)
+                    } else if UnicodeWidthStr::width(base_hint.as_str()) <= hint_body {
+                        Some(base_hint)
+                    } else {
+                        None
+                    }
+                } else if UnicodeWidthStr::width(base_hint.as_str()) <= hint_body {
+                    Some(base_hint)
+                } else {
+                    None
+                };
+                text.map(|t| (t, RowHint::MoreResult))
+            } else if section.truncated {
+                let trunc = text::agent::INLINE_TRUNCATED.to_string();
+                (UnicodeWidthStr::width(trunc.as_str()) <= hint_body)
+                    .then_some((trunc, RowHint::Truncated))
             } else {
                 None
-            };
-            if let Some(hint) = hint {
-                // 提示行是本块最后可见节点的续行：仍用空白列，不再单独画一个
-                // `└─`，否则长输出里每个折叠块都多一个收口符。
-                rows.push(Row {
-                    prefix: "",
-                    prefix_style: None,
-                    segments: vec![Segment::new(hint, style::fold_hint())],
-                    node: last_visible,
-                    first: false,
-                });
             }
+        } else {
+            let total_omitted = section_hidden.saturating_add(section.omitted_lines);
+            if total_omitted > 0 {
+                let base_hint = text::agent::file_diff_more_lines(total_omitted);
+                let text = if section.truncated {
+                    let with_trunc = format!("{base_hint} {}", text::agent::INLINE_TRUNCATED);
+                    if UnicodeWidthStr::width(with_trunc.as_str()) <= hint_body {
+                        Some(with_trunc)
+                    } else if UnicodeWidthStr::width(base_hint.as_str()) <= hint_body {
+                        Some(base_hint)
+                    } else {
+                        None
+                    }
+                } else if UnicodeWidthStr::width(base_hint.as_str()) <= hint_body {
+                    Some(base_hint)
+                } else {
+                    None
+                };
+                text.map(|t| (t, RowHint::TogglePreview))
+            } else {
+                None
+            }
+        };
+        if let Some((hint_text, hint_kind)) = hint_entry {
+            // 提示行是本块最后可见节点的续行：仍用空白列，不再单独画一个
+            // `└─`，否则长输出里每个折叠块都多一个收口符。
+            rows.push(Row {
+                prefix: "",
+                prefix_style: None,
+                segments: vec![Segment::new(hint_text, style::fold_hint())],
+                node: last_visible,
+                first: false,
+                hint: hint_kind,
+            });
         }
     }
 

@@ -236,6 +236,14 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
             run.chat.toggle_section(&message_id, &call_id, section);
             true
         }
+        CardTarget::ToolMore {
+            message_id,
+            call_id,
+            section,
+            expected_shown,
+        } => run
+            .chat
+            .expand_tool_more(&message_id, &call_id, section, expected_shown),
         CardTarget::Thinking {
             message_index,
             step_index,

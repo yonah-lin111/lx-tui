@@ -761,7 +761,7 @@ impl LxChat {
         self.section_is_expanded(message_id, slot, CardSection::Body)
     }
 
-    /// 切换卡片某区域的展开状态，返回新状态。
+    /// 切换卡片某区域的展开状态，返回新状态；收起 MCP/Web 结果区时将分页窗口归零。
     pub fn toggle_section(&mut self, message_id: &str, slot: &str, section: CardSection) -> bool {
         let next = !self.section_is_expanded(message_id, slot, section);
         if let Some(existing) = self
@@ -772,11 +772,65 @@ impl LxChat {
             })
         {
             existing.3 = next;
-            return next;
+        } else {
+            self.detail_expanded
+                .push((message_id.to_string(), slot.to_string(), section, next));
         }
-        self.detail_expanded
-            .push((message_id.to_string(), slot.to_string(), section, next));
+        if !next {
+            self.reset_tool_result_window(message_id, slot, section);
+        }
         next
+    }
+
+    /// 点击工具卡片 `… N more lines` 续页提示行：按当前页长校验后从已落库 `result_json` 追加下一批，绝不关闭卡片。
+    pub fn expand_tool_more(
+        &mut self,
+        message_id: &str,
+        call_id: &str,
+        section: CardSection,
+        expected_shown: usize,
+    ) -> bool {
+        let body_expanded = self.section_is_expanded(message_id, call_id, CardSection::Body);
+        let Some(message) = self.messages.iter_mut().find(|m| m.id == message_id) else {
+            return false;
+        };
+        let Some(call) = message.tool_mut(call_id) else {
+            return false;
+        };
+        let raw = call.result_json.clone();
+        match call.detail.as_deref_mut() {
+            Some(super::ToolDetailView::Mcp(view))
+                if section == CardSection::Body
+                    && body_expanded
+                    && view.result.len() == expected_shown =>
+            {
+                view.expand_result_page(raw.as_deref())
+            }
+            Some(super::ToolDetailView::WebSearch(view))
+                if section == CardSection::Output && view.result.len() == expected_shown =>
+            {
+                view.expand_result_page(raw.as_deref())
+            }
+            _ => false,
+        }
+    }
+
+    fn reset_tool_result_window(&mut self, message_id: &str, call_id: &str, section: CardSection) {
+        let Some(message) = self.messages.iter_mut().find(|m| m.id == message_id) else {
+            return;
+        };
+        let Some(call) = message.tool_mut(call_id) else {
+            return;
+        };
+        match call.detail.as_deref_mut() {
+            Some(super::ToolDetailView::Mcp(view)) if section == CardSection::Body => {
+                view.reset_result_window();
+            }
+            Some(super::ToolDetailView::WebSearch(view)) if section == CardSection::Output => {
+                view.reset_result_window();
+            }
+            _ => {}
+        }
     }
 
     /// 切换卡片主体的展开状态，返回新状态。

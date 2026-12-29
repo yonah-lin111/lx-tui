@@ -696,6 +696,14 @@ pub fn toggle_btw_card(
                 }
                 exists
             }
+            crate::app::state::CardTarget::ToolMore {
+                message_id,
+                call_id,
+                section,
+                expected_shown,
+            } => thread
+                .chat
+                .expand_tool_more(&message_id, &call_id, section, expected_shown),
             crate::app::state::CardTarget::ToolSummary {
                 message_id,
                 anchor_call_id,
