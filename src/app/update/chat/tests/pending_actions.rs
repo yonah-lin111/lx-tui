@@ -703,3 +703,139 @@ fn report_drain_blocked_while_shell_running_or_pending_actions_queued() {
         "队列 Shell 尚在运行时不得抢跑后台报告 drain"
     );
 }
+
+#[test]
+fn manual_compact_defers_model_thinking_permission_and_usage_until_finished() {
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-compact-order".into());
+        target.lx.chat.request = crate::app::state::RequestState::Idle;
+        target.lx.compact.running = Some("op-compact-1".into());
+        target.lx.chat.messages.push(crate::app::state::ChatMessageView {
+            id: "m-1".into(),
+            sequence: 1,
+            kind: "chat".into(),
+            role: "user".into(),
+            status: "complete".into(),
+            turn_index: 0,
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: None,
+        });
+        target.lx.chat.selection = Some(ModelSelection {
+            provider: "p1".into(),
+            model: "m1".into(),
+            variant: None,
+        });
+    }
+    state.effects.clear();
+
+    // 手动 compact 运行中：chat.request 为 Idle，但 model / usage 仍必须入队而不立即生效。
+    assert!(super::super::pending_actions::should_defer_session_action(
+        &state, pane
+    ));
+    assert!(super::super::pending_actions::should_defer_shell_action(
+        &state, pane
+    ));
+    let next_model = ModelSelection {
+        provider: "p1".into(),
+        model: "m1".into(),
+        variant: Some("high".into()),
+    };
+    let models = state.models.clone();
+    super::super::pending_actions::queue_model(&mut state, pane, &models, &next_model);
+    assert!(usage::usage_command(&mut state, pane));
+
+    // compact 未结束前，selection 不变、无提前 SetChatSessionModel/SaveModelChoice、flush 不推进。
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .selection
+            .as_ref()
+            .and_then(|s| s.variant.as_deref()),
+        None
+    );
+    assert!(!state.effects.iter().any(|e| matches!(
+        e,
+        Effect::SetChatSessionModel { .. } | Effect::SaveModelChoice { .. }
+    )));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .pending_actions
+            .len(),
+        2
+    );
+    assert!(
+        !super::super::pending_actions::flush_pending_actions(&mut state, pane),
+        "compact 仍在运行时 flush_pending_actions 不得推进"
+    );
+
+    // compact 结束（running 清零）后，flush 按 FIFO 应用模型与 Usage。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .compact
+        .running = None;
+    assert!(super::super::pending_actions::flush_pending_actions(
+        &mut state, pane
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .pending_actions
+            .is_empty()
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .selection
+            .as_ref()
+            .and_then(|s| s.variant.as_deref()),
+        Some("high")
+    );
+}
+
+#[test]
+fn cross_process_compact_lock_blocks_concurrent_holder_and_releases_on_drop() {
+    let sid = format!("sess-compact-lock-{}", std::process::id());
+    let first = crate::platform::try_lock_compact(&sid)
+        .expect("lock 1")
+        .expect("first holder succeeds");
+    assert!(
+        crate::platform::try_lock_compact(&sid)
+            .expect("lock 2")
+            .is_none(),
+        "同一会话 compact 屏障持有期间，另一持有者必须非阻塞返回 None"
+    );
+    drop(first);
+    assert!(
+        crate::platform::try_lock_compact(&sid)
+            .expect("lock 3")
+            .is_some(),
+        "释放后下一次应能重新取得 compact 屏障"
+    );
+}

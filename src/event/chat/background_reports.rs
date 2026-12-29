@@ -33,10 +33,13 @@ pub(crate) struct CollectedBackgroundBatch {
     pub shell_process_ids: Vec<u64>,
 }
 
-/// 父窗格是否空闲且没有排队提交、前台运行中 `!cmd`、待生效动作或用户 pending steer。
+/// 父窗格是否空闲且没有排队提交、前台运行中 `!cmd`、主会话 compact、待生效动作或用户 pending steer。
 pub(crate) fn parent_idle(state: &AppState, pane: PaneId) -> bool {
     state.pane_anywhere(pane).is_some_and(|target| {
         matches!(target.lx.chat.request, RequestState::Idle)
+            && !target.lx.compact.is_running()
+            && target.lx.pending_build_after_compact.is_none()
+            && crate::app::update::compact_owner_pane(state, pane).is_none()
             && target.lx.chat.queue.is_empty()
             && !target.lx.chat.has_running_shell()
             && target.lx.pending_actions.is_empty()

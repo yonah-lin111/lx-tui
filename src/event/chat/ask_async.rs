@@ -30,11 +30,16 @@ pub(crate) fn format_answer_injection(
     format!("<user_answer call_id=\"{call_id}\">{payload}</user_answer>")
 }
 
-/// 判断当前窗格主会话是否空闲（可直接开启合成 turn 注入答案）。
+/// 判断当前窗格主会话是否空闲（可直接开启合成 turn 注入答案；compact 与待生效动作期间不得抢跑）。
 fn session_idle(state: &AppState, pane: PaneId) -> bool {
-    state
-        .pane_anywhere(pane)
-        .is_some_and(|target| matches!(target.lx.chat.request, RequestState::Idle))
+    state.pane_anywhere(pane).is_some_and(|target| {
+        matches!(target.lx.chat.request, RequestState::Idle)
+            && !target.lx.compact.is_running()
+            && target.lx.pending_build_after_compact.is_none()
+            && crate::app::update::compact_owner_pane(state, pane).is_none()
+            && !target.lx.chat.has_running_shell()
+            && target.lx.pending_actions.is_empty()
+    })
 }
 
 /// 将已消解的异步提问状态（已作答或已取消）同步回填到窗格的待答队列与历史卡片。

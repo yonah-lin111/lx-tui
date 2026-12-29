@@ -56,6 +56,14 @@ pub fn try_lock_session(session_id: &str) -> io::Result<Option<FileGuard>> {
     try_lock_named("sessions", session_id)
 }
 
+/// 非阻塞取得某会话的手动 compact 跨进程屏障；拿不到返回 None。
+///
+/// 与普通会话执行权分门存放于 `locks/compact/`，用于阻止其他进程在主压缩期间插队写入
+/// 模型切换、权限切换、后台汇报或新轮次，同时不误挡本进程合法的正常轮内短写。
+pub fn try_lock_compact(session_id: &str) -> io::Result<Option<FileGuard>> {
+    try_lock_named("compact", session_id)
+}
+
 /// 尝试在指定路径上非阻塞取得文件锁；已由其他进程持有时返回 `Ok(None)`。
 pub fn try_lock_at_path(path: &Path) -> io::Result<Option<FileGuard>> {
     if let Some(parent) = path.parent() {

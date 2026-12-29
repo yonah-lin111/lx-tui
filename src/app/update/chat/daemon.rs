@@ -1243,6 +1243,9 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 let take_back_waiting = state
                     .pane_anywhere(pane)
                     .is_some_and(|t| t.lx.chat.pending_take_back.is_some());
+                if !take_back_dispatched && !take_back_waiting {
+                    super::pending_actions::flush_pending_actions(state, pane);
+                }
                 let blocked_by_shell = state
                     .pane_anywhere(pane)
                     .is_some_and(|target| target.lx.chat.has_running_shell());

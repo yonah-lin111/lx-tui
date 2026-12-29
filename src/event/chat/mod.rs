@@ -1117,6 +1117,16 @@ pub fn guard_begin_turns(
             .flatten()
             .map(|operation| format!("{} ({})", text::LX_REWIND_RECOVERY_BLOCKED, operation.phase));
         if reason.is_none() {
+            match crate::platform::try_lock_compact(&session_id) {
+                Ok(Some(_compact_free)) => {}
+                Ok(None) => reason = Some(text::LX_CHAT_SESSION_BUSY.to_string()),
+                Err(error) => {
+                    tracing::warn!(%error, "compact guard unavailable");
+                    reason = Some(text::LX_CHAT_SESSION_BUSY.to_string());
+                }
+            }
+        }
+        if reason.is_none() {
             match crate::platform::try_lock_session(&session_id) {
                 Ok(Some(guard)) => {
                     streams.pending_guards.insert((pane, generation), guard);

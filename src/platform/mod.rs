@@ -42,7 +42,8 @@ pub use process_group::{
 
 mod lock;
 pub use lock::{
-    FileGuard, PathGuards, lock_paths, try_lock_at_path, try_lock_named, try_lock_session,
+    FileGuard, PathGuards, lock_paths, try_lock_at_path, try_lock_compact, try_lock_named,
+    try_lock_session,
 };
 
 mod process;

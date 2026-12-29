@@ -26,19 +26,37 @@ fn show_pane_toast(state: &mut AppState, pane: PaneId, message: impl Into<String
     );
 }
 
-/// 判断当前窗格是否处于主会话本地流式忙碌期（`Model` / `Permission` / `Usage`）。
+/// 查找与 `pane` 绑定同一 `session_id` 且当前正在运行主会话 compact 的拥有窗格。
+pub(crate) fn compact_owner_pane(state: &AppState, pane: PaneId) -> Option<PaneId> {
+    let target = state.pane_anywhere(pane)?;
+    if target.lx.compact.is_running() {
+        return Some(pane);
+    }
+    let sid = target.lx.chat.session_id.as_deref()?;
+    state.all_lx_pane_ids().into_iter().find(|&other| {
+        state.pane_anywhere(other).is_some_and(|p| {
+            p.lx.chat.session_id.as_deref() == Some(sid) && p.lx.compact.is_running()
+        })
+    })
+}
+
+/// 判断当前窗格是否处于主会话本地流式忙碌期或主会话 compact 运行期（`Model` / `Permission` / `Usage`）。
 ///
 /// 首轮 `Committing` 阶段虽尚未回填消息，但 `BeginChatTurn` 已冻结模型与权限，
-/// 仍必须延迟入队以免前后端状态分裂。
+/// 仍必须延迟入队以免前后端状态分裂；主会话 `/compact` 期间同样延迟入队，防止切换卡抢跑检查点。
 pub(crate) fn should_defer_session_action(state: &AppState, pane: PaneId) -> bool {
     state.pane_anywhere(pane).is_some_and(|target| {
-        !target.lx.web_only
-            && target.lx.entry.uses_local_chat()
-            && target
-                .lx
-                .chat
-                .request
-                .is_busy_for_session(target.lx.chat.session_id.as_deref())
+        if target.lx.web_only || !target.lx.entry.uses_local_chat() {
+            return false;
+        }
+        if compact_owner_pane(state, pane).is_some() {
+            return true;
+        }
+        target
+            .lx
+            .chat
+            .request
+            .is_busy_for_session(target.lx.chat.session_id.as_deref())
             && (!target.lx.chat.messages.is_empty()
                 || matches!(
                     target.lx.chat.request,
@@ -47,10 +65,12 @@ pub(crate) fn should_defer_session_action(state: &AppState, pane: PaneId) -> boo
     })
 }
 
-/// 判断当前窗格是否应把 `!cmd` 纳入待生效队列（本地会话且主请求忙碌，不要求已有消息）。
+/// 判断当前窗格是否应把 `!cmd` 纳入待生效队列（本地会话且主请求忙碌或正在主会话 compact）。
 pub(crate) fn should_defer_shell_action(state: &AppState, pane: PaneId) -> bool {
     state.pane_anywhere(pane).is_some_and(|target| {
-        !target.lx.web_only && target.lx.entry.uses_local_chat() && target.lx.chat.request.is_busy()
+        !target.lx.web_only
+            && target.lx.entry.uses_local_chat()
+            && (target.lx.chat.request.is_busy() || compact_owner_pane(state, pane).is_some())
     })
 }
 
@@ -276,6 +296,7 @@ pub(crate) fn flush_pending_actions(state: &mut AppState, pane: PaneId) -> bool 
         let ready = state.pane_anywhere(pane).is_some_and(|target| {
             !target.lx.chat.request.is_busy()
                 && !target.lx.chat.has_running_shell()
+                && compact_owner_pane(state, pane).is_none()
                 && !target.lx.pending_actions.is_empty()
         });
         if !ready {

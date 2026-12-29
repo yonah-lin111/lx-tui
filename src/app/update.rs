@@ -4,6 +4,7 @@ mod agent_title;
 pub mod agent_worktree;
 mod bind_session;
 mod chat;
+pub(crate) use chat::pending_actions::{compact_owner_pane, flush_pending_actions};
 mod compact_layout;
 mod dialog;
 mod docs;

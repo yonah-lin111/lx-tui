@@ -152,6 +152,21 @@ fn execute_compact_with_hooks(
         reply_failed(sender, &request, "compact requires persistent storage");
         return;
     };
+    let compact_guard = if !request.kind.is_report() {
+        match crate::platform::try_lock_compact(&request.session_id) {
+            Ok(Some(guard)) => Some(guard),
+            Ok(None) => {
+                reply_failed(sender, &request, "session is already compacting");
+                return;
+            }
+            Err(error) => {
+                reply_failed(sender, &request, &format!("compact lock failed: {error}"));
+                return;
+            }
+        }
+    } else {
+        None
+    };
     // 读取增量：上一个 active 检查点之后的可回放完整轮次。
     let messages = match db.load_chat_session(&request.workspace, &request.session_id) {
         Ok(Some(messages)) => messages,
@@ -303,6 +318,7 @@ fn execute_compact_with_hooks(
             )
             .await;
         }
+        drop(compact_guard);
         let _ = sender.send(AppEvent::CompactFinished {
             pane: request.pane,
             session_id: request.session_id.clone(),
@@ -633,55 +649,79 @@ pub fn handle_compact_finished(
                 let revision = db.session_revision(session_id).ok()?;
                 Some((checkpoints, revision))
             });
-            let Some((checkpoints, revision)) = readback else {
-                let done = running
-                    && crate::app::update::on_compact_finished(state, pane, session_id, None);
-                if let Some(pending) = pending_build {
-                    let approved = finalize_pending_build(state, persistence, pane, pending, true);
-                    return done || approved;
-                }
-                return done;
-            };
-            let changed = if running {
-                crate::app::update::on_compact_finished(
-                    state,
-                    pane,
-                    session_id,
-                    Some(checkpoints.clone()),
-                )
-            } else if state
-                .pane_anywhere(pane)
-                .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(session_id))
-            {
-                // 窗格已切回同一会话但没在跑这一次压缩：只刷新列表与 revision。
-                crate::app::update::set_compact_checkpoints(state, pane, &checkpoints)
-            } else {
-                false
-            };
-            sync_revision(state, pane, session_id, revision);
-            // 其他绑定同一会话的窗格同样需要刷新（多窗格共享会话）。
-            let panes = state.all_pane_ids();
-            for other in panes {
-                if other != pane
-                    && state.pane_anywhere(other).is_some_and(|target| {
-                        target.lx.chat.session_id.as_deref() == Some(session_id)
-                    })
+            if let Some((checkpoints, revision)) = readback {
+                let changed = if running {
+                    crate::app::update::on_compact_finished(
+                        state,
+                        pane,
+                        session_id,
+                        Some(checkpoints.clone()),
+                    )
+                } else if state
+                    .pane_anywhere(pane)
+                    .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(session_id))
                 {
-                    crate::app::update::set_compact_checkpoints(state, other, &checkpoints);
-                    sync_revision(state, other, session_id, revision);
+                    // 窗格已切回同一会话但没在跑这一次压缩：只刷新列表与 revision。
+                    crate::app::update::set_compact_checkpoints(state, pane, &checkpoints)
+                } else {
+                    false
+                };
+                sync_revision(state, pane, session_id, revision);
+                // 其他绑定同一会话的窗格同样需要刷新（多窗格共享会话）。
+                let panes = state.all_pane_ids();
+                for other in panes {
+                    if other != pane
+                        && state.pane_anywhere(other).is_some_and(|target| {
+                            target.lx.chat.session_id.as_deref() == Some(session_id)
+                        })
+                    {
+                        crate::app::update::set_compact_checkpoints(state, other, &checkpoints);
+                        sync_revision(state, other, session_id, revision);
+                    }
                 }
+                changed
+            } else {
+                running && crate::app::update::on_compact_finished(state, pane, session_id, None)
             }
-            changed
         }
     };
+    // 本次运行态已解除且检查点/revision 已同步：按 FIFO 推进压缩期间排队的动作。
+    if running {
+        changed |= crate::app::update::flush_pending_actions(state, pane);
+        for other in state.all_lx_pane_ids() {
+            if other != pane
+                && state
+                    .pane_anywhere(other)
+                    .is_some_and(|t| t.lx.chat.session_id.as_deref() == Some(session_id))
+            {
+                changed |= crate::app::update::flush_pending_actions(state, other);
+            }
+        }
+    }
     if let Some(pending) = pending_build {
         match outcome_for_build {
-            CompactOutcome::Committed => {
-                changed |= finalize_pending_build(state, persistence, pane, pending, true);
-            }
-            CompactOutcome::Empty => {
-                // 极短 Plan 会话无增量可压：无损降级为直接切 Build。
-                changed |= finalize_pending_build(state, persistence, pane, pending, false);
+            CompactOutcome::Committed | CompactOutcome::Empty => {
+                let compacted = matches!(outcome_for_build, CompactOutcome::Committed);
+                if !persist_queued_session_writes_before_build(state, persistence, pane, session_id)
+                {
+                    if let Some(draft) = pending.custom_message
+                        && let Some(target) = state.pane_mut_anywhere(pane)
+                        && target.lx.input.trim().is_empty()
+                    {
+                        target.lx.import_full_text(&draft);
+                    }
+                    return true;
+                }
+                if state
+                    .pane_anywhere(pane)
+                    .is_some_and(|t| t.lx.chat.has_running_shell())
+                {
+                    if let Some(target) = state.pane_mut_anywhere(pane) {
+                        target.lx.pending_build_after_compact = Some(pending);
+                    }
+                    return changed;
+                }
+                changed |= finalize_pending_build(state, persistence, pane, pending, compacted);
             }
             CompactOutcome::Failed { .. } => {
                 // 压缩失败：保持 Plan 模式与待审单不丢；若输入框仍空则还原冻结草稿并弹窗格内警告。
@@ -706,6 +746,120 @@ pub fn handle_compact_finished(
         }
     }
     changed
+}
+
+/// 在 `CompactAndBuild` 延续切 Build 前，先把本批排空产生的同会话模型/权限写入真实落库并校验结果。
+/// 任一持久化失败时返回 `false`，阻止以错误模型或权限启动 Build。
+fn persist_queued_session_writes_before_build(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+) -> bool {
+    let Some(db) = persistence.database() else {
+        return true;
+    };
+    let mut deferred = Vec::new();
+    let mut remaining = Vec::with_capacity(state.effects.len());
+    for effect in state.effects.drain(..) {
+        let matches_session = match &effect {
+            Effect::SetChatSessionModel {
+                session_id: sid, ..
+            }
+            | Effect::PersistSandboxMode {
+                session_id: sid, ..
+            } => sid == session_id,
+            _ => false,
+        };
+        if matches_session {
+            deferred.push(effect);
+        } else {
+            remaining.push(effect);
+        }
+    }
+    state.effects = remaining;
+    for effect in deferred {
+        match effect {
+            Effect::SetChatSessionModel {
+                workspace,
+                session_id: sid,
+                model,
+                commit,
+            } => {
+                if let Err(err) = db.set_chat_session_model(&workspace, &sid, &model) {
+                    tracing::warn!(%err, session = %sid, "persist model before build failed");
+                    crate::app::update::show_lx_toast(
+                        state,
+                        pane,
+                        crate::app::toast::Toast::new(
+                            crate::app::toast::ToastKind::Warning,
+                            "Failed to save model change; staying in Plan mode",
+                            Some(pane),
+                            std::time::Instant::now(),
+                        ),
+                    );
+                    return false;
+                }
+                if let Some(commit) = commit
+                    && let Err(err) = db.record_model_switch(&workspace, &commit)
+                {
+                    tracing::warn!(%err, session = %sid, "record model switch before build failed");
+                    crate::app::update::show_lx_toast(
+                        state,
+                        pane,
+                        crate::app::toast::Toast::new(
+                            crate::app::toast::ToastKind::Warning,
+                            "Failed to record model switch; staying in Plan mode",
+                            Some(pane),
+                            std::time::Instant::now(),
+                        ),
+                    );
+                    return false;
+                }
+            }
+            Effect::PersistSandboxMode {
+                workspace,
+                session_id: sid,
+                mode,
+                switch_commit,
+            } => {
+                if let Err(err) =
+                    db.set_session_sandbox_mode(&workspace, &sid, mode.map(|m| m.as_str()))
+                {
+                    tracing::warn!(%err, session = %sid, "persist sandbox mode before build failed");
+                    crate::app::update::show_lx_toast(
+                        state,
+                        pane,
+                        crate::app::toast::Toast::new(
+                            crate::app::toast::ToastKind::Warning,
+                            "Failed to save permission change; staying in Plan mode",
+                            Some(pane),
+                            std::time::Instant::now(),
+                        ),
+                    );
+                    return false;
+                }
+                if let Some(commit) = switch_commit
+                    && let Err(err) = db.record_permission_switch(&workspace, &commit)
+                {
+                    tracing::warn!(%err, session = %sid, "record permission switch before build failed");
+                    crate::app::update::show_lx_toast(
+                        state,
+                        pane,
+                        crate::app::toast::Toast::new(
+                            crate::app::toast::ToastKind::Warning,
+                            "Failed to record permission switch; staying in Plan mode",
+                            Some(pane),
+                            std::time::Instant::now(),
+                        ),
+                    );
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 fn finalize_pending_build(
