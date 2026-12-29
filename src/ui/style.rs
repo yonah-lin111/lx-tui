@@ -47,6 +47,18 @@ pub fn workspace_active() -> Style {
     accent()
 }
 
+/// 侧栏当前启动路径（`is_initial`）工作区名称样式：柔和灰紫色（ANSI 256 色 139 `#af87af`），不加粗、不刺眼。
+pub fn workspace_initial() -> Style {
+    Style::default().fg(Color::Indexed(139))
+}
+
+/// 侧栏当前启动路径（`is_initial`）且处于激活态的工作区名称样式：同档柔和灰紫色加粗。
+pub fn workspace_initial_active() -> Style {
+    Style::default()
+        .fg(Color::Indexed(139))
+        .add_modifier(Modifier::BOLD)
+}
+
 /// 侧栏已打开的 Git worktree 分支/标题（不含 `├─`/`└─` 连接符）：
 /// 非加粗青色，区别于普通白字工作区/主仓库、暗灰未打开 worktree 与加粗 `accent()` 标记。
 pub fn workspace_worktree() -> Style {
@@ -184,10 +196,10 @@ pub fn selected_item() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-/// 标签内挂起 `ask` 的 `?` 标记：深琥珀/暗砖红（`Indexed 166` `#d75f00`，显式去掉继承的 DIM），背景跟随标签底色。
+/// 标签与工作区列表内挂起 `ask`/等待介入的 `?` 标记：对齐 lx 工具运行中柔琥珀黄（`CHAT_STEP_AMBER` `#de8f54`，显式去掉继承的 DIM），背景跟随宿主底色。
 pub fn tab_ask_marker() -> Style {
     Style::default()
-        .fg(Color::Indexed(166))
+        .fg(lx::CHAT_STEP_AMBER)
         .remove_modifier(Modifier::DIM)
 }
 

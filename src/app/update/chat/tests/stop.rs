@@ -613,12 +613,31 @@ fn daemon_take_back_requires_both_ack_and_settled_and_rejects_false_ack() {
     );
 
     // 取消接受（accepted=true）且已 settled：派发 TakeBackUnansweredTurn。
-    state
-        .pane_mut_anywhere(pane)
-        .unwrap()
-        .lx
-        .chat
-        .pending_take_back = Some(crate::app::state::lx::chat::PendingTakeBack {
+    let chat = &mut state.pane_mut_anywhere(pane).unwrap().lx.chat;
+    if !chat.messages.iter().any(|m| m.id == "a1") {
+        chat.messages.push(ChatMessageView {
+            sequence: 2,
+            id: "a1".into(),
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "interrupted".into(),
+            turn_index: 0,
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        });
+    }
+    chat.pending_take_back = Some(crate::app::state::lx::chat::PendingTakeBack {
         local_generation: key.generation,
         session_id: Some("sess-tb-daemon".into()),
         user_message_id: Some("u1".into()),

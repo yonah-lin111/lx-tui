@@ -257,8 +257,8 @@ fn opened_git_worktree_connectors_stay_muted_and_names_use_non_bold_cyan() {
 
     let parent_row = sections.workspaces.y;
     let parent_name_x = sections.workspaces.x + 4;
-    // 当前激活的父工作区名称使用强调色加粗高亮。
-    assert_eq!(buf[(parent_name_x, parent_row)].fg, Color::Cyan);
+    // 当前激活且为启动路径的父工作区名称使用柔和灰紫色加粗高亮。
+    assert_eq!(buf[(parent_name_x, parent_row)].fg, Color::Indexed(139));
     assert!(
         buf[(parent_name_x, parent_row)]
             .modifier
@@ -321,7 +321,7 @@ fn opened_git_worktree_connectors_stay_muted_and_names_use_non_bold_cyan() {
     assert_eq!(hovered[(feat_name_x, feat_y)].fg, Color::Cyan);
     assert_eq!(hovered[(feat_name_x, feat_y)].bg, Color::Indexed(240));
 
-    // Active child keeps ❯ non-cyan, uses bright bold active worktree color, drops `*`, and keeps duplicate suffix N accent().
+    // Active initial child keeps ❯ non-cyan, uses soft purple bold startup color, drops `*`, and keeps duplicate suffix N accent().
     state.workspace_hover = None;
     push_git_workspace(
         &mut state,
@@ -347,8 +347,18 @@ fn opened_git_worktree_connectors_stay_muted_and_names_use_non_bold_cyan() {
         .count() as u16
         + 1;
     assert_eq!(buf[(marker_x, dup_y)].fg, Color::Reset);
-    assert_eq!(buf[(name_x, dup_y)].fg, Color::LightCyan);
+    assert_eq!(buf[(name_x, dup_y)].fg, Color::Indexed(139));
     assert!(buf[(name_x, dup_y)].modifier.contains(Modifier::BOLD));
     assert_eq!(buf[(suffix_x, dup_y)].fg, Color::Cyan);
     assert!(buf[(suffix_x, dup_y)].modifier.contains(Modifier::BOLD));
+
+    // Active non-initial child still uses LightCyan + BOLD.
+    state.workspaces[3].is_initial = false;
+    let buf_non_initial = render_buffer(&state);
+    assert_eq!(buf_non_initial[(name_x, dup_y)].fg, Color::LightCyan);
+    assert!(
+        buf_non_initial[(name_x, dup_y)]
+            .modifier
+            .contains(Modifier::BOLD)
+    );
 }

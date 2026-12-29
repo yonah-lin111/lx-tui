@@ -570,6 +570,19 @@ impl Lx {
         self.refresh_panel();
     }
 
+    /// 一次性替换输入正文并尽可能保留冻结的受保护 `TrackedSpans`（快速撤回草稿回填复用）。
+    pub fn replace_input_with_spans(
+        &mut self,
+        text: &str,
+        spans: &crate::app::markdown::TrackedSpans,
+    ) {
+        self.replace_input(text);
+        if self.input == text && !spans.is_empty() {
+            self.spans = spans.clone();
+            self.refresh_panel();
+        }
+    }
+
     /// 仅支持本地命令的主聊天输入框按首部 `!`/`！` 解析模式；`plain`/`no_shell`/`AiWeb`/`Automation` 保留原文。
     pub(super) fn resolve_input_mode(&self, text: &str) -> (LxInputMode, String) {
         if !self.plain

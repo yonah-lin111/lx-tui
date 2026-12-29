@@ -1117,21 +1117,23 @@ pub fn guard_begin_turns(
             .flatten()
             .map(|operation| format!("{} ({})", text::LX_REWIND_RECOVERY_BLOCKED, operation.phase));
         if reason.is_none() {
-            match crate::platform::try_lock_compact(&session_id) {
-                Ok(Some(_compact_free)) => {}
-                Ok(None) => reason = Some(text::LX_CHAT_SESSION_BUSY.to_string()),
-                Err(error) => {
-                    tracing::warn!(%error, "compact guard unavailable");
-                    reason = Some(text::LX_CHAT_SESSION_BUSY.to_string());
-                }
-            }
-        }
-        if reason.is_none() {
+            // 统一加锁顺序：先持 session 锁再核对 compact 锁，消除先检后用 TOCTOU 竞态。
             match crate::platform::try_lock_session(&session_id) {
-                Ok(Some(guard)) => {
-                    streams.pending_guards.insert((pane, generation), guard);
-                    continue;
-                }
+                Ok(Some(guard)) => match crate::platform::try_lock_compact(&session_id) {
+                    Ok(Some(_compact_free)) => {
+                        streams.pending_guards.insert((pane, generation), guard);
+                        continue;
+                    }
+                    Ok(None) => {
+                        drop(guard);
+                        reason = Some(text::LX_CHAT_SESSION_BUSY.to_string());
+                    }
+                    Err(error) => {
+                        drop(guard);
+                        tracing::warn!(%error, "compact guard unavailable");
+                        reason = Some(text::LX_CHAT_SESSION_BUSY.to_string());
+                    }
+                },
                 Ok(None) => reason = Some(text::LX_CHAT_SESSION_BUSY.to_string()),
                 Err(error) => {
                     tracing::warn!(%error, "session guard unavailable");

@@ -458,6 +458,8 @@ pub fn on_finish_ack(
         // Finishing（保存失败）：保留内存 partial，不能伪装成可恢复历史，同时清理滞留待生效动作。
         if let Some(target) = state.pane_mut_anywhere(key.pane) {
             target.lx.pending_actions.clear();
+            target.lx.chat.clear_take_back_tracking();
+            target.lx.chat.main_stopped = false;
         }
         restore_pending_to_input(state, key.pane);
         show_lx_hint(

@@ -454,7 +454,7 @@ pub fn handle_process_event(
     if filter_builtin && terminal {
         view.output = crate::chat::process::rtk::filter_output(&command, &view.output);
     }
-    let changed = update::apply_user_shell_snapshot(state, pane, origin_call_id, view.clone());
+    let mut changed = update::apply_user_shell_snapshot(state, pane, origin_call_id, view.clone());
     let record = record_of(&view);
     // 终态立即写；运行态按进程 ID 限流合并（每进程最多一个待合并快照）。
     let due = terminal
@@ -492,6 +492,7 @@ pub fn handle_process_event(
         // 结果未落库时不注入、不继续分派队列（只允许幂等重试保存，绝不重跑命令）。
         if saved {
             update::on_user_shell_terminal(state, pane);
+            changed |= super::compact::resume_pending_build_after_shell(state, persistence, pane);
         }
     }
     Some(changed)
@@ -553,7 +554,9 @@ pub fn handle_spawned(
         epoch.as_deref(),
     );
     // 命令可能在 spawn 回执前就已退出：此刻 pending 已移除，队列可继续。
-    update::on_user_shell_terminal(state, pane) | changed
+    let resumed = update::on_user_shell_terminal(state, pane)
+        | super::compact::resume_pending_build_after_shell(state, persistence, pane);
+    resumed | changed
 }
 
 pub fn handle_spawn_failed(
@@ -591,7 +594,9 @@ pub fn handle_spawn_failed(
     }
     let changed = update::on_user_shell_spawn_failed(state, pane, generation, message_id, code);
     // spawn 失败同样结束本次命令：按 FIFO 分派下一项。
-    update::on_user_shell_terminal(state, pane) | changed
+    let resumed = update::on_user_shell_terminal(state, pane)
+        | super::compact::resume_pending_build_after_shell(state, persistence, pane);
+    resumed | changed
 }
 
 /// 会话运行实例被回收后，把本地命令的最终快照写入命令记录。

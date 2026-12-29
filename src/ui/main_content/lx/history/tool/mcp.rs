@@ -126,7 +126,16 @@ fn result_section(
     width: u16,
     in_group: bool,
 ) -> Option<Section> {
+    let can_paginate = call.result_json.is_some();
+    let omitted = if can_paginate { view.result_more } else { 0 };
+    let truncated = view.result_truncated || (!can_paginate && view.result_more > 0);
     if view.result.is_empty() {
+        if truncated {
+            return Some(Section::fixed(vec![Node::new(vec![Segment::new(
+                "[truncated]",
+                style::muted(),
+            )])]));
+        }
         return None;
     }
     let cols = if in_group {
@@ -138,11 +147,14 @@ fn result_section(
     let raw_source = sample_markdown_source(&view.result.join("\n"));
     let lines = muted_markdown_lines(&raw_source, body_width);
     if lines.is_empty() {
+        if truncated {
+            return Some(Section::fixed(vec![Node::new(vec![Segment::new(
+                "[truncated]",
+                style::muted(),
+            )])]));
+        }
         return None;
     }
-    let can_paginate = call.result_json.is_some();
-    let omitted = if can_paginate { view.result_more } else { 0 };
-    let truncated = view.result_truncated || (!can_paginate && view.result_more > 0);
     Some(
         Section::fixed(vec![Node::block(lines)])
             .with_omitted(omitted)

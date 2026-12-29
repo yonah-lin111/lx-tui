@@ -922,7 +922,11 @@ fn active_workspace_name_highlights_without_initial_star() {
         .map(|b| lines[beta_y as usize][..b].chars().count() as u16)
         .expect("beta x");
 
-    assert_eq!(buf[(alpha_x, alpha_y)].fg, ratatui::style::Color::Reset);
+    assert_eq!(
+        buf[(alpha_x, alpha_y)].fg,
+        ratatui::style::Color::Indexed(139),
+        "启动目录非激活态使用柔和紫色"
+    );
     assert!(
         !buf[(alpha_x, alpha_y)]
             .modifier
@@ -937,11 +941,15 @@ fn active_workspace_name_highlights_without_initial_star() {
     assert_eq!(buf[(beta_x, beta_y)].bg, ratatui::style::Color::Reset);
     assert!(lines[beta_y as usize].contains(text::AGENT_SELECTED_MARKER));
 
-    // 切回 alpha：名称高亮与行首箭头同步迁移。
+    // 切回 alpha：启动目录激活态使用柔和紫色加粗，行首箭头同步迁移。
     state.active_workspace = 0;
     let lines2 = render_lines(&state);
     let buf2 = render_buffer(&state);
-    assert_eq!(buf2[(alpha_x, alpha_y)].fg, ratatui::style::Color::Cyan);
+    assert_eq!(
+        buf2[(alpha_x, alpha_y)].fg,
+        ratatui::style::Color::Indexed(139),
+        "启动目录激活态保持柔和紫色"
+    );
     assert!(
         buf2[(alpha_x, alpha_y)]
             .modifier

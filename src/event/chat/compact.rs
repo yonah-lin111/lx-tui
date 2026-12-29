@@ -152,6 +152,21 @@ fn execute_compact_with_hooks(
         reply_failed(sender, &request, "compact requires persistent storage");
         return;
     };
+    let _session_guard = if !request.kind.is_report() {
+        match crate::platform::try_lock_session(&request.session_id) {
+            Ok(Some(guard)) => Some(guard),
+            Ok(None) => {
+                reply_failed(sender, &request, "session is busy");
+                return;
+            }
+            Err(error) => {
+                reply_failed(sender, &request, &format!("session lock failed: {error}"));
+                return;
+            }
+        }
+    } else {
+        None
+    };
     let compact_guard = if !request.kind.is_report() {
         match crate::platform::try_lock_compact(&request.session_id) {
             Ok(Some(guard)) => Some(guard),
@@ -629,6 +644,7 @@ pub fn handle_compact_finished(
         }
     });
     let outcome_for_build = outcome.clone();
+    let mut committed_readback_ok = true;
     let mut changed = match outcome {
         CompactOutcome::Failed { message } => {
             if !running {
@@ -681,6 +697,7 @@ pub fn handle_compact_finished(
                 }
                 changed
             } else {
+                committed_readback_ok = false;
                 running && crate::app::update::on_compact_finished(state, pane, session_id, None)
             }
         }
@@ -700,6 +717,25 @@ pub fn handle_compact_finished(
     }
     if let Some(pending) = pending_build {
         match outcome_for_build {
+            CompactOutcome::Committed if !committed_readback_ok => {
+                if let Some(draft) = pending.custom_message
+                    && let Some(target) = state.pane_mut_anywhere(pane)
+                    && target.lx.input.trim().is_empty()
+                {
+                    target.lx.import_full_text(&draft);
+                }
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    crate::app::toast::Toast::new(
+                        crate::app::toast::ToastKind::Warning,
+                        crate::ui::text::work_mode::LX_WORK_MODE_COMPACT_FAILED_STAY_PLAN,
+                        Some(pane),
+                        std::time::Instant::now(),
+                    ),
+                );
+                changed = true;
+            }
             CompactOutcome::Committed | CompactOutcome::Empty => {
                 let compacted = matches!(outcome_for_build, CompactOutcome::Committed);
                 if !persist_queued_session_writes_before_build(state, persistence, pane, session_id)
@@ -710,18 +746,17 @@ pub fn handle_compact_finished(
                     {
                         target.lx.import_full_text(&draft);
                     }
-                    return true;
-                }
-                if state
+                    changed = true;
+                } else if state
                     .pane_anywhere(pane)
                     .is_some_and(|t| t.lx.chat.has_running_shell())
                 {
                     if let Some(target) = state.pane_mut_anywhere(pane) {
                         target.lx.pending_build_after_compact = Some(pending);
                     }
-                    return changed;
+                } else {
+                    changed |= finalize_pending_build(state, persistence, pane, pending, compacted);
                 }
-                changed |= finalize_pending_build(state, persistence, pane, pending, compacted);
             }
             CompactOutcome::Failed { .. } => {
                 // 压缩失败：保持 Plan 模式与待审单不丢；若输入框仍空则还原冻结草稿并弹窗格内警告。
@@ -745,7 +780,52 @@ pub fn handle_compact_finished(
             }
         }
     }
+    // 压缩终态后若会话已空闲，唤醒压缩期间延迟的后台汇报与异步答案，避免饿死。
+    if running {
+        changed |= super::ask_async::drain_if_idle(state, persistence, pane);
+        changed |= crate::app::update::request_report_drain_if_idle(state, pane);
+    }
     changed
+}
+
+/// 排队中的用户 `!cmd` Shell 结束后，若存在挂起的 `CompactAndBuild` 延续且会话已空闲，恢复切 Build。
+pub(crate) fn resume_pending_build_after_shell(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+) -> bool {
+    let can_resume = state.pane_anywhere(pane).is_some_and(|t| {
+        t.lx.pending_build_after_compact.is_some()
+            && !t.lx.compact.is_running()
+            && !t.lx.chat.has_running_shell()
+            && matches!(t.lx.chat.request, crate::app::state::RequestState::Idle)
+            && t.lx.pending_actions.is_empty()
+    });
+    if !can_resume {
+        return false;
+    }
+    let Some(pending) = state
+        .pane_mut_anywhere(pane)
+        .and_then(|t| t.lx.pending_build_after_compact.take())
+    else {
+        return false;
+    };
+    let Some(session_id) = state
+        .pane_anywhere(pane)
+        .and_then(|t| t.lx.chat.session_id.clone())
+    else {
+        return false;
+    };
+    if !persist_queued_session_writes_before_build(state, persistence, pane, &session_id) {
+        if let Some(draft) = pending.custom_message
+            && let Some(target) = state.pane_mut_anywhere(pane)
+            && target.lx.input.trim().is_empty()
+        {
+            target.lx.import_full_text(&draft);
+        }
+        return true;
+    }
+    finalize_pending_build(state, persistence, pane, pending, true)
 }
 
 /// 在 `CompactAndBuild` 延续切 Build 前，先把本批排空产生的同会话模型/权限写入真实落库并校验结果。

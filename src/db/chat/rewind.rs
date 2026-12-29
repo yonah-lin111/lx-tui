@@ -1141,11 +1141,14 @@ impl Database {
             return Err(DbError::RewindTargetChanged);
         }
 
-        // 核对助手无非空正文且无任何工具调用。
+        // 核对助手无非空正文且无任何工具调用（工具调用存在 agent_tool_call 表）。
         let has_answered_part: i64 = transaction.query_row(
-            r#"SELECT COUNT(*) FROM agent_message_part
-               WHERE message_id = ?1
-                 AND (kind = 'tool' OR (kind = 'text' AND TRIM(content) <> ''))"#,
+            r#"SELECT
+                (SELECT COUNT(*) FROM agent_message_part
+                 WHERE message_id = ?1
+                   AND kind = 'text' AND TRIM(content) <> '')
+              + (SELECT COUNT(*) FROM agent_tool_call
+                 WHERE message_id = ?1)"#,
             params![req.assistant_message_id],
             |row| row.get(0),
         )?;

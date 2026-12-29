@@ -917,6 +917,14 @@ impl Persistence {
                 model,
                 commit,
             } => {
+                // 跨进程 compact 互斥：另一进程正在压缩该会话时拒绝直接写模型设置。
+                let _compact_guard = match crate::platform::try_lock_compact(&session_id) {
+                    Ok(Some(g)) => g,
+                    Ok(None) | Err(_) => {
+                        tracing::warn!(session = %session_id, "skip SetChatSessionModel: session is compacting");
+                        return false;
+                    }
+                };
                 if let Some(mut commit) = commit {
                     // 提示词渲染发生在纯状态层，拿不到磁盘；这里用窗格真实 cwd 与项目根
                     // 重新加载指令，补齐 `core/agents_md` 后重新生成权威 `injected_prompt`。
@@ -989,6 +997,14 @@ impl Persistence {
                 mode,
                 switch_commit,
             } => {
+                // 跨进程 compact 互斥：另一进程正在压缩该会话时拒绝直接写权限设置。
+                let _compact_guard = match crate::platform::try_lock_compact(&session_id) {
+                    Ok(Some(g)) => g,
+                    Ok(None) | Err(_) => {
+                        tracing::warn!(session = %session_id, "skip PersistSandboxMode: session is compacting");
+                        return false;
+                    }
+                };
                 let default_mode = state.sandbox.mode;
                 let commit_backup = switch_commit.clone();
                 let result = self.db_result(|db| {

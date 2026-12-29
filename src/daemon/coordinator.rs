@@ -1104,6 +1104,7 @@ impl SessionCoordinator {
         {
             let _ = engine_tx.send(engine::EngineCommand::Cancel {
                 session_id: session_id.to_string(),
+                expected_assistant_message_id: None,
             });
         }
         true
@@ -1142,6 +1143,7 @@ impl SessionCoordinator {
         {
             let _ = engine_tx.send(engine::EngineCommand::Cancel {
                 session_id: session_id.to_string(),
+                expected_assistant_message_id: Some(expected_assistant_message_id.to_string()),
             });
         }
         true

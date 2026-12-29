@@ -1501,10 +1501,25 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             open_review_panel,
         } => {
             let mut changed = false;
-            for pane in panes_bound_to_session(state, &session_id) {
-                let stale = state
+            let bound_panes = panes_bound_to_session(state, &session_id);
+            let focused_pane = state.active_tab().layout.focus();
+            let toast_target = if bound_panes.contains(&focused_pane) {
+                Some(focused_pane)
+            } else {
+                bound_panes.first().copied()
+            };
+            let mut toasted = false;
+            for pane in bound_panes {
+                let (stale, prev_epoch, loading) = state
                     .pane_anywhere(pane)
-                    .is_some_and(|t| work_mode_epoch < t.lx.work_mode_epoch);
+                    .map(|t| {
+                        (
+                            work_mode_epoch < t.lx.work_mode_epoch,
+                            t.lx.work_mode_epoch,
+                            t.lx.chat.loading_session,
+                        )
+                    })
+                    .unwrap_or((true, 0, true));
                 if stale {
                     continue;
                 }
@@ -1524,7 +1539,13 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         target.lx.slash = None;
                     }
                 }
-                if mode_changed {
+                // 仅在 epoch 严格递增、窗格已水合且模式真实变化时，对单一目标窗格提示一次。
+                if mode_changed
+                    && work_mode_epoch > prev_epoch
+                    && !loading
+                    && !toasted
+                    && toast_target == Some(pane)
+                {
                     let msg = match work_mode {
                         crate::chat::work_mode::WorkMode::Plan => {
                             text::work_mode::LX_WORK_MODE_ENTERED_PLAN
@@ -1538,6 +1559,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         pane,
                         Toast::new(ToastKind::Default, msg, Some(pane), Instant::now()),
                     );
+                    toasted = true;
                 }
                 if open_review_panel && let Some(req) = pending_build_review.as_ref() {
                     super::work_mode::open_build_review_panel(state, pane, req.clone());

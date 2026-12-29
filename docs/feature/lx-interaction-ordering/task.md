@@ -1,6 +1,6 @@
 # lx 交互修复实施任务与验收清单
 
-状态：待用户审核，未开始编码。对应 [design.md](./design.md)。本文件是实施清单，不是实施完成报告。`[x]` 只代表已经完成的调查；下面的测试名、拟议接口与命令均为 Build 阶段计划，不代表已通过。
+状态：已实施（T0–T7、补充 UI 需求与 `review.md` P0–P3 修复已完成，待用户人工 `cargo run` 验收与合并确认）。对应 [design.md](./design.md)、[review.md](./review.md)。
 
 ## 0. 交付与执行约束
 
@@ -188,4 +188,6 @@
   - T5：`pending_actions` 10/10、`work_mode_compact` 9/9、`tests::thinking` 27/27、`model_switch` 42/42、`ask_async` 16/16、`event::chat::tests::guard` 3/3。
   - T6：`explicit_build_execution_recognizer_table` 1/1、`direct_composer_explicit_execution_emits_approve_and_rejects_non_direct_sources` 1/1、`build_review` 8/8、`work_mode_compact` 9/9。
 - [x] 格式、Clippy 与差异检查：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`、`rtk git diff --check` 全部通过。
-- [ ] TUI 真实交互与外观待用户运行 `cargo run` 人工验收。
+- [x] 补充 UI 需求：左侧 Workspaces 启动路径（`is_initial`）改用柔和灰紫色（`Indexed(139)`，激活态加粗）；左侧 WS 与顶部 Tab 的 `?` 统一对齐 lx 工具 loading 柔琥珀黄（`#de8f54`）；`/resume` 与 `/model` 收藏标识改为 `*`。
+- [x] 代码评审与 P0–P3 修复：完成 3 路只读 `explorer` 交叉评审并记录至 `docs/feature/lx-interaction-ordering/review.md`；已按 P0 → P3 修复 DB 工具表守卫、Committing 阶段双击 Esc、会话切换/失败清理、steer/Daemon 引擎目标复核、CompactAndBuild 排空 Shell 恢复、compact 终态唤醒后台汇报/异步答案、跨进程锁顺序与短写互斥、`WorkModeUpdated` 严格 epoch/单窗格去重、T6 忙时保留草稿、`ToolMore` 命中优先与空截断 MCP `[truncated]`、以及无 DB 草稿恢复。
+- [ ] TUI 真实交互与外观待用户运行 `cargo run` 人工验收（含启动路径柔和紫色、青底激活 Tab 上 `#de8f54` 问号对比度、`/resume` 与 `/model` `*` 收藏标识）。

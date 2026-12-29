@@ -118,6 +118,9 @@ pub(super) fn resolve_build_review(
     decision: BuildReviewDecision,
 ) -> bool {
     let Some(db) = persistence.database() else {
+        if let BuildReviewDecision::ApproveAndBuildWithMessage { message } = decision {
+            restore_frozen_custom_message_if_empty(state, pane, session_id, Some(&message));
+        }
         return false;
     };
     match decision {

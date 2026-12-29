@@ -949,4 +949,43 @@ fn take_back_unanswered_turn_removes_exact_pair_and_rejects_answered_or_stale() 
             )
             .is_err()
     );
+
+    // 第四轮无正文但已有工具调用（存在 agent_tool_call 表）-> 即使 interrupted 也必须拒绝撤回。
+    let t4 = database
+        .begin_turn(&workspace, Some(&t1.session_id), "fourth draft", &model())
+        .expect("begin t4");
+    database
+        .begin_tool_call(
+            &workspace,
+            &t1.session_id,
+            &t4.assistant_message_id,
+            "call-p0-tool",
+            "read",
+            r#"{"path":"README.md"}"#,
+        )
+        .expect("begin tool call");
+    database
+        .finish(
+            &workspace,
+            &t4.assistant_message_id,
+            &[],
+            &TurnOutcome::Interrupted,
+            Usage::default(),
+        )
+        .expect("finish t4");
+    let rev4 = t4.revision;
+    assert!(
+        database
+            .take_back_unanswered_turn(
+                &workspace,
+                &TakeBackUnansweredTurn {
+                    session_id: t1.session_id.clone(),
+                    user_message_id: t4.user_message_id.clone(),
+                    assistant_message_id: t4.assistant_message_id.clone(),
+                    expected_revision: rev4,
+                },
+            )
+            .is_err(),
+        "tool-only interrupted turn must be rejected by DB guard"
+    );
 }

@@ -709,6 +709,7 @@ impl LxChat {
         self.turn_elapsed_ms = None;
         self.reset_loading_display();
         self.main_stopped = false;
+        self.clear_take_back_tracking();
         self.history_scroll = 0;
         self.viewport_top = None;
         self.detail_expanded.clear();

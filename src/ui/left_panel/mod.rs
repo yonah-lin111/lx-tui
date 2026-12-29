@@ -193,6 +193,12 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                     } else {
                         highlight.patch(style::workspace_remote())
                     }
+                } else if workspace.is_initial {
+                    if active {
+                        highlight.patch(style::workspace_initial_active())
+                    } else {
+                        highlight.patch(style::workspace_initial())
+                    }
                 } else if *child {
                     if active {
                         highlight.patch(style::workspace_worktree_active())

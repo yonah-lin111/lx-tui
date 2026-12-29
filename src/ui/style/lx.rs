@@ -26,7 +26,7 @@ const CHAT_STEP_MAGENTA: Color = Color::Rgb(0xd4, 0x8a, 0xa8);
 /// 思考结构色（折叠态）：柔紫粉（`#a6748a`）。
 const CHAT_STEP_PINK_SOFT: Color = Color::Rgb(0xa6, 0x74, 0x8a);
 /// 工具运行中色：柔琥珀橙（`#de8f54`）。
-const CHAT_STEP_AMBER: Color = Color::Rgb(0xde, 0x8f, 0x54);
+pub(super) const CHAT_STEP_AMBER: Color = Color::Rgb(0xde, 0x8f, 0x54);
 /// 工具参数浅黄：柔麦黄（`#dfc17a`），常驻、不压暗。
 const CHAT_TOOL_PARAM_YELLOW: Color = Color::Rgb(0xdf, 0xc1, 0x7a);
 /// 系统事件结构色：柔青蓝（`#5ca8cc`）。

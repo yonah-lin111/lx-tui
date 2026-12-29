@@ -608,6 +608,20 @@ pub(crate) fn handle_take_back_unanswered_turn(
         }
     }
 
+    // 删库前先核对发起窗格仍绑定该会话且未输入新草稿，防止切换会话后误删旧会话消息。
+    let pane_still_eligible = state.pane_anywhere(pane).is_some_and(|t| {
+        t.lx.chat.session_id.as_deref() == Some(session_id)
+            && (t.lx.input.trim().is_empty() || t.lx.input.trim() == frozen_draft.trim())
+    });
+    if !pane_still_eligible {
+        if let Some(t) = state.pane_mut_anywhere(pane)
+            && t.lx.chat.session_id.as_deref() == Some(session_id)
+        {
+            t.lx.chat.main_stopped = false;
+        }
+        return false;
+    }
+
     let req = crate::db::chat::TakeBackUnansweredTurn {
         session_id: session_id.to_string(),
         user_message_id: user_message_id.to_string(),
@@ -618,7 +632,22 @@ pub(crate) fn handle_take_back_unanswered_turn(
         Ok(ok) => ok,
         Err(err) => {
             tracing::debug!(%err, session = %session_id, "take-back rejected by db guard");
-            return false;
+            if let Some(t) = state.pane_mut_anywhere(pane)
+                && t.lx.chat.session_id.as_deref() == Some(session_id)
+            {
+                t.lx.chat.main_stopped = false;
+            }
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    "Could not take back turn; kept interrupted turn",
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return true;
         }
     };
 
@@ -647,9 +676,15 @@ pub(crate) fn handle_take_back_unanswered_turn(
                 .retain(|m| m.id != user_message_id && m.id != assistant_message_id);
         }
         if target.lx.input.trim().is_empty() || target.lx.input.trim() == frozen_draft.trim() {
-            let _ = frozen_spans;
-            target.lx.replace_input(&restored_text);
+            if restored_text == frozen_draft {
+                target
+                    .lx
+                    .replace_input_with_spans(&restored_text, frozen_spans);
+            } else {
+                target.lx.replace_input(&restored_text);
+            }
         }
+        target.lx.chat.main_stopped = false;
     }
     crate::app::update::mark_pane_layout_dirty(state, pane);
 

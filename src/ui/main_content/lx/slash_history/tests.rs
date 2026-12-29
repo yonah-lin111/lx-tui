@@ -126,7 +126,7 @@ fn resume_layout_groups_favorites_and_recent_and_aligns_columns_without_brackets
 
     assert!(all.contains("Favorites"), "应展示 Favorites 分组头: {all}");
     assert!(all.contains("Recent"), "应展示 Recent 分组头: {all}");
-    assert!(all.contains("★"), "收藏项应带右侧星标: {all}");
+    assert!(all.contains("*"), "收藏项应带右侧 `*` 标识: {all}");
     assert!(all.contains("⠋"), "运行中项应带 Braille 动画帧: {all}");
     assert!(all.contains("!"), "待审批项应带 ! 标记: {all}");
     assert!(all.contains("5m ago"), "右侧应保留相对时间: {all}");
@@ -136,11 +136,11 @@ fn resume_layout_groups_favorites_and_recent_and_aligns_columns_without_brackets
     );
     assert!(all.contains("^f fav"), "底栏提示包含 ^f fav: {all}");
 
-    // 校验方案 1 两条收藏行的右侧星标 `★` 严格在同一单元格列纵向对齐，且位于标题右侧。
+    // 校验方案 1 两条收藏行的右侧 `*` 标识严格在同一单元格列纵向对齐，且位于标题右侧。
     let star_cols: Vec<u16> = (area.y..area.bottom())
-        .filter_map(|y| cell_col_of(&buf, area, y, "★"))
+        .filter_map(|y| cell_col_of(&buf, area, y, "*"))
         .collect();
-    assert_eq!(star_cols.len(), 2, "两条收藏行各含一个 ★: {all}");
+    assert_eq!(star_cols.len(), 2, "两条收藏行各含一个 `*`: {all}");
     assert_eq!(star_cols[0], star_cols[1], "右侧星标列必须严格纵向对齐");
     let title_col = (area.y..area.bottom())
         .find_map(|y| cell_col_of(&buf, area, y, "Fix auth"))
@@ -183,7 +183,7 @@ fn resume_layout_degrades_gracefully_at_narrow_widths() {
         "30 列条目行不得出现模式标签: {mid_row}"
     );
     assert!(mid_row.contains("5m ago"), "30 列应保留时间列: {mid_row}");
-    assert!(mid_row.contains("★"), "30 列应保留右侧星标: {mid_row}");
+    assert!(mid_row.contains("*"), "30 列应保留右侧 `*` 标识: {mid_row}");
 
     // 22 列：隐藏时间列，保留标题（及可选星标）。
     let narrow = Rect::new(0, 0, 22, 18);
@@ -222,7 +222,7 @@ fn star_column_hit_test_separates_favorite_toggle_from_row_select() {
         .position(|l| l.contains("Alpha"))
         .expect("Alpha row") as u16;
     let alpha_x = cell_col_of(&buf, area, alpha_y, "Alpha").expect("Alpha col");
-    let star_x = cell_col_of(&buf, area, alpha_y, "★").expect("Star col");
+    let star_x = cell_col_of(&buf, area, alpha_y, "*").expect("Star col");
     assert!(star_x > alpha_x, "方案 1 星标列位于标题右侧");
     // 点击右侧星标列触发 ToggleFavorite。
     assert_eq!(

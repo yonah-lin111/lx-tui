@@ -460,11 +460,10 @@ fn try_send_internal(
     ) else {
         return true;
     };
-    // 真实主输入框直接提交 + Plan 待审提案有效 + 无附件 + 非忙碌 + 命中受限明确执行句：
-    // 直接复用正式审批事务（ApproveAndBuildWithMessage），不作废提案也不开启额外 Plan 轮。
+    // 真实主输入框直接提交 + Plan 待审提案有效 + 无附件 + 命中受限明确执行句：
+    // 宿主忙时保留草稿与待审提案不作废；空闲时直接复用正式审批事务（ApproveAndBuildWithMessage）。
     if origin == SendOrigin::DirectComposer
         && attachments.is_empty()
-        && !work_mode::is_session_busy_for_build(state, pane)
         && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
             let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
             let req = target.lx.pending_build_review.as_ref()?;
@@ -480,6 +479,19 @@ fn try_send_internal(
         })
         && work_mode::is_explicit_build_execution_command(&draft, &req.body)
     {
+        if work_mode::is_session_busy_for_build(state, pane) {
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                crate::app::toast::Toast::new(
+                    crate::app::toast::ToastKind::Warning,
+                    text::work_mode::LX_WORK_MODE_BUSY_BUILD,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return true;
+        }
         return work_mode::submit_direct_build_approval(state, pane, req, draft);
     }
 
@@ -684,6 +696,7 @@ pub fn on_turn_committed(
         candidate.user_message_id = Some(committed.user_message_id.clone());
         candidate.assistant_message_id = Some(committed.assistant_message_id.clone());
     }
+    let mut take_back_during_commit = false;
     if let Some(tb) = target.lx.chat.pending_take_back.as_mut()
         && tb.local_generation == generation
     {
@@ -691,6 +704,10 @@ pub fn on_turn_committed(
         tb.user_message_id = Some(committed.user_message_id.clone());
         tb.assistant_message_id = Some(committed.assistant_message_id.clone());
         tb.expected_revision = Some(target.lx.chat.revision);
+        take_back_during_commit = true;
+    }
+    if take_back_during_commit {
+        target.lx.chat.main_stopped = true;
     }
     target.lx.chat.messages.push(ChatMessageView {
         sequence: committed.user_sequence,
@@ -760,6 +777,31 @@ pub fn on_turn_committed(
         session: committed.session_id.clone(),
         generation,
     };
+    if take_back_during_commit {
+        if let Some(last) = target.lx.chat.messages.last_mut() {
+            last.status = "interrupted".into();
+        }
+        target.lx.chat.request = RequestState::Finishing {
+            key: key.clone(),
+            reason: StopReason::Cancelled,
+        };
+        // Committing 期间用户已双击 Esc 触发未答撤回：禁止发起网络请求，直接以 Interrupted 封口，
+        // 交由 `on_finish_ack` 结算后自动派发受保护 DB 撤回。
+        state
+            .effects
+            .push(crate::app::effects::Effect::FinishChatTurn {
+                key,
+                assistant_id: committed.assistant_message_id.clone(),
+                parts: Vec::new(),
+                outcome: crate::db::chat::TurnOutcome::Interrupted,
+                usage: crate::db::chat::Usage::default(),
+                billing: crate::db::chat::Usage::default(),
+                stats: crate::db::chat::TurnStats::default(),
+                interrupt_reason: None,
+            });
+        crate::app::update::mark_pane_layout_dirty(state, pane);
+        return true;
+    }
     target.lx.chat.request = RequestState::Streaming {
         key: key.clone(),
         assistant_id: committed.assistant_message_id.clone(),
@@ -804,6 +846,8 @@ pub fn on_turn_failed(state: &mut AppState, pane: PaneId, generation: u64) -> bo
     target.lx.chat.promoting_steers = 0;
     target.lx.chat.clear_retry();
     target.lx.chat.clear_turn_loading_state();
+    target.lx.chat.clear_take_back_tracking();
+    target.lx.chat.main_stopped = false;
     show_lx_hint(
         state,
         pane,

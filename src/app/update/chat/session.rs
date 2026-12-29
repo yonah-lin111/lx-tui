@@ -560,6 +560,7 @@ pub fn on_session_loaded_with_intent(
         target.lx.clear_all_asks();
         target.lx.chat.main_stopped = false;
         target.lx.chat.stop_armed_at = None;
+        target.lx.chat.clear_take_back_tracking();
         target.lx.chat.session_title = None;
         target.lx.chat.session_title_palette = 0;
         if let Some(page) = target.lx.task.as_mut() {
@@ -573,7 +574,8 @@ pub fn on_session_loaded_with_intent(
     if session_changed {
         target.lx.compact.reset();
     }
-    if let Some(pending) = target.lx.pending_build_after_compact.take()
+    if !target.lx.compact.is_running()
+        && let Some(pending) = target.lx.pending_build_after_compact.take()
         && !session_changed
         && target.lx.input.trim().is_empty()
         && let Some(draft) = pending.custom_message

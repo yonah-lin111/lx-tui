@@ -744,35 +744,40 @@ pub(crate) fn card_at_source(
     let snapshot = cache.snapshot_ready_source(width, source);
     let content_row = scroll.saturating_add(usize::from(row.saturating_sub(body.y)));
     let rel_col = column.saturating_sub(body.x);
-    let region = snapshot.cards.iter().find(|region| {
-        if content_row < region.card_start
-            || content_row >= region.card_start.saturating_add(region.card_rows)
-        {
-            return false;
-        }
-        let offset = content_row.saturating_sub(region.card_start);
-        match &region.card_cols {
-            CardCols::Full => true,
-            CardCols::Chip { first, last } => {
-                rel_col < width
-                    && chip_cols(*first, *last, offset, region.card_rows).is_some_and(
-                        |(first_col, last_col)| {
-                            rel_col >= first_col && rel_col < last_col.min(width)
-                        },
-                    )
+    // 优先命中 `ToolMore` 等具体行动作，避免被外层折叠区的 `all(None)` 兜底误吞。
+    let region = snapshot
+        .cards
+        .iter()
+        .filter(|region| {
+            if content_row < region.card_start
+                || content_row >= region.card_start.saturating_add(region.card_rows)
+            {
+                return false;
             }
-            CardCols::Text(cols) => {
-                // 整块没有文字时退化回整块：否则展开后的纯空白输出块没有
-                // 任何鼠标路径可以收回去。
-                cols.iter().all(Option::is_none)
-                    || cols.get(offset).and_then(Option::as_ref).is_some_and(
-                        |(first_col, last_col)| {
-                            rel_col >= *first_col && rel_col < (*last_col).min(width)
-                        },
-                    )
+            let offset = content_row.saturating_sub(region.card_start);
+            match &region.card_cols {
+                CardCols::Full => true,
+                CardCols::Chip { first, last } => {
+                    rel_col < width
+                        && chip_cols(*first, *last, offset, region.card_rows).is_some_and(
+                            |(first_col, last_col)| {
+                                rel_col >= first_col && rel_col < last_col.min(width)
+                            },
+                        )
+                }
+                CardCols::Text(cols) => {
+                    // 整块没有文字时退化回整块：否则展开后的纯空白输出块没有
+                    // 任何鼠标路径可以收回去。
+                    cols.iter().all(Option::is_none)
+                        || cols.get(offset).and_then(Option::as_ref).is_some_and(
+                            |(first_col, last_col)| {
+                                rel_col >= *first_col && rel_col < (*last_col).min(width)
+                            },
+                        )
+                }
             }
-        }
-    })?;
+        })
+        .min_by_key(|region| !matches!(region.kind, history::CardKind::ToolMore { .. }))?;
     // 与 `layout(body, ...)` 同一套矩形口径：内容行 0 落在 body 顶。
     //
     // 裁剪必须在 **usize** 空间完成：`card_start` 是内容行绝对下标，直接交给

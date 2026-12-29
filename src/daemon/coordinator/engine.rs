@@ -46,6 +46,7 @@ pub enum EngineCommand {
     },
     Cancel {
         session_id: String,
+        expected_assistant_message_id: Option<String>,
     },
     BackgroundControl {
         session_id: String,
@@ -147,10 +148,37 @@ async fn run_engine_loop(
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(EngineCommand::Shutdown) | None => break,
-                    Some(EngineCommand::Cancel { session_id }) => {
+                    Some(EngineCommand::Cancel {
+                        session_id,
+                        expected_assistant_message_id,
+                    }) => {
                         if let Some(&pane) = session_panes.get(&session_id) {
-                            update::stop_stream(&mut state, pane);
-                            chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                            let allow_cancel = match expected_assistant_message_id.as_deref() {
+                                None => true,
+                                Some(expected_aid) => state.pane_anywhere(pane).is_some_and(|t| {
+                                    let active_matches = matches!(
+                                        &t.lx.chat.request,
+                                        crate::app::state::RequestState::Streaming { assistant_id, .. }
+                                            if assistant_id == expected_aid
+                                    );
+                                    let unanswered = t
+                                        .lx
+                                        .chat
+                                        .messages
+                                        .iter()
+                                        .rev()
+                                        .find(|m| m.id == expected_aid && m.role == "assistant")
+                                        .is_some_and(|m| {
+                                            !m.text_parts().any(|p| !p.content.trim().is_empty())
+                                                && m.tools().next().is_none()
+                                        });
+                                    active_matches && unanswered
+                                }),
+                            };
+                            if allow_cancel {
+                                update::stop_stream(&mut state, pane);
+                                chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                            }
                         }
                     }
                     Some(EngineCommand::StartTurn { session_id, req, reply }) => {

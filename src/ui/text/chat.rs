@@ -57,8 +57,8 @@ pub const SESSION_RUNNING_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼
 /// `/resume` 状态槽阻塞标记：待沙箱审批 / 待回答提问（单宽非 PUA）。
 pub const SESSION_ATTENTION_APPROVAL: &str = "!";
 pub const SESSION_ATTENTION_INPUT: &str = "?";
-/// `/resume` 收藏星标字形（单宽非 PUA）。
-pub const SESSION_FAVORITE_STAR: &str = "★";
+/// `/resume` 与 `/model` 收藏标识字形（单宽 ASCII `*`）。
+pub const SESSION_FAVORITE_STAR: &str = "*";
 /// Daemon 版本漂移非侵入式提示。
 pub const LX_DAEMON_VERSION_DRIFT_TOAST: &str =
     "Connected to previous daemon version; will upgrade when active tasks finish";

@@ -194,7 +194,12 @@ pub fn on_daemon_take_back_cancel_ack(
     }
     if !accepted {
         if let Some(t) = state.pane_mut_anywhere(pane) {
-            t.lx.chat.pending_take_back = None;
+            t.lx.chat.clear_take_back_tracking();
+            t.lx.chat.main_stopped = false;
+            let availability = StopAvailability::from_lx(&t.lx);
+            if availability.any() && t.lx.ask.is_none() {
+                t.lx.slash = Some(SlashPanel::Stop(Box::new(StopPanel::new(availability))));
+            }
         }
         return true;
     }
@@ -228,28 +233,35 @@ pub(crate) fn maybe_dispatch_take_back(state: &mut AppState, pane: PaneId) -> bo
     let (Some(session_id), Some(user_message_id), Some(assistant_message_id)) =
         (tb.session_id, tb.user_message_id, tb.assistant_message_id)
     else {
+        target.lx.chat.main_stopped = false;
         return false;
     };
     if target.lx.chat.session_id.as_deref() != Some(session_id.as_str()) {
+        target.lx.chat.main_stopped = false;
         return false;
     }
     // 结算等待期间用户已输入新草稿：放弃自动撤回，绝不覆盖新输入。
     if !target.lx.input.trim().is_empty() && target.lx.input.trim() != tb.frozen_draft.trim() {
+        target.lx.chat.main_stopped = false;
         return false;
     }
-    if let Some(assistant) = target
+    let Some(assistant) = target
         .lx
         .chat
         .messages
         .iter()
         .rev()
         .find(|m| m.id == assistant_message_id && m.role == "assistant")
-    {
-        let answered = assistant.text_parts().any(|p| !p.content.trim().is_empty())
-            || assistant.tools().next().is_some();
-        if answered {
-            return false;
-        }
+    else {
+        // fail-closed：找不到目标助手消息时绝不跳过已答校验。
+        target.lx.chat.main_stopped = false;
+        return false;
+    };
+    let answered = assistant.text_parts().any(|p| !p.content.trim().is_empty())
+        || assistant.tools().next().is_some();
+    if answered {
+        target.lx.chat.main_stopped = false;
+        return false;
     }
     let expected_revision = tb.expected_revision.unwrap_or(target.lx.chat.revision);
     state.effects.push(Effect::TakeBackUnansweredTurn {

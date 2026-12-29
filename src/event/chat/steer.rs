@@ -135,6 +135,8 @@ fn deliver_background_report_steer(
     }
     target.lx.chat.session_id = Some(committed.session_id.clone());
     target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
+    // steer 已接管并产生新用户/助手消息对：原未答直发轮候选立即失效。
+    target.lx.chat.direct_turn_candidate = None;
     for report in &bg_batch.reports {
         if let Some(run) = target.lx.agents.by_agent_mut(&report.agent_id) {
             run.has_undelivered_report = false;
@@ -328,6 +330,8 @@ fn deliver_async_answer_steer(
     }
     target.lx.chat.session_id = Some(committed.session_id.clone());
     target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
+    // steer 已接管并产生新用户/助手消息对：原未答直发轮候选立即失效。
+    target.lx.chat.direct_turn_candidate = None;
     target.lx.chat.messages.push(ChatMessageView {
         sequence: committed.user_sequence,
         id: committed.user_message_id.clone(),
@@ -606,6 +610,8 @@ pub(crate) fn deliver_with_stats(
     }
     target.lx.chat.session_id = Some(committed.session_id.clone());
     target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
+    // steer 已接管并产生新用户/助手消息对：原未答直发轮候选立即失效。
+    target.lx.chat.direct_turn_candidate = None;
     target
         .lx
         .chat
