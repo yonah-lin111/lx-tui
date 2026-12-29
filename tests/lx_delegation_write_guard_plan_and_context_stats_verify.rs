@@ -163,9 +163,9 @@ async fn v1_daemon_live_context_usage_and_snapshot_attach_render_on_first_turn()
     assert_eq!(started.generation, 1);
 
     // 模拟第一轮步骤 1 收到用量，广播 ContextUsageUpdated。
-    coord.emit_context_usage("sess-v1", 18_500);
+    coord.emit_context_usage("sess-v1", 18_500, None);
     // 相同数值去重不重复广播。
-    coord.emit_context_usage("sess-v1", 18_500);
+    coord.emit_context_usage("sess-v1", 18_500, None);
 
     let mut term_a = AppState::standalone_lx();
     term_a.models = models_snapshot(Some(ModelLimit {
@@ -199,7 +199,7 @@ async fn v1_daemon_live_context_usage_and_snapshot_attach_render_on_first_turn()
     );
 
     // 模拟步骤 2 用量刷新为 42_000（按最新单步覆盖，不跨步累加）。
-    coord.emit_context_usage("sess-v1", 42_000);
+    coord.emit_context_usage("sess-v1", 42_000, None);
     let step2_events = drain_sse_events(&mut rx).await;
     assert!(update::on_daemon_client_event(
         &mut term_a,

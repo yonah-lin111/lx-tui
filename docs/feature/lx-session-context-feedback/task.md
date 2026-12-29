@@ -1,6 +1,6 @@
 # lx 会话异常与上下文交互任务清单
 
-状态：**实施中（Build 模式）**。配套 [design.md](design.md)，基线 `4db4a764`，工作区 `.worktrees/lx-session-context-feedback`（分支 `feat/lx-session-context-feedback`）。
+状态：**已完成（待合并确认 & 人工验收）**。配套 [design.md](design.md)，基线 `4db4a764`，工作区 `.worktrees/lx-session-context-feedback`（分支 `feat/lx-session-context-feedback`）。
 
 ## P0. 计划阶段与执行约束
 
@@ -131,7 +131,7 @@
 
 ## P6. 验证与交付
 
-### P6.1 执行命令（审批后，尚未运行）
+### P6.1 执行命令（已完成：全部定向验证、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`git diff --check` 均通过）
 
 以下列原始命令便于复核。按本机能力优先 `rtk` 等价调用，记录实际命令、测试命中数和结果。先失败复现，再逐组变绿。模块若有重导出导致过滤为 0，先用 `cargo test --lib -- --list` 仅查测试名再调整，**0 个测试不算通过**。不使用全量 `cargo test` 代替定向验证。
 

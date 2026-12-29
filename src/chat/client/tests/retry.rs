@@ -1473,9 +1473,7 @@ async fn stream_failure_five_transports_chat_and_subagent_matrix() {
         "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
         "data: {\"type\":\"message_stop\"}\n\n",
     );
-    let ok_google = concat!(
-        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n",
-    );
+    let ok_google = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n";
 
     // (transport, transient_sse, terminal_sse, ok_sse)
     let cases = vec![

@@ -140,6 +140,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                     phase_label: "Working...".into(),
                     output_tokens: 12,
                     context_tokens: None,
+                    context_usage: None,
                     parts: vec![
                         LivePartSnapshot {
                             position: 0,
@@ -165,6 +166,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                     work_mode_epoch: 0,
                     plan_bound_docs: Vec::new(),
                     pending_build_review: None,
+                    trim_notices: Vec::new(),
                 }),
                 pending_async_asks: Vec::new(),
             }),
