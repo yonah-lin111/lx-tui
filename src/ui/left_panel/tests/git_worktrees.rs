@@ -257,7 +257,9 @@ fn opened_git_worktree_connectors_stay_muted_and_names_use_non_bold_cyan() {
 
     let parent_row = sections.workspaces.y;
     let parent_name_x = sections.workspaces.x + 4;
-    assert_eq!(buf[(parent_name_x, parent_row)].fg, Color::Reset);
+    // 当前激活的父工作区名称使用强调色加粗高亮。
+    assert_eq!(buf[(parent_name_x, parent_row)].fg, Color::Cyan);
+    assert!(buf[(parent_name_x, parent_row)].modifier.contains(Modifier::BOLD));
 
     for (offset, conn_ch, name) in [(1u16, "├", "feature/x"), (2u16, "└", "notes")] {
         let y = parent_row + offset;
@@ -315,7 +317,7 @@ fn opened_git_worktree_connectors_stay_muted_and_names_use_non_bold_cyan() {
     assert_eq!(hovered[(feat_name_x, feat_y)].fg, Color::Cyan);
     assert_eq!(hovered[(feat_name_x, feat_y)].bg, Color::Indexed(240));
 
-    // Active child keeps ❯ non-cyan, initial * and duplicate suffix N keep accent().
+    // Active child keeps ❯ non-cyan, uses bright bold active worktree color, drops `*`, and keeps duplicate suffix N accent().
     state.workspace_hover = None;
     push_git_workspace(
         &mut state,
@@ -329,19 +331,20 @@ fn opened_git_worktree_connectors_stay_muted_and_names_use_non_bold_cyan() {
     let buf = render_buffer(&state);
     let dup_y = parent_row + 3;
     let dup_line = &lines[dup_y as usize];
+    assert!(!dup_line.contains('*'), "不再渲染 `*`: {dup_line}");
     let marker_x = dup_line[..dup_line.find("❯").expect("active marker")]
+        .chars()
+        .count() as u16;
+    let name_x = dup_line[..dup_line.find("notes").expect("worktree name")]
         .chars()
         .count() as u16;
     let suffix_x = dup_line[..dup_line.find(" 2").expect("dup suffix")]
         .chars()
         .count() as u16
         + 1;
-    let star_x = dup_line[..dup_line.find('*').expect("initial star")]
-        .chars()
-        .count() as u16;
     assert_eq!(buf[(marker_x, dup_y)].fg, Color::Reset);
+    assert_eq!(buf[(name_x, dup_y)].fg, Color::LightCyan);
+    assert!(buf[(name_x, dup_y)].modifier.contains(Modifier::BOLD));
     assert_eq!(buf[(suffix_x, dup_y)].fg, Color::Cyan);
     assert!(buf[(suffix_x, dup_y)].modifier.contains(Modifier::BOLD));
-    assert_eq!(buf[(star_x, dup_y)].fg, Color::Cyan);
-    assert!(buf[(star_x, dup_y)].modifier.contains(Modifier::BOLD));
 }

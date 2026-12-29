@@ -42,16 +42,35 @@ pub fn divider_button() -> Style {
     accent()
 }
 
+/// 侧栏当前激活的普通本地工作区名称样式（高亮前景 + 加粗）。
+pub fn workspace_active() -> Style {
+    accent()
+}
+
 /// 侧栏已打开的 Git worktree 分支/标题（不含 `├─`/`└─` 连接符）：
 /// 非加粗青色，区别于普通白字工作区/主仓库、暗灰未打开 worktree 与加粗 `accent()` 标记。
 pub fn workspace_worktree() -> Style {
     Style::default().fg(Color::Cyan)
 }
 
+/// 侧栏当前激活的 Git worktree 分支/标题：亮青色加粗，明确区别于未激活的青色 worktree。
+pub fn workspace_worktree_active() -> Style {
+    Style::default()
+        .fg(Color::LightCyan)
+        .add_modifier(Modifier::BOLD)
+}
+
 /// 侧栏远程工作区（Remote workspace）图标与名称样式：
 /// 非加粗洋红，视觉上明确区别于本地白字工作区、青色 Git worktree 与红色失效项。
 pub fn workspace_remote() -> Style {
     Style::default().fg(Color::Magenta)
+}
+
+/// 侧栏当前激活的远程工作区名称样式（可用时）：亮洋红加粗，与未激活远程项区分。
+pub fn workspace_remote_active() -> Style {
+    Style::default()
+        .fg(Color::LightMagenta)
+        .add_modifier(Modifier::BOLD)
 }
 
 /// shell 模式前缀：浅红色，明确区别于聊天的 accent。

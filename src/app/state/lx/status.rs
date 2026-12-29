@@ -52,8 +52,13 @@ impl Lx {
         let chat = &self.chat;
         let request_busy = chat.request.is_busy_for_session(chat.session_id.as_deref());
         let idle_streaming = matches!(chat.request, RequestState::Idle) && chat.status.streaming;
+        let build_review_open = matches!(
+            self.slash,
+            Some(super::SlashPanel::BuildReview(ref panel)) if panel.request.is_some()
+        );
         if self.has_pending_ask()
             || !self.approvals.is_empty()
+            || build_review_open
             || self.agents.blocked_count() > 0
             || chat.status.blocked_subagents > 0
         {

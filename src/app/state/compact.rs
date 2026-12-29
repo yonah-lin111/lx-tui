@@ -153,6 +153,29 @@ impl AppState {
             .and_then(|pane| pane.cwd.clone())
     }
 
+    /// 指定工作区是否存在待处理的求助/阻塞状态（纯内存只读扫描，用于侧栏 `?` 标记）。
+    ///
+    /// 远程工作区不计入；内置 `lx` 窗格走 `lx.agent_state()`，终端窗格仅认活着的 `Blocked` Agent。
+    pub fn workspace_waiting_attention(&self, workspace_index: usize) -> bool {
+        let Some(workspace) = self.workspaces.get(workspace_index) else {
+            return false;
+        };
+        if workspace.is_remote() {
+            return false;
+        }
+        workspace.tabs.iter().any(|tab| {
+            tab.panes_iter().any(|pane| match pane.view {
+                super::PaneView::Lx => pane.lx.agent_state() == crate::detect::AgentState::Blocked,
+                _ => {
+                    pane.agent.is_some()
+                        && pane
+                            .retained_terminal_agent()
+                            .is_some_and(|(_, state)| state == crate::detect::AgentState::Blocked)
+                }
+            })
+        })
+    }
+
     /// 任意工作区中是否存在运行中或阻塞等待的 Agent（用于紧凑顶栏 `[ws*]` 指示；零分配短路扫描）。
     pub fn has_active_workspace_agent(&self) -> bool {
         self.workspaces

@@ -890,55 +890,179 @@ fn workspace_item_at_follows_scroll_offset_and_excludes_scrollbar() {
 }
 
 #[test]
-fn initial_workspace_marker_uses_accent_style() {
+fn active_workspace_name_highlights_without_initial_star() {
     let mut state = AppState::demo();
     update::create_workspace(&mut state);
-    // 显式短名保证列表不截断，标记断言与工作目录名无关。
     state.workspaces[0].name = "alpha".to_string();
+    state.workspaces[0].is_initial = true;
     state.workspaces[1].name = "beta".to_string();
-    let initial = "alpha".to_string();
-    let created = "beta".to_string();
-    let lines = render_lines(&state);
-    let marker_line = lines
-        .iter()
-        .position(|line| line.contains(&format!("{initial} *")))
-        .expect("initial workspace shows marker");
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains(&created) && !line.contains(&format!("{created} *")))
-    );
+    state.workspaces[1].is_initial = false;
+    state.active_workspace = 1;
 
-    let config = crate::ui::test_support::desktop_config();
-    let mut terminal =
-        RatatuiTerminal::new(TestBackend::new(100, 24)).expect("test backend is infallible");
-    if let Err(error) = terminal.draw(|frame| render(frame, &state, &config)) {
-        panic!("draw failed: {error}");
-    }
-    let buffer = terminal.backend().buffer().clone();
-    let row: Vec<char> = lines[marker_line].chars().collect();
-    let marker_x = row
+    let lines = render_lines(&state);
+    assert!(
+        !lines.iter().any(|line| line.contains("alpha *")),
+        "启动目录不再渲染 `*` 标记: {lines:?}"
+    );
+    let alpha_y = lines
         .iter()
-        .position(|symbol| *symbol == '*')
-        .expect("marker is rendered");
-    // `*` 用强调色标识（与去重序号同色，不再跟随正文样式）。
-    let cell = &buffer[(marker_x as u16, marker_line as u16)];
-    assert_eq!(cell.fg, ratatui::style::Color::Cyan);
-    assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
-    assert_eq!(cell.bg, ratatui::style::Color::Reset);
+        .position(|line| line.contains("alpha"))
+        .expect("alpha row") as u16;
+    let beta_y = lines
+        .iter()
+        .position(|line| line.contains("beta"))
+        .expect("beta row") as u16;
+    let buf = render_buffer(&state);
+    let alpha_x = lines[alpha_y as usize]
+        .find("alpha")
+        .map(|b| lines[alpha_y as usize][..b].chars().count() as u16)
+        .expect("alpha x");
+    let beta_x = lines[beta_y as usize]
+        .find("beta")
+        .map(|b| lines[beta_y as usize][..b].chars().count() as u16)
+        .expect("beta x");
+
+    assert_eq!(buf[(alpha_x, alpha_y)].fg, ratatui::style::Color::Reset);
+    assert!(!buf[(alpha_x, alpha_y)].modifier.contains(ratatui::style::Modifier::BOLD));
+    assert_eq!(buf[(beta_x, beta_y)].fg, ratatui::style::Color::Cyan);
+    assert!(buf[(beta_x, beta_y)].modifier.contains(ratatui::style::Modifier::BOLD));
+    assert_eq!(buf[(beta_x, beta_y)].bg, ratatui::style::Color::Reset);
+    assert!(lines[beta_y as usize].contains(text::AGENT_SELECTED_MARKER));
+
+    // 切回 alpha：名称高亮与行首箭头同步迁移。
+    state.active_workspace = 0;
+    let lines2 = render_lines(&state);
+    let buf2 = render_buffer(&state);
+    assert_eq!(buf2[(alpha_x, alpha_y)].fg, ratatui::style::Color::Cyan);
+    assert!(buf2[(alpha_x, alpha_y)].modifier.contains(ratatui::style::Modifier::BOLD));
+    assert_eq!(buf2[(beta_x, beta_y)].fg, ratatui::style::Color::Reset);
+    assert!(!buf2[(beta_x, beta_y)].modifier.contains(ratatui::style::Modifier::BOLD));
+    assert!(lines2[alpha_y as usize].contains(text::AGENT_SELECTED_MARKER));
 }
 
 #[test]
-fn long_initial_workspace_name_keeps_marker_visible() {
+fn long_waiting_workspace_name_keeps_ask_marker_visible() {
     let mut state = AppState::demo();
     state.workspaces[0].name = "a-very-long-workspace-name-that-would-be-clipped".to_string();
+    let pane_id = state.workspaces[0].tabs[state.workspaces[0].active_tab]
+        .layout
+        .pane_ids()[0];
+    let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+    pane.view = crate::app::state::PaneView::Lx;
+    pane.lx.slash = Some(crate::app::state::SlashPanel::BuildReview(Box::new(
+        crate::app::state::lx::work_mode::BuildReviewPanel::for_review(
+            crate::chat::work_mode::BuildReviewRequest::new(
+                "s1".into(),
+                "r1".into(),
+                1,
+                "Plan".into(),
+                crate::chat::work_mode::ReviewBody::Proposal {
+                    text: "plan".into(),
+                },
+            ),
+        ),
+    )));
     let lines = render_lines(&state);
     assert!(
         lines
             .iter()
-            .any(|line| line.contains('…') && line.contains(" *")),
-        "marker should survive ellipsis"
+            .any(|line| line.contains('…') && line.contains(" ?")),
+        "ask marker should survive ellipsis: {lines:?}"
     );
+}
+
+#[test]
+fn workspace_ask_marker_tracks_osc_blocked_build_review_and_collapsed_group() {
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "ws-a".to_string();
+    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+    push_git_workspace(
+        &mut state,
+        "child-waiting",
+        "/repo/.worktrees/child-waiting",
+        git_info("/repo", "/repo/.worktrees/child-waiting", true, Some("feat/wait")),
+    );
+    push_git_workspace(
+        &mut state,
+        "child-active",
+        "/repo/.worktrees/child-active",
+        git_info("/repo", "/repo/.worktrees/child-active", true, Some("feat/active")),
+    );
+    state.active_workspace = 0;
+
+    // 1. 终端内嵌独立 lx 经 OSC 777 上报 blocked -> child-waiting 显示 `?`。
+    let child_pane = state.workspaces[1].tabs[state.workspaces[1].active_tab]
+        .layout
+        .pane_ids()[0];
+    update::update_pane_agent(
+        &mut state,
+        child_pane,
+        Some(crate::detect::PaneAgentSnapshot {
+            kind: crate::detect::AgentKind::Lx,
+            state: crate::detect::AgentState::Blocked,
+            title: None,
+        }),
+    );
+    assert!(state.workspace_waiting_attention(1));
+    assert!(!state.workspace_waiting_attention(0));
+
+    let lines = render_lines(&state);
+    assert!(lines.iter().any(|l| l.contains("feat/wait ?")));
+    assert!(!lines.iter().any(|l| l.contains("ws-a ?")));
+
+    // 2. 折叠父组且 active=0：隐藏子项待答时由父行代显 `?`。
+    state.collapsed_groups.push(PathBuf::from("/repo"));
+    let collapsed_lines = render_lines(&state);
+    assert!(
+        collapsed_lines.iter().any(|l| l.contains("ws-a ?")),
+        "折叠父组应代显隐藏子项的 `?`: {collapsed_lines:?}"
+    );
+
+    // 3. 激活等待中的子项：折叠组会保留显示该激活子项，子项自己亮 `?`，父行不重复代显。
+    state.active_workspace = 1;
+    let active_child_lines = render_lines(&state);
+    assert!(active_child_lines.iter().any(|l| l.contains("feat/wait ?")));
+    assert!(
+        !active_child_lines.iter().any(|l| l.contains("ws-a ?")),
+        "可见激活子项不得导致父行重复亮 `?`: {active_child_lines:?}"
+    );
+
+    // 4. 收到 OSC Working / None 后消解，Working 不亮 `?`。
+    update::update_pane_agent(
+        &mut state,
+        child_pane,
+        Some(crate::detect::PaneAgentSnapshot {
+            kind: crate::detect::AgentKind::Lx,
+            state: crate::detect::AgentState::Working,
+            title: None,
+        }),
+    );
+    assert!(!state.workspace_waiting_attention(1));
+    update::update_pane_agent(&mut state, child_pane, None);
+    assert!(!state.workspace_waiting_attention(1));
+
+    // 5. 正式 BuildReview 打开时亮 `?`，Stay 关闭后即使 pending_build_review 仍在也不亮。
+    let p0 = state.workspaces[0].tabs[state.workspaces[0].active_tab]
+        .layout
+        .pane_ids()[0];
+    let req = crate::chat::work_mode::BuildReviewRequest::new(
+        "s-br".into(),
+        "r-br".into(),
+        2,
+        "Plan".into(),
+        crate::chat::work_mode::ReviewBody::Proposal { text: "p".into() },
+    );
+    {
+        let pane = state.pane_mut_anywhere(p0).expect("p0");
+        pane.view = crate::app::state::PaneView::Lx;
+        pane.lx.pending_build_review = Some(req.clone());
+        pane.lx.slash = Some(crate::app::state::SlashPanel::BuildReview(Box::new(
+            crate::app::state::lx::work_mode::BuildReviewPanel::for_review(req),
+        )));
+    }
+    assert!(state.workspace_waiting_attention(0));
+    state.pane_mut_anywhere(p0).expect("p0").lx.slash = None;
+    assert!(!state.workspace_waiting_attention(0));
 }
 
 #[test]
@@ -2477,27 +2601,25 @@ fn sidebar_renders_duplicate_child_index_before_initial_marker() {
     );
     let row_index = lines
         .iter()
-        .position(|line| line.contains("  └─ feature/x 2 *"))
-        .unwrap_or_else(|| panic!("second duplicate gets index before marker: {lines:?}"));
+        .position(|line| line.contains("  └─ feature/x 2") && !line.contains('*'))
+        .unwrap_or_else(|| panic!("second duplicate gets index without initial star: {lines:?}"));
 
-    // `*` 与去重序号用强调色标识，hover 时前景不被覆盖（只加 hover 背景）。
+    // 去重序号用强调色标识，hover 时前景不被覆盖（只加 hover 背景）。
     let sidebar_width = usize::from(view_for(&state).left_panel.width);
     let sidebar_line: String = lines[row_index].chars().take(sidebar_width).collect();
-    let anchor = sidebar_line.find(" 2 *").expect("index + initial marker");
+    let anchor = sidebar_line.find(" 2").expect("duplicate index");
     let index_x = sidebar_line[..anchor].chars().count() + 1;
     for hover in [None, Some(2)] {
         state.workspace_hover = hover;
         let buffer = render_buffer(&state);
-        for (offset, symbol) in [(0usize, "2"), (2usize, "*")] {
-            let cell = &buffer[((index_x + offset) as u16, row_index as u16)];
-            assert_eq!(cell.symbol(), symbol, "hover={hover:?}");
-            assert_eq!(
-                cell.fg,
-                ratatui::style::Color::Cyan,
-                "{symbol} 使用强调色 (hover={hover:?})"
-            );
-            assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
-        }
+        let cell = &buffer[(index_x as u16, row_index as u16)];
+        assert_eq!(cell.symbol(), "2", "hover={hover:?}");
+        assert_eq!(
+            cell.fg,
+            ratatui::style::Color::Cyan,
+            "2 使用强调色 (hover={hover:?})"
+        );
+        assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
     }
     state.workspace_hover = None;
 }

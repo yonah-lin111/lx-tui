@@ -19,6 +19,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{
     AppState, UnopenedWorktreeTarget, Workspace, WorkspaceMode, WorkspaceRow, WorkspaceRowKind,
@@ -127,10 +128,21 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState) -> Option<(u1
 /// 之后是青色分支名；未打开 worktree 子项整行使用灰色。普通顶层项在箭头列显示 `•`。
 /// 折叠组只渲染父项与当前激活子项。
 /// 行由 `AppState::workspace_rows` 给出，渲染与命中一一对应。
-/// 标记项为标记预留 2 列，名字超宽先截断，保证 `*` 不被裁剪。
+/// 渲染工作区条目：激活项使用行首箭头与名称高亮，待处理求助在尾部显示 `?`（折叠父组代显隐藏子项）。
 fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
-    let marker_width = text::INITIAL_WORKSPACE_MARKER.chars().count();
     let rows = state.workspace_rows();
+    let ws_len = state.workspaces.len();
+    let waiting_flags: Vec<bool> = (0..ws_len)
+        .map(|idx| state.workspace_waiting_attention(idx))
+        .collect();
+    let mut visible_open = vec![false; ws_len];
+    for row in &rows {
+        if let WorkspaceRowKind::Open { index, .. } = &row.kind
+            && *index < ws_len
+        {
+            visible_open[*index] = true;
+        }
+    }
     let drag_block = state
         .workspace_drag
         .map(|from| state.workspace_block(from))
@@ -167,26 +179,37 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                     "  ".to_string()
                 };
                 let item_style = style::text().patch(highlight);
-                let worktree_style = highlight.patch(style::workspace_worktree());
                 let is_remote = workspace.is_remote();
-                let remote_style = if workspace.is_remote_available() {
+                let remote_icon_style = if workspace.is_remote_available() {
                     highlight.patch(style::workspace_remote())
                 } else {
                     highlight.patch(style::error())
                 };
                 let content_style = if is_remote {
-                    remote_style
+                    if !workspace.is_remote_available() {
+                        highlight.patch(style::error())
+                    } else if active {
+                        highlight.patch(style::workspace_remote_active())
+                    } else {
+                        highlight.patch(style::workspace_remote())
+                    }
                 } else if *child {
-                    worktree_style
+                    if active {
+                        highlight.patch(style::workspace_worktree_active())
+                    } else {
+                        highlight.patch(style::workspace_worktree())
+                    }
+                } else if active {
+                    highlight.patch(style::workspace_active())
                 } else {
                     item_style
                 };
                 // 组父项之外的普通顶层项用 `•`；分组父项小三角未开启列表时默认色、开启后蓝色；
-                // 已打开树形子项的连接符 `├─`/`└─` 固定暗灰，仅分支名使用非加粗青色，去掉 `•`；
-                // 远程工作区统一使用 `◈` + 非加粗洋红（配置缺失时标红）。
+                // 已打开树形子项的连接符 `├─`/`└─` 固定暗灰，仅分支名使用青色（激活时亮青加粗），去掉 `•`；
+                // 远程工作区统一使用 `◈` + 洋红（配置缺失时标红优先）。
                 let flat_item = !*parent && !*child;
                 let prefix_style = if is_remote {
-                    remote_style
+                    remote_icon_style
                 } else if *parent {
                     if *git_worktrees_shown {
                         highlight.patch(style::accent())
@@ -221,35 +244,61 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 } else {
                     format!("{} ", text::WORKSPACE_ITEM_ICON)
                 };
-                // 特殊标记（`*` 表示最初路径、去重序号）用强调色标识，hover 只提供背景。
+                // 去重序号用强调色标识；求助问号复用标签页问号样式，hover 只叠加背景。
                 let mark_style = highlight.patch(style::accent());
+                let ask_style = highlight.patch(style::tab_ask_marker());
+                let row_waiting = waiting_flags.get(*index).copied().unwrap_or(false)
+                    || (*parent
+                        && *collapsed
+                        && state.workspace_block(*index).into_iter().any(|member| {
+                            member != *index
+                                && !visible_open.get(member).copied().unwrap_or(false)
+                                && waiting_flags.get(member).copied().unwrap_or(false)
+                        }));
                 let prefix = format!("{marker}{group_prefix}");
+                let prefix_width = UnicodeWidthStr::width(prefix.as_str());
                 let label = workspace_item_label(workspace, *child);
                 let index_text = child_index
                     .map(|index| format!(" {index}"))
                     .unwrap_or_default();
-                let name_width = width
-                    .saturating_sub(prefix.chars().count())
-                    .saturating_sub(index_text.chars().count())
-                    .saturating_sub(if workspace.is_initial {
-                        marker_width
+                let index_width = UnicodeWidthStr::width(index_text.as_str());
+                let remaining_after_prefix = width.saturating_sub(prefix_width);
+                let (ask_suffix, ask_width) = if row_waiting {
+                    let full = format!(" {}", text::TAB_ASK_MARKER);
+                    let full_w = UnicodeWidthStr::width(full.as_str());
+                    if remaining_after_prefix >= full_w {
+                        (full, full_w)
+                    } else if remaining_after_prefix >= UnicodeWidthStr::width(text::TAB_ASK_MARKER)
+                    {
+                        (
+                            text::TAB_ASK_MARKER.to_string(),
+                            UnicodeWidthStr::width(text::TAB_ASK_MARKER),
+                        )
                     } else {
-                        0
-                    });
+                        (String::new(), 0)
+                    }
+                } else {
+                    (String::new(), 0)
+                };
+                let name_width = remaining_after_prefix
+                    .saturating_sub(ask_width)
+                    .saturating_sub(index_width);
                 let mut spans = Vec::new();
                 spans.push(Span::styled(marker, item_style));
                 if !group_prefix.is_empty() {
                     spans.push(Span::styled(group_prefix, prefix_style));
                 }
-                spans.push(Span::styled(
-                    text::ellipsize(&label, name_width),
-                    content_style,
-                ));
-                if !index_text.is_empty() {
+                if name_width > 0 {
+                    spans.push(Span::styled(
+                        text::ellipsize(&label, name_width),
+                        content_style,
+                    ));
+                }
+                if !index_text.is_empty() && remaining_after_prefix.saturating_sub(ask_width) >= index_width {
                     spans.push(Span::styled(index_text, mark_style));
                 }
-                if workspace.is_initial {
-                    spans.push(Span::styled(text::INITIAL_WORKSPACE_MARKER, mark_style));
+                if !ask_suffix.is_empty() {
+                    spans.push(Span::styled(ask_suffix, ask_style));
                 }
                 items.push(ListItem::new(Line::from(spans)).style(highlight));
             }

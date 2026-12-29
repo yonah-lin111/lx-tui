@@ -297,9 +297,6 @@ pub const TAB_ITEM_ICON: &str = "▪";
 /// 该标签有窗格挂着 `ask` 面板时的标记（标签标题后追加，位于标签背景内部）。
 pub const TAB_ASK_MARKER: &str = "?";
 
-/// 初始工作区标记：不可移除，跟随启动工作区。
-pub const INITIAL_WORKSPACE_MARKER: &str = " *";
-
 /// 非组父项的工作区条目标识：普通顶层项占分组箭头列，linked 子项跟在连接符后。
 pub const WORKSPACE_ITEM_ICON: &str = "•";
 /// 侧栏远程工作区图标（严格占 1 列宽，与 `•` 和 `▾`/`▸` 同列对齐）。
