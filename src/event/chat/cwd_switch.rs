@@ -460,15 +460,37 @@ fn commit_tool_move(
         approved_by_user,
         false,
     );
-    // Plan 模式下切换工作目录后，旧工作区的相对路径绑定文档不再适用，必须清空并要求在新目录下重新绑定。
-    if changed
-        && let Some(pane) = state.pane_mut_anywhere(key.pane)
-        && pane.lx.work_mode == crate::chat::work_mode::WorkMode::Plan
-        && !pane.lx.plan_bound_docs.is_empty()
+    // `record_cwd_switch` 已在同一 DB 事务内失效 Plan 旧待审单、清相对绑定并推进一次 epoch；
+    // 这里统一重读 DB 权威快照同步所有同会话窗格、Daemon 与本轮 `ModelContext`。
+    let work_mode_sync = if let Some(wm) = persistence.with_db(|db| db.session_work_mode(&key.session))
     {
-        pane.lx.plan_bound_docs.clear();
-        let _ = persistence.with_db(|db| db.set_plan_bound_docs(&key.session, &[]));
-    }
+        let snap = crate::chat::work_mode::ModeSnapshot {
+            mode: wm.mode,
+            epoch: wm.epoch,
+        };
+        update::work_mode::sync_work_mode_across_panes(
+            state,
+            &key.session,
+            snap,
+            Some(wm.bound_docs.clone()),
+            wm.pending_review.clone(),
+        );
+        update::work_mode::sync_plan_doc_review_started_across_panes(
+            state,
+            &key.session,
+            wm.plan_doc_review_started,
+        );
+        if wm.mode == crate::chat::work_mode::WorkMode::Plan {
+            state
+                .effects
+                .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                    session_id: key.session.clone(),
+                });
+        }
+        Some((snap, wm.bound_docs))
+    } else {
+        None
+    };
     let rules = persistence
         .with_db(|db| db.sandbox_rules(&workspace, &key.session))
         .unwrap_or_default();
@@ -477,6 +499,7 @@ fn commit_tool_move(
         from: current_cwd,
         to: target,
         sandbox_plan,
+        work_mode_sync,
     }));
     changed
 }
@@ -636,6 +659,31 @@ fn finish_manual_cd(
             true,
             true,
         );
+        // 手动 `/cd` 与工具切换共用同一 DB 事务语义：回读并同步权威工作模式/绑定/pending 到所有窗格与 Daemon。
+        if let Some(wm) = persistence.with_db(|db| db.session_work_mode(sid)) {
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                sid,
+                crate::chat::work_mode::ModeSnapshot {
+                    mode: wm.mode,
+                    epoch: wm.epoch,
+                },
+                Some(wm.bound_docs),
+                wm.pending_review,
+            );
+            update::work_mode::sync_plan_doc_review_started_across_panes(
+                state,
+                sid,
+                wm.plan_doc_review_started,
+            );
+            if wm.mode == crate::chat::work_mode::WorkMode::Plan {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                        session_id: sid.to_string(),
+                    });
+            }
+        }
     } else {
         if let Some(target_pane) = state.pane_mut_anywhere(pane)
             && target_pane.lx.revision() == draft_revision

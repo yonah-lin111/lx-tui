@@ -1080,13 +1080,6 @@ where
                 ToolFailure::new(ToolErrorCode::InvalidArguments, msg).into_result(Vec::new())
             }
             Ok(args) => {
-                let req_title = args.title.clone();
-                let req_files = if !args.files.is_empty() {
-                    args.files.clone()
-                } else {
-                    context.plan_bound_docs.clone()
-                };
-                let req_proposal = args.proposal.clone();
                 match drive_with_stream(
                     host.request_build(call.call_id.clone(), args),
                     stream_fut,
@@ -1105,6 +1098,9 @@ where
                     Ok(RequestBuildOutcome::Submitted {
                         content_version,
                         summary,
+                        title,
+                        files,
+                        proposal,
                         ..
                     }) => {
                         *work_mode_end_turn = true;
@@ -1112,9 +1108,9 @@ where
                             action: crate::chat::work_mode::REQUEST_BUILD_TOOL,
                             summary,
                             detail: crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
-                                title: req_title,
-                                files: req_files,
-                                proposal: req_proposal,
+                                title,
+                                files,
+                                proposal,
                                 content_version: Some(content_version),
                             },
                         }

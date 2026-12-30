@@ -805,6 +805,9 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::RequeueAsyncAsk { .. }
             | Effect::AnswerApproval { .. }
             | Effect::PersistWorkMode { .. }
+            | Effect::OpenBuildReviewPanel { .. }
+            | Effect::BuildFromPlanContext { .. }
+            | Effect::SwitchToBuildOnly { .. }
             | Effect::ResolveBuildReview { .. }
             | Effect::CompactAndBuildFromPlanContext { .. }
             | Effect::NotifyDaemonWorkModeSync { .. }

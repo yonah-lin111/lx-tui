@@ -678,6 +678,44 @@ pub fn handle_rewind_finished(
                             persisted_mention_cwd.as_deref(),
                             &view.cwd_switches,
                         );
+                        // 截断对话后从 DB 重读权威工作模式/epoch/绑定/pending 与 `plan_doc_review_started`，
+                        // 同步所有同会话窗格、关闭过期审批面板、清理挂起压缩回调并通知 Daemon（design §4.6 / S7）。
+                        if let Some(wm) = persistence.with_db(|db| db.session_work_mode(session_id)) {
+                            crate::app::update::work_mode::sync_work_mode_across_panes(
+                                state,
+                                session_id,
+                                crate::chat::work_mode::ModeSnapshot {
+                                    mode: wm.mode,
+                                    epoch: wm.epoch,
+                                },
+                                Some(wm.bound_docs),
+                                wm.pending_review,
+                            );
+                            crate::app::update::work_mode::sync_plan_doc_review_started_across_panes(
+                                state,
+                                session_id,
+                                wm.plan_doc_review_started,
+                            );
+                            for other in state.all_pane_ids() {
+                                if let Some(target) = state.pane_mut_anywhere(other)
+                                    && target.lx.chat.session_id.as_deref() == Some(session_id)
+                                {
+                                    target.lx.pending_build_after_compact = None;
+                                    target.lx.pending_build_panel_open_id = None;
+                                    if matches!(
+                                        target.lx.slash,
+                                        Some(crate::app::state::SlashPanel::BuildReview(_))
+                                    ) {
+                                        target.lx.slash = None;
+                                    }
+                                }
+                            }
+                            state.effects.push(
+                                crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                                    session_id: session_id.to_string(),
+                                },
+                            );
+                        }
                     }
                     crate::app::update::on_rewind_succeeded(state, pane, action, &user_text);
                 }

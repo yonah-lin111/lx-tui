@@ -11,11 +11,14 @@ use crate::chat::agent::AgentRole;
 use crate::chat::agent_loop::{EnterPlanOutcome, HostError, RequestBuildOutcome};
 use crate::chat::work_mode::{
     BuildReviewDecision, BuildReviewRequest, EnterPlanArgs, ModeSnapshot, RequestBuildArgs,
-    ReviewBody, WorkMode, build_approved_execution_prompt, build_plan_context_execution_prompt,
-    verify_bound_documents,
+    ReviewBody, VerifyBoundDocsError, WorkMode, build_approved_execution_prompt,
+    build_plan_context_execution_prompt, normalize_plan_doc_relative, verify_bound_documents,
+    verify_bound_documents_detailed,
 };
 use crate::db::service::Persistence;
-use crate::db::work_mode::ApproveReviewOutcome;
+use crate::db::work_mode::{
+    ApproveReviewOutcome, CreateBuildReviewOutcome, PlanBuildEligibility, SwitchToBuildOutcome,
+};
 use crate::tiling::PaneId;
 use crate::ui::text::work_mode as txt;
 
@@ -95,6 +98,273 @@ pub(super) fn persist_work_mode(
                 Toast::new(
                     ToastKind::Danger,
                     format!("Failed to persist work mode: {err}"),
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
+    }
+}
+
+/// 已有会话手动打开 Build 面板时的权威 DB 资格核验：按 `(pane, session_id, open_id)` 防过期回执，
+/// 读库失败或数据矛盾时关闭乐观面板并提示错误，绝不降级放行按讨论执行。
+pub(super) fn handle_open_build_review_panel(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    expected_epoch: u64,
+    open_id: u64,
+) -> bool {
+    let still_waiting = state.pane_anywhere(pane).is_some_and(|t| {
+        t.lx.chat.session_id.as_deref() == Some(session_id)
+            && t.lx.pending_build_panel_open_id == Some(open_id)
+    });
+    if !still_waiting {
+        return false;
+    }
+    if let Some(t) = state.pane_mut_anywhere(pane) {
+        t.lx.pending_build_panel_open_id = None;
+    }
+    let Some(db) = persistence.database() else {
+        return false;
+    };
+    let has_messages = state
+        .pane_anywhere(pane)
+        .is_some_and(|t| !t.lx.chat.messages.is_empty());
+    let used_percent = state
+        .pane_anywhere(pane)
+        .and_then(|t| t.lx.chat.context_used_percent());
+    match db.plan_build_eligibility(session_id, has_messages) {
+        Ok(PlanBuildEligibility::NotInPlan { snapshot }) => {
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                session_id,
+                ModeSnapshot {
+                    mode: snapshot.mode,
+                    epoch: snapshot.epoch,
+                },
+                Some(snapshot.bound_docs),
+                snapshot.pending_review,
+            );
+            update::work_mode::sync_plan_doc_review_started_across_panes(
+                state,
+                session_id,
+                snapshot.plan_doc_review_started,
+            );
+            if let Some(t) = state.pane_mut_anywhere(pane)
+                && matches!(t.lx.slash, Some(crate::app::state::SlashPanel::BuildReview(_)))
+            {
+                t.lx.slash = None;
+            }
+            true
+        }
+        Ok(PlanBuildEligibility::FormalReview { snapshot, request }) => {
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                session_id,
+                ModeSnapshot {
+                    mode: snapshot.mode,
+                    epoch: snapshot.epoch,
+                },
+                Some(snapshot.bound_docs),
+                Some(request.clone()),
+            );
+            update::work_mode::sync_plan_doc_review_started_across_panes(
+                state,
+                session_id,
+                snapshot.plan_doc_review_started,
+            );
+            if snapshot.epoch != expected_epoch
+                || state.pane_anywhere(pane).is_none_or(|t| {
+                    !matches!(
+                        &t.lx.slash,
+                        Some(crate::app::state::SlashPanel::BuildReview(p))
+                            if p.request.as_ref().map(|r| &r.request_id) == Some(&request.request_id)
+                    )
+                })
+            {
+                update::work_mode::open_build_review_panel(state, pane, request);
+            } else if let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.dismissed_build_review_id = None;
+            }
+            true
+        }
+        Ok(PlanBuildEligibility::NeedsReview { snapshot }) => {
+            let docs = snapshot.bound_docs.clone();
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                session_id,
+                ModeSnapshot {
+                    mode: snapshot.mode,
+                    epoch: snapshot.epoch,
+                },
+                Some(snapshot.bound_docs),
+                None,
+            );
+            update::work_mode::sync_plan_doc_review_started_across_panes(state, session_id, true);
+            if let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.slash = Some(crate::app::state::SlashPanel::BuildReview(Box::new(
+                    crate::app::state::lx::work_mode::BuildReviewPanel::for_needs_review(&docs),
+                )));
+            }
+            update::mark_pane_layout_dirty(state, pane);
+            true
+        }
+        Ok(PlanBuildEligibility::PlanContext { snapshot }) => {
+            let docs = snapshot.bound_docs.clone();
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                session_id,
+                ModeSnapshot {
+                    mode: snapshot.mode,
+                    epoch: snapshot.epoch,
+                },
+                Some(snapshot.bound_docs),
+                None,
+            );
+            update::work_mode::sync_plan_doc_review_started_across_panes(state, session_id, false);
+            if let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.slash = Some(crate::app::state::SlashPanel::BuildReview(Box::new(
+                    crate::app::state::lx::work_mode::BuildReviewPanel::for_plan_context_with_usage(
+                        &docs,
+                        used_percent,
+                    ),
+                )));
+            }
+            update::mark_pane_layout_dirty(state, pane);
+            true
+        }
+        Ok(PlanBuildEligibility::EmptyPlan { snapshot }) => {
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                session_id,
+                ModeSnapshot {
+                    mode: snapshot.mode,
+                    epoch: snapshot.epoch,
+                },
+                Some(snapshot.bound_docs),
+                None,
+            );
+            update::work_mode::sync_plan_doc_review_started_across_panes(state, session_id, false);
+            if let Some(t) = state.pane_mut_anywhere(pane) {
+                t.lx.slash = Some(crate::app::state::SlashPanel::BuildReview(Box::new(
+                    crate::app::state::lx::work_mode::BuildReviewPanel::for_empty_plan(),
+                )));
+            }
+            update::mark_pane_layout_dirty(state, pane);
+            true
+        }
+        Err(err) => {
+            tracing::warn!(%err, session_id, "plan_build_eligibility failed");
+            if let Some(t) = state.pane_mut_anywhere(pane)
+                && matches!(t.lx.slash, Some(crate::app::state::SlashPanel::BuildReview(_)))
+            {
+                t.lx.slash = None;
+            }
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Danger,
+                    format!("Failed to load Build approval state: {err}"),
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
+    }
+}
+
+/// 受条件保护的“仅切回 Build（不发新轮、保留草稿）”事务处理。
+pub(super) fn handle_switch_to_build_only(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    epoch: u64,
+    expected_pending_request_id: Option<&str>,
+) -> bool {
+    let Some(db) = persistence.database() else {
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Danger,
+                "Cannot switch mode: database unavailable",
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+        return true;
+    };
+    match db.switch_to_build_only(session_id, epoch, expected_pending_request_id) {
+        Ok(SwitchToBuildOutcome::Switched(snapshot)) => {
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                session_id,
+                snapshot,
+                Some(Vec::new()),
+                None,
+            );
+            update::work_mode::sync_plan_doc_review_started_across_panes(state, session_id, false);
+            state
+                .effects
+                .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                    session_id: session_id.to_string(),
+                });
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Default,
+                    txt::LX_WORK_MODE_RETURNED_BUILD_EMPTY,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
+        Ok(SwitchToBuildOutcome::Stale) => {
+            if let Ok(authoritative) = db.session_work_mode(session_id) {
+                update::work_mode::sync_work_mode_across_panes(
+                    state,
+                    session_id,
+                    ModeSnapshot {
+                        mode: authoritative.mode,
+                        epoch: authoritative.epoch,
+                    },
+                    Some(authoritative.bound_docs),
+                    authoritative.pending_review,
+                );
+                update::work_mode::sync_plan_doc_review_started_across_panes(
+                    state,
+                    session_id,
+                    authoritative.plan_doc_review_started,
+                );
+            }
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    txt::LX_WORK_MODE_REVIEW_STALE,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
+        Err(err) => {
+            tracing::warn!(%err, session_id, "switch_to_build_only failed");
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Danger,
+                    format!("Failed to switch to Build mode: {err}"),
                     Some(pane),
                     Instant::now(),
                 ),
@@ -355,7 +625,8 @@ pub(super) fn start_compact_and_build_from_plan_context(
     true
 }
 
-/// 压缩完成后（无正式 `request_build` 提案路径）：核验 epoch 与 Plan 态 -> 切回 Build 并持久化 -> 自动派发实施首轮。
+/// 即时或压缩完成后（无正式 `request_build` 提案路径）：在单一 DB 写事务内核验 Plan、epoch、
+/// 无 pending、无文档重审要求与绑定快照 -> 切回 Build -> 仅本次提交成功者派发实施首轮。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_direct_build_from_plan(
     state: &mut AppState,
@@ -384,33 +655,8 @@ pub(super) fn finalize_direct_build_from_plan(
         return false;
     }
 
-    if !persist_work_mode(
-        state,
-        persistence,
-        pane,
-        session_id,
-        WorkMode::Build,
-        Some(&[]),
-        true,
-    ) {
-        // 无持久化 DB（例如轻量单测或离线内存态）时仍执行本地状态切换。
-        let next_epoch = epoch.saturating_add(1);
-        update::work_mode::sync_work_mode_across_panes(
-            state,
-            session_id,
-            ModeSnapshot {
-                mode: WorkMode::Build,
-                epoch: next_epoch,
-            },
-            Some(Vec::new()),
-            None,
-        );
-    }
-
-    let switched = state
-        .pane_anywhere(pane)
-        .is_some_and(|t| t.lx.work_mode == WorkMode::Build);
-    if !switched {
+    let Some(db) = persistence.database() else {
+        // 持久会话 DB 不可用时禁止内存成功兜底（design §4.3.1 / S5）。
         restore_frozen_custom_message_if_empty(
             state,
             pane,
@@ -418,8 +664,94 @@ pub(super) fn finalize_direct_build_from_plan(
             custom_message.as_deref(),
             post_consume_revision,
         );
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Danger,
+                "Cannot switch to Build mode: database unavailable",
+                Some(pane),
+                Instant::now(),
+            ),
+        );
         return true;
-    }
+    };
+
+    let snapshot = match db.switch_plan_context_to_build(session_id, epoch, bound_docs) {
+        Ok(SwitchToBuildOutcome::Switched(snapshot)) => snapshot,
+        Ok(SwitchToBuildOutcome::Stale) => {
+            if let Ok(authoritative) = db.session_work_mode(session_id) {
+                update::work_mode::sync_work_mode_across_panes(
+                    state,
+                    session_id,
+                    ModeSnapshot {
+                        mode: authoritative.mode,
+                        epoch: authoritative.epoch,
+                    },
+                    Some(authoritative.bound_docs),
+                    authoritative.pending_review,
+                );
+                update::work_mode::sync_plan_doc_review_started_across_panes(
+                    state,
+                    session_id,
+                    authoritative.plan_doc_review_started,
+                );
+            }
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+                post_consume_revision,
+            );
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    txt::LX_WORK_MODE_REVIEW_STALE,
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return true;
+        }
+        Err(err) => {
+            tracing::warn!(%err, session_id, "switch_plan_context_to_build failed");
+            restore_frozen_custom_message_if_empty(
+                state,
+                pane,
+                session_id,
+                custom_message.as_deref(),
+                post_consume_revision,
+            );
+            update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Danger,
+                    format!("Failed to switch to Build mode: {err}"),
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            return true;
+        }
+    };
+
+    update::work_mode::sync_work_mode_across_panes(
+        state,
+        session_id,
+        snapshot,
+        Some(Vec::new()),
+        None,
+    );
+    update::work_mode::sync_plan_doc_review_started_across_panes(state, session_id, false);
+    state
+        .effects
+        .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+            session_id: session_id.to_string(),
+        });
 
     let prompt =
         build_plan_context_execution_prompt(bound_docs, custom_message.as_deref(), from_compact);
@@ -429,16 +761,31 @@ pub(super) fn finalize_direct_build_from_plan(
         target.lx.import_full_text(&prompt);
         draft
     });
-    let dispatched = update::try_send_synthetic(state, pane);
+    let turns_before = state
+        .effects
+        .iter()
+        .filter(|e| matches!(e, crate::app::effects::Effect::BeginChatTurn { .. }))
+        .count();
+    let sent_ok = update::try_send_synthetic(state, pane);
+    let turns_after = state
+        .effects
+        .iter()
+        .filter(|e| matches!(e, crate::app::effects::Effect::BeginChatTurn { .. }))
+        .count();
+    let dispatched = sent_ok && turns_after > turns_before;
     if let Some(target) = state.pane_mut_anywhere(pane) {
         if !dispatched {
             target.lx.clear();
-            let restore = saved_draft
-                .as_deref()
-                .filter(|d| !d.trim().is_empty())
-                .or(custom_message.as_deref().filter(|d| !d.trim().is_empty()));
-            if let Some(text) = restore {
-                target.lx.import_full_text(text);
+            if let Some(draft) = saved_draft.as_deref().filter(|d| !d.trim().is_empty()) {
+                target.lx.import_full_text(draft);
+            } else {
+                restore_frozen_custom_message_if_empty(
+                    state,
+                    pane,
+                    session_id,
+                    custom_message.as_deref(),
+                    None,
+                );
             }
         } else if let Some(draft) = saved_draft
             && !draft.trim().is_empty()
@@ -550,34 +897,115 @@ fn verify_pending_review_for_approval(
             return None;
         };
         let rels: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
-        let current_version = verify_bound_documents(&root, &rels)
-            .ok()
-            .map(|verified| ReviewBody::Documents { files: verified }.content_version());
-        if current_version.as_deref() != Some(content_version) {
-            let _ = db.invalidate_pending_build_reviews(session_id);
-            for pane_id in state.all_pane_ids() {
-                if let Some(target) = state.pane_mut_anywhere(pane_id)
-                    && target.lx.chat.session_id.as_deref() == Some(session_id)
-                {
-                    target.lx.pending_build_review = None;
-                    target.lx.pending_build_after_compact = None;
+        let current_version = match verify_bound_documents_detailed(&root, &rels) {
+            Ok(verified) => ReviewBody::Documents { files: verified }.content_version(),
+            Err(VerifyBoundDocsError::Unavailable(reason)) => {
+                // 暂时性读取故障（根目录不可用/权限/IO 异常）：拒绝本次执行并允许重试，绝不作废待审单。
+                update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        format!("Could not verify plan documents; try again ({reason})"),
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+                return None;
+            }
+            Err(VerifyBoundDocsError::DocumentInvalid(_)) => String::new(),
+        };
+        if current_version != content_version {
+            match db.invalidate_build_review_if_matches(
+                session_id,
+                request_id,
+                epoch,
+                content_version,
+            ) {
+                Ok(true) => {
+                    for pane_id in state.all_pane_ids() {
+                        if let Some(target) = state.pane_mut_anywhere(pane_id)
+                            && target.lx.chat.session_id.as_deref() == Some(session_id)
+                        {
+                            if target
+                                .lx
+                                .pending_build_review
+                                .as_ref()
+                                .is_some_and(|r| r.request_id == request_id)
+                            {
+                                target.lx.pending_build_review = None;
+                            }
+                            if matches!(
+                                &target.lx.slash,
+                                Some(crate::app::state::SlashPanel::BuildReview(p))
+                                    if p.request.as_ref().map(|r| r.request_id.as_str()) == Some(request_id)
+                            ) {
+                                target.lx.slash = None;
+                            }
+                            target.lx.plan_doc_review_started = true;
+                            target.lx.pending_build_after_compact = None;
+                        }
+                    }
+                    state
+                        .effects
+                        .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                            session_id: session_id.to_string(),
+                        });
+                    update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(
+                            ToastKind::Warning,
+                            txt::LX_WORK_MODE_REVIEW_STALE,
+                            Some(pane),
+                            Instant::now(),
+                        ),
+                    );
+                }
+                Ok(false) => {
+                    // 影响 0 行（例如已有更新的 v2 提案提交）：重读 DB 最新权威状态，绝不覆盖新单。
+                    if let Ok(authoritative) = db.session_work_mode(session_id) {
+                        update::work_mode::sync_work_mode_across_panes(
+                            state,
+                            session_id,
+                            ModeSnapshot {
+                                mode: authoritative.mode,
+                                epoch: authoritative.epoch,
+                            },
+                            Some(authoritative.bound_docs),
+                            authoritative.pending_review,
+                        );
+                        update::work_mode::sync_plan_doc_review_started_across_panes(
+                            state,
+                            session_id,
+                            authoritative.plan_doc_review_started,
+                        );
+                    }
+                    update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(
+                            ToastKind::Warning,
+                            txt::LX_WORK_MODE_REVIEW_STALE,
+                            Some(pane),
+                            Instant::now(),
+                        ),
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(%err, session_id, request_id, "conditional review invalidation failed");
+                    update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(
+                            ToastKind::Danger,
+                            format!("Failed to update stale review state: {err}"),
+                            Some(pane),
+                            Instant::now(),
+                        ),
+                    );
                 }
             }
-            state
-                .effects
-                .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
-                    session_id: session_id.to_string(),
-                });
-            update::show_lx_toast(
-                state,
-                pane,
-                Toast::new(
-                    ToastKind::Warning,
-                    txt::LX_WORK_MODE_REVIEW_STALE,
-                    Some(pane),
-                    Instant::now(),
-                ),
-            );
             return None;
         }
     }
@@ -912,6 +1340,38 @@ pub(super) fn handle_request_build(
 
     let body = if !bound_docs.is_empty() || !args.files.is_empty() {
         let target_files = if !bound_docs.is_empty() {
+            if !args.files.is_empty() {
+                let mut norm_bound = Vec::with_capacity(bound_docs.len());
+                for raw in &bound_docs {
+                    if let Ok(n) = normalize_plan_doc_relative(raw)
+                        && !norm_bound.contains(&n)
+                    {
+                        norm_bound.push(n);
+                    }
+                }
+                norm_bound.sort();
+                let mut norm_args = Vec::with_capacity(args.files.len());
+                for raw in &args.files {
+                    match normalize_plan_doc_relative(raw) {
+                        Ok(n) => {
+                            if !norm_args.contains(&n) {
+                                norm_args.push(n);
+                            }
+                        }
+                        Err(reason) => {
+                            let _ = reply.send(Ok(RequestBuildOutcome::Rejected { reason }));
+                            return false;
+                        }
+                    }
+                }
+                norm_args.sort();
+                if norm_bound != norm_args {
+                    let _ = reply.send(Ok(RequestBuildOutcome::Rejected {
+                        reason: "Submitted files do not match the session's bound plan documents. Update bindings with enter_plan before requesting review.".into(),
+                    }));
+                    return false;
+                }
+            }
             bound_docs.clone()
         } else {
             args.files.clone()
@@ -950,24 +1410,67 @@ pub(super) fn handle_request_build(
         args.title.clone(),
         body,
     );
-    if let Some(db) = persistence.database()
-        && let Err(err) = db.create_build_review(&req)
-    {
-        let _ = reply.send(Ok(RequestBuildOutcome::Rejected {
-            reason: format!("Failed to persist build review request: {err}"),
-        }));
-        return false;
+    let (effective_req, reused) = if let Some(db) = persistence.database() {
+        match db.create_or_reuse_build_review(&req) {
+            Ok(CreateBuildReviewOutcome::Created(created)) => (created, false),
+            Ok(CreateBuildReviewOutcome::Reused(existing)) => (existing, true),
+            Err(crate::db::DbError::InvalidToolTransition) => {
+                let _ = reply.send(Ok(RequestBuildOutcome::Rejected {
+                    reason: "Plan documents require a new document review; submit updated files instead of a text proposal.".into(),
+                }));
+                return false;
+            }
+            Err(err) => {
+                let _ = reply.send(Ok(RequestBuildOutcome::Rejected {
+                    reason: format!("Failed to persist build review request: {err}"),
+                }));
+                return false;
+            }
+        }
+    } else {
+        (req, false)
+    };
+    if matches!(effective_req.body, ReviewBody::Documents { .. }) {
+        update::work_mode::sync_plan_doc_review_started_across_panes(state, &key.session, true);
     }
-    update::work_mode::open_build_review_panel(state, key.pane, req.clone());
-    let summary = format!(
-        "Build approval request '{}' submitted (version {}). Wait for explicit user approval in the Build Approval panel; do not modify code until the host switches to Build mode.",
-        req.title,
-        &req.content_version[..req.content_version.len().min(8)]
-    );
+    if reused {
+        if let Some(t) = state.pane_mut_anywhere(key.pane) {
+            t.lx.pending_build_review = Some(effective_req.clone());
+        }
+    } else {
+        update::work_mode::open_build_review_panel(state, key.pane, effective_req.clone());
+    }
+    let (resolved_files, resolved_proposal) = match &effective_req.body {
+        ReviewBody::Documents { files } => {
+            (files.iter().map(|f| f.path.clone()).collect(), None)
+        }
+        ReviewBody::Proposal { text } => (Vec::new(), Some(text.clone())),
+    };
+    let short_ver = &effective_req.content_version[..effective_req.content_version.len().min(8)];
+    let summary = if reused {
+        format!(
+            "Plan documents are unchanged; existing build approval request '{}' (version {short_ver}) remains open for user review.",
+            effective_req.title,
+        )
+    } else if !resolved_files.is_empty() {
+        format!(
+            "Build approval request '{}' submitted for {} document(s) (version {short_ver}). Wait for explicit user approval in the Build Approval panel; do not modify code until the host switches to Build mode.",
+            effective_req.title,
+            resolved_files.len(),
+        )
+    } else {
+        format!(
+            "Build approval request '{}' submitted (version {short_ver}). Wait for explicit user approval in the Build Approval panel; do not modify code until the host switches to Build mode.",
+            effective_req.title,
+        )
+    };
     let _ = reply.send(Ok(RequestBuildOutcome::Submitted {
-        request_id,
-        content_version: req.content_version,
+        request_id: effective_req.request_id,
+        content_version: effective_req.content_version,
         summary,
+        title: effective_req.title,
+        files: resolved_files,
+        proposal: resolved_proposal,
     }));
     true
 }

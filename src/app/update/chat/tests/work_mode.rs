@@ -127,7 +127,11 @@ fn empty_plan_build_command_exits_to_build_without_starting_any_turn() {
     state.effects.clear();
     assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
     let target = state.pane_anywhere(pane).expect("pane");
-    assert_eq!(target.lx.work_mode, WorkMode::Build);
+    assert_eq!(
+        target.lx.work_mode,
+        WorkMode::Plan,
+        "已有会话不得乐观切 Build，须由事件层事务提交后回写"
+    );
     assert!(
         !state
             .effects
@@ -138,12 +142,14 @@ fn empty_plan_build_command_exits_to_build_without_starting_any_turn() {
     assert!(
         state.effects.iter().any(|e| matches!(
             e,
-            Effect::PersistWorkMode {
-                mode: WorkMode::Build,
+            Effect::SwitchToBuildOnly {
+                session_id,
+                epoch: 1,
+                expected_pending_request_id: None,
                 ..
-            }
+            } if session_id == "sess-empty-plan"
         )),
-        "退出空 Plan 必须持久化切回 Build"
+        "退出空 Plan 必须发射受条件保护的 SwitchToBuildOnly 事务"
     );
 }
 
@@ -704,18 +710,19 @@ fn build_review_panel_splits_short_header_meta_and_context_lines_and_supersedes_
     }
     state.effects.clear();
 
-    // Plan 待审态关闭面板后直接发普通消息：不再弹窗拦截，自动作废旧提案（保留绑定文档），
-    // 并把纯净用户消息直接发往 Plan 模式，同时记录 superseded 标题供系统 `<turn_context>` 注入。
+    // Plan 文档型待审态关闭面板后直接发普通消息（T3.1 / C03 / D1）：
+    // 保留 pending_build_review 与 plan_bound_docs，不发 RequestChanges，不写 superseded 标题，
+    // 直接把纯净用户消息发往 Plan 模式。
     assert!(crate::app::update::try_send(&mut state, pane));
     assert!(
-        state.effects.iter().any(|e| matches!(
+        !state.effects.iter().any(|e| matches!(
             e,
             Effect::ResolveBuildReview {
-                decision: BuildReviewDecision::RequestChanges { feedback },
+                decision: BuildReviewDecision::RequestChanges { .. },
                 ..
-            } if feedback.is_empty()
+            }
         )),
-        "发新消息应自动作废旧待审提案"
+        "文档型提案的普通追问不得自动作废旧待审提案"
     );
     assert!(
         state.effects.iter().any(|e| matches!(
@@ -727,16 +734,18 @@ fn build_review_panel_splits_short_header_meta_and_context_lines_and_supersedes_
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
     assert!(lx.slash.is_none(), "发消息不得再弹出 BuildReview 选择面板");
     assert_eq!(lx.work_mode, WorkMode::Plan, "仍保持 Plan 模式");
-    assert!(lx.pending_build_review.is_none(), "旧待审提案必须已清空");
+    assert!(
+        lx.pending_build_review.is_some(),
+        "文档型待审提案讨论后必须保留审批资格"
+    );
     assert_eq!(
         lx.plan_bound_docs,
         vec!["docs/feature/demo/design.md".to_string()],
-        "自动作废旧提案时必须保留 plan_bound_docs"
+        "保留 plan_bound_docs"
     );
-    assert_eq!(
-        lx.superseded_build_review_title.as_deref(),
-        Some(req.title.as_str()),
-        "应记录被取代的提案标题供 `<turn_context>` 系统注入"
+    assert!(
+        lx.superseded_build_review_title.is_none(),
+        "文档型提案保留时不得注入 superseded 标题"
     );
 }
 
@@ -1151,14 +1160,22 @@ fn plan_context_compact_and_switch_only_options_work_cleanly() {
         } if session_id == "sess-qa-compact" && msg == "focus tests"
     )));
 
-    // 显式选中 Switch to Build only：不发新轮、保留草稿并切回 Build
+    // 显式选中 Switch to Build only：不发新轮、保留草稿并发射受条件保护的 SwitchToBuildOnly 事务
     assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(&mut state, pane));
     select_build_option(&mut state, pane, BuildReviewOptionKind::ReturnToBuildEmpty);
     state.effects.clear();
     assert!(crate::app::update::chat::work_mode::apply_build_review_enter(&mut state, pane));
     let target = state.pane_anywhere(pane).expect("pane");
-    assert_eq!(target.lx.work_mode, WorkMode::Build);
+    assert_eq!(target.lx.work_mode, WorkMode::Plan);
     assert_eq!(target.lx.input, "focus tests");
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::SwitchToBuildOnly {
+            session_id,
+            epoch: 2,
+            ..
+        } if session_id == "sess-qa-compact"
+    )));
     assert!(
         !state
             .effects

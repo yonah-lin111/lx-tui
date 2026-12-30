@@ -414,11 +414,12 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                             lx.slash = None;
                         }
                     }
-                    // Build 审批面板 Esc：关闭面板、保留输入框草稿并记住已关闭的提案 ID（防 SSE 重连重弹）。
+                    // Build 审批面板 Esc：关闭面板、取消在途打开请求、保留输入框草稿并记住已关闭的提案 ID。
                     super::super::state::SlashPanel::BuildReview(panel) => {
                         if let Some(req) = panel.request.as_ref() {
                             lx.dismissed_build_review_id = Some(req.request_id.clone());
                         }
+                        lx.pending_build_panel_open_id = None;
                         lx.slash = None;
                     }
                     // Automation `/resume` 第二级会话列表 Esc：退回第一级 OpenClaw 主机选择面板（同 `/model`）。
@@ -469,6 +470,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 {
                     lx.dismissed_build_review_id = Some(req.request_id.clone());
                 }
+                lx.pending_build_panel_open_id = None;
                 return;
             }
             // `/cd` 与 `/move` 面板严格单行：拦截 Shift+Enter / Ctrl+Enter，避免向过滤框插入换行。

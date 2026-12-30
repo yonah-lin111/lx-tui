@@ -460,36 +460,99 @@ pub fn is_path_allowed_in_plan(root: &Path, target: &Path, bound_docs: &[String]
     bound_docs.iter().any(|allowed| allowed == &rel_str)
 }
 
-/// 核验绑定文档列表均存在于工作区根内、非软链接、且正文非空；返回带 SHA-256 的只读快照。
-pub fn verify_bound_documents(
+/// 绑定计划文档核验错误分类：区分“已确认文件失效”与“暂时性环境/权限读取故障”。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifyBoundDocsError {
+    /// 已确认的文件变更/缺失/空白/软链/越界/非法 UTF-8/路径非法：可据此将匹配旧单标为 stale。
+    DocumentInvalid(String),
+    /// 工作区暂不可用、权限不足或其他暂时性 IO 错误：阻止执行并允许重试，绝不误清待审单。
+    Unavailable(String),
+}
+
+impl VerifyBoundDocsError {
+    pub fn into_message(self) -> String {
+        match self {
+            Self::DocumentInvalid(msg) | Self::Unavailable(msg) => msg,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::DocumentInvalid(msg) | Self::Unavailable(msg) => msg.as_str(),
+        }
+    }
+}
+
+/// 核验绑定文档列表均存在于工作区根内、非软链接、且正文非空；区分已确认失效与暂时性读取故障。
+pub fn verify_bound_documents_detailed(
     root: &Path,
     relative_paths: &[String],
-) -> Result<Vec<ReviewedFile>, String> {
+) -> Result<Vec<ReviewedFile>, VerifyBoundDocsError> {
     if relative_paths.is_empty() {
-        return Err("no bound plan documents to verify".to_string());
+        return Err(VerifyBoundDocsError::DocumentInvalid(
+            "no bound plan documents to verify".to_string(),
+        ));
     }
-    let canon_root =
-        std::fs::canonicalize(root).map_err(|e| format!("workspace root unavailable: {e}"))?;
+    let canon_root = std::fs::canonicalize(root).map_err(|e| {
+        VerifyBoundDocsError::Unavailable(format!("workspace root unavailable: {e}"))
+    })?;
     let mut out = Vec::with_capacity(relative_paths.len());
     for raw in relative_paths {
-        let norm = normalize_plan_doc_relative(raw)?;
+        let norm = normalize_plan_doc_relative(raw)
+            .map_err(VerifyBoundDocsError::DocumentInvalid)?;
         let full = root.join(&norm);
-        let meta = std::fs::symlink_metadata(&full)
-            .map_err(|_| format!("required plan document is missing: {norm}"))?;
+        let meta = std::fs::symlink_metadata(&full).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                VerifyBoundDocsError::DocumentInvalid(format!(
+                    "required plan document is missing: {norm}"
+                ))
+            } else {
+                VerifyBoundDocsError::Unavailable(format!(
+                    "failed to stat plan document '{norm}': {e}"
+                ))
+            }
+        })?;
         if meta.file_type().is_symlink() || !meta.is_file() {
-            return Err(format!("plan document must be a regular file: {norm}"));
+            return Err(VerifyBoundDocsError::DocumentInvalid(format!(
+                "plan document must be a regular file: {norm}"
+            )));
         }
-        let canon = std::fs::canonicalize(&full)
-            .map_err(|e| format!("failed to resolve plan document '{norm}': {e}"))?;
+        let canon = std::fs::canonicalize(&full).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                VerifyBoundDocsError::DocumentInvalid(format!(
+                    "required plan document is missing: {norm}"
+                ))
+            } else {
+                VerifyBoundDocsError::Unavailable(format!(
+                    "failed to resolve plan document '{norm}': {e}"
+                ))
+            }
+        })?;
         if !canon.starts_with(&canon_root) {
-            return Err(format!("plan document escapes workspace root: {norm}"));
+            return Err(VerifyBoundDocsError::DocumentInvalid(format!(
+                "plan document escapes workspace root: {norm}"
+            )));
         }
-        let bytes = std::fs::read(&canon)
-            .map_err(|e| format!("failed to read plan document '{norm}': {e}"))?;
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| format!("plan document is not valid UTF-8: {norm}"))?;
+        let bytes = std::fs::read(&canon).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                VerifyBoundDocsError::DocumentInvalid(format!(
+                    "required plan document is missing: {norm}"
+                ))
+            } else {
+                VerifyBoundDocsError::Unavailable(format!(
+                    "failed to read plan document '{norm}': {e}"
+                ))
+            }
+        })?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            VerifyBoundDocsError::DocumentInvalid(format!(
+                "plan document is not valid UTF-8: {norm}"
+            ))
+        })?;
         if text.trim().is_empty() {
-            return Err(format!("plan document is empty: {norm}"));
+            return Err(VerifyBoundDocsError::DocumentInvalid(format!(
+                "plan document is empty: {norm}"
+            )));
         }
         let sha256 = sha256_hex(&bytes);
         out.push(ReviewedFile {
@@ -499,6 +562,15 @@ pub fn verify_bound_documents(
         });
     }
     Ok(out)
+}
+
+/// 核验绑定文档列表均存在于工作区根内、非软链接、且正文非空；返回带 SHA-256 的只读快照。
+pub fn verify_bound_documents(
+    root: &Path,
+    relative_paths: &[String],
+) -> Result<Vec<ReviewedFile>, String> {
+    verify_bound_documents_detailed(root, relative_paths)
+        .map_err(VerifyBoundDocsError::into_message)
 }
 
 /// 合并已有与新增的 Plan 绑定文档列表（去重保序并校验数量上限）。

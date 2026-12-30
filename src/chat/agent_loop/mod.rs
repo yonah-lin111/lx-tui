@@ -153,6 +153,12 @@ pub enum RequestBuildOutcome {
         request_id: String,
         content_version: String,
         summary: String,
+        /// 实际落库/复用的审批标题。
+        title: String,
+        /// 实际经主机核验的文档路径列表（纯文本提案为空）。
+        files: Vec<String>,
+        /// 实际提交的纯文本提案正文（文档型审批为 `None`，避免工具卡显示被忽略的提案）。
+        proposal: Option<String>,
     },
     Rejected {
         reason: String,
@@ -1492,31 +1498,27 @@ where
                         Err(msg) => ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
                             .into_result(Vec::new()),
                         Ok(args) => {
-                            let req_title = args.title.clone();
-                            let req_files = if !args.files.is_empty() {
-                                args.files.clone()
-                            } else {
-                                context.plan_bound_docs.clone()
-                            };
-                            let req_proposal = args.proposal.clone();
                             match host.request_build(call.call_id.clone(), args).await {
                                 Ok(RequestBuildOutcome::Submitted {
                                     content_version,
                                     summary,
+                                    title,
+                                    files,
+                                    proposal,
                                     ..
                                 }) => {
                                     work_mode_end_turn = true;
                                     ToolExecutionResult::WorkMode {
-                                    action: crate::chat::work_mode::REQUEST_BUILD_TOOL,
-                                    summary,
-                                    detail:
-                                        crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
-                                            title: req_title,
-                                            files: req_files,
-                                            proposal: req_proposal,
-                                            content_version: Some(content_version),
-                                        },
-                                }
+                                        action: crate::chat::work_mode::REQUEST_BUILD_TOOL,
+                                        summary,
+                                        detail:
+                                            crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
+                                                title,
+                                                files,
+                                                proposal,
+                                                content_version: Some(content_version),
+                                            },
+                                    }
                                 }
                                 Ok(RequestBuildOutcome::Rejected { reason }) => {
                                     ToolFailure::new(ToolErrorCode::InvalidArguments, reason)

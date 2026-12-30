@@ -34,6 +34,45 @@ pub enum ApproveReviewOutcome {
     Stale,
 }
 
+/// 持久化待审提案的结果：新建待审单或复用同版本文档待审单。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateBuildReviewOutcome {
+    /// 新建待审单（同会话旧 pending 已作废）。
+    Created(BuildReviewRequest),
+    /// 同一会话同 epoch 已存在完全相同内容版本的文档待审单：原样复用不重弹。
+    Reused(BuildReviewRequest),
+}
+
+/// DB 权威的 Plan 审批面板资格裁决（严格对应 design §4.3 真值表）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanBuildEligibility {
+    NotInPlan {
+        snapshot: SessionWorkModeState,
+    },
+    FormalReview {
+        snapshot: SessionWorkModeState,
+        request: BuildReviewRequest,
+    },
+    NeedsReview {
+        snapshot: SessionWorkModeState,
+    },
+    PlanContext {
+        snapshot: SessionWorkModeState,
+    },
+    EmptyPlan {
+        snapshot: SessionWorkModeState,
+    },
+}
+
+/// 受条件保护的 Plan -> Build 切换事务结果（上下文执行 / 仅切模式共用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchToBuildOutcome {
+    /// 本次事务成功提交并切入 Build。
+    Switched(ModeSnapshot),
+    /// 前置条件不再成立（已不在 Plan、epoch 漂移、出现新 pending、或处于需重审态）：零写入。
+    Stale,
+}
+
 impl Database {
     /// 读取会话当前的工作模式、版本、绑定计划文档与有效待审提案。
     ///
@@ -284,6 +323,15 @@ impl Database {
 
     /// 持久化一条新的待审实施提案（同时作废该会话此前未决的旧提案）。
     pub fn create_build_review(&self, req: &BuildReviewRequest) -> Result<()> {
+        self.create_or_reuse_build_review(req).map(|_| ())
+    }
+
+    /// 持久化待审实施提案；若同会话同 epoch 已存在完全相同完整内容版本的文档待审单，
+    /// 直接复用原单（不插第二条、不重弹面板）；文档型成功插入同事务置位 `plan_doc_review_started`。
+    pub fn create_or_reuse_build_review(
+        &self,
+        req: &BuildReviewRequest,
+    ) -> Result<CreateBuildReviewOutcome> {
         let tx = self.write_transaction()?;
         let row: Option<(String, i64, i64)> = tx
             .query_row(
@@ -306,6 +354,42 @@ impl Database {
         let is_documents = matches!(req.body, ReviewBody::Documents { .. });
         if !is_documents && doc_review_started != 0 {
             return Err(DbError::InvalidToolTransition);
+        }
+        if is_documents {
+            let existing: Option<(String, String, String, String)> = tx
+                .query_row(
+                    "SELECT request_id, title, body_json, content_version \
+                     FROM agent_build_review \
+                     WHERE session_id = ?1 AND status = 'pending' AND epoch = ?2 \
+                       AND body_kind = 'documents' AND content_version = ?3 \
+                     ORDER BY created_at_ms DESC LIMIT 1",
+                    params![req.session_id, req.epoch as i64, req.content_version],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+            if let Some((request_id, title, body_json, content_version)) = existing {
+                let body: ReviewBody = serde_json::from_str(&body_json).map_err(|e| {
+                    DbError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("corrupt agent_build_review body_json: {e}"),
+                    ))
+                })?;
+                if doc_review_started == 0 {
+                    tx.execute(
+                        "UPDATE agent_session SET plan_doc_review_started = 1 WHERE external_id = ?1",
+                        params![req.session_id],
+                    )?;
+                    tx.commit()?;
+                }
+                return Ok(CreateBuildReviewOutcome::Reused(BuildReviewRequest {
+                    session_id: req.session_id.clone(),
+                    request_id,
+                    epoch: req.epoch,
+                    title,
+                    body,
+                    content_version,
+                }));
+            }
         }
         let now = now_ms();
         tx.execute(
@@ -336,7 +420,211 @@ impl Database {
             )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(CreateBuildReviewOutcome::Created(req.clone()))
+    }
+
+    /// 按 `(session_id, request_id, epoch, content_version, pending)` 条件将指定待审单标为 `stale`，
+    /// 避免异步校验迟到时把别人刚提交的 v2 提案一并作废。
+    pub fn invalidate_build_review_if_matches(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        expected_epoch: u64,
+        expected_content_version: &str,
+    ) -> Result<bool> {
+        let tx = self.write_transaction()?;
+        let updated = tx.execute(
+            "UPDATE agent_build_review SET status = 'stale', resolved_at_ms = ?1 \
+             WHERE session_id = ?2 AND request_id = ?3 AND epoch = ?4 \
+               AND content_version = ?5 AND status = 'pending'",
+            params![
+                now_ms(),
+                session_id,
+                request_id,
+                expected_epoch as i64,
+                expected_content_version,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(updated > 0)
+    }
+
+    /// 按 design §4.3 真值表计算当前会话的权威 Build 审批面板资格（含矛盾态检测）。
+    pub fn plan_build_eligibility(
+        &self,
+        session_id: &str,
+        has_messages: bool,
+    ) -> Result<PlanBuildEligibility> {
+        let state = self.session_work_mode(session_id)?;
+        if state.mode != WorkMode::Plan {
+            return Ok(PlanBuildEligibility::NotInPlan { snapshot: state });
+        }
+        if let Some(req) = state.pending_review.clone() {
+            let is_docs = matches!(req.body, ReviewBody::Documents { .. });
+            if is_docs != state.plan_doc_review_started {
+                return Err(DbError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "contradictory plan_doc_review_started ({}) for pending review kind {}",
+                        state.plan_doc_review_started,
+                        req.body.kind_str()
+                    ),
+                )));
+            }
+            return Ok(PlanBuildEligibility::FormalReview {
+                snapshot: state,
+                request: req,
+            });
+        }
+        if state.plan_doc_review_started {
+            return Ok(PlanBuildEligibility::NeedsReview { snapshot: state });
+        }
+        if has_messages || !state.bound_docs.is_empty() {
+            Ok(PlanBuildEligibility::PlanContext { snapshot: state })
+        } else {
+            Ok(PlanBuildEligibility::EmptyPlan { snapshot: state })
+        }
+    }
+
+    /// 受条件保护的“按当前讨论上下文执行”切 Build 事务（即时与压缩后路径共用）：
+    /// 同一写事务内验证仍为 Plan、epoch 一致、`plan_doc_review_started == 0`、无 pending、绑定未变。
+    pub fn switch_plan_context_to_build(
+        &self,
+        session_id: &str,
+        expected_epoch: u64,
+        expected_bound_docs: &[String],
+    ) -> Result<SwitchToBuildOutcome> {
+        let tx = self.write_transaction()?;
+        let row: Option<(String, i64, Option<String>, i64)> = tx
+            .query_row(
+                "SELECT work_mode, work_mode_epoch, plan_bound_docs_json, plan_doc_review_started \
+                 FROM agent_session WHERE external_id = ?1",
+                params![session_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((raw_mode, raw_epoch, raw_docs, doc_review_started)) = row else {
+            return Err(DbError::SessionMissing);
+        };
+        let current_epoch = u64::try_from(raw_epoch.max(0)).unwrap_or(0);
+        if WorkMode::parse(&raw_mode) != Some(WorkMode::Plan)
+            || current_epoch != expected_epoch
+            || doc_review_started != 0
+        {
+            return Ok(SwitchToBuildOutcome::Stale);
+        }
+        let current_docs: Vec<String> = raw_docs
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+            .unwrap_or_default();
+        if current_docs != expected_bound_docs {
+            return Ok(SwitchToBuildOutcome::Stale);
+        }
+        let has_pending: i64 = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_build_review WHERE session_id = ?1 AND status = 'pending')",
+            params![session_id],
+            |r| r.get(0),
+        )?;
+        if has_pending != 0 {
+            return Ok(SwitchToBuildOutcome::Stale);
+        }
+        let next_epoch = current_epoch.saturating_add(1);
+        let now = now_ms();
+        tx.execute(
+            "UPDATE agent_session \
+             SET work_mode = 'build', work_mode_epoch = ?1, plan_bound_docs_json = NULL, \
+                 plan_doc_review_started = 0 \
+             WHERE external_id = ?2",
+            params![next_epoch as i64, session_id],
+        )?;
+        let next_seq = next_timeline_sequence(&tx, session_id)?;
+        tx.execute(
+            "INSERT INTO agent_work_mode_switch \
+             (id, session_id, sequence, from_mode, to_mode, epoch, created_at_ms) \
+             VALUES (?1, ?2, ?3, 'plan', 'build', ?4, ?5)",
+            params![
+                new_external_id("wms"),
+                session_id,
+                next_seq,
+                next_epoch as i64,
+                now,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(SwitchToBuildOutcome::Switched(ModeSnapshot {
+            mode: WorkMode::Build,
+            epoch: next_epoch,
+        }))
+    }
+
+    /// 受条件保护的“仅切回 Build（不派发实施轮）”事务：
+    /// 校验仍为 Plan、epoch 一致且当前 pending 身份与面板打开时一致（不隐式丢弃期间新到提案）；
+    /// 允许 `plan_doc_review_started == 1` 退出，并将原 pending 标为 `stale` 而非 `approved`。
+    pub fn switch_to_build_only(
+        &self,
+        session_id: &str,
+        expected_epoch: u64,
+        expected_pending_request_id: Option<&str>,
+    ) -> Result<SwitchToBuildOutcome> {
+        let tx = self.write_transaction()?;
+        let row: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT work_mode, work_mode_epoch FROM agent_session WHERE external_id = ?1",
+                params![session_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((raw_mode, raw_epoch)) = row else {
+            return Err(DbError::SessionMissing);
+        };
+        let current_epoch = u64::try_from(raw_epoch.max(0)).unwrap_or(0);
+        if WorkMode::parse(&raw_mode) != Some(WorkMode::Plan) || current_epoch != expected_epoch {
+            return Ok(SwitchToBuildOutcome::Stale);
+        }
+        let current_pending_id: Option<String> = tx
+            .query_row(
+                "SELECT request_id FROM agent_build_review \
+                 WHERE session_id = ?1 AND status = 'pending' AND epoch = ?2 \
+                 ORDER BY created_at_ms DESC LIMIT 1",
+                params![session_id, expected_epoch as i64],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if current_pending_id.as_deref() != expected_pending_request_id {
+            return Ok(SwitchToBuildOutcome::Stale);
+        }
+        let next_epoch = current_epoch.saturating_add(1);
+        let now = now_ms();
+        tx.execute(
+            "UPDATE agent_build_review SET status = 'stale', resolved_at_ms = ?1 \
+             WHERE session_id = ?2 AND status = 'pending'",
+            params![now, session_id],
+        )?;
+        tx.execute(
+            "UPDATE agent_session \
+             SET work_mode = 'build', work_mode_epoch = ?1, plan_bound_docs_json = NULL, \
+                 plan_doc_review_started = 0 \
+             WHERE external_id = ?2",
+            params![next_epoch as i64, session_id],
+        )?;
+        let next_seq = next_timeline_sequence(&tx, session_id)?;
+        tx.execute(
+            "INSERT INTO agent_work_mode_switch \
+             (id, session_id, sequence, from_mode, to_mode, epoch, created_at_ms) \
+             VALUES (?1, ?2, ?3, 'plan', 'build', ?4, ?5)",
+            params![
+                new_external_id("wms"),
+                session_id,
+                next_seq,
+                next_epoch as i64,
+                now,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(SwitchToBuildOutcome::Switched(ModeSnapshot {
+            mode: WorkMode::Build,
+            epoch: next_epoch,
+        }))
     }
 
     /// 将指定会话全部未决实施提案标为 `stale`（切 cwd、rewind、修订文档或追加约束时调用）。

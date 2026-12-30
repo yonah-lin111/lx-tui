@@ -279,29 +279,52 @@ pub fn apply_build_command_with_note(
 
 /// 在 Plan 模式下按当前会话内容打开对应 Build 选择面板（保留输入框草稿）：
 /// - 存在 `pending_build_review` -> 4 项正式提案审批面板；
-/// - 无正式提案但存在对话消息或已绑定文档（如多轮 Q&A / 追问清除了旧提案）-> 4 项 Plan 上下文切 Build 面板；
+/// - 已进入文档审批流程但当前无有效 pending -> 2 项需重审受限面板；
+/// - 无正式提案但存在对话消息或已绑定文档 -> 4 项 Plan 上下文切 Build 面板；
 /// - 真正空 Plan（0 消息且无绑定文档）-> 2 项退出空 Plan 面板。
+/// 已有持久会话同时派发 `Effect::OpenBuildReviewPanel`，由事件层用 DB 权威资格对账刷新。
 fn open_build_panel_for_plan(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
     let pending = target.lx.pending_build_review.clone();
-    if let Some(req) = pending {
-        open_build_review_panel(state, pane, req);
-        return true;
-    }
+    let session_id = target.lx.chat.session_id.clone();
+    let expected_epoch = target.lx.work_mode_epoch;
+    let doc_review_started = target.lx.plan_doc_review_started;
     let has_context = !target.lx.chat.messages.is_empty() || !target.lx.plan_bound_docs.is_empty();
     let bound_docs = target.lx.plan_bound_docs.clone();
     let used_percent = target.lx.chat.context_used_percent();
-    if let Some(t) = state.pane_mut_anywhere(pane) {
-        let panel = if has_context {
+    let open_id = state.pane_mut_anywhere(pane).map(|t| {
+        t.lx.build_panel_open_seq = t.lx.build_panel_open_seq.saturating_add(1);
+        let id = t.lx.build_panel_open_seq;
+        if session_id.is_some() {
+            t.lx.pending_build_panel_open_id = Some(id);
+        } else {
+            t.lx.pending_build_panel_open_id = None;
+        }
+        id
+    });
+    if let Some(req) = pending {
+        open_build_review_panel(state, pane, req);
+    } else if let Some(t) = state.pane_mut_anywhere(pane) {
+        let panel = if doc_review_started {
+            BuildReviewPanel::for_needs_review(&bound_docs)
+        } else if has_context {
             BuildReviewPanel::for_plan_context_with_usage(&bound_docs, used_percent)
         } else {
             BuildReviewPanel::for_empty_plan()
         };
         t.lx.slash = Some(SlashPanel::BuildReview(Box::new(panel)));
+        crate::app::update::mark_pane_layout_dirty(state, pane);
     }
-    crate::app::update::mark_pane_layout_dirty(state, pane);
+    if let (Some(sid), Some(open_id)) = (session_id, open_id) {
+        state.effects.push(Effect::OpenBuildReviewPanel {
+            pane,
+            session_id: sid,
+            expected_epoch,
+            open_id,
+        });
+    }
     true
 }
 
@@ -345,6 +368,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
     };
     if let Some(t) = state.pane_mut_anywhere(pane) {
         t.lx.slash = None;
+        t.lx.pending_build_panel_open_id = None;
     }
     match opt_kind {
         BuildReviewOptionKind::StayInPlan => {
@@ -370,47 +394,34 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 );
                 return true;
             }
-            let next_epoch = {
-                let Some(t) = state.pane_mut_anywhere(pane) else {
-                    return false;
-                };
-                t.lx.work_mode = WorkMode::Build;
-                t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
-                t.lx.plan_bound_docs.clear();
-                t.lx.pending_build_review = None;
-                t.lx.dismissed_build_review_id = None;
-                t.lx.superseded_build_review_title = None;
-                t.lx.work_mode_epoch
-            };
             if let Some(sid) = session_id {
-                sync_work_mode_across_panes(
-                    state,
-                    &sid,
-                    ModeSnapshot {
-                        mode: WorkMode::Build,
-                        epoch: next_epoch,
-                    },
-                    Some(Vec::new()),
-                    None,
-                );
-                state.effects.push(Effect::PersistWorkMode {
+                state.effects.push(Effect::SwitchToBuildOnly {
                     pane,
                     session_id: sid,
-                    mode: WorkMode::Build,
-                    bound_docs: Some(Vec::new()),
-                    record_switch: true,
+                    epoch: work_mode_epoch,
+                    expected_pending_request_id: panel.request.as_ref().map(|r| r.request_id.clone()),
                 });
+            } else {
+                if let Some(t) = state.pane_mut_anywhere(pane) {
+                    t.lx.work_mode = WorkMode::Build;
+                    t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
+                    t.lx.plan_bound_docs.clear();
+                    t.lx.pending_build_review = None;
+                    t.lx.plan_doc_review_started = false;
+                    t.lx.dismissed_build_review_id = None;
+                    t.lx.superseded_build_review_title = None;
+                }
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Default,
+                        txt::LX_WORK_MODE_RETURNED_BUILD_EMPTY,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
             }
-            crate::app::update::show_lx_toast(
-                state,
-                pane,
-                Toast::new(
-                    ToastKind::Default,
-                    txt::LX_WORK_MODE_RETURNED_BUILD_EMPTY,
-                    Some(pane),
-                    Instant::now(),
-                ),
-            );
             true
         }
         BuildReviewOptionKind::ApproveAndBuild => {
@@ -512,36 +523,34 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                 );
                 return true;
             }
-            let next_epoch = {
-                let Some(t) = state.pane_mut_anywhere(pane) else {
-                    return false;
+            if let Some(sid) = session_id {
+                let post_consume_revision = if custom_message.is_some() {
+                    state.pane_mut_anywhere(pane).map(|t| {
+                        t.lx.clear();
+                        t.lx.revision()
+                    })
+                } else {
+                    None
                 };
+                state.effects.push(Effect::BuildFromPlanContext {
+                    pane,
+                    session_id: sid,
+                    epoch: work_mode_epoch,
+                    bound_docs,
+                    custom_message,
+                    post_consume_revision,
+                });
+                return true;
+            }
+            // 未落库纯内存新会话无 DB 行：仅此时本地切换并派发。
+            if let Some(t) = state.pane_mut_anywhere(pane) {
                 t.lx.work_mode = WorkMode::Build;
                 t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
                 t.lx.plan_bound_docs.clear();
                 t.lx.pending_build_review = None;
+                t.lx.plan_doc_review_started = false;
                 t.lx.dismissed_build_review_id = None;
                 t.lx.superseded_build_review_title = None;
-                t.lx.work_mode_epoch
-            };
-            if let Some(sid) = session_id {
-                sync_work_mode_across_panes(
-                    state,
-                    &sid,
-                    ModeSnapshot {
-                        mode: WorkMode::Build,
-                        epoch: next_epoch,
-                    },
-                    Some(Vec::new()),
-                    None,
-                );
-                state.effects.push(Effect::PersistWorkMode {
-                    pane,
-                    session_id: sid,
-                    mode: WorkMode::Build,
-                    bound_docs: Some(Vec::new()),
-                    record_switch: true,
-                });
             }
             let prompt = crate::chat::work_mode::build_plan_context_execution_prompt(
                 &bound_docs,
@@ -645,6 +654,8 @@ pub fn sync_work_mode_across_panes(
             }
             target.lx.pending_build_review = pending_review.clone();
             if snapshot.mode == WorkMode::Build {
+                target.lx.plan_doc_review_started = false;
+                target.lx.pending_build_panel_open_id = None;
                 if let Some(pending) = target.lx.pending_build_after_compact.take() {
                     pending.restore_draft_if_unchanged(&mut target.lx);
                 }
@@ -658,5 +669,20 @@ pub fn sync_work_mode_across_panes(
     }
     for pane_id in updated {
         crate::app::update::mark_pane_layout_dirty(state, pane_id);
+    }
+}
+
+/// 将 `plan_doc_review_started` 状态同步到同会话的所有窗格。
+pub fn sync_plan_doc_review_started_across_panes(
+    state: &mut AppState,
+    session_id: &str,
+    started: bool,
+) {
+    for pane_id in state.all_pane_ids() {
+        if let Some(target) = state.pane_mut_anywhere(pane_id)
+            && target.lx.chat.session_id.as_deref() == Some(session_id)
+        {
+            target.lx.plan_doc_review_started = started;
+        }
     }
 }

@@ -632,12 +632,22 @@ fn build_approved_message_is_treated_as_synthetic_report_turn() {
 
 #[test]
 fn compact_and_build_from_plan_context_commits_and_restores_on_failure() {
-    // 1) 成功路径：无正式 request_build 提案 -> 先在 Plan 跑 compact -> Committed 后自动切 Build 并派发 <build_approved compacted="true">
+    // 1) 成功路径：仅绑定文档从未提审（无正式 request_build 提案，D=0）-> 先在 Plan 跑 compact -> Committed 后自动切 Build 并派发 <build_approved compacted="true">
     let (fixture, mut state, persistence, pane, session_id, _req, _design_path) =
         setup_plan_session_with_doc("direct-qa-compact-commit");
+    persistence
+        .database()
+        .expect("db")
+        .connection()
+        .execute_batch(&format!(
+            "DELETE FROM agent_build_review WHERE session_id = '{session_id}';
+             UPDATE agent_session SET plan_doc_review_started = 0 WHERE external_id = '{session_id}';"
+        ))
+        .expect("clear review for unsubmitted bound docs fixture");
     {
         let t = state.pane_mut_anywhere(pane).expect("pane");
         t.lx.pending_build_review = None;
+        t.lx.plan_doc_review_started = false;
         t.lx.replace_input("remember edge cases");
     }
     let epoch = state.pane_anywhere(pane).expect("pane").lx.work_mode_epoch;

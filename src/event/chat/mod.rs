@@ -640,6 +640,9 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::RequeueAsyncAsk { .. }
                 | Effect::AnswerApproval { .. }
                 | Effect::PersistWorkMode { .. }
+                | Effect::OpenBuildReviewPanel { .. }
+                | Effect::BuildFromPlanContext { .. }
+                | Effect::SwitchToBuildOnly { .. }
                 | Effect::ResolveBuildReview { .. }
                 | Effect::CompactAndBuildFromPlanContext { .. }
                 | Effect::AnswerExternalApproval { .. }
@@ -671,6 +674,9 @@ pub fn pump_work_mode_effects(state: &mut AppState, persistence: &Persistence) -
         if matches!(
             effect,
             Effect::PersistWorkMode { .. }
+                | Effect::OpenBuildReviewPanel { .. }
+                | Effect::BuildFromPlanContext { .. }
+                | Effect::SwitchToBuildOnly { .. }
                 | Effect::ResolveBuildReview { .. }
                 | Effect::CompactAndBuildFromPlanContext { .. }
         ) {
@@ -698,6 +704,56 @@ pub fn pump_work_mode_effects(state: &mut AppState, persistence: &Persistence) -
                     mode,
                     bound_docs.as_deref(),
                     record_switch,
+                );
+            }
+            Effect::OpenBuildReviewPanel {
+                pane,
+                session_id,
+                expected_epoch,
+                open_id,
+            } => {
+                changed |= work_mode::handle_open_build_review_panel(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    expected_epoch,
+                    open_id,
+                );
+            }
+            Effect::BuildFromPlanContext {
+                pane,
+                session_id,
+                epoch,
+                bound_docs,
+                custom_message,
+                post_consume_revision,
+            } => {
+                changed |= work_mode::finalize_direct_build_from_plan(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    epoch,
+                    &bound_docs,
+                    custom_message,
+                    post_consume_revision,
+                    false,
+                );
+            }
+            Effect::SwitchToBuildOnly {
+                pane,
+                session_id,
+                epoch,
+                expected_pending_request_id,
+            } => {
+                changed |= work_mode::handle_switch_to_build_only(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    epoch,
+                    expected_pending_request_id.as_deref(),
                 );
             }
             Effect::ResolveBuildReview {
@@ -914,6 +970,56 @@ pub fn pump_chat_streams(
                     mode,
                     bound_docs.as_deref(),
                     record_switch,
+                );
+            }
+            Effect::OpenBuildReviewPanel {
+                pane,
+                session_id,
+                expected_epoch,
+                open_id,
+            } => {
+                changed |= work_mode::handle_open_build_review_panel(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    expected_epoch,
+                    open_id,
+                );
+            }
+            Effect::BuildFromPlanContext {
+                pane,
+                session_id,
+                epoch,
+                bound_docs,
+                custom_message,
+                post_consume_revision,
+            } => {
+                changed |= work_mode::finalize_direct_build_from_plan(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    epoch,
+                    &bound_docs,
+                    custom_message,
+                    post_consume_revision,
+                    false,
+                );
+            }
+            Effect::SwitchToBuildOnly {
+                pane,
+                session_id,
+                epoch,
+                expected_pending_request_id,
+            } => {
+                changed |= work_mode::handle_switch_to_build_only(
+                    state,
+                    persistence,
+                    pane,
+                    &session_id,
+                    epoch,
+                    expected_pending_request_id.as_deref(),
                 );
             }
             Effect::ResolveBuildReview {
