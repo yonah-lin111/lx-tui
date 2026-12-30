@@ -28,6 +28,7 @@ mod malformed_args;
 mod parallel;
 mod sandbox_rules;
 mod steer;
+mod streaming;
 
 /// 一次 host 往返的记录（可观测的执行顺序）。
 #[derive(Debug, Clone, PartialEq, Eq)]

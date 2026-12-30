@@ -270,17 +270,39 @@ pub(super) async fn commit_result<H: AgentHost>(
     .await
 }
 
+/// 工具结果持久化完成后的延迟回放载荷（用于流式执行：先落库，待模型步结束后按 ordinal 组装上下文）。
+pub(super) struct DeferredToolReplay {
+    pub(super) call_id: String,
+    pub(super) model_output: String,
+    pub(super) is_error: bool,
+    pub(super) images: Vec<crate::chat::events::ModelImage>,
+    pub(super) read_observation: Option<super::doom_loop::ReadObservation>,
+}
+
+impl DeferredToolReplay {
+    /// 将已落库的工具结果写入 `ModelContext`（必须在对应 assistant 消息压入之后调用）。
+    pub(super) fn apply_to_context(self, context: &mut ModelContext) {
+        if self.is_error {
+            context.record_step_failed_call(self.call_id.clone());
+        }
+        if let Some(obs) = self.read_observation {
+            context.record_step_read_observation(self.call_id.clone(), obs);
+        }
+        context.push_tool_result(&self.call_id, self.model_output, self.is_error, self.images);
+    }
+}
+
+/// 仅执行结果格式化、落盘预览/截断与 `host.finish_tool` 持久化，返回延迟回放载荷（不修改 `ModelContext`）。
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn commit_result_with_notes<H: AgentHost>(
+pub(super) async fn persist_result_with_notes<H: AgentHost>(
     host: &mut H,
-    context: &mut ModelContext,
     call: &ReadyToolCall,
     ticket: crate::db::chat::ToolCallTicket,
     result: ToolExecutionResult,
     supports_image_input: bool,
     auto_switch_note: Option<&str>,
     feedback_message: Option<String>,
-) -> Result<(), HostError> {
+) -> Result<DeferredToolReplay, HostError> {
     let mut content = format_for_model(&result);
     if let Some(note) = auto_switch_note.filter(|s| !s.trim().is_empty()) {
         if !content.is_empty() && !content.ends_with('\n') {
@@ -342,13 +364,37 @@ pub(super) async fn commit_result_with_notes<H: AgentHost>(
         Some(model_output.clone()),
     )
     .await?;
-    if is_error {
-        context.record_step_failed_call(call.call_id.clone());
-    }
-    if let Some(obs) = read_observation {
-        context.record_step_read_observation(call.call_id.clone(), obs);
-    }
-    context.push_tool_result(&call.call_id, model_output, is_error, images);
+    Ok(DeferredToolReplay {
+        call_id: call.call_id.clone(),
+        model_output,
+        is_error,
+        images,
+        read_observation,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn commit_result_with_notes<H: AgentHost>(
+    host: &mut H,
+    context: &mut ModelContext,
+    call: &ReadyToolCall,
+    ticket: crate::db::chat::ToolCallTicket,
+    result: ToolExecutionResult,
+    supports_image_input: bool,
+    auto_switch_note: Option<&str>,
+    feedback_message: Option<String>,
+) -> Result<(), HostError> {
+    let replay = persist_result_with_notes(
+        host,
+        call,
+        ticket,
+        result,
+        supports_image_input,
+        auto_switch_note,
+        feedback_message,
+    )
+    .await?;
+    replay.apply_to_context(context);
     Ok(())
 }
 

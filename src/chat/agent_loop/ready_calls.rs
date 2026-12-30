@@ -23,6 +23,38 @@ impl StepCall {
     pub(super) fn can_parallel(&self) -> bool {
         self.malformed_error.is_none() && tools::is_parallel_safe(&self.call.name)
     }
+
+    /// 将协议层已确认的单个工具调用转为 `StepCall`（复用 `normalize_tool_arguments` 与 `malformed_error` 降级）。
+    pub(super) fn from_confirmed(confirmed: crate::chat::transport::ConfirmedToolCall) -> Self {
+        match normalize_tool_arguments(&confirmed.arguments_json) {
+            Ok(normalized) => Self {
+                call: ReadyToolCall {
+                    call_id: confirmed.call_id,
+                    name: confirmed.name,
+                    arguments_json: normalized,
+                    ordinal: confirmed.ordinal,
+                    provider_metadata_json: confirmed.provider_metadata_json,
+                },
+                malformed_error: None,
+            },
+            Err(parse_err) => {
+                let error = format!(
+                    "Malformed JSON in tool arguments for `{}`: {parse_err}. Resend a valid JSON object matching the tool schema.",
+                    confirmed.name
+                );
+                Self {
+                    call: ReadyToolCall {
+                        call_id: confirmed.call_id,
+                        name: confirmed.name,
+                        arguments_json: "{}".to_string(),
+                        ordinal: confirmed.ordinal,
+                        provider_metadata_json: confirmed.provider_metadata_json,
+                    },
+                    malformed_error: Some(error),
+                }
+            }
+        }
+    }
 }
 
 /// 把一次响应的全部工具输入聚合成待结算调用（按 ordinal 排序）。

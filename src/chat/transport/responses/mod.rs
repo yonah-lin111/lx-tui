@@ -843,22 +843,29 @@ impl Decoder {
         Ok(())
     }
 
-    fn emit_confirmed_if_needed(&mut self, slot_idx: usize) {
-        let slot = &mut self.slots[slot_idx];
-        if slot.confirmed_emitted {
-            return;
+    fn emit_confirmed_if_needed(&mut self, _slot_idx: usize) {
+        // 按 ordinal 升序释放：若更小 ordinal 的已登记函数调用尚未 item_done，后来的调用暂缓释放。
+        let mut order: Vec<usize> = (0..self.slots.len()).collect();
+        order.sort_by_key(|&idx| self.slots[idx].ordinal);
+        for idx in order {
+            if self.slots[idx].confirmed_emitted {
+                continue;
+            }
+            if !self.slots[idx].item_done {
+                break;
+            }
+            let Some(arguments_json) = self.slots[idx].confirmed_args.clone() else {
+                break;
+            };
+            self.slots[idx].confirmed_emitted = true;
+            self.pending_confirmed.push(super::ConfirmedToolCall {
+                call_id: self.slots[idx].call_id.clone(),
+                name: self.slots[idx].name.clone(),
+                ordinal: self.slots[idx].ordinal,
+                arguments_json,
+                provider_metadata_json: None,
+            });
         }
-        let Some(arguments_json) = slot.confirmed_args.clone() else {
-            return;
-        };
-        slot.confirmed_emitted = true;
-        self.pending_confirmed.push(super::ConfirmedToolCall {
-            call_id: slot.call_id.clone(),
-            name: slot.name.clone(),
-            ordinal: slot.ordinal,
-            arguments_json,
-            provider_metadata_json: None,
-        });
     }
 
     /// 把缓冲里尚未发出的参数片段作为 `ToolInputDelta` 推出。
