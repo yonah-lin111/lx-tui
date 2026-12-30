@@ -328,14 +328,10 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
         let Some(SlashPanel::BuildReview(panel)) = target.lx.slash.as_ref() else {
             return false;
         };
-        let custom_message = if let Some(note) =
-            crate::app::state::lx::slash::parse_build_command(&target.lx.input)
-        {
-            note.map(str::to_string)
-        } else {
-            let draft = target.lx.input.trim();
-            (!draft.is_empty()).then(|| draft.to_string())
-        };
+        // 统一取稿规则（design §4.1.1）：确认执行时直接读取编辑器当前正文一次，
+        // 不再二次运行 `/build` 斜杠解析器，避免剥掉附言首词 `/build`。
+        let draft = target.lx.input.trim();
+        let custom_message = (!draft.is_empty()).then(|| draft.to_string());
         (
             panel.clone(),
             target.lx.chat.session_id.clone(),
@@ -421,6 +417,34 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             let Some(req) = panel.request else {
                 return true;
             };
+            if is_session_busy_for_build(state, pane) {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        txt::LX_WORK_MODE_BUSY_BUILD,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            }
+            if session_id.as_deref() != Some(req.session_id.as_str())
+                || req.epoch != work_mode_epoch
+            {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        txt::LX_WORK_MODE_REVIEW_STALE,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            }
             let operation_id = crate::db::new_external_id("approve-build");
             let decision = if let Some(message) = custom_message {
                 if let Some(t) = state.pane_mut_anywhere(pane) {
@@ -621,12 +645,8 @@ pub fn sync_work_mode_across_panes(
             }
             target.lx.pending_build_review = pending_review.clone();
             if snapshot.mode == WorkMode::Build {
-                if let Some(pending) = target.lx.pending_build_after_compact.take()
-                    && let Some(draft) = pending.custom_message
-                    && !draft.trim().is_empty()
-                    && target.lx.input.trim().is_empty()
-                {
-                    target.lx.import_full_text(&draft);
+                if let Some(pending) = target.lx.pending_build_after_compact.take() {
+                    pending.restore_draft_if_unchanged(&mut target.lx);
                 }
                 target.lx.superseded_build_review_title = None;
                 if matches!(target.lx.slash, Some(SlashPanel::BuildReview(_))) {
@@ -639,263 +659,4 @@ pub fn sync_work_mode_across_panes(
     for pane_id in updated {
         crate::app::update::mark_pane_layout_dirty(state, pane_id);
     }
-}
-
-/// 在主输入框直接提交路径上保守识别「明确批准并执行当前待审方案」的受限命令子集。
-///
-/// 仅用于识别（绝不改写原稿），要求：
-/// - 整条消息无控制符、代码围栏、XML/HTML 标签、引用块、问号；
-/// - 要么整条为单条白名单执行句，要么为 `## Supplementary Requirements` 模板且所有条目均为
-///   「恰一条执行句 + 零或多条白名单执行方式约束」；任何未知/否定/条件/先改方案条目整条拒绝；
-/// - 涉及「这两个 md」或 `design.md`/`task.md` 指代时，严格核对待审 `ReviewBody::Documents` 的文件数与扩展名/文件名。
-pub(crate) fn is_explicit_build_execution_command(
-    raw: &str,
-    body: &crate::chat::work_mode::ReviewBody,
-) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if trimmed.contains("```")
-        || trimmed.contains('<')
-        || trimmed.contains('>')
-        || trimmed.contains('?')
-        || trimmed.contains('？')
-        || trimmed
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-    {
-        return false;
-    }
-
-    // 1. 单行直接命令（不含换行）。
-    if !trimmed.contains('\n') {
-        if trimmed.starts_with('#') || trimmed.starts_with('>') {
-            return false;
-        }
-        return is_explicit_execution_sentence(trimmed, body);
-    }
-
-    // 2. 受限 `## Supplementary Requirements` 模板。
-    let mut lines = trimmed.lines().peekable();
-    let mut in_template = false;
-    if let Some(first) = lines.peek() {
-        let norm_first = normalize_phrase(first);
-        if norm_first == "## supplementary requirements" {
-            in_template = true;
-            lines.next();
-        }
-    }
-    if !in_template {
-        return false;
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Field {
-        None,
-        Requirements,
-        Notes,
-        Reference,
-    }
-    let mut field = Field::None;
-    let mut exec_count = 0usize;
-    for raw_line in lines {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('#') || line.starts_with('>') {
-            return false;
-        }
-        let norm_header = normalize_phrase(line);
-        if norm_header == "- requirements:" {
-            field = Field::Requirements;
-            continue;
-        }
-        if norm_header == "- notes:" {
-            field = Field::Notes;
-            continue;
-        }
-        if norm_header == "- reference:" {
-            field = Field::Reference;
-            continue;
-        }
-        if field == Field::None || field == Field::Reference {
-            // 模板字段外内容或非空 Reference 一律不自动批准。
-            return false;
-        }
-        let Some(item) = line
-            .strip_prefix("- ")
-            .or_else(|| line.strip_prefix("* "))
-            .map(str::trim)
-        else {
-            return false;
-        };
-        if item.is_empty() {
-            return false;
-        }
-        if is_explicit_execution_sentence(item, body) {
-            exec_count += 1;
-            if exec_count > 1 {
-                return false;
-            }
-        } else if !is_whitelisted_execution_constraint(item) {
-            return false;
-        }
-    }
-    exec_count == 1
-}
-
-fn normalize_phrase(s: &str) -> String {
-    let collapsed = s
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase();
-    collapsed
-        .trim_end_matches(['.', '。', '!', '！'])
-        .trim()
-        .to_string()
-}
-
-fn compact_cjk_phrase(s: &str) -> String {
-    normalize_phrase(s)
-        .replace('（', "(")
-        .replace('）', ")")
-        .replace(['，', '、'], ",")
-        .replace(' ', "")
-}
-
-fn is_explicit_execution_sentence(raw: &str, body: &crate::chat::work_mode::ReviewBody) -> bool {
-    let norm = normalize_phrase(raw);
-    let compact = compact_cjk_phrase(raw);
-    // 通用明确执行句（纯文本提案与文档提案均适用）。
-    let general = matches!(
-        norm.as_str(),
-        "approve and build"
-            | "approve & build"
-            | "implement the current plan"
-            | "execute the current plan"
-            | "build the current plan"
-    ) || matches!(
-        compact.as_str(),
-        "批准并执行"
-            | "批准并开始执行"
-            | "确认批准并执行"
-            | "按当前方案执行"
-            | "按方案执行"
-            | "按当前计划执行"
-            | "执行当前方案"
-            | "执行当前计划"
-    );
-    if general {
-        return true;
-    }
-
-    // 「这两个 md」指代：仅当当前待审提案恰好绑定 2 份 `.md` 文档时才命中。
-    let refers_two_md = matches!(
-        compact.as_str(),
-        "根据这两个md执行任务"
-            | "按这两个md执行任务"
-            | "根据这两个md执行"
-            | "按这两个md执行"
-            | "根据这两份md执行任务"
-            | "按这两份md执行任务"
-            | "根据这两个文档执行任务"
-            | "按这两个文档执行任务"
-    );
-    if refers_two_md {
-        return match body {
-            crate::chat::work_mode::ReviewBody::Documents { files } => {
-                files.len() == 2
-                    && files
-                        .iter()
-                        .all(|f| f.path.to_ascii_lowercase().ends_with(".md"))
-            }
-            crate::chat::work_mode::ReviewBody::Proposal { .. } => false,
-        };
-    }
-
-    // 显式成对 `design.md` / `task.md` 指代：核对当前已绑定文档集合确为该两份文件。
-    let refers_design_task = matches!(
-        compact.as_str(),
-        "根据design.md和task.md执行任务"
-            | "按design.md和task.md执行任务"
-            | "根据design.md和task.md执行"
-            | "按design.md和task.md执行"
-            | "implementdesign.mdandtask.md"
-    );
-    if refers_design_task {
-        return match body {
-            crate::chat::work_mode::ReviewBody::Documents { files } => {
-                if files.len() != 2 {
-                    return false;
-                }
-                let mut names: Vec<String> = files
-                    .iter()
-                    .filter_map(|f| {
-                        std::path::Path::new(&f.path)
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .map(|n| n.to_ascii_lowercase())
-                    })
-                    .collect();
-                names.sort();
-                names == vec!["design.md".to_string(), "task.md".to_string()]
-            }
-            crate::chat::work_mode::ReviewBody::Proposal { .. } => false,
-        };
-    }
-    false
-}
-
-fn is_whitelisted_execution_constraint(raw: &str) -> bool {
-    let compact = compact_cjk_phrase(raw);
-    matches!(
-        compact.as_str(),
-        "必须使用代码检索mcp(codegraph,codebasememory)"
-            | "必须使用代码检索mcp"
-            | "使用代码检索mcp(codegraph,codebasememory)"
-            | "使用代码检索mcp"
-            | "usecodegraphandcodebasememorymcp"
-            | "编写代码需要在.worktrees新建git工作区执行,在工作区执行任务,任务执行完成后询问用户是否合并"
-            | "使用独立worktree"
-            | "在.worktrees新建git工作区执行"
-            | "agent完成一个task就提交一次"
-            | "按task逐项提交"
-            | "agent执行完成后必须编写测试代码进行测试"
-            | "补充自动化测试"
-            | "完成后编写测试代码并测试"
-            | "需要大量搜索时,可以委派explore,最大并行3个,不要委派其他类型的subagent"
-            | "仅委派explore子代理"
-    )
-}
-
-/// 复用正式审批事务路径提交直接执行句（不先发 `RequestChanges`、不提前改 `work_mode`）。
-pub(super) fn submit_direct_build_approval(
-    state: &mut AppState,
-    pane: PaneId,
-    req: BuildReviewRequest,
-    raw_draft: String,
-) -> bool {
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        if matches!(target.lx.slash, Some(SlashPanel::BuildReview(_))) {
-            target.lx.slash = None;
-        }
-        if target.lx.input.trim() == raw_draft.trim() {
-            target.lx.clear();
-        }
-    }
-    state.effects.push(Effect::ResolveBuildReview {
-        pane,
-        session_id: req.session_id,
-        request_id: req.request_id,
-        epoch: req.epoch,
-        content_version: req.content_version,
-        operation_id: crate::db::new_external_id("build-approve"),
-        decision: crate::chat::work_mode::BuildReviewDecision::ApproveAndBuildWithMessage {
-            message: raw_draft,
-        },
-    });
-    true
 }

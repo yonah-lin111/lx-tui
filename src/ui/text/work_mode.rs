@@ -34,6 +34,13 @@ pub const LX_WORK_MODE_BUSY_COMPACT: &str = "Cannot enter Plan mode while compac
 pub const LX_BUILD_REVIEW_HEADER: &str = "Build Approval";
 pub const LX_BUILD_REVIEW_PLAN_CONTEXT_HEADER: &str = "Switch to Build";
 pub const LX_BUILD_REVIEW_EMPTY_HEADER: &str = "Exit Empty Plan";
+pub const LX_BUILD_REVIEW_NEEDS_REVIEW_HEADER: &str = "Plan needs review";
+pub const LX_BUILD_REVIEW_NEEDS_REVIEW_NOTE: &str =
+    "The plan documents changed. Submit them for review again.";
+pub const LX_BUILD_REVIEW_DOC_SCOPE_NOTE: &str = "Approval covers these documents and your note.";
+pub const LX_BUILD_REVIEW_DRAFT_NOTICE: &str = "Your draft will be sent with the plan.";
+pub const LX_BUILD_REVIEW_DRAFT_SHORT: &str = "Includes draft";
+pub const LX_BUILD_REVIEW_FOOTER: &str = "↑↓ select · ↵ confirm · Esc close";
 pub const LX_BUILD_REVIEW_APPROVE: &str = "Approve and build";
 pub const LX_BUILD_REVIEW_APPROVE_DESC: &str =
     "Keep current context and implement the reviewed plan";
@@ -50,12 +57,14 @@ pub const LX_BUILD_REVIEW_STAY: &str = "Stay in plan";
 pub const LX_BUILD_REVIEW_STAY_DESC: &str =
     "Close panel and keep planning; send a message to continue";
 pub const LX_BUILD_REVIEW_EMPTY_RETURN: &str = "Switch to Build only";
-pub const LX_BUILD_REVIEW_EMPTY_RETURN_DESC: &str =
-    "Switch back to Build mode without sending a new turn";
+pub const LX_BUILD_REVIEW_EMPTY_RETURN_DESC: &str = "Keeps your draft. No message will be sent.";
 pub const LX_BUILD_REVIEW_CTX_PLAN: &str = "plan";
 pub const LX_BUILD_REVIEW_CTX_DOCS: &str = "docs";
 pub const LX_BUILD_REVIEW_CTX_SUMMARY: &str = "summary";
+pub const LX_BUILD_REVIEW_CTX_DRAFT: &str = "draft";
 pub const LX_BUILD_REVIEW_UNSUBMITTED_DOCS_NOTE: &str =
     "unsubmitted bound docs will be referenced in Build";
 /// Plan 批准切 Build 的系统卡片标题（渲染为 `◆ Build approved · ...`）。
 pub const LX_BUILD_APPROVED_NOTICE_TITLE: &str = "Build approved";
+/// 无附言实施轮在历史正文与置顶栏展示的英文默认动作短句（仅用于展示/复制/置顶，不写入模型 wire）。
+pub const LX_BUILD_DEFAULT_IMPLEMENT_NOTE: &str = "Implement the plan.";

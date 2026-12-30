@@ -119,7 +119,7 @@ pub(super) fn resolve_build_review(
 ) -> bool {
     let Some(db) = persistence.database() else {
         if let BuildReviewDecision::ApproveAndBuildWithMessage { message } = decision {
-            restore_frozen_custom_message_if_empty(state, pane, session_id, Some(&message));
+            restore_frozen_custom_message_if_empty(state, pane, session_id, Some(&message), None);
         }
         return false;
     };
@@ -133,11 +133,8 @@ pub(super) fn resolve_build_review(
                             && target.lx.chat.session_id.as_deref() == Some(session_id)
                         {
                             target.lx.pending_build_review = None;
-                            if let Some(pending) = target.lx.pending_build_after_compact.take()
-                                && let Some(draft) = pending.custom_message
-                                && target.lx.input.trim().is_empty()
-                            {
-                                target.lx.import_full_text(&draft);
+                            if let Some(pending) = target.lx.pending_build_after_compact.take() {
+                                pending.restore_draft_if_unchanged(&mut target.lx);
                             }
                             dirty_panes.push(pane_id);
                         }
@@ -246,6 +243,7 @@ pub(super) fn resolve_build_review(
                 operation_id,
                 None,
                 custom_message,
+                None,
                 false,
             )
         }
@@ -285,10 +283,13 @@ pub(super) fn resolve_build_review(
                 return true;
             };
             if let Some(target) = state.pane_mut_anywhere(pane) {
-                if custom_message.is_some() {
-                    // 带草稿变体：冻结草稿进延续态并清空输入框，压缩失败时若输入框仍空会自动还原。
+                let post_consume_revision = if custom_message.is_some() {
+                    // 带草稿变体：冻结草稿进延续态并清空输入框，记录消费后的修订号基准。
                     target.lx.clear();
-                }
+                    Some(target.lx.revision())
+                } else {
+                    None
+                };
                 target.lx.pending_build_after_compact =
                     Some(crate::app::state::lx::work_mode::PendingBuildAfterCompact {
                         compact_operation_id,
@@ -302,6 +303,7 @@ pub(super) fn resolve_build_review(
                             review_body: pending.body,
                         },
                         custom_message,
+                        post_consume_revision,
                     });
             }
             true
@@ -332,9 +334,12 @@ pub(super) fn start_compact_and_build_from_plan_context(
         return true;
     };
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        if custom_message.is_some() {
+        let post_consume_revision = if custom_message.is_some() {
             target.lx.clear();
-        }
+            Some(target.lx.revision())
+        } else {
+            None
+        };
         target.lx.pending_build_after_compact =
             Some(crate::app::state::lx::work_mode::PendingBuildAfterCompact {
                 compact_operation_id,
@@ -344,6 +349,7 @@ pub(super) fn start_compact_and_build_from_plan_context(
                     bound_docs,
                 },
                 custom_message,
+                post_consume_revision,
             });
     }
     true
@@ -359,6 +365,7 @@ pub(super) fn finalize_direct_build_from_plan(
     epoch: u64,
     bound_docs: &[String],
     custom_message: Option<String>,
+    post_consume_revision: Option<u64>,
     from_compact: bool,
 ) -> bool {
     let still_valid = state.pane_anywhere(pane).is_some_and(|t| {
@@ -367,7 +374,13 @@ pub(super) fn finalize_direct_build_from_plan(
             && t.lx.work_mode_epoch == epoch
     });
     if !still_valid {
-        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
+        restore_frozen_custom_message_if_empty(
+            state,
+            pane,
+            session_id,
+            custom_message.as_deref(),
+            post_consume_revision,
+        );
         return false;
     }
 
@@ -398,7 +411,13 @@ pub(super) fn finalize_direct_build_from_plan(
         .pane_anywhere(pane)
         .is_some_and(|t| t.lx.work_mode == WorkMode::Build);
     if !switched {
-        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
+        restore_frozen_custom_message_if_empty(
+            state,
+            pane,
+            session_id,
+            custom_message.as_deref(),
+            post_consume_revision,
+        );
         return true;
     }
 
@@ -453,12 +472,13 @@ pub(super) fn finalize_direct_build_from_plan(
     true
 }
 
-/// 若窗格仍绑定目标会话且输入框为空，将冻结的 `custom_message` 草稿还原到输入框，避免非批准退出路径静默丢稿。
+/// 若窗格仍绑定目标会话、输入框为空且编辑器修订号未被后续编辑推进，将冻结的 `custom_message` 还原到输入框。
 pub(super) fn restore_frozen_custom_message_if_empty(
     state: &mut AppState,
     pane: PaneId,
     session_id: &str,
     custom_message: Option<&str>,
+    post_consume_revision: Option<u64>,
 ) {
     let Some(draft) = custom_message.filter(|s| !s.trim().is_empty()) else {
         return;
@@ -466,6 +486,7 @@ pub(super) fn restore_frozen_custom_message_if_empty(
     if let Some(target) = state.pane_mut_anywhere(pane)
         && target.lx.chat.session_id.as_deref() == Some(session_id)
         && target.lx.input.trim().is_empty()
+        && post_consume_revision.is_none_or(|rev| target.lx.revision() == rev)
     {
         target.lx.import_full_text(draft);
     }
@@ -576,11 +597,18 @@ pub(super) fn finalize_approve_and_build(
     operation_id: &str,
     review_snapshot: Option<(String, ReviewBody)>,
     custom_message: Option<String>,
+    post_consume_revision: Option<u64>,
     compacted: bool,
 ) -> bool {
     let from_compact = review_snapshot.is_some() || compacted;
     let Some(db) = persistence.database() else {
-        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
+        restore_frozen_custom_message_if_empty(
+            state,
+            pane,
+            session_id,
+            custom_message.as_deref(),
+            post_consume_revision,
+        );
         return false;
     };
     let Some(verified_pending) = verify_pending_review_for_approval(
@@ -592,7 +620,13 @@ pub(super) fn finalize_approve_and_build(
         epoch,
         content_version,
     ) else {
-        restore_frozen_custom_message_if_empty(state, pane, session_id, custom_message.as_deref());
+        restore_frozen_custom_message_if_empty(
+            state,
+            pane,
+            session_id,
+            custom_message.as_deref(),
+            post_consume_revision,
+        );
         return true;
     };
     let plan_meta = Some((verified_pending.title, verified_pending.body)).or(review_snapshot);
@@ -669,6 +703,7 @@ pub(super) fn finalize_approve_and_build(
                     pane,
                     session_id,
                     custom_message.as_deref(),
+                    post_consume_revision,
                 );
             }
             true
@@ -679,6 +714,7 @@ pub(super) fn finalize_approve_and_build(
                 pane,
                 session_id,
                 custom_message.as_deref(),
+                post_consume_revision,
             );
             update::show_lx_toast(
                 state,
@@ -698,6 +734,7 @@ pub(super) fn finalize_approve_and_build(
                 pane,
                 session_id,
                 custom_message.as_deref(),
+                post_consume_revision,
             );
             update::show_lx_toast(
                 state,
@@ -717,6 +754,7 @@ pub(super) fn finalize_approve_and_build(
                 pane,
                 session_id,
                 custom_message.as_deref(),
+                post_consume_revision,
             );
             tracing::warn!(%err, session_id, request_id, "approve_build_review failed");
             update::show_lx_toast(

@@ -346,12 +346,16 @@ pub fn scroll_lx_refer(state: &mut AppState, id: PaneId, delta: isize, base: usi
 }
 
 /// 鼠标悬停 `/` 命令面板条目：更新高亮（窗口不滚动）；返回是否变化。
+/// `BuildReview` 面板禁止 hover 修改选中项，防止鼠标路过导致 Enter 误批。
 pub fn hover_lx_slash(state: &mut AppState, id: PaneId, index: usize) -> bool {
     state.pane_mut_anywhere(id).is_some_and(|pane| {
         pane.lx.with_active_editor(|lx| {
-            lx.slash
-                .as_mut()
-                .is_some_and(|panel| panel.set_active(index))
+            lx.slash.as_mut().is_some_and(|panel| {
+                if matches!(panel, crate::app::state::SlashPanel::BuildReview(_)) {
+                    return false;
+                }
+                panel.set_active(index)
+            })
         })
     })
 }
@@ -376,12 +380,17 @@ pub fn select_lx_slash(state: &mut AppState, id: PaneId, index: usize) -> bool {
 }
 
 /// 滚轮在 `/` 命令面板上滚动窗口；`base` 为当前窗口起点，高亮不动。
+/// `BuildReview` 面板实际滚动时撤销之前的执行选择并重置为 `Stay in plan`，防止 Enter 误批屏幕外选项。
 pub fn scroll_lx_slash(state: &mut AppState, id: PaneId, delta: isize, base: usize) -> bool {
     state.pane_mut_anywhere(id).is_some_and(|pane| {
         pane.lx.with_active_editor(|lx| {
-            lx.slash
-                .as_mut()
-                .is_some_and(|panel| panel.scroll_viewport(delta, base))
+            lx.slash.as_mut().is_some_and(|panel| {
+                let moved = panel.scroll_viewport(delta, base);
+                if moved && let crate::app::state::SlashPanel::BuildReview(review) = panel {
+                    review.reset_active_to_stay_keeping_viewport();
+                }
+                moved
+            })
         })
     })
 }

@@ -691,15 +691,48 @@ fn disabled_mask(
     }
 }
 
-/// 从面板状态构造只读上下文行（位于无边框面板标题行之下、可选项之上）。
-fn panel_context_lines<'a>(panel: &'a crate::app::state::SlashPanel) -> Vec<PanelContextLine<'a>> {
+/// 从面板状态与编辑器当前实时草稿构造只读上下文行（位于无边框面板标题行之下、可选项之上）。
+fn panel_context_lines<'a>(
+    panel: &'a crate::app::state::SlashPanel,
+    has_draft: bool,
+) -> Vec<PanelContextLine<'a>> {
     match panel {
-        SlashPanel::BuildReview(review) => review
-            .context_lines
-            .iter()
-            .map(|(label, value)| PanelContextLine::new(label, value.as_str()))
-            .collect(),
+        SlashPanel::BuildReview(review) => {
+            let mut lines: Vec<PanelContextLine<'a>> = review
+                .context_lines
+                .iter()
+                .map(|(label, value)| PanelContextLine::new(label, value.as_str()))
+                .collect();
+            if has_draft && !review.is_empty_plan() && !review.is_needs_review() {
+                lines.push(PanelContextLine::new(
+                    text::work_mode::LX_BUILD_REVIEW_CTX_DRAFT,
+                    text::work_mode::LX_BUILD_REVIEW_DRAFT_NOTICE,
+                ));
+            }
+            lines
+        }
         _ => Vec::new(),
+    }
+}
+
+/// 为 `BuildReview` 面板派生顶部右侧短元信息（含窄屏仍可见的 `Includes draft` 提示）。
+fn build_review_right_title(
+    panel: &crate::app::state::SlashPanel,
+    has_draft: bool,
+) -> Option<String> {
+    let SlashPanel::BuildReview(review) = panel else {
+        return None;
+    };
+    let show_draft = has_draft && !review.is_empty_plan() && !review.is_needs_review();
+    match (review.header_meta.is_empty(), show_draft) {
+        (true, false) => None,
+        (true, true) => Some(text::work_mode::LX_BUILD_REVIEW_DRAFT_SHORT.to_string()),
+        (false, false) => Some(review.header_meta.clone()),
+        (false, true) => Some(format!(
+            "{} · {}",
+            review.header_meta,
+            text::work_mode::LX_BUILD_REVIEW_DRAFT_SHORT
+        )),
     }
 }
 
@@ -711,6 +744,7 @@ fn view<'a>(
     disabled: Option<&'a [bool]>,
     grouped_model: Option<&GroupedPanelModel>,
     context_lines: &'a [PanelContextLine<'a>],
+    build_right_title: Option<&'a str>,
     entry: crate::app::state::LxEntry,
     input: Rect,
     area: Rect,
@@ -748,13 +782,15 @@ fn view<'a>(
         SlashPanel::BuildReview(panel) => (
             if panel.request.is_some() {
                 text::work_mode::LX_BUILD_REVIEW_HEADER
+            } else if panel.is_needs_review() {
+                text::work_mode::LX_BUILD_REVIEW_NEEDS_REVIEW_HEADER
             } else if panel.is_empty_plan() {
                 text::work_mode::LX_BUILD_REVIEW_EMPTY_HEADER
             } else {
                 text::work_mode::LX_BUILD_REVIEW_PLAN_CONTEXT_HEADER
             },
             panel.window,
-            text::LX_SLASH_PANEL_FOOTER,
+            text::work_mode::LX_BUILD_REVIEW_FOOTER,
         ),
         SlashPanel::Review(panel) => (
             match &panel.stage {
@@ -860,9 +896,7 @@ fn view<'a>(
     // 撤销面板顶边右侧固定说明恢复范围。
     let right_title = match panel {
         SlashPanel::Stop(_) => Some(text::LX_STOP_SCOPE),
-        SlashPanel::BuildReview(panel) => {
-            (!panel.header_meta.is_empty()).then_some(panel.header_meta.as_str())
-        }
+        SlashPanel::BuildReview(_) => build_right_title,
         SlashPanel::Report(panel) => Some(match panel.target {
             crate::app::state::DetailTarget::Agent(_) => text::detail::LX_REPORT_SCOPE_AGENT,
             crate::app::state::DetailTarget::Btw(_) => text::detail::LX_REPORT_SCOPE_BTW,
@@ -989,7 +1023,9 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let context_lines = panel_context_lines(panel);
+    let has_draft = !editor.input.trim().is_empty();
+    let context_lines = panel_context_lines(panel, has_draft);
+    let right_title = build_review_right_title(panel, has_draft);
     let mut panel_layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -998,6 +1034,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
             disabled.as_deref(),
             agent_model.as_ref(),
             &context_lines,
+            right_title.as_deref(),
             lx.entry,
             input,
             area,
@@ -1059,7 +1096,9 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let context_lines = panel_context_lines(panel);
+    let has_draft = !editor.input.trim().is_empty();
+    let context_lines = panel_context_lines(panel, has_draft);
+    let right_title = build_review_right_title(panel, has_draft);
     let layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -1068,6 +1107,7 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
             disabled.as_deref(),
             agent_model.as_ref(),
             &context_lines,
+            right_title.as_deref(),
             lx.entry,
             input,
             area,
@@ -1116,7 +1156,7 @@ pub(crate) fn model_hit_at(
         grouped_model.as_ref(),
     );
     let disabled = disabled_mask(panel, grouped_model.as_ref());
-    let context_lines = panel_context_lines(panel);
+    let context_lines = panel_context_lines(panel, false);
     let layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -1125,6 +1165,7 @@ pub(crate) fn model_hit_at(
             disabled.as_deref(),
             grouped_model.as_ref(),
             &context_lines,
+            None,
             lx.entry,
             input,
             area,
@@ -1209,7 +1250,9 @@ pub(super) fn render_with_openclaw(
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let context_lines = panel_context_lines(panel);
+    let has_draft = !editor.input.trim().is_empty();
+    let context_lines = panel_context_lines(panel, has_draft);
+    let right_title = build_review_right_title(panel, has_draft);
     command_panel::render(
         area_of(input, area),
         buf,
@@ -1219,6 +1262,7 @@ pub(super) fn render_with_openclaw(
             disabled.as_deref(),
             agent_model.as_ref(),
             &context_lines,
+            right_title.as_deref(),
             lx.entry,
             input,
             area,

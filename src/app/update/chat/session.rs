@@ -577,10 +577,8 @@ pub fn on_session_loaded_with_intent(
     if !target.lx.compact.is_running()
         && let Some(pending) = target.lx.pending_build_after_compact.take()
         && !session_changed
-        && target.lx.input.trim().is_empty()
-        && let Some(draft) = pending.custom_message
     {
-        target.lx.import_full_text(&draft);
+        pending.restore_draft_if_unchanged(&mut target.lx);
     }
     if !is_reconcile {
         target.lx.pending_actions.clear();
