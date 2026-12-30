@@ -583,13 +583,17 @@ async fn run_loop(
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
             dirty = true;
         }
-        // lx loading 转轮：流中/压缩中每 `LX_LOADING_FRAME_MS` 推进一帧（空闲不计时）。
-        let streaming = state.has_streaming_lx();
-        if streaming {
+        // lx 与侧栏工作区 loading 转轮：任一动画源活跃时按 `LOADING_FRAME_INTERVAL` 推进（空闲不计时）。
+        let lx_animating = state.has_streaming_lx();
+        let sidebar_animating = !state.sidebar_collapsed && state.has_working_workspace_badge();
+        if lx_animating || sidebar_animating {
             let at = spinner_at.get_or_insert_with(|| Instant::now() + LOADING_FRAME_INTERVAL);
             if Instant::now() >= *at {
                 spinner_at = Some(*at + LOADING_FRAME_INTERVAL);
-                if update::advance_lx_loading(state) {
+                if lx_animating && update::advance_lx_loading(state) {
+                    dirty = true;
+                }
+                if sidebar_animating && update::advance_sidebar_loading(state) {
                     dirty = true;
                 }
             }
