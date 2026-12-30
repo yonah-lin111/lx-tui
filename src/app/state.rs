@@ -33,7 +33,7 @@ pub mod workspace;
 pub mod workspace_history;
 pub mod workspace_layout;
 
-pub use compact::{CompactPanel, CompactRestore};
+pub use compact::{CompactPanel, CompactRestore, WorkspaceAgentBadge};
 pub use daemon::DaemonUiState;
 pub use interaction::*;
 
@@ -145,6 +145,8 @@ const DEFAULT_SIDEBAR_WIDTH: u16 = 24;
 pub struct AppState {
     pub should_quit: bool,
     pub sidebar_collapsed: bool,
+    /// 侧栏工作区 Working loading 动画帧计数（100ms 步进，渲染层取模 `SESSION_RUNNING_FRAMES`）。
+    pub sidebar_loading_frame: usize,
     pub agents_collapsed: bool,
     /// 侧栏展开宽度（列）；启动时取配置值，可拖拽。
     pub sidebar_width: u16,
@@ -527,6 +529,7 @@ impl AppState {
         Self {
             should_quit: false,
             sidebar_collapsed: false,
+            sidebar_loading_frame: 0,
             agents_collapsed: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             resizing_sidebar: false,

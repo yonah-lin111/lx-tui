@@ -1274,8 +1274,8 @@ pub use tool_ack::{
 
 use loading::next_generation;
 pub use loading::{
-    advance_lx_loading, pin_lx_viewport, refresh_active_tab_lx_status, refresh_all_lx_status,
-    refresh_fallback_lx_status, refresh_lx_status, remember_workspace_model,
+    advance_lx_loading, advance_sidebar_loading, pin_lx_viewport, refresh_active_tab_lx_status,
+    refresh_all_lx_status, refresh_fallback_lx_status, refresh_lx_status, remember_workspace_model,
     sync_session_selection,
 };
 

@@ -19,6 +19,15 @@ pub enum CompactPanel {
     Right,
 }
 
+/// 侧栏工作区条目的右侧聚合状态（优先级：`Blocked > Working`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceAgentBadge {
+    /// 至少有一个存活 Agent 处于 `Blocked`（等待用户确认/回答）。
+    Blocked,
+    /// 无 `Blocked`，但至少有一个存活 Agent 处于 `Working`（运行/流式处理中）。
+    Working,
+}
+
 impl AppState {
     /// 紧凑模式下当前应全屏显示的侧栏；None 表示显示 Chat。
     ///
@@ -153,27 +162,51 @@ impl AppState {
             .and_then(|pane| pane.cwd.clone())
     }
 
+    /// 计算单个工作区的最高优先级 Agent 状态（纯内存只读扫描）。
+    ///
+    /// 远程工作区不计入；同时覆盖内置 `PaneView::Lx`（`lx.agent_state()`）与
+    /// 终端存活 Agent（`pane.agent.is_some()` + `pane.retained_terminal_agent()`）。
+    /// 遇到 `Blocked` 立即短路返回。
+    pub fn workspace_agent_badge(&self, workspace_index: usize) -> Option<WorkspaceAgentBadge> {
+        let workspace = self.workspaces.get(workspace_index)?;
+        if workspace.is_remote() {
+            return None;
+        }
+        let mut working = false;
+        for tab in &workspace.tabs {
+            for pane in tab.panes_iter() {
+                let state = match pane.view {
+                    super::PaneView::Lx => Some(pane.lx.agent_state()),
+                    _ if pane.agent.is_some() => pane
+                        .retained_terminal_agent()
+                        .map(|(_, agent_state)| agent_state),
+                    _ => None,
+                };
+                match state {
+                    Some(crate::detect::AgentState::Blocked) => {
+                        return Some(WorkspaceAgentBadge::Blocked);
+                    }
+                    Some(crate::detect::AgentState::Working) => {
+                        working = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        working.then_some(WorkspaceAgentBadge::Working)
+    }
+
     /// 指定工作区是否存在待处理的求助/阻塞状态（纯内存只读扫描，用于侧栏 `?` 标记）。
     ///
     /// 远程工作区不计入；内置 `lx` 窗格走 `lx.agent_state()`，终端窗格仅认活着的 `Blocked` Agent。
     pub fn workspace_waiting_attention(&self, workspace_index: usize) -> bool {
-        let Some(workspace) = self.workspaces.get(workspace_index) else {
-            return false;
-        };
-        if workspace.is_remote() {
-            return false;
-        }
-        workspace.tabs.iter().any(|tab| {
-            tab.panes_iter().any(|pane| match pane.view {
-                super::PaneView::Lx => pane.lx.agent_state() == crate::detect::AgentState::Blocked,
-                _ => {
-                    pane.agent.is_some()
-                        && pane
-                            .retained_terminal_agent()
-                            .is_some_and(|(_, state)| state == crate::detect::AgentState::Blocked)
-                }
-            })
-        })
+        self.workspace_agent_badge(workspace_index) == Some(WorkspaceAgentBadge::Blocked)
+    }
+
+    /// 任意非远程工作区是否存在需要显示动态 loading 的 `Working` 徽标（零分配短路扫描）。
+    pub fn has_working_workspace_badge(&self) -> bool {
+        (0..self.workspaces.len())
+            .any(|idx| self.workspace_agent_badge(idx) == Some(WorkspaceAgentBadge::Working))
     }
 
     /// 任意工作区中是否存在运行中或阻塞等待的 Agent（用于紧凑顶栏 `[ws*]` 指示；零分配短路扫描）。

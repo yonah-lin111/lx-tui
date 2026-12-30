@@ -170,6 +170,15 @@ pub fn pin_lx_viewport(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
+/// 推进侧栏工作区 loading 转轮帧；仅当侧栏未折叠且存在 `Working` 徽标时返回 `true`。
+pub fn advance_sidebar_loading(state: &mut AppState) -> bool {
+    if state.sidebar_collapsed || !state.has_working_workspace_badge() {
+        return false;
+    }
+    state.sidebar_loading_frame = state.sidebar_loading_frame.wrapping_add(1);
+    true
+}
+
 /// 推进流中窗格的 loading 转轮帧、刷新压缩耗时；返回是否需要重绘。
 ///
 /// 流中/本地命令在跑推进扫描帧与本轮耗时；`/compact` 摘要无流式输出，同样按帧刷新 `elapsed_ms`。
