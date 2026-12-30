@@ -794,12 +794,15 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     let home_js_body = body(&home_js);
     assert!(
         home_js_body.contains("/api/home")
+            && home_js_body.contains("data-home-range")
+            && home_js_body.contains("range: 'today'")
             && home_js_body.contains("todoFocusFromHome")
             && home_js_body.contains("usageFocusDateFromHome")
             && home_js_body.contains("home-todo-list")
             && home_js_body.contains("home-usage-cost")
+            && home_js_body.contains("home-usage-spend-label")
             && home_js_body.contains("home-settings-health"),
-        "home dashboard reads /api/home and supports drill-down to Todo and Usage"
+        "home dashboard reads /api/home with unified today/7d/30d range and supports drill-down to Todo and Usage"
     );
     assert!(
         !home_js_body.contains(".innerHTML"),
@@ -894,9 +897,10 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "todo paints a stable first-load skeleton"
     );
     assert!(
-        todo_js_body.contains("function todoFocusFromHome")
+        todo_js_body.contains("rangePreset: 'today'")
+            && todo_js_body.contains("function todoFocusFromHome")
             && todo_js_body.contains("todoState.rangePreset = 'all'"),
-        "home rows open the todo view filtered to the selected text"
+        "todo defaults to today while home rows open the todo view with all range"
     );
     assert!(
         todo_js_body.contains("/api/todo/overview") && todo_js_body.contains("/api/todo/items"),
@@ -904,20 +908,20 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     );
     assert!(
         usage_js_body.contains("rangePreset: 'today'")
-            && todo_js_body.contains("rangePreset: '7d'"),
-        "usage defaults to today while todo defaults to 7d"
+            && todo_js_body.contains("rangePreset: 'today'"),
+        "both usage and todo default to today"
     );
     assert_eq!(
         html.matches(r#"class="range-btn active" data-range="today" aria-pressed="true""#)
             .count(),
-        1,
-        "usage HTML range control marks today active by default"
+        2,
+        "usage and todo HTML range controls both mark today active by default"
     );
     assert_eq!(
-        html.matches(r#"class="range-btn active" data-range="7d" aria-pressed="true""#)
+        html.matches(r#"class="range-btn active" data-home-range="today" aria-pressed="true""#)
             .count(),
         1,
-        "todo HTML range control marks 7d active by default"
+        "home HTML unified range control marks today active by default"
     );
 
     // 全部资源均无外部引用。
