@@ -1027,3 +1027,200 @@ fn responses_parses_cache_write_tokens_and_four_provider_fixtures_close_exactly(
     assert!((price(&o2_usage) - 0.0140).abs() < 1e-12);
     assert!((price(&a_usage) - 0.0140).abs() < 1e-12);
 }
+
+// ------------------------------------------------- B5.1 / R1–R4 绑定与终帧核对回归
+
+/// R1 / B5.1：`arguments.done` 的 `output_index` 与 `item_id` 互换必须在发出错误 `Ended` 前拒绝；
+/// `output_item.done` 改写 `call_id` 或工具名同样拒绝；重复一致的 `done` 保持幂等。
+#[test]
+fn r1_swapped_index_and_item_id_or_mutated_done_is_rejected_and_duplicate_done_is_idempotent() {
+    let mut dec = Decoder::default();
+    dec.decode_frame(
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+    )
+    .expect("added a");
+    dec.decode_frame(
+        r#"{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"itb","call_id":"b","name":"read","arguments":""}}"#,
+    )
+    .expect("added b");
+    let err = dec
+        .decode_frame(
+            r#"{"type":"response.function_call_arguments.done","output_index":1,"item_id":"ita","arguments":"{\"path\":\"a\"}"}"#,
+        )
+        .expect_err("swapped output_index and item_id must fail");
+    assert!(err.contains("protocol error"), "{err}");
+
+    // output_item.done 改写 call_id 或工具名必须报错。
+    let mut dec2 = Decoder::default();
+    dec2.decode_frame(
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+    )
+    .expect("added a");
+    let err2 = dec2
+        .decode_frame(
+            r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"other","name":"read","arguments":"{\"path\":\"a\"}"}}"#,
+        )
+        .expect_err("mutated call_id in output_item.done must fail");
+    assert!(err2.contains("protocol error"), "{err2}");
+
+    // 重复且一致的 done 保持幂等，只发一次 Ended。
+    let mut dec3 = Decoder::default();
+    let d1 = dec3
+        .decode_frame(
+            r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+        )
+        .expect("added");
+    assert_eq!(d1.len(), 1);
+    let d2 = dec3
+        .decode_frame(
+            r#"{"type":"response.function_call_arguments.done","output_index":0,"item_id":"ita","arguments":"{\"path\":\"a\",\"offset\":1}"}"#,
+        )
+        .expect("first done");
+    assert_eq!(
+        d2.iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputEnded { .. }))
+            .count(),
+        1
+    );
+    let d3 = dec3
+        .decode_frame(
+            r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":"{\"offset\":1,\"path\":\"a\"}"}}"#,
+        )
+        .expect("duplicate semantically equal done is idempotent");
+    assert_eq!(
+        d3.iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputEnded { .. }))
+            .count(),
+        0
+    );
+    // 重复 done 改写参数必须报错。
+    let err_conflict = dec3
+        .decode_frame(
+            r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":"{\"path\":\"b\"}"}}"#,
+        )
+        .expect_err("conflicting arguments on duplicate done must fail");
+    assert!(err_conflict.contains("protocol error"), "{err_conflict}");
+}
+
+/// R2：缺索引 added 随后补索引、同 item 跨槽冲突、孤立无身份 done。
+#[test]
+fn r2_missing_index_backfill_cross_slot_item_conflict_and_orphan_done() {
+    // 缺索引 added 随后首次补齐 output_index。
+    let mut dec = Decoder::default();
+    dec.decode_frame(
+        r#"{"type":"response.output_item.added","item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+    )
+    .expect("added without output_index");
+    let deltas = dec
+        .decode_frame(
+            r#"{"type":"response.function_call_arguments.done","output_index":2,"item_id":"ita","arguments":"{\"path\":\"a\"}"}"#,
+        )
+        .expect("backfill output_index via unique item_id");
+    assert_eq!(
+        deltas
+            .iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputEnded { call_id, .. } if call_id == "a"))
+            .count(),
+        1
+    );
+
+    // 同一 item.id 绑定到两个不同槽必须拒绝。
+    let mut dec2 = Decoder::default();
+    dec2.decode_frame(
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"dup","call_id":"a","name":"read","arguments":""}}"#,
+    )
+    .expect("added 0");
+    let err = dec2
+        .decode_frame(
+            r#"{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"dup","call_id":"b","name":"read","arguments":""}}"#,
+        )
+        .expect_err("duplicate item_id across slots must fail");
+    assert!(err.contains("protocol error"), "{err}");
+
+    // 孤立无身份 output_item.done 必须显式报错（不得静默忽略）。
+    let mut dec3 = Decoder::default();
+    let err_orphan = dec3
+        .decode_frame(
+            r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"ghost","arguments":"{\"path\":\"x\"}"}}"#,
+        )
+        .expect_err("orphan output_item.done without output_index/call_id must fail");
+    assert!(err_orphan.contains("protocol error"), "{err_orphan}");
+}
+
+/// R3：`response.completed` 的 `output` 缺失 / null / `[]` / 仅 message / 遗漏或多余函数 / 不同顺序。
+#[test]
+fn r3_completed_output_set_verification_cases() {
+    // 1. output 缺失与 null 均跳过集合校验。
+    for completed in [
+        r#"{"type":"response.completed","response":{"status":"completed"}}"#,
+        r#"{"type":"response.completed","response":{"status":"completed","output":null}}"#,
+    ] {
+        let mut dec = Decoder::default();
+        let deltas = decode_all(
+            &mut dec,
+            &[
+                r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+                r#"{"type":"response.function_call_arguments.done","output_index":0,"item_id":"ita","arguments":"{\"path\":\"a\"}"}"#,
+                completed,
+            ],
+        );
+        assert!(deltas.contains(&ChatDelta::ResponseFinished {
+            stop: ModelStepStop::ToolCalls
+        }));
+    }
+
+    // 2. output 为 [] 但已登记函数 -> 报缺项错误。
+    let mut dec_empty = Decoder::default();
+    dec_empty
+        .decode_frame(
+            r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+        )
+        .expect("added");
+    dec_empty
+        .decode_frame(
+            r#"{"type":"response.function_call_arguments.done","output_index":0,"item_id":"ita","arguments":"{\"path\":\"a\"}"}"#,
+        )
+        .expect("done");
+    let err_empty = dec_empty
+        .decode_frame(
+            r#"{"type":"response.completed","response":{"status":"completed","output":[]}}"#,
+        )
+        .expect_err("empty output array with registered call must fail");
+    assert!(err_empty.contains("protocol error"), "{err_empty}");
+
+    // 3. output 列出 a/b 而增量只收到 a -> 识别未知/漏项。
+    let mut dec_missing = Decoder::default();
+    dec_missing
+        .decode_frame(
+            r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+        )
+        .expect("added");
+    dec_missing
+        .decode_frame(
+            r#"{"type":"response.function_call_arguments.done","output_index":0,"item_id":"ita","arguments":"{\"path\":\"a\"}"}"#,
+        )
+        .expect("done");
+    let err_extra = dec_missing
+        .decode_frame(
+            r#"{"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":"{\"path\":\"a\"}"},{"type":"function_call","id":"itb","call_id":"b","name":"read","arguments":"{\"path\":\"b\"}"}]}}"#,
+        )
+        .expect_err("unknown function_call in completed output must fail");
+    assert!(err_extra.contains("protocol error"), "{err_extra}");
+
+    // 4. output 含非函数项（message）且函数顺序重排：通过校验且不改变已确定调用归属。
+    let mut dec_reordered = Decoder::default();
+    let deltas = decode_all(
+        &mut dec_reordered,
+        &[
+            r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg1"}}"#,
+            r#"{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+            r#"{"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"itb","call_id":"b","name":"read","arguments":""}}"#,
+            r#"{"type":"response.function_call_arguments.done","output_index":1,"item_id":"ita","arguments":"{\"path\":\"a\"}"}"#,
+            r#"{"type":"response.function_call_arguments.done","output_index":2,"item_id":"itb","arguments":"{\"path\":\"b\"}"}"#,
+            r#"{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","id":"msg1"},{"type":"function_call","id":"itb","call_id":"b","name":"read","arguments":"{\"path\":\"b\"}"},{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":"{\"path\":\"a\"}"}]}}"#,
+        ],
+    );
+    assert!(deltas.contains(&ChatDelta::ResponseFinished {
+        stop: ModelStepStop::ToolCalls
+    }));
+}

@@ -229,16 +229,34 @@ fn input_of(request: &ChatRequest) -> Result<Vec<Value>, String> {
     Ok(input)
 }
 
+/// 单个 Responses `function_call` 槽位的完整身份与生命周期记录（按响应隔离）。
+#[derive(Debug, Clone)]
+struct ResponseSlot {
+    /// 供 `ToolCallBuffer` 与下游排序使用的本地 ordinal。
+    ordinal: usize,
+    /// 上游显式给出的 `output_index`；缺省注册时为 `None`，首次明确观测到且无冲突时补绑定。
+    output_index: Option<usize>,
+    /// 已验证归属本槽的 `item.id` 列表（含受控别名）。
+    item_ids: Vec<String>,
+    call_id: String,
+    name: String,
+    args_done: bool,
+    item_done: bool,
+    confirmed_args: Option<String>,
+}
+
 /// Responses SSE 解码器。
 #[derive(Debug, Default)]
 pub struct Decoder {
     finished: bool,
-    /// 跨帧工具参数缓冲（按 `output_index` 聚合；每响应独立实例）。
+    /// 跨帧工具参数缓冲（按本地 `ordinal` 聚合；每响应独立实例）。
     calls: ToolCallBuffer,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
-    /// `item_id -> output_index`：arguments 事件只带 `item_id` 时用它定位调用。
-    item_indexes: Vec<(String, usize)>,
+    /// 本响应内已登记的 `function_call` 槽位。
+    slots: Vec<ResponseSlot>,
+    /// 非工具 output item（如 `reasoning`/`message`）占用的显式 `output_index`。
+    non_tool_indices: Vec<usize>,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
     stream_failure: Option<super::StreamFailure>,
 }
@@ -288,6 +306,7 @@ impl StreamDecoder for Decoder {
                 let Some(item) = value.get("item") else {
                     return Ok(out);
                 };
+                let output_index = parse_optional_output_index(&value)?;
                 let item_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
                 if HOSTED_TOOL_ITEM_TYPES.contains(&item_type) {
                     // 供应商托管的工具（web_search/file_search/...）不能当成本地执行。
@@ -296,13 +315,12 @@ impl StreamDecoder for Decoder {
                     )));
                 }
                 if item_type != "function_call" {
-                    // reasoning / message 等普通输出项：忽略。
+                    // reasoning / message 等普通输出项：记录占位，避免与工具索引冲突。
+                    if let Some(idx) = output_index {
+                        self.record_non_tool_index(idx)?;
+                    }
                     return Ok(out);
                 }
-                let ordinal = value
-                    .get("output_index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(self.calls.len() as u64) as usize;
                 let call_id = item
                     .get("call_id")
                     .and_then(Value::as_str)
@@ -313,10 +331,15 @@ impl StreamDecoder for Decoder {
                     .and_then(Value::as_str)
                     .filter(|name| !name.is_empty())
                     .ok_or_else(|| protocol_error("function_call item without name"))?;
-                self.calls.identify(ordinal, call_id, name)?;
-                if let Some(item_id) = json_str(item, "id") {
-                    self.item_indexes.push((item_id.to_string(), ordinal));
+                let item_id = json_str(item, "id");
+                let (slot_idx, is_new) =
+                    self.register_or_verify_added(output_index, item_id, call_id, name)?;
+                if !is_new {
+                    // 同一注册快照重发：不再次追加 arguments。
+                    return Ok(out);
                 }
+                let ordinal = self.slots[slot_idx].ordinal;
+                self.calls.identify(ordinal, call_id, name)?;
                 if let Some((call_id, name)) = self.calls.take_start(ordinal) {
                     out.push(ChatDelta::ToolInputStarted {
                         call_id,
@@ -335,46 +358,91 @@ impl StreamDecoder for Decoder {
                 }
             }
             "response.function_call_arguments.delta" => {
-                let ordinal = self.ordinal_of(&value)?;
-                if let Some(delta) = value.get("delta").and_then(Value::as_str) {
+                let output_index = parse_optional_output_index(&value)?;
+                let item_id = json_str(&value, "item_id")
+                    .or_else(|| value.get("item").and_then(|item| json_str(item, "id")));
+                let slot_idx = self.resolve_slot(output_index, item_id, None, None)?;
+                let delta = value.get("delta").and_then(Value::as_str).unwrap_or("");
+                if self.slots[slot_idx].args_done || self.slots[slot_idx].item_done {
+                    if !delta.is_empty() {
+                        return Err(protocol_error(
+                            "function_call_arguments.delta after call arguments already finalized",
+                        ));
+                    }
+                    return Ok(out);
+                }
+                let ordinal = self.slots[slot_idx].ordinal;
+                if !delta.is_empty() {
                     self.calls.push_delta(ordinal, delta)?;
                 }
                 self.flush_delta(ordinal, &mut out);
             }
             "response.function_call_arguments.done" => {
-                let ordinal = self.ordinal_of(&value)?;
-                // done 携带权威完整参数：以它为准（delta 可能被合并或缺失）。
-                if let Some(arguments) = value.get("arguments").and_then(Value::as_str) {
-                    self.calls.replace_arguments(ordinal, arguments)?;
-                }
-                self.flush_delta(ordinal, &mut out);
-                if let Some((call_id, arguments_json)) = self.calls.end(ordinal) {
-                    let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
-                    out.push(ChatDelta::ToolInputEnded {
-                        call_id,
-                        arguments_json,
-                        provider_metadata_json: None,
-                    });
-                }
+                let output_index = parse_optional_output_index(&value)?;
+                let item_id = json_str(&value, "item_id")
+                    .or_else(|| value.get("item").and_then(|item| json_str(item, "id")));
+                let slot_idx = self.resolve_slot(output_index, item_id, None, None)?;
+                let incoming_args = value.get("arguments").and_then(Value::as_str);
+                self.finalize_slot_arguments(slot_idx, incoming_args, false, &mut out)?;
             }
             "response.output_item.done" => {
-                if let Some(item) = value.get("item")
-                    && item.get("type").and_then(Value::as_str) == Some("function_call")
-                    && let Ok(ordinal) = self.ordinal_of(&value)
-                {
-                    if let Some(arguments) = item.get("arguments").and_then(Value::as_str) {
-                        self.calls.replace_arguments(ordinal, arguments)?;
-                    }
-                    self.flush_delta(ordinal, &mut out);
-                    if let Some((call_id, arguments_json)) = self.calls.end(ordinal) {
-                        let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
-                        out.push(ChatDelta::ToolInputEnded {
-                            call_id,
-                            arguments_json,
-                            provider_metadata_json: None,
-                        });
-                    }
+                let Some(item) = value.get("item") else {
+                    return Ok(out);
+                };
+                let output_index = parse_optional_output_index(&value)?;
+                let item_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
+                if HOSTED_TOOL_ITEM_TYPES.contains(&item_type) {
+                    return Err(protocol_error(format!(
+                        "hosted tool item is not supported locally: {item_type}"
+                    )));
                 }
+                if item_type != "function_call" {
+                    if let Some(idx) = output_index {
+                        self.record_non_tool_index(idx)?;
+                    }
+                    return Ok(out);
+                }
+                let item_id = json_str(item, "id").or_else(|| json_str(&value, "item_id"));
+                let call_id = json_str(item, "call_id");
+                let name = json_str(item, "name");
+                let incoming_args = item.get("arguments").and_then(Value::as_str);
+                let slot_idx = match self.find_matching_slot_for_item_done(
+                    output_index,
+                    item_id,
+                    call_id,
+                    name,
+                )? {
+                    Some(idx) => idx,
+                    None => {
+                        // 无 added 时：仅当显式位置、完整身份、完整参数且无冲突才独立建项。
+                        let idx = output_index.ok_or_else(|| {
+                            protocol_error("standalone output_item.done without output_index")
+                        })?;
+                        let cid = call_id.ok_or_else(|| {
+                            protocol_error("standalone output_item.done without call_id")
+                        })?;
+                        let tool_name = name.ok_or_else(|| {
+                            protocol_error("standalone output_item.done without name")
+                        })?;
+                        let args = incoming_args.ok_or_else(|| {
+                            protocol_error("standalone output_item.done without arguments")
+                        })?;
+                        let (new_idx, _) =
+                            self.register_or_verify_added(Some(idx), item_id, cid, tool_name)?;
+                        let ordinal = self.slots[new_idx].ordinal;
+                        self.calls.identify(ordinal, cid, tool_name)?;
+                        if let Some((cid_s, name_s)) = self.calls.take_start(ordinal) {
+                            out.push(ChatDelta::ToolInputStarted {
+                                call_id: cid_s,
+                                name: name_s,
+                                ordinal,
+                            });
+                        }
+                        self.finalize_slot_arguments(new_idx, Some(args), true, &mut out)?;
+                        return Ok(out);
+                    }
+                };
+                self.finalize_slot_arguments(slot_idx, incoming_args, true, &mut out)?;
             }
             "response.completed" => {
                 // usage 必须先于终态发出：`Finished` 之后不再允许任何增量。
@@ -412,7 +480,10 @@ impl StreamDecoder for Decoder {
                         reported_cost_nano_usd,
                     }));
                 }
-                out.extend(self.complete()?);
+                let output_field = value
+                    .get("response")
+                    .and_then(|response| response.get("output"));
+                out.extend(self.complete(output_field)?);
             }
             "response.failed" => {
                 self.finished = true;
@@ -460,7 +531,7 @@ impl StreamDecoder for Decoder {
                 ));
                 return Err(format!("api error: {}", truncate(message)));
             }
-            // 其余事件（created/in_progress/output_item.done 等）忽略。
+            // 其余事件（created/in_progress 等）忽略。
             _ => {}
         }
         Ok(out)
@@ -484,19 +555,267 @@ impl StreamDecoder for Decoder {
 }
 
 impl Decoder {
-    /// 事件里定位 ordinal：优先 `output_index`，退化到 `item_id` 映射。
-    fn ordinal_of(&mut self, value: &Value) -> Result<usize, String> {
-        if let Some(ordinal) = value.get("output_index").and_then(Value::as_u64) {
-            return Ok(ordinal as usize);
-        }
-        let item_id = json_str(value, "item_id")
-            .or_else(|| value.get("item").and_then(|item| json_str(item, "id")))
-            .ok_or_else(|| protocol_error("function call arguments event without output_index"))?;
-        self.item_indexes
+    fn slot_by_output_index(&self, idx: usize) -> Option<usize> {
+        self.slots
             .iter()
-            .find(|(id, _)| id == item_id)
-            .map(|(_, ordinal)| *ordinal)
-            .ok_or_else(|| protocol_error(format!("unknown output item: {item_id}")))
+            .position(|slot| slot.output_index == Some(idx))
+    }
+
+    fn slot_by_item_id(&self, item_id: &str) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| slot.item_ids.iter().any(|id| id == item_id))
+    }
+
+    fn slot_by_call_id(&self, call_id: &str) -> Option<usize> {
+        self.slots.iter().position(|slot| slot.call_id == call_id)
+    }
+
+    fn record_non_tool_index(&mut self, idx: usize) -> Result<(), String> {
+        if self.slot_by_output_index(idx).is_some() {
+            return Err(protocol_error(format!(
+                "non-tool output_index {idx} conflicts with function_call slot"
+            )));
+        }
+        if !self.non_tool_indices.contains(&idx) {
+            self.non_tool_indices.push(idx);
+        }
+        Ok(())
+    }
+
+    fn allocate_ordinal(&self, preferred: Option<usize>) -> usize {
+        if let Some(idx) = preferred
+            && !self.slots.iter().any(|slot| slot.ordinal == idx)
+        {
+            return idx;
+        }
+        (0..)
+            .find(|candidate| !self.slots.iter().any(|slot| slot.ordinal == *candidate))
+            .unwrap_or(self.slots.len())
+    }
+
+    fn register_or_verify_added(
+        &mut self,
+        output_index: Option<usize>,
+        item_id: Option<&str>,
+        call_id: &str,
+        name: &str,
+    ) -> Result<(usize, bool), String> {
+        if let Some(idx) = output_index
+            && self.non_tool_indices.contains(&idx)
+        {
+            return Err(protocol_error(format!(
+                "function_call output_index {idx} conflicts with non-tool item"
+            )));
+        }
+        let by_idx = output_index.and_then(|idx| self.slot_by_output_index(idx));
+        let by_item = item_id.and_then(|id| self.slot_by_item_id(id));
+        let by_call = self.slot_by_call_id(call_id);
+
+        let mut matched: Option<usize> = None;
+        for candidate in [by_idx, by_item, by_call].into_iter().flatten() {
+            if let Some(existing) = matched
+                && existing != candidate
+            {
+                return Err(protocol_error(
+                    "conflicting output_index / item_id / call_id binding on output_item.added",
+                ));
+            }
+            matched = Some(candidate);
+        }
+
+        if let Some(slot_idx) = matched {
+            let slot = &mut self.slots[slot_idx];
+            if slot.call_id != call_id || slot.name != name {
+                return Err(protocol_error(format!(
+                    "conflicting call_id or name on existing slot for {call_id}"
+                )));
+            }
+            if let Some(idx) = output_index {
+                if let Some(existing_idx) = slot.output_index
+                    && existing_idx != idx
+                {
+                    return Err(protocol_error(format!(
+                        "conflicting output_index {idx} for existing call {call_id}"
+                    )));
+                }
+                slot.output_index = Some(idx);
+            }
+            if let Some(id) = item_id
+                && !slot.item_ids.iter().any(|existing| existing == id)
+            {
+                slot.item_ids.push(id.to_string());
+            }
+            return Ok((slot_idx, false));
+        }
+
+        let ordinal = self.allocate_ordinal(output_index);
+        let mut item_ids = Vec::new();
+        if let Some(id) = item_id {
+            item_ids.push(id.to_string());
+        }
+        self.slots.push(ResponseSlot {
+            ordinal,
+            output_index,
+            item_ids,
+            call_id: call_id.to_string(),
+            name: name.to_string(),
+            args_done: false,
+            item_done: false,
+            confirmed_args: None,
+        });
+        Ok((self.slots.len() - 1, true))
+    }
+
+    /// 交叉校验所有可用身份字段并定位唯一槽位；矛盾或歧义时立即报错。
+    fn resolve_slot(
+        &mut self,
+        output_index: Option<usize>,
+        item_id: Option<&str>,
+        call_id: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<usize, String> {
+        if let Some(idx) = output_index
+            && self.non_tool_indices.contains(&idx)
+        {
+            return Err(protocol_error(format!(
+                "function_call event targets non-tool output_index {idx}"
+            )));
+        }
+        let by_idx = output_index.and_then(|idx| self.slot_by_output_index(idx));
+        let by_item = item_id.and_then(|id| self.slot_by_item_id(id));
+        let by_call = call_id.and_then(|id| self.slot_by_call_id(id));
+
+        let mut matched: Option<usize> = None;
+        for candidate in [by_idx, by_item, by_call].into_iter().flatten() {
+            if let Some(existing) = matched
+                && existing != candidate
+            {
+                return Err(protocol_error(
+                    "conflicting output_index / item_id / call_id binding",
+                ));
+            }
+            matched = Some(candidate);
+        }
+
+        let Some(slot_idx) = matched else {
+            return Err(protocol_error(
+                "function call event references unknown output_index or item_id",
+            ));
+        };
+
+        let slot = &mut self.slots[slot_idx];
+        if let Some(cid) = call_id
+            && slot.call_id != cid
+        {
+            return Err(protocol_error(format!(
+                "conflicting call_id {cid} for slot {}",
+                slot.call_id
+            )));
+        }
+        if let Some(tool_name) = name
+            && slot.name != tool_name
+        {
+            return Err(protocol_error(format!(
+                "conflicting tool name {tool_name} for slot {}",
+                slot.call_id
+            )));
+        }
+        if let Some(idx) = output_index {
+            match slot.output_index {
+                Some(existing_idx) if existing_idx != idx => {
+                    return Err(protocol_error(format!(
+                        "conflicting output_index {idx} for item bound to {existing_idx}"
+                    )));
+                }
+                None => slot.output_index = Some(idx),
+                _ => {}
+            }
+        }
+        if let Some(id) = item_id
+            && !slot.item_ids.iter().any(|existing| existing == id)
+        {
+            // 已知索引上出现未见过的 item_id：若槽尚无 item_id，或有完整一致的 call_id + name 佐证才允许绑定。
+            let has_corroboration =
+                slot.item_ids.is_empty() || (call_id.is_some() && name.is_some());
+            if !has_corroboration {
+                return Err(protocol_error(format!(
+                    "ambiguous unseen item_id {id} for output slot {}",
+                    slot.call_id
+                )));
+            }
+            slot.item_ids.push(id.to_string());
+        }
+        Ok(slot_idx)
+    }
+
+    fn find_matching_slot_for_item_done(
+        &mut self,
+        output_index: Option<usize>,
+        item_id: Option<&str>,
+        call_id: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Option<usize>, String> {
+        let has_any_existing = output_index
+            .and_then(|idx| self.slot_by_output_index(idx))
+            .is_some()
+            || item_id.and_then(|id| self.slot_by_item_id(id)).is_some()
+            || call_id.and_then(|id| self.slot_by_call_id(id)).is_some();
+        if !has_any_existing {
+            return Ok(None);
+        }
+        self.resolve_slot(output_index, item_id, call_id, name)
+            .map(Some)
+    }
+
+    fn finalize_slot_arguments(
+        &mut self,
+        slot_idx: usize,
+        incoming_args: Option<&str>,
+        is_item_done: bool,
+        out: &mut Vec<ChatDelta>,
+    ) -> Result<(), String> {
+        let ordinal = self.slots[slot_idx].ordinal;
+        if let Some(existing_final) = self.slots[slot_idx].confirmed_args.clone() {
+            if let Some(incoming) = incoming_args {
+                let normalized_incoming = normalize_or_defer_arguments(
+                    &self.slots[slot_idx].call_id,
+                    incoming.to_string(),
+                );
+                if !args_semantically_equal(&existing_final, &normalized_incoming) {
+                    return Err(protocol_error(format!(
+                        "conflicting arguments on duplicate done for call {}",
+                        self.slots[slot_idx].call_id
+                    )));
+                }
+            }
+            if is_item_done {
+                self.slots[slot_idx].item_done = true;
+            } else {
+                self.slots[slot_idx].args_done = true;
+            }
+            return Ok(());
+        }
+        if let Some(arguments) = incoming_args {
+            self.calls.replace_arguments(ordinal, arguments)?;
+        }
+        self.flush_delta(ordinal, out);
+        if let Some((call_id, arguments_json)) = self.calls.end(ordinal) {
+            let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
+            self.slots[slot_idx].confirmed_args = Some(arguments_json.clone());
+            out.push(ChatDelta::ToolInputEnded {
+                call_id,
+                arguments_json,
+                provider_metadata_json: None,
+            });
+        }
+        if is_item_done {
+            self.slots[slot_idx].item_done = true;
+            self.slots[slot_idx].args_done = true;
+        } else {
+            self.slots[slot_idx].args_done = true;
+        }
+        Ok(())
     }
 
     /// 把缓冲里尚未发出的参数片段作为 `ToolInputDelta` 推出。
@@ -513,15 +832,94 @@ impl Decoder {
         }
     }
 
-    /// `response.completed`：闭合所有调用，发 `ResponseFinished` 与 `Finished`。
-    fn complete(&mut self) -> Result<Vec<ChatDelta>, String> {
+    /// `response.completed`：核对可选 `output` 快照，闭合所有调用，发 `ResponseFinished` 与 `Finished`。
+    fn complete(&mut self, output_field: Option<&Value>) -> Result<Vec<ChatDelta>, String> {
         let mut out = Vec::new();
         if self.response_finished {
             return Ok(out);
         }
+        if let Some(output_value) = output_field
+            && !output_value.is_null()
+        {
+            let items = output_value
+                .as_array()
+                .ok_or_else(|| protocol_error("response.completed output is not an array"))?;
+            let mut matched_slots = vec![false; self.slots.len()];
+            let mut pending_close: Vec<(usize, Option<String>)> = Vec::new();
+            for item in items {
+                let item_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
+                if HOSTED_TOOL_ITEM_TYPES.contains(&item_type) {
+                    return Err(protocol_error(format!(
+                        "hosted tool item is not supported locally: {item_type}"
+                    )));
+                }
+                if item_type != "function_call" {
+                    continue;
+                }
+                let call_id = item
+                    .get("call_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| {
+                        protocol_error("response.completed function_call without call_id")
+                    })?;
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| {
+                        protocol_error("response.completed function_call without name")
+                    })?;
+                let item_id = json_str(item, "id");
+                let Some(slot_idx) = self.slots.iter().enumerate().find_map(|(idx, slot)| {
+                    (!matched_slots[idx] && slot.call_id == call_id && slot.name == name)
+                        .then_some(idx)
+                }) else {
+                    return Err(protocol_error(format!(
+                        "response.completed contains unknown or duplicate function_call: {call_id}"
+                    )));
+                };
+                if let Some(iid) = item_id
+                    && let Some(owner) = self.slot_by_item_id(iid)
+                    && owner != slot_idx
+                {
+                    return Err(protocol_error(format!(
+                        "response.completed item_id {iid} conflicts with another slot"
+                    )));
+                }
+                let item_args = item.get("arguments").and_then(Value::as_str);
+                if let Some(existing_final) = self.slots[slot_idx].confirmed_args.as_deref()
+                    && let Some(args) = item_args
+                {
+                    let normalized = normalize_or_defer_arguments(call_id, args.to_string());
+                    if !args_semantically_equal(existing_final, &normalized) {
+                        return Err(protocol_error(format!(
+                            "response.completed arguments mismatch for call {call_id}"
+                        )));
+                    }
+                }
+                matched_slots[slot_idx] = true;
+                if self.slots[slot_idx].confirmed_args.is_none() {
+                    pending_close.push((slot_idx, item_args.map(str::to_string)));
+                }
+            }
+            if matched_slots.iter().any(|matched| !*matched) {
+                return Err(protocol_error(
+                    "response.completed output is missing registered function_call",
+                ));
+            }
+            for (slot_idx, item_args) in pending_close {
+                self.finalize_slot_arguments(slot_idx, item_args.as_deref(), true, &mut out)?;
+            }
+        }
         // 先闭合所有未闭合调用，再宣告本次响应结束（顺序与设计一致）。
         for (call_id, arguments_json) in self.calls.end_all_open()? {
             let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
+            if let Some(slot_idx) = self.slot_by_call_id(&call_id) {
+                self.slots[slot_idx].confirmed_args = Some(arguments_json.clone());
+                self.slots[slot_idx].args_done = true;
+                self.slots[slot_idx].item_done = true;
+            }
             out.push(ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
@@ -576,6 +974,33 @@ impl Decoder {
             reason: StopReason::Complete,
         });
         Ok(out)
+    }
+}
+
+/// 解析可选的 `output_index`：缺失或 `null` 返回 `Ok(None)`，非负整数返回 `Ok(Some(idx))`，其余类型/负数报错。
+fn parse_optional_output_index(value: &Value) -> Result<Option<usize>, String> {
+    let Some(raw) = value.get("output_index") else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    raw.as_u64()
+        .map(|idx| Some(idx as usize))
+        .ok_or_else(|| protocol_error("invalid output_index: expected non-negative integer"))
+}
+
+/// 比较两段工具参数 JSON 是否语义等价（忽略对象键序差异）。
+fn args_semantically_equal(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (
+        serde_json::from_str::<Value>(a),
+        serde_json::from_str::<Value>(b),
+    ) {
+        (Ok(va), Ok(vb)) => va == vb,
+        _ => false,
     }
 }
 
