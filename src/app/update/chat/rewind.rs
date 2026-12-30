@@ -748,8 +748,21 @@ pub fn on_succeeded(
     }
     let is_async_answer =
         crate::ui::main_content::lx::history::async_answer::is_async_answer_envelope(user_text);
-    if action.fills_draft() && unchanged && bound && !is_async_answer {
-        target.lx.replace_input(user_text);
+    // Build 批准交接轮：仅当存在真实用户附言（`Option::Some`）时才回填，无附言绝不回填默认短句或内部 XML（design §6.4 / U14）。
+    let build_display = crate::chat::work_mode::project_build_approved_display(user_text);
+    let fill_text: Option<&str> = if is_async_answer {
+        None
+    } else if let Some(ref display) = build_display {
+        display.user_note.as_deref()
+    } else {
+        Some(user_text)
+    };
+    if action.fills_draft()
+        && unchanged
+        && bound
+        && let Some(draft) = fill_text
+    {
+        target.lx.replace_input(draft);
         target.lx.slash = None;
         target.lx.rewind.clear();
         target.lx.chat.stop_armed_at = None;

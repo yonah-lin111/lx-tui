@@ -513,12 +513,31 @@ impl ChatMessageView {
         self.kind == "user_shell" || self.shell.is_some()
     }
 
-    /// 是否为 Plan 批准切 Build 的系统注入消息（以 `◆ Build approved` 系统卡片渲染，非普通用户气泡）。
+    /// 是否为 Plan 批准切 Build 的系统注入消息（展示为「用户正文 + `◆ Build approved` 系统卡片」，仍保留合成消息限制）。
     pub fn is_build_approved(&self) -> bool {
         self.role == "user"
             && self.shell.is_none()
             && self.reports.is_empty()
             && crate::chat::work_mode::is_build_approved_prompt(&self.text())
+    }
+
+    /// 纯展示投影：若为合法 Build 批准交接消息，返回附言与去附言后的卡片正文；普通消息返回 `None`。
+    pub fn build_approved_display(&self) -> Option<crate::chat::work_mode::BuildApprovedDisplay> {
+        if self.role != "user" || self.shell.is_some() || !self.reports.is_empty() {
+            return None;
+        }
+        crate::chat::work_mode::project_build_approved_display(&self.text())
+    }
+
+    /// 供复制与置顶等展示侧读取的用户可见正文：Build 交接轮返回真实附言或英文默认短句，普通消息返回原文。
+    pub fn user_visible_text(&self) -> String {
+        if let Some(display) = self.build_approved_display() {
+            display
+                .display_note_or_default(crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE)
+                .to_string()
+        } else {
+            self.text()
+        }
     }
 
     /// 是否为异步提问答案的系统注入消息（以 `◆ Async answer` 系统卡片渲染，非普通用户气泡）。

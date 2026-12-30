@@ -58,6 +58,7 @@ fn user_message_can_edit(
 }
 
 /// 复制用户消息解码后的纯文本正文（把所有 `<pasted-...>` 芯片还原为原始正文），
+/// Build 批准交接轮只复制上方展示的用户附言或默认动作短句，绝不复制内部 XML 信封。
 /// 经 `Effect::CopyToClipboard` 落剪贴板并在当前 `lx` 窗格内弹 Toast。
 pub fn copy_user_message(
     state: &mut AppState,
@@ -65,10 +66,12 @@ pub fn copy_user_message(
     surface: StickyTargetSurface,
     message_id: &str,
 ) -> bool {
-    let Some(raw) = user_message_raw_text(state, pane, surface, message_id) else {
+    let Some(visible) = find_user_message(state, pane, surface, message_id)
+        .map(crate::app::state::ChatMessageView::user_visible_text)
+    else {
         return false;
     };
-    let decoded = crate::app::paste::expand_pasted_text(&raw);
+    let decoded = crate::app::paste::expand_pasted_text(&visible);
     if decoded.is_empty() {
         return false;
     }
@@ -91,6 +94,9 @@ pub fn edit_user_message_in_input(
     surface: StickyTargetSurface,
     message_id: &str,
 ) -> bool {
+    if !user_message_can_edit(state, pane, surface, message_id) {
+        return false;
+    }
     let Some(raw) = user_message_raw_text(state, pane, surface, message_id) else {
         return false;
     };

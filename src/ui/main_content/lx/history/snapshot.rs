@@ -553,8 +553,9 @@ impl Builder<'_> {
             self.shell(source, message_index, message, shell, start, &mut blocks);
             self.usage_card_tail(source, message_index, message, &mut blocks);
         } else if message.is_build_approved() {
-            // Plan 批准切 Build 的系统注入：画 `◆ Build approved` 系统事件卡，不画普通用户气泡。
-            self.build_approved(source, message_index, message, &mut blocks);
+            // Plan 批准切 Build 实施轮：同一条消息，上方独立用户正文块（真实附言或英文默认短句），
+            // 空一行，下方独立可折叠 `◆ Build approved` 系统卡片（design §6.1–6.5）。
+            self.build_approved_handoff(source, message_index, message, &mut blocks);
             self.usage_card_tail(source, message_index, message, &mut blocks);
         } else if message.is_async_answer() {
             // 异步提问答案回注：画 `◆ Async answer` 系统事件卡，不画普通用户气泡。
@@ -564,11 +565,10 @@ impl Builder<'_> {
             self.steps(source, message_index, message, &mut blocks);
             self.tail(source, message_index, message, &mut blocks);
         }
-        // 汇报行、`◆ Build approved` 与 `◆ Async answer` 系统卡片不是用户气泡：置顶行与用户底色据此跳过它。
+        // 汇报行与 `◆ Async answer` 不是用户气泡；Build 批准交接轮包含上方用户正文块，允许作为置顶锚点。
         let is_user = message.role == "user"
             && message.shell.is_none()
             && message.reports.is_empty()
-            && !message.is_build_approved()
             && !message.is_async_answer();
         Arc::make_mut(&mut self.snapshot.messages)[message_index] = MessageRows {
             start,
@@ -791,6 +791,61 @@ impl Builder<'_> {
             blocks.push(block);
             self.rows += block_rows;
         }
+    }
+
+    /// Build 批准交接单消息双块快照：上方用户正文块（借用首个真实文本 `BlockSource::Step`），
+    /// 累加一次空行，下方 `◆ Build approved` 系统卡片（`BUILD_APPROVED_SLOT_BLOCK`）。
+    fn build_approved_handoff(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
+        let start = self.rows;
+        if let Some(display) = message.build_approved_display()
+            && let Some((step_index, step)) = message.steps.iter().enumerate().find(|(_, step)| {
+                matches!(
+                    step,
+                    AssistantStepView::Part { part, .. }
+                        if part.kind == crate::chat::events::PartKind::Text
+                )
+            })
+        {
+            let width = self.width;
+            let user_expanded = source.chat.user_message_expanded(&message.id);
+            let display_text = display
+                .display_note_or_default(crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE)
+                .trim_matches(['\r', '\n'])
+                .trim_end()
+                .to_string();
+            let key = BlockKey {
+                message_index,
+                step_index,
+                width,
+                sig: part_block_signature(source, message, message_index, step_index, step),
+            };
+            let block_source = BlockSource::Step {
+                message_index,
+                step_index,
+            };
+            let user_start = self.rows;
+            let user_block = self.block(key, block_source, user_start, || {
+                build_user_text_paint(&display_text, message, source, width, user_expanded)
+            });
+            self.register_user_text_cards(
+                message,
+                user_start,
+                user_expanded,
+                user_block.paint.as_ref(),
+            );
+            self.rows += user_block.rows;
+            blocks.push(user_block);
+        }
+        if self.rows > start {
+            self.spacer();
+        }
+        self.build_approved(source, message_index, message, blocks);
     }
 
     /// Plan 批准切 Build 的系统注入卡片（`◆ Build approved`）。
@@ -1033,33 +1088,7 @@ impl Builder<'_> {
                                 .trim_end()
                                 .to_string()
                         };
-                        let expanded_pastes = history.chat.user_expanded_pastes(&message.id);
-                        let has_expanded_paste = !expanded_pastes.is_empty();
-                        let (wrapped, paste_spans) = super::rows::wrap_user_projection(
-                            &display_text,
-                            &expanded_pastes,
-                            width,
-                        );
-                        let (text_lines, fold_hint) = if wrapped.len() > 5 && !has_expanded_paste {
-                            if user_expanded {
-                                (wrapped, Some("less lines".to_string()))
-                            } else {
-                                let remaining = wrapped.len() - 5;
-                                (
-                                    wrapped[..5].to_vec(),
-                                    Some(format!("… {remaining} more lines")),
-                                )
-                            }
-                        } else {
-                            (wrapped, None)
-                        };
-                        let ref_lines = UserRefLine::from_attachments(&message.attachments);
-                        BlockPaint::UserText {
-                            text_lines,
-                            paste_spans,
-                            fold_hint,
-                            ref_lines,
-                        }
+                        build_user_text_paint(&display_text, message, history, width, user_expanded)
                     }
                     crate::chat::events::PartKind::Text => BlockPaint::Markdown {
                         prefix: Arc::new(Vec::new()),
@@ -1159,83 +1188,96 @@ impl Builder<'_> {
             }),
         };
 
-        if is_user
-            && let BlockPaint::UserText {
-                text_lines,
-                paste_spans,
-                fold_hint,
-                ..
-            } = snap_block.paint.as_ref()
-        {
-            for span in paste_spans {
-                if span.offset < text_lines.len() {
-                    let visible_rows = span.rows.min(text_lines.len() - span.offset);
-                    if visible_rows > 0 {
-                        let last_col = if visible_rows < span.rows {
-                            self.width
-                        } else {
-                            span.cols.1
-                        };
-                        self.snapshot.cards.push(CardRegion {
-                            kind: CardKind::UserPaste {
-                                message_id: message.id.clone(),
-                                paste_id: span.paste_id,
-                                occurrence: span.occurrence,
-                                expanded: span.expanded,
-                            },
-                            card_start: start.saturating_add(span.offset),
-                            card_rows: visible_rows,
-                            card_cols: CardCols::Chip {
-                                first: span.cols.0,
-                                last: last_col,
-                            },
-                            clickable: true,
-                        });
-                    }
-                }
-            }
-            if fold_hint.is_some() {
-                let hint_offset = text_lines.len();
-                let hint_cols = fold_hint.as_deref().and_then(text_cols::line_cols).map(
-                    |(start_col, end_col)| {
-                        (
-                            super::USER_INDENT.saturating_add(start_col).min(self.width),
-                            super::USER_INDENT.saturating_add(end_col).min(self.width),
-                        )
-                    },
-                );
-                self.snapshot.cards.push(CardRegion {
-                    kind: CardKind::UserMessage {
-                        message_id: message.id.clone(),
-                        expanded: user_expanded,
-                    },
-                    card_start: start.saturating_add(hint_offset),
-                    card_rows: 1,
-                    card_cols: CardCols::Text(vec![hint_cols]),
-                    clickable: true,
-                });
-            }
-            if !text_lines.is_empty() {
-                let (_, btn_col) = super::rows::user_first_line_layout(self.width);
-                let first_end = btn_col.unwrap_or(self.width);
-                let mut cols = Vec::with_capacity(text_lines.len());
-                cols.push(Some((0, first_end)));
-                for _ in 1..text_lines.len() {
-                    cols.push(Some((0, self.width)));
-                }
-                self.snapshot.cards.push(CardRegion {
-                    kind: CardKind::UserAction {
-                        message_id: message.id.clone(),
-                    },
-                    card_start: start,
-                    card_rows: text_lines.len(),
-                    card_cols: CardCols::Text(cols),
-                    clickable: true,
-                });
-            }
+        if is_user {
+            self.register_user_text_cards(message, start, user_expanded, snap_block.paint.as_ref());
         }
 
         snap_block
+    }
+
+    /// 登记用户正文块的粘贴芯片、5 行折叠提示与右键/操作热区（普通用户轮与 Build 交接轮共用）。
+    fn register_user_text_cards(
+        &mut self,
+        message: &crate::app::state::ChatMessageView,
+        start: usize,
+        user_expanded: bool,
+        paint: &BlockPaint,
+    ) {
+        let BlockPaint::UserText {
+            text_lines,
+            paste_spans,
+            fold_hint,
+            ..
+        } = paint
+        else {
+            return;
+        };
+        for span in paste_spans {
+            if span.offset < text_lines.len() {
+                let visible_rows = span.rows.min(text_lines.len() - span.offset);
+                if visible_rows > 0 {
+                    let last_col = if visible_rows < span.rows {
+                        self.width
+                    } else {
+                        span.cols.1
+                    };
+                    self.snapshot.cards.push(CardRegion {
+                        kind: CardKind::UserPaste {
+                            message_id: message.id.clone(),
+                            paste_id: span.paste_id,
+                            occurrence: span.occurrence,
+                            expanded: span.expanded,
+                        },
+                        card_start: start.saturating_add(span.offset),
+                        card_rows: visible_rows,
+                        card_cols: CardCols::Chip {
+                            first: span.cols.0,
+                            last: last_col,
+                        },
+                        clickable: true,
+                    });
+                }
+            }
+        }
+        if fold_hint.is_some() {
+            let hint_offset = text_lines.len();
+            let hint_cols = fold_hint.as_deref().and_then(text_cols::line_cols).map(
+                |(start_col, end_col)| {
+                    (
+                        super::USER_INDENT.saturating_add(start_col).min(self.width),
+                        super::USER_INDENT.saturating_add(end_col).min(self.width),
+                    )
+                },
+            );
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::UserMessage {
+                    message_id: message.id.clone(),
+                    expanded: user_expanded,
+                },
+                card_start: start.saturating_add(hint_offset),
+                card_rows: 1,
+                card_cols: CardCols::Text(vec![hint_cols]),
+                clickable: true,
+            });
+        }
+        if !text_lines.is_empty() {
+            let (_, btn_col) = super::rows::user_first_line_layout(self.width);
+            let first_end = btn_col.unwrap_or(self.width);
+            let mut cols = Vec::with_capacity(text_lines.len());
+            cols.push(Some((0, first_end)));
+            for _ in 1..text_lines.len() {
+                cols.push(Some((0, self.width)));
+            }
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::UserAction {
+                    message_id: message.id.clone(),
+                },
+                card_start: start,
+                card_rows: text_lines.len(),
+                card_cols: CardCols::Text(cols),
+                clickable: true,
+            });
+        }
     }
 
     /// 命令卡片的点击面（参数区 / 输出区各自独立）。
@@ -1286,5 +1328,39 @@ impl Builder<'_> {
                 clickable: span.clickable,
             });
         }
+    }
+}
+
+/// 构造用户文本块绘制内容（普通用户消息与 Build 交接上方用户正文块共用）。
+fn build_user_text_paint(
+    display_text: &str,
+    message: &crate::app::state::ChatMessageView,
+    history: HistorySource<'_>,
+    width: u16,
+    user_expanded: bool,
+) -> BlockPaint {
+    let expanded_pastes = history.chat.user_expanded_pastes(&message.id);
+    let has_expanded_paste = !expanded_pastes.is_empty();
+    let (wrapped, paste_spans) =
+        super::rows::wrap_user_projection(display_text, &expanded_pastes, width);
+    let (text_lines, fold_hint) = if wrapped.len() > 5 && !has_expanded_paste {
+        if user_expanded {
+            (wrapped, Some("less lines".to_string()))
+        } else {
+            let remaining = wrapped.len() - 5;
+            (
+                wrapped[..5].to_vec(),
+                Some(format!("… {remaining} more lines")),
+            )
+        }
+    } else {
+        (wrapped, None)
+    };
+    let ref_lines = UserRefLine::from_attachments(&message.attachments);
+    BlockPaint::UserText {
+        text_lines,
+        paste_spans,
+        fold_hint,
+        ref_lines,
     }
 }

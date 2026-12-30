@@ -221,11 +221,11 @@ fn sticky_display(message: &crate::app::state::ChatMessageView) -> Option<Sticky
     let mut has_text_part = false;
     let mut projected = String::new();
     let mut projected_chips: Vec<(Range<usize>, crate::app::paste::FoldedKind)> = Vec::new();
-    for part in message.text_parts() {
+    if let Some(display) = message.build_approved_display() {
         has_text_part = true;
-        // 先截取样例再做 `Projection`：1 MiB 的 prompt 不该在每个滚轮帧被
-        // 全量扫描/复制；`SAMPLE_CHARS` 是摘要上限，不是投影后的二次裁剪。
-        let head: String = part.content.trim().chars().take(SAMPLE_CHARS).collect();
+        let visible =
+            display.display_note_or_default(crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE);
+        let head: String = visible.trim().chars().take(SAMPLE_CHARS).collect();
         let projection = crate::app::paste::Projection::new(
             &head,
             &crate::app::paste::ExpandedPastes::default(),
@@ -243,7 +243,32 @@ fn sticky_display(message: &crate::app::state::ChatMessageView) -> Option<Sticky
                 })
                 .collect();
             projected = candidate;
-            break;
+        }
+    } else {
+        for part in message.text_parts() {
+            has_text_part = true;
+            // 先截取样例再做 `Projection`：1 MiB 的 prompt 不该在每个滚轮帧被
+            // 全量扫描/复制；`SAMPLE_CHARS` 是摘要上限，不是投影后的二次裁剪。
+            let head: String = part.content.trim().chars().take(SAMPLE_CHARS).collect();
+            let projection = crate::app::paste::Projection::new(
+                &head,
+                &crate::app::paste::ExpandedPastes::default(),
+            );
+            let candidate = projection.text().to_string();
+            if !candidate.trim().is_empty() {
+                projected_chips = projection
+                    .segments()
+                    .iter()
+                    .filter_map(|segment| match &segment.kind {
+                        crate::app::paste::SegmentKind::Chip { kind, .. } => {
+                            Some((segment.display.clone(), kind.clone()))
+                        }
+                        crate::app::paste::SegmentKind::Plain => None,
+                    })
+                    .collect();
+                projected = candidate;
+                break;
+            }
         }
     }
     if !has_text_part {

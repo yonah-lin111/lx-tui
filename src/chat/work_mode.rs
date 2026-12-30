@@ -824,10 +824,100 @@ pub struct BuildApprovedPromptInfo {
     pub prompt_body: String,
 }
 
-/// 判断一段消息正文是否为系统生成的 Build 批准执行注入块。
+/// 面向 UI / 复制 / 置顶 / 撤销回填的单点 Build 交接展示投影（不修改原始模型交接与 DB 文本）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildApprovedDisplay {
+    pub info: BuildApprovedPromptInfo,
+    /// 真实用户附言（保留粘贴芯片原标记与换行）；无附言或存在不可判定分隔符歧义时为 `None`。
+    pub user_note: Option<String>,
+    /// 去掉已独立展示附言段后的卡片正文（歧义降级时保留去外层标签的完整正文）。
+    pub card_body: String,
+}
+
+impl BuildApprovedDisplay {
+    /// 返回上方用户正文块/复制/置顶使用的展示文本：有真实附言取原文，否则回退调用方传入的默认短句。
+    pub fn display_note_or_default<'a>(&'a self, default_note: &'a str) -> &'a str {
+        self.user_note.as_deref().unwrap_or(default_note)
+    }
+}
+
+const ADDITIONAL_USER_INSTRUCTIONS_SEP: &str = "\n\nAdditional user instructions:\n";
+
+fn has_valid_build_approved_open_tag(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix(BUILD_APPROVED_OPEN_TAG) else {
+        return false;
+    };
+    matches!(rest.as_bytes().first(), Some(b'>' | b' ' | b'\t' | b'\n' | b'\r'))
+}
+
+fn has_known_build_approved_lead_in(inner: &str) -> bool {
+    inner.starts_with("Approved after compacting context.")
+        || inner.starts_with("Approved. Proceed with implementing")
+        || inner.starts_with("Switched to Build mode after compacting")
+        || inner.starts_with("Switched to Build mode from the Plan discussion.")
+}
+
+/// 判断一段消息正文是否为系统生成的 Build 批准执行注入块（校验合法标签边界与已知开场语）。
 pub fn is_build_approved_prompt(raw: &str) -> bool {
     let trimmed = raw.trim();
-    trimmed.starts_with(BUILD_APPROVED_OPEN_TAG) && trimmed.ends_with(BUILD_APPROVED_CLOSE_TAG)
+    if !has_valid_build_approved_open_tag(trimmed) || !trimmed.ends_with(BUILD_APPROVED_CLOSE_TAG) {
+        return false;
+    }
+    let Some(open_end) = trimmed.find('>') else {
+        return false;
+    };
+    let Some(inner_end) = trimmed.len().checked_sub(BUILD_APPROVED_CLOSE_TAG.len()) else {
+        return false;
+    };
+    if open_end + 1 > inner_end {
+        return false;
+    }
+    let inner = trimmed[open_end + 1..inner_end].trim();
+    has_known_build_approved_lead_in(inner)
+}
+
+/// 单点拆出 Build 交接消息的展示结构：区分真实附言（`Option`）与去附言后的卡片正文。
+///
+/// 歧义降级规则（design §6.4）：
+/// - 文档与上下文交接结构固定，首处分隔符之后均归属真实附言（允许附言内再含同名小标题）；
+/// - 内联 `Reviewed plan proposal:` 若出现多处候选分隔符无法可靠归属，保留完整正文在卡片内、
+///   `user_note = None`（气泡显示默认动作，撤销不回填方案正文）。
+pub fn project_build_approved_display(raw: &str) -> Option<BuildApprovedDisplay> {
+    let mut info = parse_build_approved_prompt(raw)?;
+    let inner = info.prompt_body.as_str();
+    let matches: Vec<usize> = inner
+        .match_indices(ADDITIONAL_USER_INSTRUCTIONS_SEP)
+        .map(|(idx, _)| idx)
+        .collect();
+    let is_inline_proposal = inner.contains("\nReviewed plan proposal:\n");
+    let (user_note, card_body) = match matches.as_slice() {
+        [] => (None, inner.to_string()),
+        [idx] => {
+            let note = inner[*idx + ADDITIONAL_USER_INSTRUCTIONS_SEP.len()..].trim();
+            let body = inner[..*idx].trim_end().to_string();
+            if note.is_empty() {
+                (None, body)
+            } else {
+                (Some(note.to_string()), body)
+            }
+        }
+        [first, ..] if !is_inline_proposal => {
+            let note = inner[*first + ADDITIONAL_USER_INSTRUCTIONS_SEP.len()..].trim();
+            let body = inner[..*first].trim_end().to_string();
+            if note.is_empty() {
+                (None, body)
+            } else {
+                (Some(note.to_string()), body)
+            }
+        }
+        _ => (None, inner.to_string()),
+    };
+    info.user_note = user_note.clone();
+    Some(BuildApprovedDisplay {
+        info,
+        user_note,
+        card_body,
+    })
 }
 
 /// 解析 `<build_approved ...>...</build_approved>` 块的结构化元信息与纯指令正文。
