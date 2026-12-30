@@ -19,6 +19,8 @@ pub struct SessionWorkModeState {
     pub epoch: u64,
     pub bound_docs: Vec<String>,
     pub pending_review: Option<BuildReviewRequest>,
+    /// 本段 Plan 是否已正式提交过文档审批（首次文档提审置 true，失效保留，退出 Plan 清零）。
+    pub plan_doc_review_started: bool,
 }
 
 /// 原子批准实施提案的结果。
@@ -37,16 +39,16 @@ impl Database {
     ///
     /// 若数据库中出现未知 `work_mode` 枚举值，返回错误（禁止默认按 `Build` 放行）。
     pub fn session_work_mode(&self, session_id: &str) -> Result<SessionWorkModeState> {
-        let row: Option<(String, i64, Option<String>)> = self
+        let row: Option<(String, i64, Option<String>, i64)> = self
             .conn
             .query_row(
-                "SELECT work_mode, work_mode_epoch, plan_bound_docs_json \
+                "SELECT work_mode, work_mode_epoch, plan_bound_docs_json, plan_doc_review_started \
                  FROM agent_session WHERE external_id = ?1",
                 params![session_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let Some((raw_mode, raw_epoch, raw_docs)) = row else {
+        let Some((raw_mode, raw_epoch, raw_docs, raw_doc_review_started)) = row else {
             return Err(DbError::SessionMissing);
         };
         let mode = WorkMode::parse(&raw_mode).ok_or_else(|| {
@@ -55,6 +57,16 @@ impl Database {
                 format!("unknown session work_mode: {raw_mode}"),
             ))
         })?;
+        let plan_doc_review_started = match raw_doc_review_started {
+            0 => false,
+            1 => true,
+            other => {
+                return Err(DbError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("invalid plan_doc_review_started flag: {other}"),
+                )));
+            }
+        };
         let epoch = u64::try_from(raw_epoch.max(0)).unwrap_or(0);
         let bound_docs: Vec<String> = raw_docs
             .as_deref()
@@ -70,27 +82,48 @@ impl Database {
             epoch,
             bound_docs,
             pending_review,
+            plan_doc_review_started,
         })
     }
 
     /// 仅读取当前待审（且与当前 `epoch` 匹配）的实施提案。
+    ///
+    /// 若同一会话同 epoch 存在多条互斥 `pending` 记录或正文损坏，返回错误而非猜测。
     pub fn load_pending_build_review(
         &self,
         session_id: &str,
         expected_epoch: u64,
     ) -> Result<Option<BuildReviewRequest>> {
-        let row: Option<(String, i64, String, String, String)> = self
-            .conn
-            .query_row(
-                "SELECT request_id, epoch, title, body_json, content_version \
-                 FROM agent_build_review \
-                 WHERE session_id = ?1 AND status = 'pending' AND epoch = ?2 \
-                 ORDER BY created_at_ms DESC LIMIT 1",
-                params![session_id, expected_epoch as i64],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .optional()?;
-        let Some((request_id, epoch, title, body_json, content_version)) = row else {
+        let mut stmt = self.conn.prepare(
+            "SELECT request_id, epoch, body_kind, title, body_json, content_version \
+             FROM agent_build_review \
+             WHERE session_id = ?1 AND status = 'pending' AND epoch = ?2 \
+             ORDER BY created_at_ms DESC LIMIT 2",
+        )?;
+        let rows: Vec<(String, i64, String, String, String, String)> = stmt
+            .query_map(params![session_id, expected_epoch as i64], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.len() > 1 {
+            return Err(DbError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "multiple pending build reviews ({}) for session {session_id} at epoch {expected_epoch}",
+                    rows.len()
+                ),
+            )));
+        }
+        let Some((request_id, epoch, body_kind, title, body_json, content_version)) =
+            rows.into_iter().next()
+        else {
             return Ok(None);
         };
         let body: ReviewBody = serde_json::from_str(&body_json).map_err(|e| {
@@ -99,6 +132,15 @@ impl Database {
                 format!("corrupt agent_build_review body_json: {e}"),
             ))
         })?;
+        if body.kind_str() != body_kind {
+            return Err(DbError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "mismatched agent_build_review body_kind ({body_kind} vs {})",
+                    body.kind_str()
+                ),
+            )));
+        }
         Ok(Some(BuildReviewRequest {
             session_id: session_id.to_string(),
             request_id,
@@ -118,15 +160,15 @@ impl Database {
         record_switch: bool,
     ) -> Result<ModeSnapshot> {
         let tx = self.write_transaction()?;
-        let row: Option<(String, i64, Option<String>)> = tx
+        let row: Option<(String, i64, Option<String>, i64)> = tx
             .query_row(
-                "SELECT work_mode, work_mode_epoch, plan_bound_docs_json \
+                "SELECT work_mode, work_mode_epoch, plan_bound_docs_json, plan_doc_review_started \
                  FROM agent_session WHERE external_id = ?1",
                 params![session_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let Some((raw_from, raw_epoch, existing_docs)) = row else {
+        let Some((raw_from, raw_epoch, existing_docs, existing_doc_review_started)) = row else {
             return Err(DbError::SessionMissing);
         };
         let from_mode = WorkMode::parse(&raw_from).ok_or_else(|| {
@@ -146,16 +188,23 @@ impl Database {
                 None => existing_docs,
             },
         };
+        // 离开 Plan 或从 Build 真正进入新 Plan 段时清零；同一 Plan 段内重复调用保持原值。
+        let next_doc_review_started: i64 = match (from_mode, to_mode) {
+            (WorkMode::Plan, WorkMode::Plan) => existing_doc_review_started,
+            _ => 0,
+        };
         let next_epoch = current_epoch.saturating_add(1);
         let now = now_ms();
         tx.execute(
             "UPDATE agent_session \
-             SET work_mode = ?1, work_mode_epoch = ?2, plan_bound_docs_json = ?3 \
-             WHERE external_id = ?4",
+             SET work_mode = ?1, work_mode_epoch = ?2, plan_bound_docs_json = ?3, \
+                 plan_doc_review_started = ?4 \
+             WHERE external_id = ?5",
             params![
                 to_mode.as_str(),
                 next_epoch as i64,
                 next_docs_json,
+                next_doc_review_started,
                 session_id
             ],
         )?;
@@ -236,14 +285,15 @@ impl Database {
     /// 持久化一条新的待审实施提案（同时作废该会话此前未决的旧提案）。
     pub fn create_build_review(&self, req: &BuildReviewRequest) -> Result<()> {
         let tx = self.write_transaction()?;
-        let row: Option<(String, i64)> = tx
+        let row: Option<(String, i64, i64)> = tx
             .query_row(
-                "SELECT work_mode, work_mode_epoch FROM agent_session WHERE external_id = ?1",
+                "SELECT work_mode, work_mode_epoch, plan_doc_review_started \
+                 FROM agent_session WHERE external_id = ?1",
                 params![req.session_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let Some((raw_mode, raw_epoch)) = row else {
+        let Some((raw_mode, raw_epoch, doc_review_started)) = row else {
             return Err(DbError::SessionMissing);
         };
         if WorkMode::parse(&raw_mode) != Some(WorkMode::Plan) {
@@ -252,6 +302,10 @@ impl Database {
         let current_epoch = u64::try_from(raw_epoch.max(0)).unwrap_or(0);
         if current_epoch != req.epoch {
             return Err(DbError::RewindTargetChanged);
+        }
+        let is_documents = matches!(req.body, ReviewBody::Documents { .. });
+        if !is_documents && doc_review_started != 0 {
+            return Err(DbError::InvalidToolTransition);
         }
         let now = now_ms();
         tx.execute(
@@ -275,6 +329,12 @@ impl Database {
                 now,
             ],
         )?;
+        if is_documents && doc_review_started == 0 {
+            tx.execute(
+                "UPDATE agent_session SET plan_doc_review_started = 1 WHERE external_id = ?1",
+                params![req.session_id],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -354,7 +414,8 @@ impl Database {
         )?;
         tx.execute(
             "UPDATE agent_session \
-             SET work_mode = 'build', work_mode_epoch = ?1, plan_bound_docs_json = NULL \
+             SET work_mode = 'build', work_mode_epoch = ?1, plan_bound_docs_json = NULL, \
+                 plan_doc_review_started = 0 \
              WHERE external_id = ?2",
             params![next_epoch as i64, session_id],
         )?;
