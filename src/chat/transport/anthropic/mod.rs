@@ -506,20 +506,27 @@ pub struct Decoder {
     block_positions: Vec<Option<usize>>,
     /// 跨帧工具参数缓冲（按 content block index 聚合；每响应独立实例）。
     calls: ToolCallBuffer,
-    /// 仍在接收内容的 block index -> block 类型（`tool_use` / `thinking` / `text`）。
-    blocks: Vec<Option<BlockKind>>,
+    /// 每个 content block index 的类型与生命周期状态（开放 / 已闭合）。
+    blocks: Vec<Option<BlockState>>,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
     stream_failure: Option<super::StreamFailure>,
 }
 
-/// content block 的类型（只区分本解码器需要特殊处理的三种）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BlockKind {
+/// `tool_use` block 的生命周期状态（显式与 `BlockKind` 分离）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ToolBlockLifecycle {
+    Open,
+    Closed { final_args: String },
+}
+
+/// content block 的类型与状态（只区分本解码器需要特殊处理的三种）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BlockState {
     Text,
     Thinking,
-    ToolUse,
+    ToolUse(ToolBlockLifecycle),
 }
 
 impl Decoder {
@@ -531,17 +538,27 @@ impl Decoder {
         self.block_positions[index] = Some(position);
     }
 
-    /// 记录 block 类型。
-    fn bind_kind(&mut self, index: usize, kind: BlockKind) {
+    /// 记录 block 状态。
+    fn bind_state(&mut self, index: usize, state: BlockState) {
         while self.blocks.len() <= index {
             self.blocks.push(None);
         }
-        self.blocks[index] = Some(kind);
+        self.blocks[index] = Some(state);
     }
 
-    /// 取 block 类型（未知时为 None）。
-    fn kind_at(&self, index: usize) -> Option<BlockKind> {
-        self.blocks.get(index).copied().flatten()
+    /// 取 block 状态引用（未知时为 None）。
+    fn state_at(&self, index: usize) -> Option<&BlockState> {
+        self.blocks.get(index).and_then(Option::as_ref)
+    }
+
+    /// 是否存在仍处于开放状态的 `tool_use` block。
+    fn has_open_tool_block(&self) -> bool {
+        self.blocks.iter().any(|slot| {
+            matches!(
+                slot.as_ref(),
+                Some(BlockState::ToolUse(ToolBlockLifecycle::Open))
+            )
+        })
     }
 }
 
@@ -601,7 +618,6 @@ impl StreamDecoder for Decoder {
                 }
             }
             "content_block_start" => {
-                let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
                 let block = value.get("content_block");
                 let block_type = block
                     .and_then(|block| block.get("type"))
@@ -609,6 +625,8 @@ impl StreamDecoder for Decoder {
                     .unwrap_or_default();
                 match block_type {
                     "tool_use" => {
+                        let index =
+                            parse_required_block_index(&value, "content_block_start tool_use")?;
                         let call_id = block
                             .and_then(|block| block.get("id"))
                             .and_then(Value::as_str)
@@ -619,9 +637,17 @@ impl StreamDecoder for Decoder {
                             .and_then(Value::as_str)
                             .filter(|name| !name.is_empty())
                             .ok_or_else(|| protocol_error("tool_use block without name"))?;
-                        self.bind_kind(index, BlockKind::ToolUse);
-                        self.bind_block(index, index);
+                        if matches!(
+                            self.state_at(index),
+                            Some(BlockState::ToolUse(ToolBlockLifecycle::Closed { .. }))
+                        ) {
+                            return Err(protocol_error(format!(
+                                "content_block_start reused already closed tool_use index {index}"
+                            )));
+                        }
                         self.calls.identify(index, call_id, name)?;
+                        self.bind_state(index, BlockState::ToolUse(ToolBlockLifecycle::Open));
+                        self.bind_block(index, index);
                         if let Some((call_id, name)) = self.calls.take_start(index) {
                             out.push(ChatDelta::ToolInputStarted {
                                 call_id,
@@ -639,7 +665,8 @@ impl StreamDecoder for Decoder {
                         }
                     }
                     "thinking" => {
-                        self.bind_kind(index, BlockKind::Thinking);
+                        let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
+                        self.bind_state(index, BlockState::Thinking);
                         self.bind_block(index, index);
                         if let Some(thinking) = block.and_then(|block| json_str(block, "thinking"))
                         {
@@ -659,7 +686,8 @@ impl StreamDecoder for Decoder {
                         }
                     }
                     "redacted_thinking" => {
-                        self.bind_kind(index, BlockKind::Thinking);
+                        let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
+                        self.bind_state(index, BlockState::Thinking);
                         self.bind_block(index, index);
                         if let Some(data) = block.and_then(|block| json_str(block, "data")) {
                             out.push(ChatDelta::Part(PartDelta {
@@ -679,13 +707,13 @@ impl StreamDecoder for Decoder {
                         )));
                     }
                     _ => {
-                        self.bind_kind(index, BlockKind::Text);
+                        let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
+                        self.bind_state(index, BlockState::Text);
                         self.bind_block(index, index);
                     }
                 }
             }
             "content_block_delta" => {
-                let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
                 if let Some(delta) = value.get("delta") {
                     let delta_type = delta.get("type").and_then(Value::as_str).unwrap_or("");
                     match delta_type {
@@ -705,6 +733,7 @@ impl StreamDecoder for Decoder {
                             }
                         }
                         "signature_delta" => {
+                            let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
                             // 签名绑定到对应 thinking part 元数据；无文本帧也生效。
                             if let Some(signature) = json_str(delta, "signature") {
                                 out.push(ChatDelta::Part(PartDelta {
@@ -718,30 +747,62 @@ impl StreamDecoder for Decoder {
                             }
                         }
                         "input_json_delta" => {
-                            // 工具输入增量：按 block index 绑定，绝不与其他 block 交错混淆。
-                            if self.kind_at(index) != Some(BlockKind::ToolUse) {
-                                return Err(protocol_error(format!(
-                                    "input_json_delta on non tool_use block {index}"
-                                )));
-                            }
+                            // 工具输入增量：必须有合法非负整数 index，绝不折叠到 0。
+                            let index = parse_required_block_index(&value, "input_json_delta")?;
                             let partial = delta
                                 .get("partial_json")
                                 .and_then(Value::as_str)
                                 .unwrap_or_default();
-                            self.calls.push_delta(index, partial)?;
-                            self.flush_delta(index, &mut out);
+                            match self.state_at(index) {
+                                Some(BlockState::ToolUse(ToolBlockLifecycle::Open)) => {
+                                    self.calls.push_delta(index, partial)?;
+                                    self.flush_delta(index, &mut out);
+                                }
+                                Some(BlockState::ToolUse(ToolBlockLifecycle::Closed {
+                                    final_args,
+                                })) => {
+                                    if partial.is_empty()
+                                        || args_semantically_equal(final_args, partial)
+                                    {
+                                        return Ok(out);
+                                    }
+                                    return Err(protocol_error(format!(
+                                        "late conflicting input_json_delta on closed tool_use block {index}"
+                                    )));
+                                }
+                                _ => {
+                                    return Err(protocol_error(format!(
+                                        "input_json_delta on non tool_use block {index}"
+                                    )));
+                                }
+                            }
                         }
                         _ => {}
                     }
                 }
             }
             "content_block_stop" => {
-                let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
-                match self.kind_at(index) {
-                    Some(BlockKind::ToolUse) => {
+                let parsed_index = parse_optional_block_index(&value)?;
+                let index = match parsed_index {
+                    Some(idx) => idx,
+                    None if self.has_open_tool_block() => {
+                        return Err(protocol_error(
+                            "content_block_stop without index while tool_use block is open",
+                        ));
+                    }
+                    None => 0,
+                };
+                match self.state_at(index) {
+                    Some(BlockState::ToolUse(ToolBlockLifecycle::Open)) => {
                         if let Some((call_id, arguments_json)) = self.calls.end(index) {
                             let arguments_json =
                                 normalize_or_defer_arguments(&call_id, arguments_json);
+                            self.bind_state(
+                                index,
+                                BlockState::ToolUse(ToolBlockLifecycle::Closed {
+                                    final_args: arguments_json.clone(),
+                                }),
+                            );
                             out.push(ChatDelta::ToolInputEnded {
                                 call_id,
                                 arguments_json,
@@ -749,7 +810,10 @@ impl StreamDecoder for Decoder {
                             });
                         }
                     }
-                    Some(BlockKind::Thinking) => {
+                    Some(BlockState::ToolUse(ToolBlockLifecycle::Closed { .. })) => {
+                        // 重复 content_block_stop 幂等。
+                    }
+                    Some(BlockState::Thinking) => {
                         // thinking block 结束：显式关闭对应思考块（item_id = block index）。
                         out.push(ChatDelta::ReasoningEnded {
                             item_id: Some(index.to_string()),
@@ -894,6 +958,42 @@ impl Decoder {
         out.push(ChatDelta::ResponseFinished { stop });
         self.response_finished = true;
         Ok(out)
+    }
+}
+
+/// 解析工具事件必填的非负整数 block index；缺失、负数、字符串或浮点数一律报协议错误。
+fn parse_required_block_index(value: &Value, context: &str) -> Result<usize, String> {
+    value
+        .get("index")
+        .and_then(Value::as_u64)
+        .map(|idx| idx as usize)
+        .ok_or_else(|| protocol_error(format!("{context} missing valid non-negative index")))
+}
+
+/// 解析可选的非负整数 block index：缺失或 `null` 返回 `Ok(None)`，非法类型或负数报错。
+fn parse_optional_block_index(value: &Value) -> Result<Option<usize>, String> {
+    let Some(raw) = value.get("index") else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    raw.as_u64()
+        .map(|idx| Some(idx as usize))
+        .ok_or_else(|| protocol_error("invalid content_block_stop index"))
+}
+
+/// 比较两段工具参数 JSON 是否语义等价（忽略对象键序差异）。
+fn args_semantically_equal(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (
+        serde_json::from_str::<Value>(a),
+        serde_json::from_str::<Value>(b),
+    ) {
+        (Ok(va), Ok(vb)) => va == vb,
+        _ => false,
     }
 }
 

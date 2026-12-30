@@ -1223,3 +1223,107 @@ fn max_tokens_with_tool_calls_emits_truncated_tool_calls_and_without_calls_emits
         stop: ModelStepStop::Final
     }));
 }
+
+// ------------------------------------------------- B5.1 / A1–A2 索引与生命周期回归
+
+/// B5.1 / A1：`tool_use` 的 start/delta/stop 缺少索引、负数、字符串均报错；
+/// 显式 0 合法；`ping` 与 `message_*` 无索引保持正常。
+#[test]
+fn a1_tool_use_index_validation_and_non_tool_events_without_index() {
+    // B5.1 最小复现：block 1 的 input_json_delta 省略 index 必须报错，不再静默落入 0 导致空对象。
+    let mut dec = Decoder::default();
+    dec.decode_frame(r#"{"type":"message_start","message":{"role":"assistant","content":[]}}"#)
+        .expect("message_start without index");
+    dec.decode_frame(r#"{"type":"ping"}"#)
+        .expect("ping without index");
+    dec.decode_frame(
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+    )
+    .expect("explicit index 0 is valid");
+    dec.decode_frame(
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a\"}"}}"#,
+    )
+    .expect("delta 0");
+    dec.decode_frame(r#"{"type":"content_block_stop","index":0}"#)
+        .expect("stop 0");
+    dec.decode_frame(
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"b","name":"read","input":{}}}"#,
+    )
+    .expect("start 1");
+    let err = dec
+        .decode_frame(
+            r#"{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"path\":\"b\"}"}}"#,
+        )
+        .expect_err("missing index on input_json_delta must fail");
+    assert!(err.contains("protocol error"), "{err}");
+
+    // tool_use start 缺索引、负数、字符串均报错。
+    for bad_start in [
+        r#"{"type":"content_block_start","content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+        r#"{"type":"content_block_start","index":-1,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+        r#"{"type":"content_block_start","index":"0","content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+    ] {
+        let mut d = Decoder::default();
+        let err = d
+            .decode_frame(bad_start)
+            .expect_err("invalid tool_use start index must fail");
+        assert!(err.contains("protocol error"), "{err}");
+    }
+
+    // 有开放工具时 content_block_stop 缺索引不得猜测闭合对象。
+    let mut dec_stop = Decoder::default();
+    dec_stop
+        .decode_frame(
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+        )
+        .expect("start 0");
+    let err_stop = dec_stop
+        .decode_frame(r#"{"type":"content_block_stop"}"#)
+        .expect_err("missing index on content_block_stop with open tool must fail");
+    assert!(err_stop.contains("protocol error"), "{err_stop}");
+}
+
+/// A2：空参数工具无 delta 合法；重复 stop、迟到空 delta、语义等价完整重发幂等；
+/// 已关闭块的冲突非空迟到增量报错。
+#[test]
+fn a2_empty_args_duplicate_stop_late_deltas_and_conflict() {
+    let mut dec = Decoder::default();
+    dec.decode_frame(
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"list","input":{}}}"#,
+    )
+    .expect("start empty args tool");
+    let ended = dec
+        .decode_frame(r#"{"type":"content_block_stop","index":0}"#)
+        .expect("stop without delta produces empty object");
+    assert!(ended.iter().any(|d| matches!(
+        d,
+        ChatDelta::ToolInputEnded { call_id, arguments_json, .. }
+            if call_id == "a" && arguments_json == "{}"
+    )));
+    // 重复 stop 幂等。
+    let dup_stop = dec
+        .decode_frame(r#"{"type":"content_block_stop","index":0}"#)
+        .expect("duplicate stop is idempotent");
+    assert!(dup_stop.is_empty());
+    // 已关闭块的空 delta 幂等。
+    let late_empty = dec
+        .decode_frame(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":""}}"#,
+        )
+        .expect("late empty delta is idempotent");
+    assert!(late_empty.is_empty());
+    // 已关闭块的语义等价完整重发幂等。
+    let late_same = dec
+        .decode_frame(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
+        )
+        .expect("late identical full json is idempotent");
+    assert!(late_same.is_empty());
+    // 已关闭块的冲突非空增量必须报错。
+    let err_late = dec
+        .decode_frame(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"x\"}"}}"#,
+        )
+        .expect_err("late conflicting delta on closed block must fail");
+    assert!(err_late.contains("protocol error"), "{err_late}");
+}
