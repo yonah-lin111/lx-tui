@@ -147,7 +147,9 @@ fn trace(deltas: &[ChatDelta]) -> Vec<String> {
 
 #[test]
 fn body_has_max_tokens_messages_and_protocol_headers() {
-    let built = super::build("https://api.example.com", Some("key"), &request()).expect("build ok");
+    let secret = "sk-anthropic-test-secret";
+    let built =
+        super::build("https://api.example.com", Some(secret), &request()).expect("build ok");
     assert_eq!(built.url, "https://api.example.com/v1/messages");
     let body: Value = serde_json::from_str(&built.body).expect("json");
     assert!(body.get("max_tokens").is_some(), "max_tokens 必填");
@@ -162,7 +164,7 @@ fn body_has_max_tokens_messages_and_protocol_headers() {
     assert!(
         headers
             .iter()
-            .any(|header| header.eq_ignore_ascii_case("x-api-key: key"))
+            .any(|header| header.eq_ignore_ascii_case(&format!("x-api-key: {secret}")))
     );
     assert!(
         headers
@@ -170,8 +172,8 @@ fn body_has_max_tokens_messages_and_protocol_headers() {
             .any(|header| header.eq_ignore_ascii_case("anthropic-version: 2023-06-01"))
     );
     // Key 不进 URL/body。
-    assert!(!built.url.contains("key"));
-    assert!(!built.body.contains("key"));
+    assert!(!built.url.contains(secret));
+    assert!(!built.body.contains(secret));
 }
 
 /// 纯文本回退：去掉前置的规则段后，messages 与旧行为逐字一致。

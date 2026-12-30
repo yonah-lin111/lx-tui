@@ -1045,18 +1045,18 @@ async fn failed_subagent_turn_with_completed_tool_and_partial_text_replays_both(
     std::fs::write(dir.path.join("sample.txt"), "EXEC_CHILD_SAMPLE_TOKEN").expect("write sample");
     let db = Database::open_in_memory().expect("in-memory db");
     let spawn_args = r#"{"role":"explorer","title":"toolflaky","task":"read sample.txt","task_name":"toolflaky"}"#;
-    let wait_args = r#"{"timeout_ms":10000}"#;
     let resume_args = r#"{"id":"/root/toolflaky"}"#;
     let send_args = r#"{"target":"/root/toolflaky","message":"continue after 504"}"#;
     let config = assemble(&db, &dir, "spawn toolflaky then resume", None);
     let factory = ScriptedFactory::new(
         vec![
             tool_step(&[("call-spawn", "spawn_agent", spawn_args)]),
-            tool_step(&[("call-wait", "wait_agent", wait_args)]),
-            tool_step(&[("call-resume", "resume_agent", resume_args)]),
+            delayed(
+                150,
+                tool_step(&[("call-resume", "resume_agent", resume_args)]),
+            ),
             tool_step(&[("call-send", "send_input", send_args)]),
-            tool_step(&[("call-wait-2", "wait_agent", wait_args)]),
-            text_step("parent finished"),
+            delayed(150, text_step("parent finished")),
         ],
         vec![
             tool_step(&[("child-read-1", "read", r#"{"path":"sample.txt"}"#)]),

@@ -204,7 +204,8 @@ fn system_rule_prefix(body: &Value) -> usize {
 /// 纯文本 `items` 为空时：首条是 system（lx 指令），其后逐条等价于旧 `turns` 编码。
 #[test]
 fn body_uses_messages_and_stream() {
-    let built = super::build("https://api.example.com/v1", Some("key"), &request(), true)
+    let secret = "sk-openai-test-secret";
+    let built = super::build("https://api.example.com/v1", Some(secret), &request(), true)
         .expect("build ok");
     let body: Value = serde_json::from_str(&built.body).expect("json body");
     assert_eq!(body["model"], "example-chat");
@@ -226,14 +227,14 @@ fn body_uses_messages_and_stream() {
     assert_eq!(messages[base + 2]["role"], "user");
     assert_eq!(messages[base + 2]["content"], "第二问");
     // 认证只放 Authorization header，不进 URL/body。
-    assert!(!built.url.contains("key"));
-    assert!(!built.body.contains("key"));
+    assert!(!built.url.contains(secret));
+    assert!(!built.body.contains(secret));
     let auth = built
         .headers
         .iter()
         .find(|(name, _)| name == "Authorization")
         .expect("auth header");
-    assert_eq!(auth.1, "Bearer key");
+    assert_eq!(auth.1, format!("Bearer {secret}"));
     assert!(built.tools_requested);
 }
 
