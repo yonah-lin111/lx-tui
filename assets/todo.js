@@ -3,7 +3,7 @@
 // 所有顶层名字统一加 `todo` 前缀，避免与 usage.js / usage_charts.js / web.js 的全局作用域冲突。
 
 const todoState = {
-  rangePreset: '7d',
+  rangePreset: 'today',
   customStart: '',
   customEnd: '',
   status: '',
@@ -65,7 +65,7 @@ function resolveTodoRange(preset, customStart, customEnd) {
     }
     return {startDate: start, endDate: end};
   }
-  return {startDate: todoShiftDate(today, -6), endDate: today};
+  return {startDate: today, endDate: today};
 }
 
 function todoFilterParams(range) {
@@ -692,7 +692,7 @@ function initTodoDashboard() {
 
   for (const btn of document.querySelectorAll('#view-todo-page .range-btn')) {
     btn.addEventListener('click', () => {
-      const preset = btn.dataset.range || '7d';
+      const preset = btn.dataset.range || 'today';
       todoState.rangePreset = preset;
       todoState.page = 1;
       for (const other of document.querySelectorAll('#view-todo-page .range-btn')) {
