@@ -91,18 +91,84 @@ fn recompute_uses_last_assistant_after_boundary() {
     assert_eq!(chat.context_tokens, Some(220), "边界后最后一条 assistant");
 }
 
-/// 压缩边界覆盖全部消息：尚无新回复时清空占用（隐藏旧百分比）。
+/// 压缩边界覆盖全部消息：按检查点摘要 + 上一步系统/工具基线估算压缩后占用（不再清空消失）。
 #[test]
-fn recompute_clears_when_boundary_covers_every_message() {
+fn recompute_estimates_post_compact_when_boundary_covers_every_message() {
     let mut chat = LxChat::new();
     chat.messages = vec![
         message(0, "user", None, None),
         message(1, "assistant", Some(100), Some(10)),
     ];
+    chat.message_context_estimates.insert(
+        "m1".into(),
+        crate::db::chat::ContextInputEstimate::v1(
+            4_000, 6_000, 0, 5_000, 7_000, 1_000, 8_000, false,
+        ),
+    );
+    let mut cp = checkpoint(1, true);
+    cp.summary = "a".repeat(800); // 800 / 4 = 200 tokens
     let mut compact = crate::app::state::LxCompact::default();
-    compact.replace(vec![checkpoint(1, true)]);
+    compact.replace(vec![cp]);
     chat.recompute_context_tokens(&compact);
-    assert_eq!(chat.context_tokens, None);
+    assert_eq!(
+        chat.context_tokens,
+        Some(10_200),
+        "system(4000) + tool_definitions(6000) + summary(200)"
+    );
+    assert_eq!(chat.context_usage.input, None);
+    assert_eq!(chat.context_usage.output, None);
+    let est = chat.context_usage.estimate.expect("post-compact estimate");
+    assert_eq!(est.system, 4_000);
+    assert_eq!(est.tool_definitions, 6_000);
+    assert_eq!(est.summary, 200);
+    assert_eq!(est.user_context, 0);
+    assert_eq!(est.assistant, 0);
+
+    // 刷新状态行必须保留估算构成（不得用 input: Some(total), estimate: None 覆盖）。
+    chat.refresh_status(&ModelsSnapshot::default());
+    assert_eq!(chat.status.input_tokens, Some(10_200));
+    let status_usage = chat.status.context_usage.expect("status context_usage");
+    assert_eq!(status_usage.input, None);
+    assert_eq!(status_usage.estimate, Some(est));
+
+    // 无旧估算基线（如历史老会话 context_input_estimate_json = NULL）时：
+    // 从最早同模型 assistant 实测 input_tokens (100) 反推基线 + 摘要 (200) = 300，不虚构七类拆分。
+    chat.message_context_estimates.clear();
+    chat.context_usage = crate::db::chat::ContextUsageView::default();
+    chat.recompute_context_tokens(&compact);
+    assert_eq!(chat.context_tokens, Some(300));
+    assert_eq!(chat.context_usage.estimate, None);
+
+    // 真实老会话场景：首轮 18_402 input（含 8 字符用户问句=2 tok）+ 1944 字符摘要(486 tok) = 18_886。
+    let mut legacy = LxChat::new();
+    let mut u0 = message(0, "user", None, None);
+    u0.steps.push(crate::app::state::AssistantStepView::Part {
+        position: 0,
+        part: crate::app::state::ChatPartView {
+            kind: crate::chat::events::PartKind::Text,
+            content: "你有什么功能？".into(),
+            provider_metadata_json: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+            completed_at_ms: None,
+        },
+    });
+    legacy.messages = vec![u0, message(1, "assistant", Some(18_402), Some(244))];
+    let mut cp_legacy = checkpoint(1, true);
+    cp_legacy.summary = "x".repeat(1_944); // 486 tokens
+    let mut compact_legacy = crate::app::state::LxCompact::default();
+    compact_legacy.replace(vec![cp_legacy]);
+    legacy.recompute_context_tokens(&compact_legacy);
+    assert_eq!(legacy.context_tokens, Some(18_886));
+    assert_eq!(legacy.context_usage.estimate, None);
+    assert!(legacy.context_is_estimated);
+    // 刷新状态行不得把反推估算冒充为实测 Input。
+    legacy.refresh_status(&ModelsSnapshot::default());
+    assert_eq!(legacy.status.input_tokens, Some(18_886));
+    let legacy_usage = legacy.status.context_usage.expect("legacy context_usage");
+    assert_eq!(legacy_usage.input, None);
+    assert_eq!(legacy_usage.output, None);
+    assert_eq!(legacy_usage.estimate, None);
 }
 
 /// 已撤销的检查点不构成边界：撤销后恢复压缩前的最后一条回复。
@@ -661,4 +727,44 @@ fn context_usage_pending_split_frame_retry_and_same_total_refresh() {
     assert_eq!(chat.context_tokens, None);
     assert_eq!(chat.context_usage, ContextUsageView::default());
     assert_eq!(chat.pending_step_estimate, None);
+}
+
+#[test]
+fn response_finished_before_trailing_usage_preserves_step_estimate() {
+    use crate::chat::events::{ModelStepStop, StopReason};
+    use crate::db::chat::{ContextInputEstimate, Usage};
+
+    let mut chat = LxChat::new();
+    chat.stream_assistant = Some("a1".into());
+    let est = ContextInputEstimate::v1(7_500, 10_000, 356, 400, 0, 0, 0, false);
+
+    // 模拟 OpenAI include_usage / Google 协议：StepStarted -> ResponseFinished -> 尾帧 Usage。
+    chat.begin_step(est);
+    chat.finish_response(ModelStepStop::Final);
+    assert_eq!(
+        chat.pending_step_estimate,
+        Some(est),
+        "ResponseFinished 不得提前清空 pending_step_estimate"
+    );
+
+    chat.absorb_usage_delta(&Usage {
+        input: Some(18_319),
+        output: Some(108),
+        cache_read: Some(15_360),
+        ..Default::default()
+    });
+    assert_eq!(chat.context_tokens, Some(18_427));
+    assert_eq!(chat.context_usage.input, Some(18_319));
+    assert_eq!(chat.context_usage.output, Some(108));
+    assert_eq!(chat.context_usage.estimate, Some(est));
+    assert_eq!(
+        chat.message_context_estimates.get("a1").copied(),
+        Some(est),
+        "尾帧 usage 到达时必须成功写入 message_context_estimates 供落库与压缩后基线复用"
+    );
+
+    // 整轮结束时再清理 pending_step_estimate，同时保留已绑定的消息估算。
+    chat.close_stream(&StopReason::Complete);
+    assert_eq!(chat.pending_step_estimate, None);
+    assert_eq!(chat.message_context_estimates.get("a1").copied(), Some(est));
 }

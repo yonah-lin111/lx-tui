@@ -437,8 +437,10 @@ impl LxChat {
     /// 不结束消息、不产生工具结果（`ToolCalls` 与 `TruncatedToolCalls` 均保持消息流式开放等待工具结算）。
     pub fn finish_response(&mut self, stop: ModelStepStop) -> bool {
         let cleared_retry = self.clear_retry();
-        // 单步 usage 到此封口：下一步采样的 input 不得与本步 output 混算。
-        self.reset_step_usage();
+        // 单步 usage 到此封口：只清临时聚合槽，保留 `pending_step_estimate` 供紧随其后的尾帧
+        // `ChatDelta::Usage` 绑定（OpenAI `include_usage` 与 Google 均在 `ResponseFinished` 之后才发 usage）；
+        // `pending_step_estimate` 交由下一步 `begin_step` 或整轮 `close_stream` 统一清理。
+        self.step_usage = crate::db::chat::Usage::default();
         let now = crate::db::now_ms();
         let root = self.project_root.clone();
         let Some(message) = self.streaming_message_mut() else {

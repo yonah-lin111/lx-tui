@@ -1,6 +1,6 @@
 # lx 会话异常诊断、清理卡定位与上下文明细设计
 
-状态：实施中（Build 模式，工作区 `.worktrees/lx-session-context-feedback`，分支 `feat/lx-session-context-feedback`）。基线：`4db4a764`，2026-12-29。执行清单：[task.md](task.md)。§2 已回填只读 SQLite 取证结论；其余章节的「拟」与代码草案随各阶段实现同步落实。
+状态：已完成实施、三路审查修复并合入 `dev`（基线 `4db4a764`，2026-12-30）。执行清单：[task.md](task.md)，审查报告：[review.md](review.md)。
 
 ## 1. 审核要点与已确认边界
 
@@ -9,7 +9,7 @@
 | `sess-18f5ad8d1bec4848-320c` | 复审后追加开发：主对话与子代理五种格式统一识别可恢复的流内临时错误，复用原请求重试预算，见 §2.3 | 不重跑子任务，不改调度、报告投递、模型选择、重试次数或工具执行 |
 | `sess-18f59a6126378478-301e` | 同来源；按失败调用逐条核查，再按根因归类，给出可操作建议 | 不改 `edit` 匹配、版本或沙箱保护；不重放失败调用 |
 | `Context trimmed` | 主会话中每批清理固定在当时的助手步骤间隙；运行、结束、重连、重开一致，可随历史自然滚走 | 不是固定屏幕行，不置顶，不改变滚动跟随、压缩算法或其他事件卡 |
-| 上下文 tooltip | Native / Hybrid 主会话，悬停**已有** `45.2k(23%)`，400 ms；实测总量 + 按内容估算；新记录重开可看 | 不搬状态行、不新增顶边数字、不覆盖 `↓N tok`；不扩展 Web、Automation、BTW、子代理和外部代理详情 |
+| 上下文 tooltip | Native / Hybrid 主会话，悬停**已有** `45.2k(23%)`，400 ms；实测总量 + 主会话累计缓存命中率 + 四类压缩次数 + 七类内容估算；压缩后立即展示估算并兼容旧会话基线反推 | 不搬状态行、不新增顶边数字、不覆盖 `↓N tok`；不扩展 Web、Automation、BTW、子代理和外部代理详情 |
 | 存储 | 两项功能共用一次增量迁移；新记录精确保存位置和最后有效用量对应的估算。旧记录尽力还原、无分项则只显示已知数 | 不回填伪造数据、不保存额外原文、不扫描用户数据库做修复 |
 
 `src/ui/main_content/lx/` 是展示入口，`src/chat/agent/` 含代理能力与 CLI 执行代码；本次真实路径还包括 `chat/agent_loop`、`event/chat`、`app`、`daemon`、`db`。只改两个入口目录无法同时保证流式、重连和持久化一致。代码检索使用 Codegraph、Codebase Memory 项目清单和 3 个只读 explorer；Plan 允许的 Memory 工具仅列项目及索引，已有主 checkout 索引，未重建；未声称完成 Memory 的符号覆盖检查。关键位置回到源码核对。仓库规范以 `AGENTS.md`、`docs/standards/` 为准，三个 `docs/web/web-*.md` 所述网页驱动和浏览器资源不在本次范围。
@@ -396,10 +396,10 @@ let capacity = limit.filter(|v| *v > 0).map(|window| {
 
 1. 形状草案：`ContextInputEstimate { system, tool_definitions, summary, user_context, assistant, tool_calls, tool_results, media_incomplete }`，数值用无符号整数；`ContextUsageView { input: Option<u64>, output: Option<u64>, estimate: Option<…> }`。类型放在现有纯数据层（如 `db/chat/usage.rs` 并重导出），不让 `db` 依赖 `app/ui`。锚点 ID 与用量明细是两套独立数据，勿塞进 `Usage` 的计费加法。
 2. 在 `AgentHost` 增加默认无操作的请求开始通知，由 `EventHost` 用同一 sender 向 `ChatNetEvent` 投递内部开始事件，带 `RequestKey`、步号与纯数字估算；不改变外部 transport 或生成假的模型 delta。`src/event/chat/stream_start.rs:962–995` 实际增量走同一队列，合并器不能跨开始事件合批。只有主轮需要计算；不要额外 clone 整个请求或在 hover 时扫描历史。冻结的工具与系统部分可在同一轮复用，不能跨不同快照串用。
-3. `app` 校验当前 key 与 assistant，开始事件只更新 `pending`，清空本步合并槽，不改当前显示。`src/app/update/chat/mod.rs:868–900`、`chat/usage.rs:169–195` 在收到有效 input 或 output 时将该步合并值和对应估算一起提升为 `latest`。`ResponseFinished` 清空合并槽而非已展示快照；一次采样无 usage 时保留上一次有效组合。分帧 input 后 output 只覆盖非空字段；相同总数不同分项也算变化。新片段不能继承旧片段的 pending。迟到、取消及无归属数据不得覆盖其他请求。
+3. `app` 校验当前 key 与 assistant，开始事件只更新 `pending`，清空本步合并槽，不改当前显示。`src/app/update/chat/mod.rs`、`chat/usage.rs` 在收到有效 input 或 output 时将该步合并值和对应估算一起提升为 `latest` 并写入 `message_context_estimates`。`ResponseFinished` 仅清空单步 `step_usage` 聚合槽而保留 `pending_step_estimate`，使 OpenAI `include_usage` / Google 等在 `ResponseFinished` 后到达的尾帧 `ChatDelta::Usage` 仍能准确绑定估算；`pending_step_estimate` 由下一步 `begin_step`、整轮 `close_stream` 或 `input_tokens_reset` 统一清理。一次采样无 usage 时保留上一次有效组合。分帧 input 后 output 只覆盖非空字段；相同总数不同分项也算变化。新片段不能继承旧片段的 pending。迟到、取消及无归属数据不得覆盖其他请求。
 4. `src/daemon/coordinator/engine/background.rs:379–388`、`coordinator.rs:614–625`、`live_state.rs:141–145,248`、`protocol.rs:210–247,502–506`：保留原 `context_tokens`，新增可选最新明细和归属信息；去重从仅比较总数改成比较总数与明细。`ContextUsageUpdated`、`LiveTurnSnapshot`、`TurnSegmentStarted` 的封口数据与 `SessionExecutionSettled` 共用相同投影。`app/update/chat/daemon.rs:941–958`、`daemon/projection.rs:459` 按 session、generation、assistant 和现有同步序列校验，旧协议缺明细则清掉不匹配的估算，不能拼新总数和旧内容。
 5. 每条新 assistant 消息仅保存**最后有效步**的估算，不存每帧。`src/db/chat/finish.rs:234–279` 普通封口、`src/db/chat/steer.rs:99–125,266` steer 与后台报告封口，在原写入 `input_tokens/output_tokens` 的事务中写可空 `context_input_estimate_json`。只写与封口消息、模型、有效步对应的值；缺失或不相符留空。不得另起延迟 UPDATE 去猜最新消息，不重复计账。中断/失败有有效 usage 则按同样规则，无则降级。
-6. `src/db/chat/mod.rs:279–319` 批量读取、`app/update/chat/view.rs` 投影；`recompute_context_tokens_for_model` 从同一条边界后有效消息恢复总量与明细。切模型、会话、`/new`、有效 compact、`/rewind` 同步清理或重算，禁止借用别的消息的估算。缺列由迁移处理，旧行 `NULL`、非法 JSON、未来未知版本不阻断加载；未采集时只展示可证实的用量。`/fork` 不要求复原原会话估算，不改变既有选择策略。
+6. `src/db/chat/mod.rs` 批量读取、`app/update/chat/session.rs` 与 `rewind.rs` 重建 `message_context_estimates`（`session.rs` 重载时保留在途 streaming assistant 的内存估算）；`recompute_context_tokens_for_model` 优先从生效压缩边界之后的最新有效 assistant 消息恢复实测总量与明细。当生效非报告压缩检查点覆盖全部消息（如刚完成 `/compact` 尚未发新消息）时：若存在先前估算，按 `system + tool_definitions + summary.chars().div_ceil(4)` 立即展示压缩后占用与估算构成；若为无 `context_input_estimate_json` 的历史旧会话，则从最早同模型 assistant 的实测 `input_tokens` 扣除前序消息与工具步骤估算反推固定基线并叠加摘要估算（标记为估算态，Tooltip 不冒充实测 `Input` 且不虚构七类拆分）。切模型、会话、`/new`、`/rewind` 同步清理或重算。缺列由迁移处理，旧行 `NULL`、非法 JSON、未来未知版本不阻断加载。`/fork` 不要求复原原会话估算，不改变既有选择策略。
 
 **跨请求生命周期**：统一在 `begin_step` 设 pending，在现有 `reset_step_usage` 同步清 pending，保留最后有效组合。`src/app/state/lx/chat/stream.rs:419–447` 的 response/stream 结束及 `src/event/chat/steer.rs:209,399,684,976` 的分段重置都要覆盖。`Retrying` 表示同一逻辑请求的新 attempt，只清本次尝试的临时用量，不丢该请求估算；agent loop 的新采样才有新步号。先前 attempt 的分帧值不得与重试结果合并。整轮终态和分段封口按对应消息最后已确认的有效值落库，不用总数相等当成同一步的唯一判据。
 
@@ -407,7 +407,10 @@ let capacity = limit.filter(|v| *v > 0).map(|window| {
 
 - `src/app/tooltip.rs:8,28,134–163` 增 `TooltipTarget::LxContext(PaneId)`，沿用 400 ms、移出清理、切目标重新计时。`src/ui/main_content/lx/status.rs:543–557` 将金额命中与上下文命中收口到同一次 `effective_bar_for_status` 和 `layout`；从 `StatusLayout.context` 直接取可见矩形。`lx.rs:107–111` 复用 `page_layout` 的实际 `bottom_bar`，不拿字符串搜索或固定偏移推列。
 - `src/ui/tooltip.rs:20–59,363–435` 独立和可见平铺窗格一起挂目标。仅数字及括号百分比命中；不含分隔符、模型、金额、输出估算、后台任务计数。任务面板、命令覆盖、模态、上下文隐藏、无历史数据和不可见窗格不挂目标。会话切换清理当前 pane 的两类 tip；费用归零只清费用，不误伤上下文。
-- `src/ui/text/tooltip.rs` 负责英文行；提取费用浮层公共的测宽、定位和清底，费用已有布局不变。优先锚点上方、对齐右沿并夹于可用区域，放不下翻下；不足时按「完整分项 -> 合并小项为 `Other` 并保留估算标签 -> 仅实测 -> 隐藏」降级，不截断数字。保持 `clear::render`、透明底、语义样式、光标遮挡和 toast 层级；不抢焦点，不做 I/O。
+- `src/ui/text/tooltip.rs` 负责英文行（标题 `Estimated input breakdown`），在实测摘要区（`Input / Output` 之下、七类估算之上）新增两项会话级指标：
+  1. **主会话累计缓存命中率**（`Cache hit: XX.X%` / `Cache hit: —`）：复用 `Database::session_family_cost_breakdown` 同一条 `usage_log` 聚合查询补充 `input_tokens` / `cache_read_tokens`，仅取 `main` 桶（不含 Subagents / BTW）经 `cache_hit_percent` 计算。
+  2. **压缩上下文类型与次数**（`Compactions: Trimmed xN · Auto xM · ...` / `Compactions: None`）：经 `LxCompact::compaction_counts()` 统计 `Trimmed`（`ContextTrimmed`）/ `Auto`（`AutoCompletedPrefix`）/ `In-turn`（`AutoInTurn`，运行态临时计数，`/resume` 后不保留）/ `Manual`（`Manual`），排除 `/report`，仅展示非零项。
+- 窄屏/低高降级链按「全量对齐表（含缓存/压缩与七类估算）→ 紧凑表（含缓存/压缩与七类估算）→ 实测 + 缓存/压缩（宽/紧凑，优先裁掉七类估算）→ 仅实测（宽/紧凑）→ 单行 → 隐藏」逐级退化，不截断数字。保持 `clear::render`、透明底、语义样式、光标遮挡和 toast 层级；不抢焦点，不做 I/O；`status_context_rect` 显式校验 `lx.entry.uses_local_chat()`，`refresh_lx_status` 在切到 `Automation`/`AiWeb` 后清理残留 `LxContext` 提示。
 
 ## 6. 迁移、风险与验收门槛
 

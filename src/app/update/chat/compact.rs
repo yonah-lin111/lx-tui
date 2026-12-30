@@ -406,12 +406,7 @@ fn merge_with_preserved_ephemeral(
             views.push(item.clone());
         }
     }
-    views.sort_by(|a, b| {
-        a.sequence
-            .cmp(&b.sequence)
-            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    crate::app::state::lx::compact::sort_compact_notices(&mut views);
     views
 }
 
@@ -465,12 +460,7 @@ pub fn set_checkpoints_with_trims(
             views.push(existing.clone());
         }
     }
-    views.sort_by(|a, b| {
-        a.sequence
-            .cmp(&b.sequence)
-            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    crate::app::state::lx::compact::sort_compact_notices(&mut views);
     if target.lx.compact.checkpoints == views {
         return false;
     }

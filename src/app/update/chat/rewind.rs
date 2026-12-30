@@ -648,6 +648,17 @@ pub fn on_session_reloaded(
         .iter()
         .map(|message| super::view::view_message_of(message, &models))
         .collect();
+    target.lx.chat.message_context_estimates = messages
+        .iter()
+        .filter_map(|message| {
+            message
+                .context_input_estimate
+                .map(|est| (message.external_id.clone(), est))
+        })
+        .collect();
+    target.lx.chat.reset_step_usage();
+    target.lx.chat.context_usage = crate::db::chat::ContextUsageView::default();
+    target.lx.chat.context_is_estimated = false;
     target.lx.chat.rebuild_steered_user_messages(messages);
     target.lx.set_project_root(project_root);
     target.lx.chat.notices = notices

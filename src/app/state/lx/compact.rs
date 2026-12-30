@@ -307,7 +307,7 @@ pub fn derive_context_trimmed_views(messages: &[ChatMessage]) -> Vec<CompactNoti
         BTreeMap::new();
     let mut anchored_batches: BTreeMap<
         String,
-        (TrimAnchor, i64, Vec<&crate::db::chat::ToolCallRecord>),
+        (TrimAnchor, i64, Vec<&crate::db::chat::ToolCallRecord>, bool),
     > = BTreeMap::new();
     for msg in messages {
         for tool in &msg.tools {
@@ -317,11 +317,14 @@ pub fn derive_context_trimmed_views(messages: &[ChatMessage]) -> Vec<CompactNoti
             if let Some(anchor) = &tool.context_trim_anchor {
                 anchored_batches
                     .entry(anchor.batch_id.clone())
-                    .and_modify(|(_, batch_ts, items)| {
+                    .and_modify(|(first_anchor, batch_ts, items, consistent)| {
+                        if first_anchor != anchor {
+                            *consistent = false;
+                        }
                         *batch_ts = (*batch_ts).min(ts);
                         items.push(tool);
                     })
-                    .or_insert_with(|| (anchor.clone(), ts, vec![tool]));
+                    .or_insert_with(|| (anchor.clone(), ts, vec![tool], true));
             } else {
                 legacy_batches
                     .entry(ts)
@@ -332,7 +335,10 @@ pub fn derive_context_trimmed_views(messages: &[ChatMessage]) -> Vec<CompactNoti
     }
 
     let mut out = Vec::with_capacity(anchored_batches.len() + legacy_batches.len());
-    for (_, (anchor, cleared_at_ms, items)) in anchored_batches {
+    for (_, (anchor, cleared_at_ms, items, consistent)) in anchored_batches {
+        if !consistent {
+            continue;
+        }
         // 锚消息已被 /rewind 删除时不改挂给旧工具或末条消息。
         let Some(target_msg) = messages
             .iter()
@@ -493,7 +499,7 @@ fn summarize_live_trimmed_tools(
     (tool_count, total_saved_tokens, tool_lines, fallback_seq)
 }
 
-fn sort_compact_notices(checkpoints: &mut [CompactNoticeView]) {
+pub(crate) fn sort_compact_notices(checkpoints: &mut [CompactNoticeView]) {
     checkpoints.sort_by(|a, b| {
         a.sequence
             .cmp(&b.sequence)
@@ -554,6 +560,29 @@ fn extract_tool_target_label(arguments_json: &str) -> Option<String> {
     None
 }
 
+/// 当前会话各类型上下文压缩/清理的累计次数（不含 `/report` 面板总结）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompactionCounts {
+    /// Micro-Compact 轻量工具输出清理（`ContextTrimmed`）。
+    pub trimmed: usize,
+    /// 正式自动压缩（`AutoCompletedPrefix`）。
+    pub auto: usize,
+    /// 轮内自动压缩兜底（`AutoInTurn`，未持久化）。
+    pub in_turn: usize,
+    /// 手动 `/compact`（`Manual`）。
+    pub manual: usize,
+}
+
+impl CompactionCounts {
+    /// 各类压缩总次数。
+    pub fn total(self) -> usize {
+        self.trimmed
+            .saturating_add(self.auto)
+            .saturating_add(self.in_turn)
+            .saturating_add(self.manual)
+    }
+}
+
 /// 每个窗格的 compact 状态。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LxCompact {
@@ -578,6 +607,21 @@ impl LxCompact {
     /// 是否有条目（历史区据此决定是否画“已压缩”条目）。
     pub fn is_empty(&self) -> bool {
         self.checkpoints.is_empty()
+    }
+
+    /// 统计当前会话各类型上下文压缩/清理次数（排除不参与上下文装配的 `/report`）。
+    pub fn compaction_counts(&self) -> CompactionCounts {
+        let mut counts = CompactionCounts::default();
+        for item in &self.checkpoints {
+            match item.kind {
+                CompactNoticeKind::ContextTrimmed => counts.trimmed += 1,
+                CompactNoticeKind::AutoCompletedPrefix => counts.auto += 1,
+                CompactNoticeKind::AutoInTurn => counts.in_turn += 1,
+                CompactNoticeKind::Manual => counts.manual += 1,
+                CompactNoticeKind::Report => {}
+            }
+        }
+        counts
     }
 
     /// 是否正在压缩。

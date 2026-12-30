@@ -843,7 +843,7 @@ fn session_family_cost_breakdown_splits_main_subagents_and_btw_and_traces_ancest
         )
         .expect("btw thread");
 
-    // Main: 2 笔已定价（含 1 笔取消），合计 $29.113998。
+    // Main: 2 笔已定价（含 1 笔取消），合计 $29.113998；累计 input 11_000 / cache_read 8_000。
     insert_usage(
         &db,
         &ws,
@@ -851,7 +851,7 @@ fn session_family_cost_breakdown_splits_main_subagents_and_btw_and_traces_ancest
         UsagePurpose::Chat,
         "gemini-4-neon",
         10_000,
-        0,
+        7_500,
         0,
         500,
         Some(29.0211336),
@@ -864,13 +864,13 @@ fn session_family_cost_breakdown_splits_main_subagents_and_btw_and_traces_ancest
         UsagePurpose::Chat,
         "gemini-4-neon",
         1_000,
-        0,
+        500,
         0,
         100,
         Some(0.0928644),
         101,
     );
-    // Subagents: child 1 笔未定价 + grandchild 1 笔已定价 $0.00（合法零价）。
+    // Subagents: child 1 笔未定价 + grandchild 1 笔已定价 $0.00（合法零价）；累计 input 8_000 / cache_read 4_000。
     insert_usage(
         &db,
         &ws,
@@ -878,7 +878,7 @@ fn session_family_cost_breakdown_splits_main_subagents_and_btw_and_traces_ancest
         UsagePurpose::Subagent,
         "gemini-4-helium",
         5_000,
-        0,
+        4_000,
         0,
         200,
         None,
@@ -897,7 +897,7 @@ fn session_family_cost_breakdown_splits_main_subagents_and_btw_and_traces_ancest
         Some(0.0),
         111,
     );
-    // BTW: 1 笔 $0.05；无关根会话: 1 笔 $99.00（绝不可混入）。
+    // BTW: 1 笔 $0.05（input 800 / cache_read 200）；无关根会话: 1 笔 $99.00（绝不可混入）。
     insert_usage(
         &db,
         &ws,
@@ -905,7 +905,7 @@ fn session_family_cost_breakdown_splits_main_subagents_and_btw_and_traces_ancest
         UsagePurpose::Chat,
         "gemini-4-neon",
         800,
-        0,
+        200,
         0,
         50,
         Some(0.05),
@@ -931,19 +931,27 @@ fn session_family_cost_breakdown_splits_main_subagents_and_btw_and_traces_ancest
     assert_eq!(breakdown.main.total_requests, 2);
     assert_eq!(breakdown.main.priced_requests, 2);
     assert!((breakdown.main.total_cost_usd - 29.113998).abs() < 1e-6);
+    assert_eq!(breakdown.main.input_tokens, 11_000);
+    assert_eq!(breakdown.main.cache_read_tokens, 8_000);
 
     assert_eq!(breakdown.subagents.total_requests, 2);
     assert_eq!(breakdown.subagents.priced_requests, 1);
     assert_eq!(breakdown.subagents.total_cost_usd, 0.0);
+    assert_eq!(breakdown.subagents.input_tokens, 8_000);
+    assert_eq!(breakdown.subagents.cache_read_tokens, 4_000);
 
     assert_eq!(breakdown.btw.total_requests, 1);
     assert_eq!(breakdown.btw.priced_requests, 1);
     assert!((breakdown.btw.total_cost_usd - 0.05).abs() < 1e-9);
+    assert_eq!(breakdown.btw.input_tokens, 800);
+    assert_eq!(breakdown.btw.cache_read_tokens, 200);
 
     let total = breakdown.total();
     assert_eq!(total.total_requests, 5);
     assert_eq!(total.priced_requests, 4);
     assert!((total.total_cost_usd - 29.163998).abs() < 1e-6);
+    assert_eq!(total.input_tokens, 19_800);
+    assert_eq!(total.cache_read_tokens, 12_200);
 
     // 向上追溯：孙子代理入账影响 grandchild、child 与 root；BTW 入账影响 btw 与 root。
     let affected_gc = db

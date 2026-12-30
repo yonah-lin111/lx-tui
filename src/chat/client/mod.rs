@@ -702,10 +702,11 @@ async fn stream_once_inner(
         );
         return (StopReason::Failed { code }, meta);
     }
-    // 成功建流前保留适用的显式否决与等待提示头，供流内错误帧分类使用。
+    // 成功建流前仅保留 200 响应的显式否决头（`false`）与等待提示，禁止 `true` 升级协议/未知错误。
     let stream_headers = response.headers();
     let stream_base_meta = retry::AttemptMeta {
-        should_retry_header: retry::parse_should_retry(stream_headers),
+        should_retry_header: (retry::parse_should_retry(stream_headers) == Some(false))
+            .then_some(false),
         retry_after: retry::parse_retry_after(stream_headers, std::time::SystemTime::now()),
         ..retry::AttemptMeta::default()
     };
@@ -737,7 +738,7 @@ async fn stream_once_inner(
                             on_delta,
                             timing,
                         ),
-                        retry::AttemptMeta::default(),
+                        stream_base_meta.clone(),
                     );
                 }
                 Ok(None) => break,
@@ -758,7 +759,7 @@ async fn stream_once_inner(
                             on_delta,
                             timing,
                         ),
-                        retry::AttemptMeta::default(),
+                        stream_base_meta.clone(),
                     );
                 }
             },
@@ -897,7 +898,10 @@ async fn stream_once_inner(
             StopReason::Failed {
                 code: super::transport::tools::TOOL_INPUT_TRUNCATED_CODE.to_string(),
             },
-            retry::AttemptMeta::default(),
+            retry::AttemptMeta {
+                open_tool_input: true,
+                ..stream_base_meta
+            },
         );
     }
     // 已有协议终态（finish_reason / message_stop / response.completed 等）则沿用；
@@ -922,7 +926,7 @@ async fn stream_once_inner(
         reason = reason.as_str(),
         "agent stream eof"
     );
-    (reason, retry::AttemptMeta::default())
+    (reason, stream_base_meta)
 }
 
 /// 从流内解码器提取尝试级错误分类与未闭合工具状态，合并响应头否决信息。

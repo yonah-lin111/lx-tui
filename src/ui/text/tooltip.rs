@@ -294,6 +294,37 @@ pub fn context_tooltip_lines(
         fmt_opt(usage.output)
     );
 
+    let main_bucket = status.session_cost_breakdown.main;
+    let cache_hit_pct = crate::db::chat::cache_hit_percent(
+        i64::try_from(main_bucket.input_tokens).unwrap_or(i64::MAX),
+        i64::try_from(main_bucket.cache_read_tokens).unwrap_or(i64::MAX),
+    );
+    let (cache_wide, cache_compact) = match cache_hit_pct {
+        Some(pct) => (format!("Cache hit: {pct:.1}%"), format!("Cache {pct:.1}%")),
+        None => ("Cache hit: —".to_string(), "Cache —".to_string()),
+    };
+
+    let counts = pane.lx.compact.compaction_counts();
+    let compact_parts: Vec<String> = [
+        ("Trimmed", counts.trimmed),
+        ("Auto", counts.auto),
+        ("In-turn", counts.in_turn),
+        ("Manual", counts.manual),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(label, n)| format!("{label} x{n}"))
+    .collect();
+    let (compactions_wide, compactions_compact) = if compact_parts.is_empty() {
+        ("Compactions: None".to_string(), "Compact: None".to_string())
+    } else {
+        let joined = compact_parts.join(" · ");
+        (
+            format!("Compactions: {joined}"),
+            format!("Compact: {joined}"),
+        )
+    };
+
     let fits = |lines: &[String]| -> bool {
         lines.len() <= max_inner_height
             && lines
@@ -302,12 +333,14 @@ pub fn context_tooltip_lines(
     };
 
     if let Some(est) = usage.estimate {
-        // 1. 全量对齐表（实测 + 七类估算）。
+        // 1. 全量对齐表（实测 + 缓存/压缩 + 七类估算）。
         let mut wide = vec![header_wide.clone()];
         if let Some(rem) = &remaining_line {
             wide.push(rem.clone());
         }
         wide.push(io_line.clone());
+        wide.push(cache_wide.clone());
+        wide.push(compactions_wide.clone());
         wide.push("Estimated input breakdown".to_string());
         for (label, val) in [
             ("System", est.system),
@@ -331,12 +364,14 @@ pub fn context_tooltip_lines(
             return Some(wide);
         }
 
-        // 2. 紧凑表（简短列名，保留全部七类估算）。
+        // 2. 紧凑表（简短列名，保留缓存/压缩与全部七类估算）。
         let mut compact = vec![header_compact.clone()];
         if let Some(rem) = &remaining_line {
             compact.push(rem.clone());
         }
         compact.push(io_compact.clone());
+        compact.push(cache_compact.clone());
+        compact.push(compactions_compact.clone());
         compact.push("Est. input".to_string());
         for (label, val) in [
             ("System", est.system),
@@ -357,7 +392,30 @@ pub fn context_tooltip_lines(
         }
     }
 
-    // 3. 仅实测摘要（旧库无估算，或窄屏/低高放不下七类估算时）。
+    // 3. 实测摘要 + 缓存命中率 + 压缩次数（先裁七类估算，优先保留这两项）。
+    let mut summary_wide = vec![header_wide.clone()];
+    if let Some(rem) = &remaining_line {
+        summary_wide.push(rem.clone());
+    }
+    summary_wide.push(io_line.clone());
+    summary_wide.push(cache_wide);
+    summary_wide.push(compactions_wide);
+    if fits(&summary_wide) {
+        return Some(summary_wide);
+    }
+
+    let mut summary_compact = vec![header_compact.clone()];
+    if let Some(rem) = &remaining_line {
+        summary_compact.push(rem.clone());
+    }
+    summary_compact.push(io_compact.clone());
+    summary_compact.push(cache_compact);
+    summary_compact.push(compactions_compact);
+    if fits(&summary_compact) {
+        return Some(summary_compact);
+    }
+
+    // 4. 仅实测摘要（空间更紧时省略缓存/压缩）。
     let mut measured = vec![header_wide];
     if let Some(rem) = &remaining_line {
         measured.push(rem.clone());
@@ -376,7 +434,7 @@ pub fn context_tooltip_lines(
         return Some(measured_compact);
     }
 
-    // 4. 最小单行摘要；仍放不下时隐藏。
+    // 5. 最小单行摘要；仍放不下时隐藏。
     let single = vec![header_compact];
     fits(&single).then_some(single)
 }

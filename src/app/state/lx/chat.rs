@@ -171,6 +171,8 @@ pub struct CostBucketStatus {
     pub cost_micro_usd: u64,
     pub total_requests: u64,
     pub priced_requests: u64,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
 }
 
 /// 会话族按来源拆分的费用状态投影（供底栏金额与 hover tooltip 同源读取）。
@@ -339,6 +341,8 @@ pub struct LxChat {
     pub context_tokens: Option<u64>,
     /// 最近一次有效同一步模型请求的权威上下文快照（实测输入/输出 + 对应结构化输入估算）。
     pub context_usage: crate::db::chat::ContextUsageView,
+    /// 当前 `context_tokens` 是否来自压缩后估算（而非服务端实测 usage）；用于禁止状态投影冒充实测 `Input`。
+    pub context_is_estimated: bool,
     /// 当前在途逻辑模型步的待绑定估算（仅 `begin_step` 写入，收到有效 usage 后才提升为 `context_usage`）。
     pub pending_step_estimate: Option<crate::db::chat::ContextInputEstimate>,
     /// 各助手消息持久化/最新确认的结构化输入估算（按 `message_id` 索引，重载与 `/compact` 边界重算共用）。
@@ -527,6 +531,7 @@ impl LxChat {
             follow_bottom: true,
             context_tokens: None,
             context_usage: crate::db::chat::ContextUsageView::default(),
+            context_is_estimated: false,
             pending_step_estimate: None,
             message_context_estimates: std::collections::HashMap::new(),
             last_tokens_model: None,

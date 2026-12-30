@@ -560,7 +560,7 @@ pub(super) fn status_cost_rect(bar: Rect, lx: &Lx) -> Option<Rect> {
 pub(super) fn status_context_rect(bar: Rect, lx: &Lx) -> Option<Rect> {
     if bar.width == 0
         || bar.height == 0
-        || lx.entry == crate::app::state::LxEntry::Automation
+        || !lx.entry.uses_local_chat()
         || lx.task.is_some()
         || lx.chat.session_id.as_deref().is_some_and(|sid| {
             crate::app::state::is_openclaw_session(sid) || crate::app::state::is_ai_web_session(sid)

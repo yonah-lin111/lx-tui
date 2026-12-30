@@ -940,10 +940,18 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
         }
         DaemonEvent::ContextUsageUpdated {
             session_id,
+            generation,
             context_tokens,
             context_usage,
-            ..
         } => {
+            if state
+                .daemon
+                .active_sessions
+                .get(&session_id)
+                .is_some_and(|summary| generation > 0 && summary.generation > generation)
+            {
+                return false;
+            }
             let mut changed = false;
             let next_usage = context_usage.unwrap_or(crate::db::chat::ContextUsageView {
                 input: Some(context_tokens),
@@ -953,10 +961,12 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             for pane in panes_bound_to_session(state, &session_id) {
                 if let Some(target) = state.pane_mut_anywhere(pane)
                     && (target.lx.chat.context_tokens != Some(context_tokens)
-                        || target.lx.chat.context_usage != next_usage)
+                        || target.lx.chat.context_usage != next_usage
+                        || target.lx.chat.context_is_estimated)
                 {
                     target.lx.chat.context_tokens = Some(context_tokens);
                     target.lx.chat.context_usage = next_usage;
+                    target.lx.chat.context_is_estimated = false;
                     changed = true;
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);

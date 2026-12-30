@@ -637,6 +637,14 @@ pub fn on_session_loaded_with_intent(
         .iter()
         .map(|message| (message.external_id.clone(), message.created_at_ms))
         .collect();
+    let live_streaming_estimate = target.lx.chat.stream_assistant.as_ref().and_then(|id| {
+        target
+            .lx
+            .chat
+            .message_context_estimates
+            .get(id)
+            .map(|est| (id.clone(), *est))
+    });
     target.lx.chat.message_context_estimates = messages
         .iter()
         .filter_map(|message| {
@@ -645,6 +653,14 @@ pub fn on_session_loaded_with_intent(
                 .map(|est| (message.external_id.clone(), est))
         })
         .collect();
+    if let Some((assistant_id, est)) = live_streaming_estimate {
+        target
+            .lx
+            .chat
+            .message_context_estimates
+            .entry(assistant_id)
+            .or_insert(est);
+    }
     target.lx.chat.rebuild_steered_user_messages(messages);
     target.lx.set_project_root(project_root);
     target.lx.chat.notices = notices

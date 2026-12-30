@@ -29,13 +29,13 @@ pub fn refresh_lx_status(state: &mut AppState, pane: PaneId) {
             super::openclaw::apply_openclaw_status(&openclaw, &config, &mut target.lx);
             clear_idle_loading_display(&mut target.lx);
         }
+        super::clear_pane_context_tooltip(state, pane);
         return;
     }
     let models = state.models.clone();
     let mut context_hidden = false;
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.chat.refresh_status(&models);
-        context_hidden = target.lx.chat.status.input_tokens.is_none();
         if target.lx.entry == crate::app::state::LxEntry::AiWeb
             || target
                 .lx
@@ -46,6 +46,7 @@ pub fn refresh_lx_status(state: &mut AppState, pane: PaneId) {
         {
             web::apply_ai_web_status(&mut target.lx);
         }
+        context_hidden = target.lx.chat.status.input_tokens.is_none();
         clear_idle_loading_display(&mut target.lx);
     }
     if context_hidden {

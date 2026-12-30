@@ -273,11 +273,13 @@ fn lx_session_cost_tooltip_hits_exact_amount_rect_and_renders_source_breakdown()
             total_cost_usd: 29.113_998,
             total_requests: 393,
             priced_requests: 393,
+            ..Default::default()
         },
         subagents: SessionFamilyCostCoverage {
             total_cost_usd: 0.0,
             total_requests: 60,
             priced_requests: 0,
+            ..Default::default()
         },
         btw: SessionFamilyCostCoverage::default(),
     };
@@ -1153,4 +1155,131 @@ fn lx_context_tooltip_hits() {
     let short = text::context_tooltip_lines(&state, pane_id, 40, 3).expect("short fallback");
     assert_eq!(short.len(), 3, "{short:?}");
     assert!(text::context_tooltip_lines(&state, pane_id, 8, 3).is_none());
+}
+
+#[test]
+fn lx_context_tooltip_cache_hit_and_compactions() {
+    use crate::app::state::{CompactNoticeKind, CompactNoticeView};
+    use crate::db::chat::{
+        ContextInputEstimate, ContextUsageView, SessionCostBreakdown, SessionFamilyCostCoverage,
+    };
+
+    let mut state = AppState::standalone_lx();
+    let pane_id = state.standalone_pane_id().expect("standalone pane");
+    let est = ContextInputEstimate::v1(4_000, 6_000, 3_000, 5_000, 7_000, 1_100, 16_000, false);
+
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.lx.chat.status.input_tokens = Some(142_300);
+        pane.lx.chat.status.context_limit = Some(200_000);
+        pane.lx.chat.status.context_usage = Some(ContextUsageView {
+            input: Some(138_100),
+            output: Some(4_200),
+            estimate: Some(est),
+        });
+    }
+
+    // 1. 尚无主会话缓存输入且未发生压缩：显示 Cache hit: — 与 Compactions: None。
+    let empty = text::context_tooltip_lines(&state, pane_id, 44, 20).expect("full tooltip");
+    assert!(
+        empty.iter().any(|l| l == "Cache hit: —"),
+        "expected dash cache hit: {empty:?}"
+    );
+    assert!(
+        empty.iter().any(|l| l == "Compactions: None"),
+        "expected None compactions: {empty:?}"
+    );
+
+    // 2. 注入主会话/子代理/BTW 用量：缓存命中率仅统计主会话（78.4%），不混入子代理与 BTW。
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.lx
+            .chat
+            .set_session_cost_breakdown(SessionCostBreakdown {
+                main: SessionFamilyCostCoverage {
+                    total_cost_usd: 1.0,
+                    total_requests: 5,
+                    priced_requests: 5,
+                    input_tokens: 100_000,
+                    cache_read_tokens: 78_400,
+                },
+                subagents: SessionFamilyCostCoverage {
+                    total_cost_usd: 0.5,
+                    total_requests: 3,
+                    priced_requests: 3,
+                    input_tokens: 100_000,
+                    cache_read_tokens: 0,
+                },
+                btw: SessionFamilyCostCoverage {
+                    total_cost_usd: 0.1,
+                    total_requests: 1,
+                    priced_requests: 1,
+                    input_tokens: 50_000,
+                    cache_read_tokens: 0,
+                },
+            });
+        let make_notice = |id: &str, kind: CompactNoticeKind, report: bool| CompactNoticeView {
+            id: id.into(),
+            sequence: 1,
+            model_label: "m".into(),
+            created_at_ms: 1_000,
+            start_sequence: 0,
+            end_sequence: 1,
+            summary: String::new(),
+            active: true,
+            auto: !matches!(kind, CompactNoticeKind::Manual | CompactNoticeKind::Report),
+            report,
+            kind,
+            header_meta: None,
+            detail_meta: None,
+            trim_anchor: None,
+        };
+        pane.lx.compact.replace(vec![
+            make_notice("t1", CompactNoticeKind::ContextTrimmed, false),
+            make_notice("t2", CompactNoticeKind::ContextTrimmed, false),
+            make_notice("t3", CompactNoticeKind::ContextTrimmed, false),
+            make_notice("a1", CompactNoticeKind::AutoCompletedPrefix, false),
+            make_notice("r1", CompactNoticeKind::Report, true),
+        ]);
+    }
+
+    let full = text::context_tooltip_lines(&state, pane_id, 50, 20).expect("full");
+    assert!(full.iter().any(|l| l == "Cache hit: 78.4%"), "{full:?}");
+    assert!(
+        full.iter()
+            .any(|l| l == "Compactions: Trimmed x3 · Auto x1"),
+        "report must be excluded and zero kinds omitted: {full:?}"
+    );
+    // 位置检查：缓存与压缩在 Input/Output 之后、Estimated input breakdown 之前。
+    let io_idx = full.iter().position(|l| l.starts_with("Input:")).unwrap();
+    let cache_idx = full
+        .iter()
+        .position(|l| l.starts_with("Cache hit:"))
+        .unwrap();
+    let cmp_idx = full
+        .iter()
+        .position(|l| l.starts_with("Compactions:"))
+        .unwrap();
+    let est_idx = full
+        .iter()
+        .position(|l| l == "Estimated input breakdown")
+        .unwrap();
+    assert!(io_idx < cache_idx && cache_idx < cmp_idx && cmp_idx < est_idx);
+
+    // 3. 降级顺序：高度=5 时优先裁掉七类估算，保留 Header + Remaining + Input/Output + Cache + Compactions。
+    let mid = text::context_tooltip_lines(&state, pane_id, 50, 5).expect("mid fallback");
+    assert_eq!(mid.len(), 5, "{mid:?}");
+    assert!(mid.iter().any(|l| l == "Cache hit: 78.4%"), "{mid:?}");
+    assert!(
+        mid.iter().any(|l| l == "Compactions: Trimmed x3 · Auto x1"),
+        "{mid:?}"
+    );
+    assert!(!mid.iter().any(|l| l.contains("System")), "{mid:?}");
+
+    // 4. 高度=3 时退化为纯实测摘要（不含缓存/压缩）；高度=1 退化为单行。
+    let short = text::context_tooltip_lines(&state, pane_id, 50, 3).expect("short fallback");
+    assert_eq!(short.len(), 3, "{short:?}");
+    assert!(!short.iter().any(|l| l.contains("Cache")), "{short:?}");
+    let one = text::context_tooltip_lines(&state, pane_id, 50, 1).expect("single line");
+    assert_eq!(one.len(), 1, "{one:?}");
 }

@@ -199,6 +199,10 @@ pub struct SessionFamilyCostCoverage {
     pub total_cost_usd: f64,
     pub total_requests: u64,
     pub priced_requests: u64,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
 }
 
 /// 会话族按来源拆分的费用与覆盖率快照（Main / Subagents / BTW；总计由此三组派生）。
@@ -226,6 +230,16 @@ impl SessionCostBreakdown {
                 .priced_requests
                 .saturating_add(self.subagents.priced_requests)
                 .saturating_add(self.btw.priced_requests),
+            input_tokens: self
+                .main
+                .input_tokens
+                .saturating_add(self.subagents.input_tokens)
+                .saturating_add(self.btw.input_tokens),
+            cache_read_tokens: self
+                .main
+                .cache_read_tokens
+                .saturating_add(self.subagents.cache_read_tokens)
+                .saturating_add(self.btw.cache_read_tokens),
         }
     }
 }
@@ -274,7 +288,9 @@ impl Database {
                 "SELECT session_id, \
                         COALESCE(SUM(total_cost_usd), 0.0), \
                         COUNT(*), \
-                        COUNT(total_cost_usd) \
+                        COUNT(total_cost_usd), \
+                        COALESCE(SUM(input_tokens), 0), \
+                        COALESCE(SUM(cache_read_tokens), 0) \
                  FROM usage_log \
                  WHERE session_id IN ({placeholders}) \
                  GROUP BY session_id"
@@ -286,10 +302,12 @@ impl Database {
                     row.get::<_, f64>(1)?,
                     row.get::<_, i64>(2)?,
                     row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
                 ))
             })?;
             for row in rows {
-                let (row_sid, sum, reqs, priced) = row?;
+                let (row_sid, sum, reqs, priced, input_toks, cache_read_toks) = row?;
                 let bucket = if row_sid == session_id {
                     &mut breakdown.main
                 } else if sub_set.contains(row_sid.as_str()) {
@@ -306,6 +324,12 @@ impl Database {
                 bucket.priced_requests = bucket
                     .priced_requests
                     .saturating_add(u64::try_from(priced).unwrap_or(0));
+                bucket.input_tokens = bucket
+                    .input_tokens
+                    .saturating_add(u64::try_from(input_toks).unwrap_or(0));
+                bucket.cache_read_tokens = bucket
+                    .cache_read_tokens
+                    .saturating_add(u64::try_from(cache_read_toks).unwrap_or(0));
             }
         }
         Ok(breakdown)

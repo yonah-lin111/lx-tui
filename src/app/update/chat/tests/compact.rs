@@ -203,25 +203,45 @@ fn success_backfills_checkpoints_and_model_label() {
 
 /// 压缩完成：新边界覆盖旧轮次时立即清空上下文占用（状态行同步）。
 #[test]
-fn success_clears_context_covered_by_new_boundary() {
+fn success_estimates_post_compact_context_when_boundary_covers_all_messages() {
     let (mut state, pane) = ready_compact_state();
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
         target.lx.chat.messages = vec![assistant_message(3, 1_000, 100)];
         target.lx.chat.context_tokens = Some(1_100);
+        target.lx.chat.message_context_estimates.insert(
+            "a3".into(),
+            crate::db::chat::ContextInputEstimate::v1(300, 200, 0, 200, 200, 100, 100, false),
+        );
     }
+    let mut cp = checkpoint("c1", 4, COMPACT_ACTIVE);
+    cp.summary_text = "x".repeat(400); // 400 / 4 = 100 tokens
     assert!(on_compact_finished(
         &mut state,
         pane,
         "sess-compact",
-        Some(vec![checkpoint("c1", 4, COMPACT_ACTIVE)])
+        Some(vec![cp])
     ));
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(
-        target.lx.chat.context_tokens, None,
-        "边界覆盖全部消息后不得显示旧占用"
+        target.lx.chat.context_tokens,
+        Some(600),
+        "压缩后应立即显示摘要 + 系统/工具基线估算（不再清空或残留旧占用 1100）"
     );
-    assert_eq!(target.lx.chat.status.input_tokens, None, "状态行同步清空");
+    assert_eq!(
+        target.lx.chat.status.input_tokens,
+        Some(600),
+        "状态行同步显示压缩后上下文估算"
+    );
+    let usage = target
+        .lx
+        .chat
+        .status
+        .context_usage
+        .expect("post-compact context_usage");
+    assert_eq!(usage.input, None);
+    assert_eq!(usage.output, None);
+    assert_eq!(usage.estimate.expect("estimate").summary, 100);
 }
 
 /// 撤销压缩：边界回退后恢复压缩前最后一条回复的占用。

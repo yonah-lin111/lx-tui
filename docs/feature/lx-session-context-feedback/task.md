@@ -1,6 +1,6 @@
 # lx 会话异常与上下文交互任务清单
 
-状态：**已完成（待合并确认 & 人工验收）**。配套 [design.md](design.md)，基线 `4db4a764`，工作区 `.worktrees/lx-session-context-feedback`（分支 `feat/lx-session-context-feedback`）。
+状态：**已完成实施、三路审查修复并合入 `dev`**。配套 [design.md](design.md)、[review.md](review.md)，基线 `4db4a764`。
 
 ## P0. 计划阶段与执行约束
 
@@ -128,6 +128,27 @@
 - [x] `src/app/update/chat/mod.rs`、`session.rs`、`loading.rs` 拆分 `clear_pane_cost_tooltip` / `clear_pane_context_tooltip` / `clear_pane_status_tooltips`（费用归零不关闭有效上下文提示；会话切换/上下文隐藏精准清理）。
 - [x] `ui::tooltip::tests`（22 passed，含 `lx_context_tooltip_hits` 转绿，覆盖首末列命中、邻近边界排除、中文宽字符模型名、399ms/400ms 计时、全量七桶渲染、缺 limit、超限剩余 0、媒体不完整提示、矮窄屏降级与费用归零隔离）与 `ui::main_content::lx::status::tests`（33 passed）全部通过。
 - [x] 未改动浏览器资源、工具卡标记与无关文档。
+
+## P7. 补充需求与三路审查修复
+
+### P7.1 补充需求实现
+
+- [x] 上下文 Tooltip 新增主会话累计缓存命中率（复用 `usage_log` / `session_family_cost_breakdown` 主会话桶 + `cache_hit_percent`）与四类压缩次数（`Trimmed`/`Auto`/`In-turn`/`Manual`，排除 `/report`，仅显非零项，置于实测摘要区且降级时优先保留）。
+- [x] 修复主动 `/compact` 后上下文统计消失：边界覆盖全部消息时按 `summary` + 压缩前 `system + tool_definitions` 估算立即显示；历史旧消息无 `context_input_estimate_json` 时从首轮同模型实测输入反推基线并叠加摘要估算。
+- [x] 修复 OpenAI `include_usage` / Google 协议 `ResponseFinished` 先于尾帧 `ChatDelta::Usage` 到达导致 `pending_step_estimate` 被提前清空、`context_input_estimate_json` 落库 `NULL` 的时序 Bug。
+
+### P7.2 代码审查与 P1–P3 修复（见 [review.md](review.md)）
+
+- [x] 3 个只读 `explorer` subagent 分维度审查并落盘 `review.md`（P0=0, P1=2, P2=5, P3=2）。
+- [x] **P1.1** `src/chat/client/mod.rs`：200 流建立后读流失败/空闲超时/未闭合工具输入/EOF 无完成统一透传 `stream_base_meta`（仅保留 `x-should-retry: false` 否决与 `Retry-After`，防止 `x-should-retry: true` 误升级协议错误）。
+- [x] **P1.2** `src/app/update/chat/loading.rs`：`Automation` 分支与 `AiWeb` 状态应用后清理残留 `LxContext` tooltip。
+- [x] **P2.1** `src/app/update/chat/{session.rs,rewind.rs}`：重载保留在途 streaming assistant 内存估算；`/rewind` 按剩余消息重建 `message_context_estimates` 并清理旧估算态。
+- [x] **P2.2** `src/app/state/lx/chat/{mod,usage}.rs`：显式区分估算态 `context_is_estimated`，禁止 `refresh_status` 将旧会话反推基线冒充为实测 `Input`。
+- [x] **P2.3** `src/app/update/chat/daemon.rs`：`ContextUsageUpdated` 校验 `generation`，拒绝旧 generation 迟到覆盖。
+- [x] **P2.4** `src/ui/main_content/lx/status.rs`：`status_context_rect` 显式门控 `!lx.entry.uses_local_chat()`。
+- [x] **P2.5** `src/app/state/lx/compact.rs`：`derive_context_trimmed_views` 校验同 `batch_id` 锚点一致性，冲突批次整批丢弃不静默合并。
+- [x] **P3.1** `src/app/state/lx/compact.rs` & `src/app/update/chat/compact.rs`：统一使用 `sort_compact_notices` 排序后再做等价比较。
+- [x] **P3.2** 同步更新 `design.md`、`task.md` 并新增 `review.md`。
 
 ## P6. 验证与交付
 

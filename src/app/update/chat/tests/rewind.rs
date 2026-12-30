@@ -793,7 +793,7 @@ fn reload_after_rewind_respects_compact_boundary() {
     ));
     assert_eq!(
         state.pane_anywhere(pane).unwrap().lx.chat.context_tokens,
-        None,
-        "边界覆盖全部消息时清空"
+        Some(101),
+        "边界覆盖全部消息且无估算基线时反推首轮实测基线(100) + 摘要(\"sum\" -> 1) = 101"
     );
 }

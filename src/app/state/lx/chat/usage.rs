@@ -25,6 +25,8 @@ pub fn coverage_to_bucket_status(
         cost_micro_usd: usd_to_micro_usd(cov.total_cost_usd),
         total_requests: total,
         priced_requests: priced,
+        input_tokens: cov.input_tokens,
+        cache_read_tokens: cov.cache_read_tokens,
     }
 }
 
@@ -119,6 +121,7 @@ impl LxChat {
     pub fn input_tokens_reset(&mut self) {
         self.context_tokens = None;
         self.context_usage = crate::db::chat::ContextUsageView::default();
+        self.context_is_estimated = false;
         self.pending_step_estimate = None;
         self.last_tokens_model = None;
         self.step_usage = Usage::default();
@@ -166,7 +169,10 @@ impl LxChat {
             session_cost_priced_requests: self.session_cost_priced_requests,
             session_cost_breakdown: breakdown_to_status(self.session_cost_breakdown),
             context_usage: self.context_tokens.map(|total| {
-                if self.context_usage.context_tokens().is_some() {
+                if self.context_is_estimated
+                    || self.context_usage.context_tokens().is_some()
+                    || self.context_usage.estimate.is_some()
+                {
                     self.context_usage
                 } else {
                     crate::db::chat::ContextUsageView {
@@ -225,6 +231,7 @@ impl LxChat {
                 output,
                 estimate,
             };
+            self.context_is_estimated = false;
             if let Some(est) = estimate
                 && let Some(assistant_id) = self.active_assistant_id_for_usage()
             {
@@ -260,7 +267,11 @@ impl LxChat {
 
     /// 按当前消息列表、生效 `/compact` 边界与可选活动模型标签重算上下文占用。
     ///
-    /// 若传入 `active_model_label` 且最新带用量消息来自不同模型，隐藏旧百分比（避免拿旧模型窗口读数套新模型）。
+    /// - 边界之后已有带用量的 assistant 消息：取最新一条实测 `input + output`（若传入
+    ///   `active_model_label` 且模型不匹配，隐藏旧百分比避免拿旧模型窗口读数套新模型）。
+    /// - 边界覆盖全部消息（如刚完成 `/compact`、尚未发送新消息）：按生效检查点 `summary`
+    ///   估算 token，叠加压缩前最近一次请求的 `system + tool_definitions` 基线，保持状态栏
+    ///   与 Tooltip 立即展示压缩后的上下文占用；下一次请求返回实测 usage 后自动覆写。
     pub fn recompute_context_tokens_for_model(
         &mut self,
         compact: &LxCompact,
@@ -301,9 +312,75 @@ impl LxChat {
         if let Some((total, view)) = matched {
             self.context_tokens = Some(total);
             self.context_usage = view;
+            self.context_is_estimated = false;
+        } else if recent.is_none()
+            && let Some(active_cp) = compact.active()
+        {
+            let summary_tokens =
+                u64::try_from(active_cp.summary.chars().count().div_ceil(4)).unwrap_or(u64::MAX);
+            let prior_estimate = self
+                .messages
+                .iter()
+                .rev()
+                .filter(|m| {
+                    m.role == "assistant"
+                        && active_model_label.is_none_or(|expected| {
+                            m.model_label
+                                .as_deref()
+                                .is_none_or(|actual| actual == expected)
+                        })
+                })
+                .find_map(|m| self.message_context_estimates.get(&m.id).copied())
+                .or(self.context_usage.estimate);
+            if let Some(est) = prior_estimate {
+                let total = est
+                    .system
+                    .saturating_add(est.tool_definitions)
+                    .saturating_add(summary_tokens);
+                if total > 0 {
+                    let estimate = crate::db::chat::ContextInputEstimate::v1(
+                        est.system,
+                        est.tool_definitions,
+                        summary_tokens,
+                        0,
+                        0,
+                        0,
+                        0,
+                        false,
+                    );
+                    self.context_tokens = Some(total);
+                    self.context_usage = crate::db::chat::ContextUsageView {
+                        input: None,
+                        output: None,
+                        estimate: Some(estimate),
+                    };
+                    self.context_is_estimated = true;
+                } else {
+                    self.context_tokens = None;
+                    self.context_usage = crate::db::chat::ContextUsageView::default();
+                    self.context_is_estimated = false;
+                    self.last_tokens_model = None;
+                }
+            } else {
+                // 旧消息无 `context_input_estimate_json` 时：从最早同模型 assistant 实测输入
+                // 反推系统+工具固定基线，叠加摘要估算（不虚构七类拆分，不冒充实测 Input）。
+                let baseline = infer_legacy_baseline_tokens(&self.messages, active_model_label);
+                let total = baseline.saturating_add(summary_tokens);
+                if total > 0 {
+                    self.context_tokens = Some(total);
+                    self.context_usage = crate::db::chat::ContextUsageView::default();
+                    self.context_is_estimated = true;
+                } else {
+                    self.context_tokens = None;
+                    self.context_usage = crate::db::chat::ContextUsageView::default();
+                    self.context_is_estimated = false;
+                    self.last_tokens_model = None;
+                }
+            }
         } else {
             self.context_tokens = None;
             self.context_usage = crate::db::chat::ContextUsageView::default();
+            self.context_is_estimated = false;
             self.last_tokens_model = None;
         }
     }
@@ -338,4 +415,67 @@ impl LxChat {
         let tokens = ascii / 4 + wide;
         (tokens > 0).then_some(tokens)
     }
+}
+
+/// 按 `4 chars ≈ 1 token` 估算文本 token 数。
+fn estimate_text_tokens(text: &str) -> u64 {
+    u64::try_from(text.chars().count().div_ceil(4)).unwrap_or(u64::MAX)
+}
+
+/// 估算单条消息中的非系统基线内容 token（前序消息计入正文/工具，当前 assistant 仅计工具/注入）。
+fn estimate_message_body_tokens(message: &super::ChatMessageView, include_parts: bool) -> u64 {
+    let mut total = message
+        .turn_context
+        .as_deref()
+        .map_or(0, estimate_text_tokens);
+    for step in &message.steps {
+        match step {
+            super::AssistantStepView::Part { part, .. } if include_parts => {
+                total = total.saturating_add(estimate_text_tokens(&part.content));
+            }
+            super::AssistantStepView::Tool { call, .. } => {
+                total = total
+                    .saturating_add(estimate_text_tokens(&call.arguments_json))
+                    .saturating_add(
+                        call.model_output
+                            .as_deref()
+                            .or(call.result_json.as_deref())
+                            .map_or(0, estimate_text_tokens),
+                    );
+            }
+            super::AssistantStepView::ContextInjection { content, .. } => {
+                total = total.saturating_add(estimate_text_tokens(content));
+            }
+            super::AssistantStepView::Part { .. } | super::AssistantStepView::Hook { .. } => {}
+        }
+    }
+    total
+}
+
+/// 旧会话无 `context_input_estimate_json` 时，从最早同模型 assistant 的实测 `input_tokens`
+/// 扣除前序消息与工具步骤估算，反推系统提示 + 工具定义的固定基线。
+fn infer_legacy_baseline_tokens(
+    messages: &[super::ChatMessageView],
+    active_model_label: Option<&str>,
+) -> u64 {
+    let Some(first) = messages.iter().find(|m| {
+        m.role == "assistant"
+            && m.input_tokens.is_some_and(|v| v > 0)
+            && active_model_label.is_none_or(|expected| {
+                m.model_label
+                    .as_deref()
+                    .is_none_or(|actual| actual == expected)
+            })
+    }) else {
+        return 0;
+    };
+    let first_input = u64::try_from(first.input_tokens.unwrap_or(0).max(0)).unwrap_or(u64::MAX);
+    let mut non_baseline = 0u64;
+    for msg in messages {
+        if msg.sequence < first.sequence {
+            non_baseline = non_baseline.saturating_add(estimate_message_body_tokens(msg, true));
+        }
+    }
+    non_baseline = non_baseline.saturating_add(estimate_message_body_tokens(first, false));
+    first_input.saturating_sub(non_baseline)
 }
