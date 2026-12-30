@@ -324,8 +324,16 @@ pub struct Decoder {
     finished: bool,
     /// 已收到 usage。
     usage: Option<crate::db::chat::Usage>,
-    /// 跨帧工具参数缓冲（按 `tool_calls[].index` 聚合；每响应独立实例）。
+    /// 跨帧工具参数缓冲（按本地 ordinal 聚合；每响应独立实例）。
     calls: ToolCallBuffer,
+    /// `wire_index -> 当前活跃本地 ordinal` 别名表（兼容网关复用 index 0 承载多个不同 ID 的调用）。
+    wire_index_alias: Vec<(usize, usize)>,
+    /// 下一个可分配的本地 ordinal（始终大于所有已分配 ordinal）。
+    next_local_ordinal: usize,
+    /// 按本地 ordinal 记录非空参数分片，仅在闭合常规拼接失败时核对跨分片完整对象。
+    slot_chunks: Vec<(usize, Vec<String>)>,
+    /// 因同 wire index 被新 ID 复用而已逻辑封口的旧本地 ordinal。
+    slot_closed_by_alias: Vec<usize>,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
@@ -487,6 +495,103 @@ impl StreamDecoder for Decoder {
 }
 
 impl Decoder {
+    fn record_chunk(&mut self, ordinal: usize, chunk: &str) {
+        if let Some((_, chunks)) = self.slot_chunks.iter_mut().find(|(o, _)| *o == ordinal) {
+            chunks.push(chunk.to_string());
+        } else {
+            self.slot_chunks.push((ordinal, vec![chunk.to_string()]));
+        }
+    }
+
+    fn chunks_of(&self, ordinal: usize) -> &[String] {
+        self.slot_chunks
+            .iter()
+            .find(|(o, _)| *o == ordinal)
+            .map(|(_, chunks)| chunks.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// 判断旧调用在 wire index 被新 ID 复用前是否已可独立闭合（具备名称且参数为有效完整对象或空）。
+    fn can_close_cleanly(&self, ordinal: usize) -> bool {
+        if self.calls.name_at(ordinal).is_none() {
+            return false;
+        }
+        let raw = self.calls.raw_arguments_at(ordinal).unwrap_or("");
+        if raw.is_empty() {
+            return true;
+        }
+        if super::tools::normalize_tool_arguments(raw).is_ok() {
+            return true;
+        }
+        matches!(
+            resolve_chunk_sequence_objects(self.chunks_of(ordinal)),
+            ChunkResolution::Resolved(_)
+        )
+    }
+
+    fn resolve_local_ordinal(
+        &mut self,
+        wire_index: Option<usize>,
+        id: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<usize, String> {
+        let Some(w_idx) = wire_index else {
+            if let Some(cid) = id
+                && let Some(existing_ord) = self.calls.ordinal_of_call_id(cid)
+            {
+                if self.slot_closed_by_alias.contains(&existing_ord) {
+                    return Err(protocol_error(format!(
+                        "tool_calls fragment targets already closed call {cid}"
+                    )));
+                }
+                return Ok(existing_ord);
+            }
+            return Err(protocol_error("tool_calls entry without index"));
+        };
+
+        if let Some(pos) = self
+            .wire_index_alias
+            .iter()
+            .position(|(wire, _)| *wire == w_idx)
+        {
+            let cur_ord = self.wire_index_alias[pos].1;
+            if let Some(new_id) = id
+                && let Some(existing_id) = self.calls.call_id_at(cur_ord)
+                && existing_id != new_id
+            {
+                // 兼容网关以不同 ID 复用同一 wire index（如 index=0）：
+                // 仅当新 ID 未占用、有明确工具名、且旧调用可独立闭合时分配新本地 ordinal。
+                if self.calls.ordinal_of_call_id(new_id).is_none()
+                    && name.is_some()
+                    && self.can_close_cleanly(cur_ord)
+                {
+                    let new_ord = self.next_local_ordinal;
+                    self.next_local_ordinal += 1;
+                    self.slot_closed_by_alias.push(cur_ord);
+                    self.wire_index_alias[pos].1 = new_ord;
+                    return Ok(new_ord);
+                }
+                return Err(protocol_error(format!(
+                    "ordinal {cur_ord} changed call id {existing_id} -> {new_id}"
+                )));
+            }
+            return Ok(cur_ord);
+        }
+
+        let local_ord = if self.calls.call_id_at(w_idx).is_none()
+            && self.calls.name_at(w_idx).is_none()
+            && self.calls.raw_arguments_at(w_idx).is_none()
+            && !self.wire_index_alias.iter().any(|(_, ord)| *ord == w_idx)
+        {
+            w_idx
+        } else {
+            self.next_local_ordinal
+        };
+        self.next_local_ordinal = self.next_local_ordinal.max(local_ord + 1);
+        self.wire_index_alias.push((w_idx, local_ord));
+        Ok(local_ord)
+    }
+
     /// 合并一个 `delta.tool_calls[index]` 分片。
     fn absorb_tool_call(&mut self, call: &Value, out: &mut Vec<ChatDelta>) -> Result<(), String> {
         // 纯占位条目（`{}` 或全空字段）没有任何可聚合信息，直接忽略；
@@ -494,26 +599,28 @@ impl Decoder {
         if is_placeholder_tool_call(call) {
             return Ok(());
         }
-        let ordinal = call
-            .get("index")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| protocol_error("tool_calls entry without index"))?
-            as usize;
-        // 旧协议把函数调用放在 `delta.function_call`（无 index/ID）；本期只支持
-        // `tool_calls`，遇到无 index 的分片按协议错误失败，不猜调用。
-        if let Some(id) = call
+        let wire_index = match call.get("index") {
+            None | Some(Value::Null) => None,
+            Some(raw) => Some(
+                raw.as_u64()
+                    .ok_or_else(|| protocol_error("tool_calls entry with invalid index"))?
+                    as usize,
+            ),
+        };
+        let id = call
             .get("id")
             .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        {
-            self.calls.bind_call_id(ordinal, id)?;
-        }
+            .filter(|id| !id.is_empty());
         let function = call.get("function");
-        if let Some(name) = function
+        let name = function
             .and_then(|function| function.get("name"))
             .and_then(Value::as_str)
-            .filter(|name| !name.is_empty())
-        {
+            .filter(|name| !name.is_empty());
+        let ordinal = self.resolve_local_ordinal(wire_index, id, name)?;
+        if let Some(id) = id {
+            self.calls.bind_call_id(ordinal, id)?;
+        }
+        if let Some(name) = name {
             self.calls.bind_name(ordinal, name)?;
         }
         if let Some(arguments) = function
@@ -522,6 +629,7 @@ impl Decoder {
             .filter(|arguments| !arguments.is_empty())
         {
             self.calls.push_delta(ordinal, arguments)?;
+            self.record_chunk(ordinal, arguments);
         }
         // call ID 与 name 齐备后才能发 Started；此前累计的参数在 Started 后补发。
         if let Some((call_id, name)) = self.calls.take_start(ordinal) {
@@ -552,14 +660,19 @@ impl Decoder {
         }
         match reason {
             "tool_calls" | "function_call" => {
-                // 先闭合所有调用：缺 call ID 仍属协议错误；参数畸形延迟到工具层自纠。
-                let ended = self.calls.end_all_open()?;
+                // 先闭合所有调用：缺 call ID 仍属协议错误；闭合阶段核对跨分片冲突完整对象。
+                let ended = self.calls.end_all_open_with_ordinals()?;
                 if ended.is_empty() {
                     return Err(protocol_error(format!(
                         "finish_reason={reason} without any tool call"
                     )));
                 }
-                self.emit_ended_tool_calls(ended, &mut out);
+                let mut resolved = Vec::with_capacity(ended.len());
+                for (ordinal, call_id, raw_args) in ended {
+                    let final_args = self.resolve_closed_arguments(ordinal, &call_id, raw_args)?;
+                    resolved.push((call_id, final_args));
+                }
+                self.emit_ended_tool_calls(resolved, &mut out);
             }
             "length" if self.calls.has_calls() => {
                 // 生成被输出上限截断且已出现工具调用：闭合剩余开放调用并声明
@@ -590,10 +703,31 @@ impl Decoder {
         Ok(out)
     }
 
+    /// 闭合阶段核对参数：正常 JSON 优先走 `normalize_tool_arguments`；
+    /// 仅当常规拼接失败时，检查不同分片边界收到的完整 JSON 对象序列。
+    fn resolve_closed_arguments(
+        &self,
+        ordinal: usize,
+        call_id: &str,
+        raw_args: String,
+    ) -> Result<String, String> {
+        if let Ok(normalized) = super::tools::normalize_tool_arguments(&raw_args) {
+            return Ok(normalized);
+        }
+        match resolve_chunk_sequence_objects(self.chunks_of(ordinal)) {
+            ChunkResolution::Resolved(snapshot) => {
+                Ok(normalize_or_defer_arguments(call_id, snapshot))
+            }
+            ChunkResolution::ConflictingObjects => Err(protocol_error(format!(
+                "conflicting complete JSON argument objects for call {call_id}"
+            ))),
+            ChunkResolution::SingleMalformed => Ok(normalize_or_defer_arguments(call_id, raw_args)),
+        }
+    }
+
     /// 规范化已闭合的工具调用参数并输出 `ToolInputEnded` + `ResponseFinished{ToolCalls}`。
     fn emit_ended_tool_calls(&mut self, ended: Vec<(String, String)>, out: &mut Vec<ChatDelta>) {
         for (call_id, arguments_json) in ended {
-            let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
             out.push(ChatDelta::ToolInputEnded {
                 call_id,
                 arguments_json,
@@ -671,6 +805,67 @@ fn is_placeholder_tool_call(call: &Value) -> bool {
     !non_empty_string(call.get("id"))
         && !non_empty_string(function.and_then(|function| function.get("name")))
         && !non_empty_string(function.and_then(|function| function.get("arguments")))
+}
+
+/// 闭合阶段对跨分片完整对象序列的核对结论。
+enum ChunkResolution {
+    /// 语义等价重发或单调字段扩展快照：采用最后一个完整对象。
+    Resolved(String),
+    /// 存在覆盖旧值、删除旧键或两个相互冲突的独立完整对象：报协议错误。
+    ConflictingObjects,
+    /// 非多对象冲突（单个畸形 JSON）：交由下游 `malformed_error` 零 IO 自纠。
+    SingleMalformed,
+}
+
+/// 核对同一调用在多个分片边界上收到的完整 JSON 对象序列。
+fn resolve_chunk_sequence_objects(chunks: &[String]) -> ChunkResolution {
+    if chunks.len() < 2 {
+        return ChunkResolution::SingleMalformed;
+    }
+    let mut parsed_objects: Vec<(serde_json::Map<String, Value>, String)> = Vec::new();
+    let all_individual_objects = chunks.iter().all(|chunk| {
+        let trimmed = chunk.trim();
+        match serde_json::from_str::<Value>(trimmed) {
+            Ok(Value::Object(map)) => {
+                parsed_objects.push((map, trimmed.to_string()));
+                true
+            }
+            _ => false,
+        }
+    });
+    if !all_individual_objects {
+        parsed_objects.clear();
+        let joined: String = chunks.iter().map(String::as_str).collect();
+        let mut iter = serde_json::Deserializer::from_str(joined.trim()).into_iter::<Value>();
+        while let Some(item) = iter.next() {
+            match item {
+                Ok(Value::Object(map)) => {
+                    if let Ok(serialized) = serde_json::to_string(&Value::Object(map.clone())) {
+                        parsed_objects.push((map, serialized));
+                    } else {
+                        return ChunkResolution::SingleMalformed;
+                    }
+                }
+                _ => return ChunkResolution::SingleMalformed,
+            }
+        }
+        if parsed_objects.len() < 2 {
+            return ChunkResolution::SingleMalformed;
+        }
+    }
+    // 检查相邻对象是否满足：语义等价（允许键序不同）或严格单调字段扩展（保留全部旧键旧值、仅新增键）。
+    for pair in parsed_objects.windows(2) {
+        let (prev, _) = &pair[0];
+        let (next, _) = &pair[1];
+        let monotonic_or_equal = prev.iter().all(|(k, v)| next.get(k) == Some(v));
+        if !monotonic_or_equal {
+            return ChunkResolution::ConflictingObjects;
+        }
+    }
+    parsed_objects
+        .last()
+        .map(|(_, raw)| ChunkResolution::Resolved(raw.clone()))
+        .unwrap_or(ChunkResolution::SingleMalformed)
 }
 
 /// 截断错误码（不含完整响应体）。

@@ -571,10 +571,10 @@ impl ToolCallBuffer {
         Ok(())
     }
 
-    /// 按 ordinal 顺序结束所有未闭合调用（协议完成事件到达时使用）。
-    ///
-    /// 缺 call ID 或工具名的未闭合调用无法构造结果与续传键，按协议错误返回。
-    pub(crate) fn end_all_open(&mut self) -> Result<Vec<(String, String)>, String> {
+    /// 按 ordinal 顺序结束所有未闭合调用并返回 `(ordinal, call_id, arguments_json)`。
+    pub(crate) fn end_all_open_with_ordinals(
+        &mut self,
+    ) -> Result<Vec<(usize, String, String)>, String> {
         self.ensure_open_entries_identified()?;
         let mut ordinals: Vec<usize> = self
             .entries
@@ -585,7 +585,21 @@ impl ToolCallBuffer {
         ordinals.sort_unstable();
         Ok(ordinals
             .into_iter()
-            .filter_map(|ordinal| self.end(ordinal))
+            .filter_map(|ordinal| {
+                self.end(ordinal)
+                    .map(|(call_id, arguments)| (ordinal, call_id, arguments))
+            })
+            .collect())
+    }
+
+    /// 按 ordinal 顺序结束所有未闭合调用（协议完成事件到达时使用）。
+    ///
+    /// 缺 call ID 或工具名的未闭合调用无法构造结果与续传键，按协议错误返回。
+    pub(crate) fn end_all_open(&mut self) -> Result<Vec<(String, String)>, String> {
+        Ok(self
+            .end_all_open_with_ordinals()?
+            .into_iter()
+            .map(|(_, call_id, arguments)| (call_id, arguments))
             .collect())
     }
 
@@ -618,9 +632,28 @@ impl ToolCallBuffer {
         !self.entries.is_empty()
     }
 
-    /// 已登记的调用槽位数（`output_index` 缺失时的兜底序号）。
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
+    /// 按 call_id 查找已绑定的本地 ordinal。
+    pub(crate) fn ordinal_of_call_id(&self, call_id: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .find(|entry| entry.call_id.as_deref() == Some(call_id))
+            .map(|entry| entry.ordinal)
+    }
+
+    /// 取指定 ordinal 已绑定的工具名。
+    pub(crate) fn name_at(&self, ordinal: usize) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|entry| entry.ordinal == ordinal)
+            .and_then(|entry| entry.name.as_deref())
+    }
+
+    /// 取指定 ordinal 当前已累计的原始参数串。
+    pub(crate) fn raw_arguments_at(&self, ordinal: usize) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|entry| entry.ordinal == ordinal)
+            .map(|entry| entry.arguments.as_str())
     }
 }
 

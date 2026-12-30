@@ -1504,3 +1504,338 @@ fn reasoning_details_empty_text_falls_back_to_summary_and_late_reasoning_keeps_c
         .collect();
     assert_eq!(t2, "final");
 }
+
+// ------------------------------------------------- B5.2 / C1–C3 与全协议 2/4/5 联合回归
+
+/// C1：两个新 ID 复用 index 0：前项已完整时分配独立本地 ordinal 且尾帧省略 ID 续接第二项；
+/// 前项未闭合时必须报冲突。同时经 `openai` 与 `openai-compatible` 入口验证。
+#[test]
+fn c1_index_zero_reuse_with_clean_closure_vs_unclosed_conflict_both_transports() {
+    for transport in ["openai", "openai-compatible"] {
+        // 1. 前项已完整，第二项复用 index 0，第三帧省略 ID 续接第二项。
+        let mut dec = super::super::decoder_for(transport, 1);
+        let mut deltas = Vec::new();
+        for frame in [
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_b","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"b\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ] {
+            deltas.extend(dec.decode_frame(frame).expect("frame ok"));
+        }
+        let ended: Vec<(String, String)> = deltas
+            .iter()
+            .filter_map(|d| match d {
+                ChatDelta::ToolInputEnded {
+                    call_id,
+                    arguments_json,
+                    ..
+                } => Some((call_id.clone(), arguments_json.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ended,
+            vec![
+                ("call_a".to_string(), r#"{"path":"a"}"#.to_string()),
+                ("call_b".to_string(), r#"{"path":"b"}"#.to_string()),
+            ],
+            "transport={transport}"
+        );
+
+        // 2. 前项未闭合时复用 index 0 必须报错。
+        let mut dec_bad = super::super::decoder_for(transport, 2);
+        dec_bad
+            .decode_frame(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
+            )
+            .expect("first partial");
+        let err = dec_bad
+            .decode_frame(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_b","type":"function","function":{"name":"read","arguments":"{\"path\":\"b\"}"}}]}}]}"#,
+            )
+            .expect_err("reusing unclosed index 0 with different id must fail");
+        assert!(err.contains("protocol error"), "{transport}: {err}");
+    }
+}
+
+/// C2：同一调用的两段完整对象：键序不同 -> 语义等价合并；只增键 -> 采用最终快照；
+/// 覆盖原值或删键 -> 闭合时明确报协议错误。
+#[test]
+fn c2_complete_object_sequences_equivalent_monotonic_vs_conflicting() {
+    for transport in ["openai", "openai-compatible"] {
+        // 1. 键序不同：等价合并为一次。
+        let mut dec_eq = super::super::decoder_for(transport, 10);
+        let mut deltas_eq = Vec::new();
+        for frame in [
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\",\"offset\":1}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"arguments":"{\"offset\":1,\"path\":\"a\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ] {
+            deltas_eq.extend(dec_eq.decode_frame(frame).expect("equivalent ok"));
+        }
+        let ended_eq: Vec<Value> = deltas_eq
+            .iter()
+            .filter_map(|d| match d {
+                ChatDelta::ToolInputEnded { arguments_json, .. } => {
+                    serde_json::from_str(arguments_json).ok()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ended_eq, vec![json!({"path": "a", "offset": 1})]);
+
+        // 2. 只增键：采用最终快照。
+        let mut dec_grow = super::super::decoder_for(transport, 11);
+        let mut deltas_grow = Vec::new();
+        for frame in [
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"arguments":"{\"path\":\"a\",\"limit\":20}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ] {
+            deltas_grow.extend(dec_grow.decode_frame(frame).expect("monotonic ok"));
+        }
+        let ended_grow: Vec<Value> = deltas_grow
+            .iter()
+            .filter_map(|d| match d {
+                ChatDelta::ToolInputEnded { arguments_json, .. } => {
+                    serde_json::from_str(arguments_json).ok()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ended_grow, vec![json!({"path": "a", "limit": 20})]);
+
+        // 3. 覆盖原值：报错。
+        let mut dec_overwrite = super::super::decoder_for(transport, 12);
+        dec_overwrite
+            .decode_frame(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+            )
+            .expect("frame 1");
+        dec_overwrite
+            .decode_frame(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"arguments":"{\"path\":\"b\"}"}}]}}]}"#,
+            )
+            .expect("frame 2");
+        let err_ow = dec_overwrite
+            .decode_frame(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#)
+            .expect_err("overwriting key across complete objects must conflict");
+        assert!(err_ow.contains("protocol error"), "{transport}: {err_ow}");
+
+        // 4. 删键：报错。
+        let mut dec_delete = super::super::decoder_for(transport, 13);
+        dec_delete
+            .decode_frame(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\",\"limit\":20}"}}]}}]}"#,
+            )
+            .expect("frame 1");
+        dec_delete
+            .decode_frame(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+            )
+            .expect("frame 2");
+        let err_del = dec_delete
+            .decode_frame(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#)
+            .expect_err("deleting key across complete objects must conflict");
+        assert!(err_del.contains("protocol error"), "{transport}: {err_del}");
+    }
+}
+
+/// C3：嵌套 JSON、空占位、迟到 ID 均正常；单个坏 JSON 与合法兄弟混合时不报协议错误，
+/// 坏 JSON 透传给下游 `malformed_error`，合法兄弟正常产出。两种 Chat 入口均测。
+#[test]
+fn c3_nested_json_placeholders_late_id_and_single_malformed_sibling_both_transports() {
+    for transport in ["openai", "openai-compatible"] {
+        let mut dec = super::super::decoder_for(transport, 20);
+        let mut deltas = Vec::new();
+        for frame in [
+            r#"{"choices":[{"delta":{"tool_calls":[{}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"search","arguments":"{\"filter\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c_nested","function":{"arguments":"{\"nested\":true}}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c_bad","type":"function","function":{"name":"read","arguments":"{\"path\": bad"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ] {
+            deltas.extend(dec.decode_frame(frame).expect("frame ok"));
+        }
+        let ended: Vec<(String, String)> = deltas
+            .iter()
+            .filter_map(|d| match d {
+                ChatDelta::ToolInputEnded {
+                    call_id,
+                    arguments_json,
+                    ..
+                } => Some((call_id.clone(), arguments_json.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ended.len(), 2, "transport={transport}");
+        assert_eq!(ended[0].0, "c_nested");
+        assert_eq!(
+            serde_json::from_str::<Value>(&ended[0].1).expect("nested valid json"),
+            json!({"filter": {"nested": true}})
+        );
+        assert_eq!(ended[1].0, "c_bad");
+        assert!(
+            serde_json::from_str::<Value>(&ended[1].1).is_err(),
+            "single malformed json must defer to downstream malformed_error"
+        );
+    }
+}
+
+/// B5.2 联合回归：全部 5 种传输入口在 2 / 4 / 5 独立跨帧调用下均完整解出对应数量与顺序。
+#[test]
+fn b5_2_all_five_transports_decode_2_4_5_independent_calls_in_order() {
+    for count in [2usize, 4, 5] {
+        let paths: Vec<String> = (0..count).map(|i| format!("f{i}.rs")).collect();
+
+        // 1. google（逐帧 part_index=0）
+        {
+            let mut dec = super::super::decoder_for("google", 300 + count as u64);
+            let mut deltas = Vec::new();
+            for (i, p) in paths.iter().enumerate() {
+                let mut cand = json!({
+                    "index": 0,
+                    "content": {"role": "model", "parts": [{"functionCall": {"id": format!("g{i}"), "name": "read", "args": {"path": p}}}]}
+                });
+                if i + 1 == count {
+                    cand["finishReason"] = json!("STOP");
+                }
+                deltas.extend(
+                    dec.decode_frame(&json!({"candidates": [cand]}).to_string())
+                        .expect("google frame"),
+                );
+            }
+            let got: Vec<String> = deltas
+                .iter()
+                .filter_map(|d| match d {
+                    ChatDelta::ToolInputEnded { arguments_json, .. } => {
+                        serde_json::from_str::<Value>(arguments_json)
+                            .ok()?
+                            .get("path")?
+                            .as_str()
+                            .map(str::to_string)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(got, paths, "google count={count}");
+        }
+
+        // 2 & 3. openai & openai-compatible
+        for transport in ["openai", "openai-compatible"] {
+            let mut dec = super::super::decoder_for(transport, 400 + count as u64);
+            let mut deltas = Vec::new();
+            for (i, p) in paths.iter().enumerate() {
+                let frame = json!({
+                    "choices": [{"delta": {"tool_calls": [{"index": i, "id": format!("c{i}"), "type": "function", "function": {"name": "read", "arguments": json!({"path": p}).to_string()}}]}}]
+                });
+                deltas.extend(dec.decode_frame(&frame.to_string()).expect("chat frame"));
+            }
+            deltas.extend(
+                dec.decode_frame(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#)
+                    .expect("chat finish"),
+            );
+            let got: Vec<String> = deltas
+                .iter()
+                .filter_map(|d| match d {
+                    ChatDelta::ToolInputEnded { arguments_json, .. } => {
+                        serde_json::from_str::<Value>(arguments_json)
+                            .ok()?
+                            .get("path")?
+                            .as_str()
+                            .map(str::to_string)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(got, paths, "{transport} count={count}");
+        }
+
+        // 4. openai-responses
+        {
+            let mut dec = super::super::decoder_for("openai-responses", 500 + count as u64);
+            let mut deltas = Vec::new();
+            for (i, p) in paths.iter().enumerate() {
+                let args = json!({"path": p}).to_string();
+                deltas.extend(
+                    dec.decode_frame(&json!({"type":"response.output_item.added","output_index":i,"item":{"type":"function_call","id":format!("it{i}"),"call_id":format!("r{i}"),"name":"read","arguments":""}}).to_string())
+                        .expect("resp added"),
+                );
+                deltas.extend(
+                    dec.decode_frame(&json!({"type":"response.function_call_arguments.done","output_index":i,"item_id":format!("it{i}"),"arguments":args}).to_string())
+                        .expect("resp done"),
+                );
+            }
+            deltas.extend(
+                dec.decode_frame(
+                    r#"{"type":"response.completed","response":{"status":"completed"}}"#,
+                )
+                .expect("resp completed"),
+            );
+            let got: Vec<String> = deltas
+                .iter()
+                .filter_map(|d| match d {
+                    ChatDelta::ToolInputEnded { arguments_json, .. } => {
+                        serde_json::from_str::<Value>(arguments_json)
+                            .ok()?
+                            .get("path")?
+                            .as_str()
+                            .map(str::to_string)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(got, paths, "openai-responses count={count}");
+        }
+
+        // 5. anthropic
+        {
+            let mut dec = super::super::decoder_for("anthropic", 600 + count as u64);
+            let mut deltas = Vec::new();
+            deltas.extend(
+                dec.decode_frame(
+                    r#"{"type":"message_start","message":{"role":"assistant","content":[]}}"#,
+                )
+                .expect("anth start"),
+            );
+            for (i, p) in paths.iter().enumerate() {
+                let args = json!({"path": p}).to_string();
+                deltas.extend(
+                    dec.decode_frame(&json!({"type":"content_block_start","index":i,"content_block":{"type":"tool_use","id":format!("a{i}"),"name":"read","input":{}}}).to_string())
+                        .expect("anth block start"),
+                );
+                deltas.extend(
+                    dec.decode_frame(&json!({"type":"content_block_delta","index":i,"delta":{"type":"input_json_delta","partial_json":args}}).to_string())
+                        .expect("anth delta"),
+                );
+                deltas.extend(
+                    dec.decode_frame(&json!({"type":"content_block_stop","index":i}).to_string())
+                        .expect("anth stop"),
+                );
+            }
+            deltas.extend(
+                dec.decode_frame(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#)
+                    .expect("anth message_delta"),
+            );
+            deltas.extend(
+                dec.decode_frame(r#"{"type":"message_stop"}"#)
+                    .expect("anth message_stop"),
+            );
+            let got: Vec<String> = deltas
+                .iter()
+                .filter_map(|d| match d {
+                    ChatDelta::ToolInputEnded { arguments_json, .. } => {
+                        serde_json::from_str::<Value>(arguments_json)
+                            .ok()?
+                            .get("path")?
+                            .as_str()
+                            .map(str::to_string)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(got, paths, "anthropic count={count}");
+        }
+    }
+}
