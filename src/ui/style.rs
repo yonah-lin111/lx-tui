@@ -366,6 +366,11 @@ pub fn agent_status(state: AgentState) -> Style {
     }
 }
 
+/// 侧栏工作区条目的运行中 loading 动画样式（复用 Working 绿色加粗，hover 保留前景）。
+pub fn workspace_working_spinner() -> Style {
+    agent_status(AgentState::Working)
+}
+
 /// Agent 步骤状态标记：成功柔翠绿 `#56b88e` 加粗、失败珊瑚红 `#d96b6b` 加粗、警告琥珀金 `#deb052` 加粗。
 pub fn agent_ok() -> Style {
     Style::default()
