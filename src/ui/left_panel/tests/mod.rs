@@ -1202,3 +1202,4 @@ mod agents_lifecycle;
 mod git_worktrees;
 mod pair_sync;
 mod remote;
+mod workspace_status;
