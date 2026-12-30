@@ -537,50 +537,54 @@ pub(super) fn launch_child_turn(
         };
         let live_sender = net_sender.clone();
         let live_key = stream_key.clone();
-        let stream_one = move |request: ChatRequest, cancel: watch::Receiver<bool>| {
-            let sender = live_sender.clone();
-            let key = live_key.clone();
-            let provider_id = provider_id.clone();
-            let transport = transport.clone();
-            let base_url = base_url.clone();
-            let api_key = api_key.clone();
-            let stream_log = stream_log.clone();
-            let emit = request.purpose != RequestPurpose::CompactSummary;
-            async move {
-                let api_key = super::super::connect::chat_api_key(&provider_id, api_key).await;
-                crate::chat::client::run_stream_with_log(
-                    &transport,
-                    &base_url,
-                    Some(api_key.as_str()),
-                    idle_timeout,
-                    request,
-                    &stream_log,
-                    cancel,
-                    move |deltas| {
-                        if emit {
-                            let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
-                                key: key.clone(),
-                                deltas: deltas.to_vec(),
-                            }));
-                        } else {
-                            let costs: Vec<ChatDelta> = deltas
-                                .iter()
-                                .filter(|delta| matches!(delta, ChatDelta::StepCost(_)))
-                                .cloned()
-                                .collect();
-                            if !costs.is_empty() {
+        let stream_one =
+            move |request: ChatRequest,
+                  cancel: watch::Receiver<bool>,
+                  confirm_tx: Option<crate::chat::client::ConfirmedToolSender>| {
+                let sender = live_sender.clone();
+                let key = live_key.clone();
+                let provider_id = provider_id.clone();
+                let transport = transport.clone();
+                let base_url = base_url.clone();
+                let api_key = api_key.clone();
+                let stream_log = stream_log.clone();
+                let emit = request.purpose != RequestPurpose::CompactSummary;
+                async move {
+                    let api_key = super::super::connect::chat_api_key(&provider_id, api_key).await;
+                    crate::chat::client::run_stream_with_log_and_confirm(
+                        &transport,
+                        &base_url,
+                        Some(api_key.as_str()),
+                        idle_timeout,
+                        request,
+                        &stream_log,
+                        cancel,
+                        confirm_tx,
+                        move |deltas| {
+                            if emit {
                                 let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
                                     key: key.clone(),
-                                    deltas: costs,
+                                    deltas: deltas.to_vec(),
                                 }));
+                            } else {
+                                let costs: Vec<ChatDelta> = deltas
+                                    .iter()
+                                    .filter(|delta| matches!(delta, ChatDelta::StepCost(_)))
+                                    .cloned()
+                                    .collect();
+                                if !costs.is_empty() {
+                                    let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
+                                        key: key.clone(),
+                                        deltas: costs,
+                                    }));
+                                }
                             }
-                        }
-                    },
-                )
-                .await
-            }
-        };
-        let summary = host::drive_agent_turn(
+                        },
+                    )
+                    .await
+                }
+            };
+        let summary = host::drive_agent_turn_streaming(
             stream_key.clone(),
             context,
             net_sender.clone(),

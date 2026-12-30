@@ -11,9 +11,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::app::state::RequestKey;
 use crate::chat::agent_loop::{
     AgentHost, AgentHostRequest, AgentTools, ChangeDirectoryHostOutcome, ChangeDirectoryTrigger,
-    HostError, ModelContext, ReadyToolCall, SteerInput, ToolExecutor, ToolOutcome, TurnSummary,
-    run_agent_turn,
+    HostError, ModelContext, ReadyToolCall, SteerInput, ToolOutcome, TurnSummary,
 };
+#[cfg(test)]
+use crate::chat::agent_loop::{ToolExecutor, run_agent_turn};
 use crate::chat::client::StreamOutcome;
 use crate::chat::events::ChatRequest;
 use crate::chat::tools::ToolFailure;
@@ -421,7 +422,8 @@ impl AgentHost for EventHost {
 
 /// 一次 agent turn 的驱动入口：注入 host / 执行器 / 单次模型流。
 ///
-/// 生产路径用 [`drive_agent_turn`]；测试用它替换文件执行器（例如插桩 DB 顺序）。
+/// 生产路径用 [`drive_agent_turn_streaming`]；测试用它替换文件执行器（例如插桩 DB 顺序）。
+#[cfg(test)]
 pub(crate) async fn drive_with<H, E, S, F>(
     context: ModelContext,
     host: H,
@@ -438,8 +440,8 @@ where
     run_agent_turn(context, host, executor, stream_one, cancel).await
 }
 
-/// 生产轮次驱动：事件层 host + 生产工具执行器（文件 / 进程 / 计划三类分派）。
-pub(crate) async fn drive_agent_turn<S, F>(
+/// 生产流式轮次驱动：接通协议确认通道（`ConfirmedToolSender`），与网络流并发调度已确认工具。
+pub(crate) async fn drive_agent_turn_streaming<S, F>(
     key: RequestKey,
     context: ModelContext,
     sender: mpsc::UnboundedSender<AppEvent>,
@@ -448,11 +450,18 @@ pub(crate) async fn drive_agent_turn<S, F>(
     cancel: watch::Receiver<bool>,
 ) -> TurnSummary
 where
-    S: Fn(ChatRequest, watch::Receiver<bool>) -> F + Send + 'static,
+    S: Fn(
+            ChatRequest,
+            watch::Receiver<bool>,
+            Option<crate::chat::client::ConfirmedToolSender>,
+        ) -> F
+        + Send
+        + 'static,
     F: std::future::Future<Output = StreamOutcome> + Send,
 {
     let host = EventHost { key, sender };
-    drive_with(context, host, executor, stream_one, cancel).await
+    crate::chat::agent_loop::run_agent_turn_streaming(context, host, executor, stream_one, cancel)
+        .await
 }
 
 /// 工具调用请求（BeginTool / FinishTool）的事件层处理：**唯一**写库与状态来源。

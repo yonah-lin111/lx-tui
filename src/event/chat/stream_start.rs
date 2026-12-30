@@ -963,39 +963,44 @@ pub(super) fn start_stream(
         // 每次采样前刷新 OAuth 凭证，防止长回合中途 access token 过期触发 401。
         let live_sender = net_sender.clone();
         let live_key = stream_key.clone();
-        let stream_one = move |request: ChatRequest, cancel: watch::Receiver<bool>| {
-            let sender = live_sender.clone();
-            let key = live_key.clone();
-            let provider = provider.clone();
-            let transport = transport.clone();
-            let base_url = base_url.clone();
-            let api_key = api_key.clone();
-            let stream_log = stream_log.clone();
-            async move {
-                let emit = request.purpose != crate::chat::events::RequestPurpose::CompactSummary;
-                let api_key = connect::chat_api_key(&provider, api_key).await;
-                crate::chat::client::run_stream_with_log(
-                    &transport,
-                    &base_url,
-                    Some(api_key.as_str()),
-                    idle_timeout,
-                    request,
-                    &stream_log,
-                    cancel,
-                    move |deltas| {
-                        if !emit {
-                            return;
-                        }
-                        let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
-                            key: key.clone(),
-                            deltas: deltas.to_vec(),
-                        }));
-                    },
-                )
-                .await
-            }
-        };
-        let summary = host::drive_agent_turn(
+        let stream_one =
+            move |request: ChatRequest,
+                  cancel: watch::Receiver<bool>,
+                  confirm_tx: Option<crate::chat::client::ConfirmedToolSender>| {
+                let sender = live_sender.clone();
+                let key = live_key.clone();
+                let provider = provider.clone();
+                let transport = transport.clone();
+                let base_url = base_url.clone();
+                let api_key = api_key.clone();
+                let stream_log = stream_log.clone();
+                async move {
+                    let emit =
+                        request.purpose != crate::chat::events::RequestPurpose::CompactSummary;
+                    let api_key = connect::chat_api_key(&provider, api_key).await;
+                    crate::chat::client::run_stream_with_log_and_confirm(
+                        &transport,
+                        &base_url,
+                        Some(api_key.as_str()),
+                        idle_timeout,
+                        request,
+                        &stream_log,
+                        cancel,
+                        confirm_tx,
+                        move |deltas| {
+                            if !emit {
+                                return;
+                            }
+                            let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
+                                key: key.clone(),
+                                deltas: deltas.to_vec(),
+                            }));
+                        },
+                    )
+                    .await
+                }
+            };
+        let summary = host::drive_agent_turn_streaming(
             stream_key.clone(),
             prepared.context,
             net_sender.clone(),

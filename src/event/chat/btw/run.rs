@@ -275,7 +275,9 @@ pub(super) fn start_recipient(
         let handle = tokio::spawn(async move {
             let live_sender = task_sender.clone();
             let live_key = task_key.clone();
-            let stream_one = move |request: ChatRequest, cancel: watch::Receiver<bool>| {
+            let stream_one = move |request: ChatRequest,
+                                   cancel: watch::Receiver<bool>,
+                                   confirm_tx: Option<crate::chat::client::ConfirmedToolSender>| {
                 let sender = live_sender.clone();
                 let key = live_key.clone();
                 let transport = transport.clone();
@@ -284,7 +286,7 @@ pub(super) fn start_recipient(
                 let stream_log = stream_log.clone();
                 let emit = request.purpose != RequestPurpose::CompactSummary;
                 async move {
-                    crate::chat::client::run_stream_with_log(
+                    crate::chat::client::run_stream_with_log_and_confirm(
                         &transport,
                         &base_url,
                         Some(api_key.as_str()),
@@ -292,6 +294,7 @@ pub(super) fn start_recipient(
                         request,
                         &stream_log,
                         cancel,
+                        confirm_tx,
                         move |deltas| {
                             if emit {
                                 let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
@@ -316,7 +319,7 @@ pub(super) fn start_recipient(
                     .await
                 }
             };
-            super::host::drive_agent_turn(
+            super::host::drive_agent_turn_streaming(
                 task_key,
                 context,
                 task_sender,

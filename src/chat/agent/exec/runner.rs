@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::chat::agent::EXEC_ASK_UNSUPPORTED_CODE;
 use crate::chat::agent_loop::{
     AgentHost, AgentHostRequest, AgentTools, HostError, ModelContext, ReadyToolCall, ToolOutcome,
-    TurnExecution, TurnSummary, run_agent_turn,
+    TurnExecution, TurnSummary,
 };
 use crate::chat::compact::AutoCompactNotice;
 use crate::chat::events::{ChatDelta, ChatRequest, PartKind};
@@ -65,9 +65,22 @@ pub trait ExecStreamFactory: Send + Sync {
         let _ = stream_log;
         self.stream(model, request, cancel, on_delta)
     }
+
+    fn stream_with_log_and_confirm(
+        &self,
+        model: &super::cli::ExecModelTarget,
+        request: crate::chat::events::ChatRequest,
+        stream_log: crate::chat::client::StreamLog,
+        cancel: tokio::sync::watch::Receiver<bool>,
+        confirm_tx: Option<crate::chat::client::ConfirmedToolSender>,
+        on_delta: Box<dyn FnMut(&[crate::chat::events::ChatDelta]) + Send>,
+    ) -> BoxStreamFuture {
+        let _ = confirm_tx;
+        self.stream_with_log(model, request, stream_log, cancel, on_delta)
+    }
 }
 
-/// 真实网络流：按冻结的模型目标调用 `run_stream_with_log`。
+/// 真实网络流：按冻结的模型目标调用 `run_stream_with_log_and_confirm`。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RealStreamFactory;
 
@@ -84,7 +97,7 @@ impl ExecStreamFactory for RealStreamFactory {
             kind: "exec",
             ..crate::chat::client::StreamLog::default()
         };
-        self.stream_with_log(model, request, stream_log, cancel, on_delta)
+        self.stream_with_log_and_confirm(model, request, stream_log, cancel, None, on_delta)
     }
 
     fn stream_with_log(
@@ -93,6 +106,18 @@ impl ExecStreamFactory for RealStreamFactory {
         request: crate::chat::events::ChatRequest,
         stream_log: crate::chat::client::StreamLog,
         cancel: tokio::sync::watch::Receiver<bool>,
+        on_delta: Box<dyn FnMut(&[crate::chat::events::ChatDelta]) + Send>,
+    ) -> BoxStreamFuture {
+        self.stream_with_log_and_confirm(model, request, stream_log, cancel, None, on_delta)
+    }
+
+    fn stream_with_log_and_confirm(
+        &self,
+        model: &super::cli::ExecModelTarget,
+        request: crate::chat::events::ChatRequest,
+        stream_log: crate::chat::client::StreamLog,
+        cancel: tokio::sync::watch::Receiver<bool>,
+        confirm_tx: Option<crate::chat::client::ConfirmedToolSender>,
         mut on_delta: Box<dyn FnMut(&[crate::chat::events::ChatDelta]) + Send>,
     ) -> BoxStreamFuture {
         let provider = model.provider.clone();
@@ -102,7 +127,7 @@ impl ExecStreamFactory for RealStreamFactory {
         let idle_timeout = std::time::Duration::from_millis(model.idle_timeout_ms);
         Box::pin(async move {
             let api_key = crate::event::chat::connect::chat_api_key(&provider, api_key).await;
-            crate::chat::client::run_stream_with_log(
+            crate::chat::client::run_stream_with_log_and_confirm(
                 &transport,
                 &base_url,
                 Some(&api_key),
@@ -110,6 +135,7 @@ impl ExecStreamFactory for RealStreamFactory {
                 request,
                 &stream_log,
                 cancel,
+                confirm_tx,
                 move |deltas| on_delta(deltas),
             )
             .await
@@ -739,7 +765,9 @@ pub async fn run_exec_turn(
         let factory = Arc::clone(&stream_factory);
         let sender = sender.clone();
         let stream_session_id = session_id.clone();
-        move |request: ChatRequest, cancel: watch::Receiver<bool>| {
+        move |request: ChatRequest,
+              cancel: watch::Receiver<bool>,
+              confirm_tx: Option<crate::chat::client::ConfirmedToolSender>| {
             let factory = Arc::clone(&factory);
             let sender = sender.clone();
             let model = model.clone();
@@ -751,11 +779,12 @@ pub async fn run_exec_turn(
             async move {
                 let emit = request.purpose != crate::chat::events::RequestPurpose::CompactSummary;
                 factory
-                    .stream_with_log(
+                    .stream_with_log_and_confirm(
                         &model,
                         request,
                         stream_log,
                         cancel,
+                        confirm_tx,
                         Box::new(move |deltas| {
                             if !emit {
                                 return;
@@ -768,7 +797,7 @@ pub async fn run_exec_turn(
         }
     };
 
-    let mut turn_handle = tokio::spawn(run_agent_turn(
+    let mut turn_handle = tokio::spawn(crate::chat::agent_loop::run_agent_turn_streaming(
         context,
         host,
         executor,

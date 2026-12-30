@@ -158,7 +158,9 @@ impl ExecSubagentPool {
                 child_assistant_id.to_string(),
                 parent_session_id.to_string(),
             );
-            move |request: ChatRequest, cancel: watch::Receiver<bool>| {
+            move |request: ChatRequest,
+                  cancel: watch::Receiver<bool>,
+                  confirm_tx: Option<crate::chat::client::ConfirmedToolSender>| {
                 let factory = Arc::clone(&factory);
                 let model = model.clone();
                 let sender = sender.clone();
@@ -182,7 +184,9 @@ impl ExecSubagentPool {
                         }));
                     });
                     factory
-                        .stream_with_log(&model, request, stream_log, cancel, on_delta)
+                        .stream_with_log_and_confirm(
+                            &model, request, stream_log, cancel, confirm_tx, on_delta,
+                        )
                         .await
                 }
             }
@@ -307,7 +311,10 @@ impl ExecSubagentPool {
                     );
                 }
             }
-            let summary = run_agent_turn(context, host, executor, stream, cancel_rx).await;
+            let summary = crate::chat::agent_loop::run_agent_turn_streaming(
+                context, host, executor, stream, cancel_rx,
+            )
+            .await;
             finish_guard.finish(summary);
         });
         self.running.insert(

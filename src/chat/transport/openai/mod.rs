@@ -867,8 +867,8 @@ fn resolve_chunk_sequence_objects(chunks: &[String]) -> ChunkResolution {
     if !all_individual_objects {
         parsed_objects.clear();
         let joined: String = chunks.iter().map(String::as_str).collect();
-        let mut iter = serde_json::Deserializer::from_str(joined.trim()).into_iter::<Value>();
-        while let Some(item) = iter.next() {
+        let iter = serde_json::Deserializer::from_str(joined.trim()).into_iter::<Value>();
+        for item in iter {
             match item {
                 Ok(Value::Object(map)) => {
                     if let Ok(serialized) = serde_json::to_string(&Value::Object(map.clone())) {

@@ -783,3 +783,350 @@ async fn s10_s11_tool_finishes_before_trailing_text_with_capacity_one_backpressu
         "ToolResult must never precede its AssistantToolCall"
     );
 }
+
+/// S3：Anthropic 在 A block stop 后不执行；B block start 到达后立即执行 A；
+/// B block stop 后遇到 `pause_turn` 不执行 B，保留 A 的已完成结果。
+#[tokio::test]
+async fn s3_anthropic_releases_a_on_b_start_and_drops_b_on_pause_turn() {
+    let executor = BarrierExecutor::new();
+    let started_a = executor.watch_start("a");
+    let exec_counts = Arc::clone(&executor.exec_counts);
+
+    let (a_stopped_tx, a_stopped_rx) = oneshot::channel::<()>();
+    let release_b_start = Arc::new(Notify::new());
+    let release_pause = Arc::new(Notify::new());
+    let a_stopped_tx = Arc::new(Mutex::new(Some(a_stopped_tx)));
+
+    let host = RecordingHost::new();
+    let (_tx, cancel) = watch::channel(false);
+
+    let stream_one = {
+        let release_b_start = Arc::clone(&release_b_start);
+        let release_pause = Arc::clone(&release_pause);
+        let a_stopped_tx = Arc::clone(&a_stopped_tx);
+        move |_req: ChatRequest,
+              _cancel: watch::Receiver<bool>,
+              confirm_tx: Option<ConfirmedToolSender>| {
+            let release_b_start = Arc::clone(&release_b_start);
+            let release_pause = Arc::clone(&release_pause);
+            let a_stopped_tx = Arc::clone(&a_stopped_tx);
+            async move {
+                let mut dec = decoder_for("anthropic", 1);
+                let mut deltas = Vec::new();
+                for frame in [
+                    r#"{"type":"message_start","message":{"role":"assistant","content":[]}}"#,
+                    r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+                    r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a\"}"}}"#,
+                    r#"{"type":"content_block_stop","index":0}"#,
+                ] {
+                    feed_decoded_frame(dec.as_mut(), frame, &mut deltas, confirm_tx.as_ref())
+                        .await
+                        .expect("a frames");
+                }
+                if let Some(tx) = a_stopped_tx.lock().expect("lock").take() {
+                    let _ = tx.send(());
+                }
+                release_b_start.notified().await;
+                feed_decoded_frame(
+                    dec.as_mut(),
+                    r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"b","name":"read","input":{}}}"#,
+                    &mut deltas,
+                    confirm_tx.as_ref(),
+                )
+                .await
+                .expect("b start");
+                release_pause.notified().await;
+                for frame in [
+                    r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"b\"}"}}"#,
+                    r#"{"type":"content_block_stop","index":1}"#,
+                    r#"{"type":"message_delta","delta":{"stop_reason":"pause_turn"}}"#,
+                    r#"{"type":"message_stop"}"#,
+                ] {
+                    feed_decoded_frame(dec.as_mut(), frame, &mut deltas, confirm_tx.as_ref())
+                        .await
+                        .expect("b pause");
+                }
+                StreamOutcome {
+                    deltas,
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        }
+    };
+
+    let driver = tokio::spawn({
+        let release_b_start = Arc::clone(&release_b_start);
+        let release_pause = Arc::clone(&release_pause);
+        let exec_counts = Arc::clone(&exec_counts);
+        async move {
+            a_stopped_rx.await.expect("a stopped");
+            tokio::task::yield_now().await;
+            assert_eq!(
+                exec_counts
+                    .lock()
+                    .expect("lock")
+                    .get("a")
+                    .copied()
+                    .unwrap_or(0),
+                0,
+                "A must not run before B starts"
+            );
+            release_b_start.notify_one();
+            tokio::time::timeout(Duration::from_secs(5), started_a.notified())
+                .await
+                .expect("A must start as soon as B starts");
+            release_pause.notify_one();
+        }
+    });
+
+    let fixture = Fixture::new("s3-anthropic");
+    let _summary = tokio::time::timeout(
+        Duration::from_secs(10),
+        run_agent_turn_streaming(
+            context(fixture.path()),
+            host.clone(),
+            executor,
+            stream_one,
+            cancel,
+        ),
+    )
+    .await
+    .expect("s3 must not deadlock");
+    driver.await.expect("driver");
+
+    assert_eq!(exec_counts.lock().expect("lock").get("a").copied(), Some(1));
+    assert_eq!(
+        exec_counts
+            .lock()
+            .expect("lock")
+            .get("b")
+            .copied()
+            .unwrap_or(0),
+        0,
+        "pause_turn must keep B at 0 executions"
+    );
+}
+
+/// S4：OpenAI Chat 与 `openai-compatible`：JSON 完整但无 finish 时执行 0 次；
+/// 收到 `finish_reason=tool_calls` 后即使扣住尾部 usage 也可启动，且尾部 usage 正常入账。
+#[tokio::test]
+async fn s4_openai_and_compatible_run_on_tool_calls_finish_before_trailing_usage() {
+    for transport in ["openai", "openai-compatible"] {
+        let executor = BarrierExecutor::new();
+        let started_c1 = executor.watch_start("c1");
+        let exec_counts = Arc::clone(&executor.exec_counts);
+
+        let (json_done_tx, json_done_rx) = oneshot::channel::<()>();
+        let release_finish = Arc::new(Notify::new());
+        let release_usage = Arc::new(Notify::new());
+        let json_done_tx = Arc::new(Mutex::new(Some(json_done_tx)));
+        let step_num = Arc::new(AtomicUsize::new(0));
+
+        let host = RecordingHost::new();
+        let (_tx, cancel) = watch::channel(false);
+
+        let stream_one = {
+            let release_finish = Arc::clone(&release_finish);
+            let release_usage = Arc::clone(&release_usage);
+            let json_done_tx = Arc::clone(&json_done_tx);
+            move |_req: ChatRequest,
+                  _cancel: watch::Receiver<bool>,
+                  confirm_tx: Option<ConfirmedToolSender>| {
+                let step = step_num.fetch_add(1, Ordering::SeqCst);
+                let release_finish = Arc::clone(&release_finish);
+                let release_usage = Arc::clone(&release_usage);
+                let json_done_tx = Arc::clone(&json_done_tx);
+                async move {
+                    if step == 0 {
+                        let mut dec = decoder_for(transport, 1);
+                        let mut deltas = Vec::new();
+                        feed_decoded_frame(
+                            dec.as_mut(),
+                            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+                            &mut deltas,
+                            confirm_tx.as_ref(),
+                        )
+                        .await
+                        .expect("json frame");
+                        if let Some(tx) = json_done_tx.lock().expect("lock").take() {
+                            let _ = tx.send(());
+                        }
+                        release_finish.notified().await;
+                        feed_decoded_frame(
+                            dec.as_mut(),
+                            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+                            &mut deltas,
+                            confirm_tx.as_ref(),
+                        )
+                        .await
+                        .expect("finish frame");
+                        release_usage.notified().await;
+                        feed_decoded_frame(
+                            dec.as_mut(),
+                            r#"{"choices":[],"usage":{"prompt_tokens":60,"completion_tokens":10}}"#,
+                            &mut deltas,
+                            confirm_tx.as_ref(),
+                        )
+                        .await
+                        .expect("usage frame");
+                        StreamOutcome {
+                            deltas,
+                            stop: StopReason::Complete,
+                            metrics: Default::default(),
+                        }
+                    } else {
+                        StreamOutcome {
+                            deltas: vec![
+                                ChatDelta::ResponseFinished {
+                                    stop: ModelStepStop::Final,
+                                },
+                                ChatDelta::Finished {
+                                    reason: StopReason::Complete,
+                                },
+                            ],
+                            stop: StopReason::Complete,
+                            metrics: Default::default(),
+                        }
+                    }
+                }
+            }
+        };
+
+        let driver = tokio::spawn({
+            let release_finish = Arc::clone(&release_finish);
+            let release_usage = Arc::clone(&release_usage);
+            let exec_counts = Arc::clone(&exec_counts);
+            async move {
+                json_done_rx.await.expect("json done");
+                tokio::task::yield_now().await;
+                assert_eq!(
+                    exec_counts
+                        .lock()
+                        .expect("lock")
+                        .get("c1")
+                        .copied()
+                        .unwrap_or(0),
+                    0,
+                    "{transport}: must not run before finish_reason=tool_calls"
+                );
+                release_finish.notify_one();
+                tokio::time::timeout(Duration::from_secs(5), started_c1.notified())
+                    .await
+                    .expect("must run before trailing usage frame");
+                release_usage.notify_one();
+            }
+        });
+
+        let fixture = Fixture::new(&format!("s4-{transport}"));
+        let summary = tokio::time::timeout(
+            Duration::from_secs(10),
+            run_agent_turn_streaming(context(fixture.path()), host, executor, stream_one, cancel),
+        )
+        .await
+        .expect("s4 must not deadlock");
+        driver.await.expect("driver");
+        assert_eq!(summary.outcome, TurnOutcome::Complete);
+        assert_eq!(
+            exec_counts.lock().expect("lock").get("c1").copied(),
+            Some(1)
+        );
+        assert_eq!(summary.billing.input, Some(60));
+        assert_eq!(summary.billing.output, Some(10));
+    }
+}
+
+/// S5 + S7 + S9：写入工具在 Google 首帧确认后、EOF 前即进入执行；
+/// 随后注入同帧冲突（S9）与取消（S7）：冲突帧零执行、已完成写入不重放、usage 保留。
+#[tokio::test]
+async fn s5_s7_s9_write_runs_before_eof_and_late_same_frame_conflict_executes_zero() {
+    let executor = BarrierExecutor::new();
+    let started_write = executor.watch_start("gemini-750-0-0-write");
+    let exec_counts = Arc::clone(&executor.exec_counts);
+    let release_frame2 = Arc::new(Notify::new());
+
+    let host = RecordingHost::new();
+    let (_tx, cancel) = watch::channel(false);
+
+    let stream_one = {
+        let release_frame2 = Arc::clone(&release_frame2);
+        move |_req: ChatRequest,
+              _cancel: watch::Receiver<bool>,
+              confirm_tx: Option<ConfirmedToolSender>| {
+            let release_frame2 = Arc::clone(&release_frame2);
+            async move {
+                let mut dec = decoder_for("google", 750);
+                let mut deltas = Vec::new();
+                feed_decoded_frame(
+                    dec.as_mut(),
+                    r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"w1","name":"write","args":{"path":"out.txt","content":"hi"}}}]}}]}"#,
+                    &mut deltas,
+                    confirm_tx.as_ref(),
+                )
+                .await
+                .expect("write frame 1");
+                release_frame2.notified().await;
+                // S9：同帧含一个合法工具 + 一个冲突兄弟 + usage -> 整帧确认数为 0，usage 保留。
+                let err = feed_decoded_frame(
+                    dec.as_mut(),
+                    r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"r2","name":"read","args":{"path":"x"}}},{"functionCall":{"id":"w1","name":"write","args":{"path":"out.txt","content":"conflict"}}}]}}],"usageMetadata":{"promptTokenCount":77,"candidatesTokenCount":11}}"#,
+                    &mut deltas,
+                    confirm_tx.as_ref(),
+                )
+                .await
+                .expect_err("same-frame conflict must fail");
+                deltas.push(ChatDelta::Finished {
+                    reason: StopReason::Failed { code: err.clone() },
+                });
+                StreamOutcome {
+                    deltas,
+                    stop: StopReason::Failed { code: err },
+                    metrics: Default::default(),
+                }
+            }
+        }
+    };
+
+    let driver = tokio::spawn({
+        let release_frame2 = Arc::clone(&release_frame2);
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), started_write.notified())
+                .await
+                .expect("write must start before EOF once confirmed");
+            release_frame2.notify_one();
+        }
+    });
+
+    let fixture = Fixture::new("s5-s9-write");
+    let summary = tokio::time::timeout(
+        Duration::from_secs(10),
+        run_agent_turn_streaming(
+            context(fixture.path()),
+            host.clone(),
+            executor,
+            stream_one,
+            cancel,
+        ),
+    )
+    .await
+    .expect("s5_s9 must not deadlock");
+    driver.await.expect("driver");
+
+    assert!(matches!(summary.outcome, TurnOutcome::Failed { .. }));
+    assert_eq!(
+        exec_counts
+            .lock()
+            .expect("lock")
+            .get("gemini-750-0-0-write")
+            .copied(),
+        Some(1),
+        "write must execute once and never replay"
+    );
+    assert_eq!(
+        exec_counts.lock().expect("lock").len(),
+        1,
+        "conflicting frame must execute 0 tools"
+    );
+    assert_eq!(summary.billing.input, Some(77));
+    assert_eq!(summary.billing.output, Some(11));
+}

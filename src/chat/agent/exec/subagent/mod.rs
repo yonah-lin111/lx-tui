@@ -27,9 +27,7 @@ use crate::chat::agent::{
     AgentListItemView, AgentRole, INPUT_NOT_FOUND_CODE, LIMIT_REACHED_CODE, NOT_ACTIVE_CODE,
     NOT_FOUND_CODE, SubagentInputItem, SubagentOp, SubagentOutcome, WaitMode, path_depth,
 };
-use crate::chat::agent_loop::{
-    AgentHost, AgentHostRequest, HostError, TurnSummary, run_agent_turn,
-};
+use crate::chat::agent_loop::{AgentHost, AgentHostRequest, HostError, TurnSummary};
 use crate::chat::compact::AutoCompactNotice;
 use crate::chat::events::ChatDelta;
 use crate::chat::process::ProcessManager;
