@@ -366,7 +366,11 @@ impl StreamDecoder for Decoder {
                 let output_index = parse_optional_output_index(&value)?;
                 let item_id = json_str(&value, "item_id")
                     .or_else(|| value.get("item").and_then(|item| json_str(item, "id")));
-                let slot_idx = self.resolve_slot(output_index, item_id, None, None)?;
+                let call_id = json_str(&value, "call_id")
+                    .or_else(|| value.get("item").and_then(|item| json_str(item, "call_id")));
+                let name = json_str(&value, "name")
+                    .or_else(|| value.get("item").and_then(|item| json_str(item, "name")));
+                let slot_idx = self.resolve_slot(output_index, item_id, call_id, name)?;
                 let delta = value.get("delta").and_then(Value::as_str).unwrap_or("");
                 if self.slots[slot_idx].args_done || self.slots[slot_idx].item_done {
                     if !delta.is_empty() {
@@ -386,7 +390,11 @@ impl StreamDecoder for Decoder {
                 let output_index = parse_optional_output_index(&value)?;
                 let item_id = json_str(&value, "item_id")
                     .or_else(|| value.get("item").and_then(|item| json_str(item, "id")));
-                let slot_idx = self.resolve_slot(output_index, item_id, None, None)?;
+                let call_id = json_str(&value, "call_id")
+                    .or_else(|| value.get("item").and_then(|item| json_str(item, "call_id")));
+                let name = json_str(&value, "name")
+                    .or_else(|| value.get("item").and_then(|item| json_str(item, "name")));
+                let slot_idx = self.resolve_slot(output_index, item_id, call_id, name)?;
                 let incoming_args = value.get("arguments").and_then(Value::as_str);
                 self.finalize_slot_arguments(slot_idx, incoming_args, false, &mut out)?;
             }

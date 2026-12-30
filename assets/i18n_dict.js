@@ -199,6 +199,8 @@ const I18N_ZH = {
   'Title language': '标题语言',
   'Recap': '总结回顾',
   'Automatically generate a recap after 30 minutes away': '离开 30 分钟后自动生成对话回顾',
+  'Task Checklist': '任务清单',
+  'Enable update_plan tool (Build-mode task checklist)': '启用 update_plan 工具（Build 模式任务清单）',
   'Recap model': '回顾模型',
   'Compact': '压缩',
   'Compact model': '压缩模型',

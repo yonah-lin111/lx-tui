@@ -756,14 +756,18 @@ impl Decoder {
         Ok(())
     }
 
-    /// `finishReason` 到达：有 functionCall 则工具阶段，否则正常完成。
-    fn finish_response(&mut self) -> Vec<ChatDelta> {
+    /// `finishReason` 到达：有 functionCall 且未被 `MAX_TOKENS` 截断则工具阶段，否则按截断或正常完成收敛。
+    fn finish_response(&mut self, truncated_by_max_tokens: bool) -> Vec<ChatDelta> {
         let mut out = Vec::new();
         if self.response_finished {
             return out;
         }
         let stop = if self.calls.has_calls() {
-            ModelStepStop::ToolCalls
+            if truncated_by_max_tokens {
+                ModelStepStop::TruncatedToolCalls
+            } else {
+                ModelStepStop::ToolCalls
+            }
         } else {
             ModelStepStop::Final
         };
@@ -854,59 +858,60 @@ impl StreamDecoder for Decoder {
         let mut frame_has_max_tokens = false;
         if let Some(candidates) = value.get("candidates").and_then(Value::as_array) {
             for (candidate_index, candidate) in candidates.iter().enumerate() {
-                let parts = candidate
+                if let Some(parts) = candidate
                     .get("content")
                     .and_then(|content| content.get("parts"))
                     .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                for (part_index, part) in parts.iter().enumerate() {
-                    let sig_value = part
-                        .get("thoughtSignature")
-                        .and_then(Value::as_str)
-                        .and_then(encode_google_signature_value);
-                    // 只有**非 null 对象**才是 functionCall 调用体；部分端点/网关会在
-                    // 纯文本 part 里带 `"functionCall": null` 占位，不能据此报协议错误。
-                    if let Some(call) = part.get("functionCall").filter(|call| call.is_object()) {
-                        let sig_json = sig_value.map(|value| value.to_string());
-                        match self.stage_function_call(
-                            candidate_index,
-                            part_index,
-                            call,
-                            sig_json,
-                            &mut frame_wire_ids,
-                            &mut pending_backfills,
-                            &mut pending_ambiguous,
-                        ) {
-                            Ok(Some(item)) => staged_items.push(item),
-                            Ok(None) => {}
-                            Err(err) => {
-                                self.failed_frame_usage = frame_usage;
-                                return Err(err);
+                {
+                    for (part_index, part) in parts.iter().enumerate() {
+                        let sig_value = part
+                            .get("thoughtSignature")
+                            .and_then(Value::as_str)
+                            .and_then(encode_google_signature_value);
+                        // 只有**非 null 对象**才是 functionCall 调用体；部分端点/网关会在
+                        // 纯文本 part 里带 `"functionCall": null` 占位，不能据此报协议错误。
+                        if let Some(call) = part.get("functionCall").filter(|call| call.is_object())
+                        {
+                            let sig_json = sig_value.map(|value| value.to_string());
+                            match self.stage_function_call(
+                                candidate_index,
+                                part_index,
+                                call,
+                                sig_json,
+                                &mut frame_wire_ids,
+                                &mut pending_backfills,
+                                &mut pending_ambiguous,
+                            ) {
+                                Ok(Some(item)) => staged_items.push(item),
+                                Ok(None) => {}
+                                Err(err) => {
+                                    self.failed_frame_usage = frame_usage;
+                                    return Err(err);
+                                }
                             }
+                            continue;
                         }
-                        continue;
+                        let thought = part
+                            .get("thought")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let text = part.get("text").and_then(Value::as_str).unwrap_or("");
+                        if text.is_empty() && sig_value.is_none() {
+                            continue;
+                        }
+                        // 对齐 opencode-v2：原生 Gemini 仅以 `part.thought` 布尔值区分思考与正文，
+                        // 不经过 TagSplitter，避免正文中的 `<think>` / `<thinking>` 误切进思考块。
+                        let kind = if thought {
+                            PartKind::Reasoning
+                        } else {
+                            PartKind::Text
+                        };
+                        staged_items.push(StagedItem::Part(PartDelta {
+                            kind,
+                            text: text.to_string(),
+                            metadata: sig_value,
+                        }));
                     }
-                    let thought = part
-                        .get("thought")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let text = part.get("text").and_then(Value::as_str).unwrap_or("");
-                    if text.is_empty() && sig_value.is_none() {
-                        continue;
-                    }
-                    // 对齐 opencode-v2：原生 Gemini 仅以 `part.thought` 布尔值区分思考与正文，
-                    // 不经过 TagSplitter，避免正文中的 `<think>` / `<thinking>` 误切进思考块。
-                    let kind = if thought {
-                        PartKind::Reasoning
-                    } else {
-                        PartKind::Text
-                    };
-                    staged_items.push(StagedItem::Part(PartDelta {
-                        kind,
-                        text: text.to_string(),
-                        metadata: sig_value,
-                    }));
                 }
                 // finishReason：正常完成 / 安全拦截 / 未知（等待客户端兜底）。
                 if let Some(reason) = json_str(candidate, "finishReason") {
@@ -934,11 +939,6 @@ impl StreamDecoder for Decoder {
             }
         }
         // 整帧校验通过，原子提交状态与输出事件。
-        for (candidate, wire_id) in pending_ambiguous {
-            if !self.is_ambiguous_wire_id(candidate, &wire_id) {
-                self.ambiguous_wire_ids.push((candidate, wire_id));
-            }
-        }
         let allow_confirm = !frame_has_max_tokens;
         for item in staged_items {
             match item {
@@ -960,7 +960,7 @@ impl StreamDecoder for Decoder {
                     arguments_json,
                     provider_metadata_json,
                 } => {
-                    self.commit_new_function_call(
+                    if let Err(err) = self.commit_new_function_call(
                         candidate,
                         frame_part,
                         wire_id,
@@ -970,11 +970,19 @@ impl StreamDecoder for Decoder {
                         provider_metadata_json,
                         allow_confirm,
                         &mut out,
-                    )?;
+                    ) {
+                        self.failed_frame_usage = frame_usage;
+                        return Err(err);
+                    }
                 }
                 StagedItem::FinishResponse => {
-                    out.extend(self.finish_response());
+                    out.extend(self.finish_response(frame_has_max_tokens));
                 }
+            }
+        }
+        for (candidate, wire_id) in pending_ambiguous {
+            if !self.is_ambiguous_wire_id(candidate, &wire_id) {
+                self.ambiguous_wire_ids.push((candidate, wire_id));
             }
         }
         Ok(out)

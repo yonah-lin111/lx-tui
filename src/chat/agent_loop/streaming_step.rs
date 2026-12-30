@@ -7,7 +7,7 @@
 //!   而将上下文回放载荷缓存在 `persisted_replays` 中，待整步 assistant 消息压入后再按 ordinal 统一回放；
 //! - 晚到协议错误或用户取消立即封闭新派发、向在途工具发送协作取消并等待真实回执，保留已完成结果且绝不重跑。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -47,8 +47,8 @@ pub(super) struct StreamingStepResult {
     pub(super) confirmed_any: bool,
     /// 本步已进入流式调度的 `call_id` 集合（终态核对时跳过，保证零重复执行）。
     pub(super) dispatched_call_ids: HashSet<String>,
-    /// 已完成持久化、待步末按 ordinal 回放进 `ModelContext` 的工具结果。
-    pub(super) persisted_replays: BTreeMap<usize, DeferredToolReplay>,
+    /// 已完成持久化、待步末按 `call_id` 回放进 `ModelContext` 的工具结果。
+    pub(super) persisted_replays: HashMap<String, DeferredToolReplay>,
     pub(super) step_hook_contexts: Vec<HookContextPayload>,
     pub(super) auto_switched_cwd: Option<(PathBuf, PathBuf)>,
     pub(super) work_mode_cancel_rest: bool,
@@ -71,7 +71,7 @@ pub(super) async fn run_streaming_step<H, E, F>(
     context: &mut ModelContext,
     executor: &E,
     stream_fut: F,
-    mut confirm_rx: mpsc::Receiver<Vec<ConfirmedToolCall>>,
+    confirm_rx: mpsc::Receiver<Vec<ConfirmedToolCall>>,
     cancel: &watch::Receiver<bool>,
     last_list_agents: &mut Option<(String, String)>,
 ) -> StreamingStepResult
@@ -82,6 +82,7 @@ where
 {
     let mut stream_fut = Box::pin(stream_fut);
     let mut stream_outcome: Option<StreamOutcome> = None;
+    let mut confirm_rx = Some(confirm_rx);
     let mut confirm_closed = false;
 
     let (step_cancel_tx, step_cancel_rx) = watch::channel(*cancel.borrow());
@@ -89,12 +90,18 @@ where
 
     let mut confirmed_any = false;
     let mut dispatch_closed = *cancel.borrow();
+    if dispatch_closed {
+        confirm_rx.take();
+        confirm_closed = true;
+    }
     let mut seen_call_ids: HashSet<String> = HashSet::new();
+    let mut dispatched_call_ids: HashSet<String> = HashSet::new();
     let mut pending_queue: Vec<StepCall> = Vec::new();
+    let mut next_expected_ordinal: usize = 0;
     let mut in_flight_reads: FuturesUnordered<
         Pin<Box<dyn Future<Output = ReadCompletion> + Send + '_>>,
     > = FuturesUnordered::new();
-    let mut persisted_replays: BTreeMap<usize, DeferredToolReplay> = BTreeMap::new();
+    let mut persisted_replays: HashMap<String, DeferredToolReplay> = HashMap::new();
     let mut step_hook_contexts: Vec<HookContextPayload> = Vec::new();
     let mut auto_switched_cwd: Option<(PathBuf, PathBuf)> = None;
     let mut work_mode_cancel_rest = false;
@@ -102,14 +109,20 @@ where
     let mut abort: Option<StreamingStepAbort> = None;
 
     loop {
-        // 1. 尝试从 `pending_queue` 派发队首调用（受只读上限 4 与写/Shell 串行屏障约束）。
+        // 1. 尝试从 `pending_queue` 派发队首调用（受只读上限 4、写/Shell 串行屏障与连续 ordinal 门控约束）。
         while !dispatch_closed && !pending_queue.is_empty() {
+            if !confirm_closed && pending_queue[0].call.ordinal > next_expected_ordinal {
+                break;
+            }
             let front_is_parallel = can_parallel_call(&pending_queue[0], executor.mcp_snapshot());
             if front_is_parallel {
                 if in_flight_reads.len() >= MAX_PARALLEL_TOOL_CALLS {
                     break;
                 }
                 let step_call = pending_queue.remove(0);
+                next_expected_ordinal =
+                    next_expected_ordinal.max(step_call.call.ordinal.saturating_add(1));
+                dispatched_call_ids.insert(step_call.call.call_id.clone());
                 let mut call = step_call.call;
                 let ticket_res = drive_with_stream(
                     host.begin_tool(call.clone()),
@@ -128,14 +141,26 @@ where
                 let ticket = match ticket_res {
                     Ok(t) => t,
                     Err(HostError::Cancelled) => {
-                        close_dispatch(&mut dispatch_closed, &step_cancel_tx, &mut pending_queue);
+                        close_dispatch(
+                            &mut dispatch_closed,
+                            &step_cancel_tx,
+                            &mut pending_queue,
+                            &mut confirm_rx,
+                            &mut confirm_closed,
+                        );
                         if abort.is_none() {
                             abort = Some(StreamingStepAbort::Cancelled);
                         }
                         break;
                     }
                     Err(HostError::Failed { code }) => {
-                        close_dispatch(&mut dispatch_closed, &step_cancel_tx, &mut pending_queue);
+                        close_dispatch(
+                            &mut dispatch_closed,
+                            &step_cancel_tx,
+                            &mut pending_queue,
+                            &mut confirm_rx,
+                            &mut confirm_closed,
+                        );
                         if abort.is_none() {
                             abort = Some(StreamingStepAbort::Failed(code));
                         }
@@ -213,8 +238,26 @@ where
                     None
                 };
 
+                if dispatch_closed || *step_cancel_rx.borrow() {
+                    let _ = drive_with_stream(
+                        host.finish_tool(ticket, ToolOutcome::Cancelled, None),
+                        &mut stream_fut,
+                        &mut stream_outcome,
+                        &mut confirm_rx,
+                        &mut confirm_closed,
+                        &mut seen_call_ids,
+                        &mut pending_queue,
+                        &mut confirmed_any,
+                        &mut dispatch_closed,
+                        &step_cancel_tx,
+                        &mut ext_cancel,
+                    )
+                    .await;
+                    break;
+                }
+
                 if let Some(res) = immediate_result {
-                    let ordinal = call.ordinal;
+                    let call_id = call.call_id.clone();
                     let persist_res = drive_with_stream(
                         tool_batch::persist_result_with_notes(
                             host,
@@ -239,13 +282,15 @@ where
                     .await;
                     match persist_res {
                         Ok(replay) => {
-                            persisted_replays.insert(ordinal, replay);
+                            persisted_replays.insert(call_id, replay);
                         }
                         Err(HostError::Cancelled) => {
                             close_dispatch(
                                 &mut dispatch_closed,
                                 &step_cancel_tx,
                                 &mut pending_queue,
+                                &mut confirm_rx,
+                                &mut confirm_closed,
                             );
                             if abort.is_none() {
                                 abort = Some(StreamingStepAbort::Cancelled);
@@ -257,6 +302,8 @@ where
                                 &mut dispatch_closed,
                                 &step_cancel_tx,
                                 &mut pending_queue,
+                                &mut confirm_rx,
+                                &mut confirm_closed,
                             );
                             if abort.is_none() {
                                 abort = Some(StreamingStepAbort::Failed(code));
@@ -290,6 +337,9 @@ where
                     break;
                 }
                 let step_call = pending_queue.remove(0);
+                next_expected_ordinal =
+                    next_expected_ordinal.max(step_call.call.ordinal.saturating_add(1));
+                dispatched_call_ids.insert(step_call.call.call_id.clone());
                 let serial_outcome = execute_serial_streaming_call(
                     host,
                     context,
@@ -315,14 +365,26 @@ where
                 )
                 .await;
                 if let Some(serial_abort) = serial_outcome {
-                    close_dispatch(&mut dispatch_closed, &step_cancel_tx, &mut pending_queue);
+                    close_dispatch(
+                        &mut dispatch_closed,
+                        &step_cancel_tx,
+                        &mut pending_queue,
+                        &mut confirm_rx,
+                        &mut confirm_closed,
+                    );
                     if abort.is_none() {
                         abort = Some(serial_abort);
                     }
                     break;
                 }
                 if work_mode_cancel_rest || work_mode_end_turn {
-                    close_dispatch(&mut dispatch_closed, &step_cancel_tx, &mut pending_queue);
+                    close_dispatch(
+                        &mut dispatch_closed,
+                        &step_cancel_tx,
+                        &mut pending_queue,
+                        &mut confirm_rx,
+                        &mut confirm_closed,
+                    );
                     break;
                 }
             }
@@ -340,7 +402,13 @@ where
         tokio::select! {
             biased;
             _ = wait_ext_cancel(&mut ext_cancel), if !dispatch_closed => {
-                close_dispatch(&mut dispatch_closed, &step_cancel_tx, &mut pending_queue);
+                close_dispatch(
+                    &mut dispatch_closed,
+                    &step_cancel_tx,
+                    &mut pending_queue,
+                    &mut confirm_rx,
+                    &mut confirm_closed,
+                );
                 if abort.is_none() {
                     abort = Some(StreamingStepAbort::Cancelled);
                 }
@@ -366,7 +434,13 @@ where
                 )
                 .await;
                 if let Some(err) = finish_abort {
-                    close_dispatch(&mut dispatch_closed, &step_cancel_tx, &mut pending_queue);
+                    close_dispatch(
+                        &mut dispatch_closed,
+                        &step_cancel_tx,
+                        &mut pending_queue,
+                        &mut confirm_rx,
+                        &mut confirm_closed,
+                    );
                     if abort.is_none() {
                         abort = Some(err);
                     }
@@ -379,10 +453,16 @@ where
                 );
                 stream_outcome = Some(outcome);
                 if failed_or_cancelled {
-                    close_dispatch(&mut dispatch_closed, &step_cancel_tx, &mut pending_queue);
+                    close_dispatch(
+                        &mut dispatch_closed,
+                        &step_cancel_tx,
+                        &mut pending_queue,
+                        &mut confirm_rx,
+                        &mut confirm_closed,
+                    );
                 }
             }
-            batch = confirm_rx.recv(), if !confirm_closed && !dispatch_closed => {
+            batch = recv_confirmed(&mut confirm_rx), if !confirm_closed && !dispatch_closed => {
                 match batch {
                     Some(calls) => {
                         ingest_confirmed_batch(
@@ -393,6 +473,7 @@ where
                         );
                     }
                     None => {
+                        confirm_rx.take();
                         confirm_closed = true;
                     }
                 }
@@ -400,6 +481,8 @@ where
         }
     }
 
+    // 离开主循环前确保释放 `confirm_rx`，避免 `stream_fut` 在任何中止路径下阻塞于 `confirm_tx.send()`。
+    confirm_rx.take();
     let outcome = match stream_outcome {
         Some(outcome) => outcome,
         None => stream_fut.await,
@@ -408,7 +491,7 @@ where
     StreamingStepResult {
         outcome,
         confirmed_any,
-        dispatched_call_ids: seen_call_ids,
+        dispatched_call_ids,
         persisted_replays,
         step_hook_contexts,
         auto_switched_cwd,
@@ -424,7 +507,7 @@ async fn drive_with_stream<T, FHost, FStream>(
     host_fut: FHost,
     stream_fut: &mut Pin<Box<FStream>>,
     stream_outcome: &mut Option<StreamOutcome>,
-    confirm_rx: &mut mpsc::Receiver<Vec<ConfirmedToolCall>>,
+    confirm_rx: &mut Option<mpsc::Receiver<Vec<ConfirmedToolCall>>>,
     confirm_closed: &mut bool,
     seen_call_ids: &mut HashSet<String>,
     pending_queue: &mut Vec<StepCall>,
@@ -443,7 +526,13 @@ where
             biased;
             res = &mut host_fut => return res,
             _ = wait_ext_cancel(ext_cancel), if !*dispatch_closed => {
-                close_dispatch(dispatch_closed, step_cancel_tx, pending_queue);
+                close_dispatch(
+                    dispatch_closed,
+                    step_cancel_tx,
+                    pending_queue,
+                    confirm_rx,
+                    confirm_closed,
+                );
             }
             outcome = stream_fut.as_mut(), if stream_outcome.is_none() => {
                 let failed_or_cancelled = matches!(
@@ -452,15 +541,22 @@ where
                 );
                 *stream_outcome = Some(outcome);
                 if failed_or_cancelled {
-                    close_dispatch(dispatch_closed, step_cancel_tx, pending_queue);
+                    close_dispatch(
+                        dispatch_closed,
+                        step_cancel_tx,
+                        pending_queue,
+                        confirm_rx,
+                        confirm_closed,
+                    );
                 }
             }
-            batch = confirm_rx.recv(), if !*confirm_closed && !*dispatch_closed => {
+            batch = recv_confirmed(confirm_rx), if !*confirm_closed && !*dispatch_closed => {
                 match batch {
                     Some(calls) => {
                         ingest_confirmed_batch(calls, seen_call_ids, pending_queue, confirmed_any);
                     }
                     None => {
+                        confirm_rx.take();
                         *confirm_closed = true;
                     }
                 }
@@ -469,14 +565,28 @@ where
     }
 }
 
+async fn recv_confirmed(
+    confirm_rx: &mut Option<mpsc::Receiver<Vec<ConfirmedToolCall>>>,
+) -> Option<Vec<ConfirmedToolCall>> {
+    match confirm_rx.as_mut() {
+        Some(rx) => rx.recv().await,
+        None => None,
+    }
+}
+
 fn close_dispatch(
     dispatch_closed: &mut bool,
     step_cancel_tx: &watch::Sender<bool>,
     pending_queue: &mut Vec<StepCall>,
+    confirm_rx: &mut Option<mpsc::Receiver<Vec<ConfirmedToolCall>>>,
+    confirm_closed: &mut bool,
 ) {
     *dispatch_closed = true;
     let _ = step_cancel_tx.send(true);
     pending_queue.clear();
+    // 立即释放接收端，解除上游 `confirm_tx.send().await` 背压，杜绝非 `ext_cancel` 中止死锁。
+    confirm_rx.take();
+    *confirm_closed = true;
 }
 
 fn ingest_confirmed_batch(
@@ -523,7 +633,7 @@ async fn settle_read_completion<H, E, FStream>(
     done: ReadCompletion,
     stream_fut: &mut Pin<Box<FStream>>,
     stream_outcome: &mut Option<StreamOutcome>,
-    confirm_rx: &mut mpsc::Receiver<Vec<ConfirmedToolCall>>,
+    confirm_rx: &mut Option<mpsc::Receiver<Vec<ConfirmedToolCall>>>,
     confirm_closed: &mut bool,
     seen_call_ids: &mut HashSet<String>,
     pending_queue: &mut Vec<StepCall>,
@@ -532,7 +642,7 @@ async fn settle_read_completion<H, E, FStream>(
     step_cancel_tx: &watch::Sender<bool>,
     ext_cancel: &mut watch::Receiver<bool>,
     step_hook_contexts: &mut Vec<HookContextPayload>,
-    persisted_replays: &mut BTreeMap<usize, DeferredToolReplay>,
+    persisted_replays: &mut HashMap<String, DeferredToolReplay>,
 ) -> Option<StreamingStepAbort>
 where
     H: AgentHost,
@@ -582,7 +692,7 @@ where
     } else {
         (None, false)
     };
-    let ordinal = done.call.ordinal;
+    let call_id = done.call.call_id.clone();
     let persist_res = drive_with_stream(
         tool_batch::persist_result_with_notes(
             host,
@@ -607,7 +717,7 @@ where
     .await;
     match persist_res {
         Ok(replay) => {
-            persisted_replays.insert(ordinal, replay);
+            persisted_replays.insert(call_id, replay);
             if post_should_stop {
                 Some(StreamingStepAbort::HookStopped)
             } else {
@@ -627,7 +737,7 @@ async fn execute_serial_streaming_call<H, E, FStream>(
     step_call: StepCall,
     stream_fut: &mut Pin<Box<FStream>>,
     stream_outcome: &mut Option<StreamOutcome>,
-    confirm_rx: &mut mpsc::Receiver<Vec<ConfirmedToolCall>>,
+    confirm_rx: &mut Option<mpsc::Receiver<Vec<ConfirmedToolCall>>>,
     confirm_closed: &mut bool,
     seen_call_ids: &mut HashSet<String>,
     pending_queue: &mut Vec<StepCall>,
@@ -639,7 +749,7 @@ async fn execute_serial_streaming_call<H, E, FStream>(
     step_hook_contexts: &mut Vec<HookContextPayload>,
     auto_switched_cwd: &mut Option<(PathBuf, PathBuf)>,
     last_list_agents: &mut Option<(String, String)>,
-    persisted_replays: &mut BTreeMap<usize, DeferredToolReplay>,
+    persisted_replays: &mut HashMap<String, DeferredToolReplay>,
     work_mode_cancel_rest: &mut bool,
     work_mode_end_turn: &mut bool,
 ) -> Option<StreamingStepAbort>
@@ -739,6 +849,9 @@ where
     {
         pre_hook_blocked = true;
         blocked
+    } else if *dispatch_closed || *step_cancel_rx.borrow() {
+        let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+        return Some(StreamingStepAbort::Cancelled);
     } else if let Some(denied) =
         admission::check_tool_admission(context, &call, executor.mcp_snapshot())
     {
@@ -1135,28 +1248,32 @@ where
             ),
             Err(result) => (result, None),
         };
-        drive_with_stream(
-            sandbox_decision::maybe_retry_on_denial(
-                host,
-                executor,
-                &call,
-                &ticket,
-                context.cwd(),
-                applied_override.as_ref(),
-                result,
-            ),
-            stream_fut,
-            stream_outcome,
-            confirm_rx,
-            confirm_closed,
-            seen_call_ids,
-            pending_queue,
-            confirmed_any,
-            dispatch_closed,
-            step_cancel_tx,
-            ext_cancel,
-        )
-        .await
+        if *dispatch_closed || *step_cancel_rx.borrow() {
+            result
+        } else {
+            drive_with_stream(
+                sandbox_decision::maybe_retry_on_denial(
+                    host,
+                    executor,
+                    &call,
+                    &ticket,
+                    context.cwd(),
+                    applied_override.as_ref(),
+                    result,
+                ),
+                stream_fut,
+                stream_outcome,
+                confirm_rx,
+                confirm_closed,
+                seen_call_ids,
+                pending_queue,
+                confirmed_any,
+                dispatch_closed,
+                step_cancel_tx,
+                ext_cancel,
+            )
+            .await
+        }
     };
 
     if result.error_code() == Some(ToolErrorCode::Cancelled) {
@@ -1189,7 +1306,7 @@ where
     } else {
         (None, false)
     };
-    let ordinal = call.ordinal;
+    let call_id = call.call_id.clone();
     match drive_with_stream(
         tool_batch::persist_result_with_notes(
             host,
@@ -1214,7 +1331,7 @@ where
     .await
     {
         Ok(replay) => {
-            persisted_replays.insert(ordinal, replay);
+            persisted_replays.insert(call_id, replay);
             if post_should_stop {
                 Some(StreamingStepAbort::HookStopped)
             } else {

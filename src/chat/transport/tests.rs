@@ -416,3 +416,129 @@ fn b6_1_openai_and_compatible_confirm_only_on_tool_calls_finish() {
         assert_eq!(confirmed[0].call_id, "c1");
     }
 }
+
+#[test]
+fn review_p2_1_anthropic_failed_message_delta_preserves_usage() {
+    let mut dec = super::decoder_for("anthropic", 840);
+    dec.decode_frame(
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+    )
+    .expect("start open tool");
+    // 未闭合 tool_use 却收到 tool_use 终态，同时携带 usage：必须报错且保留 usage。
+    let err = dec
+        .decode_frame(
+            r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}"#,
+        )
+        .expect_err("unclosed tool_use on message_delta must fail");
+    assert!(err.contains("protocol error"));
+    let salvaged = dec
+        .take_failed_frame_usage()
+        .expect("anthropic failed message_delta must preserve usage");
+    assert_eq!(salvaged.output, Some(42));
+}
+
+#[test]
+fn review_p2_2_openai_choice_level_usage_preserved_on_failed_finish() {
+    let mut dec = super::decoder_for("openai", 841);
+    dec.decode_frame(
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+    )
+    .expect("tool delta");
+    // 未知 finish_reason 报错且仅在 choice 级携带 usage：必须保留 usage。
+    let err = dec
+        .decode_frame(
+            r#"{"choices":[{"delta":{},"finish_reason":"unknown_weird_reason","usage":{"prompt_tokens":50,"completion_tokens":12}}]}"#,
+        )
+        .expect_err("unknown finish_reason must fail");
+    assert!(err.contains("unknown finish_reason"));
+    let salvaged = dec
+        .take_failed_frame_usage()
+        .expect("choice-level usage must be preserved on failed finish");
+    assert_eq!(salvaged.input, Some(50));
+    assert_eq!(salvaged.output, Some(12));
+}
+
+#[test]
+fn review_p2_3_google_same_frame_max_tokens_emits_truncated_tool_calls() {
+    let mut dec = super::decoder_for("google", 842);
+    let deltas = dec
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"g1","name":"read","args":{"path":"a"}}}]},"finishReason":"MAX_TOKENS"}]}"#,
+        )
+        .expect("same-frame MAX_TOKENS decodes");
+    assert!(
+        dec.take_confirmed_tool_calls().is_empty(),
+        "MAX_TOKENS must block confirmation"
+    );
+    assert!(
+        deltas.iter().any(|d| matches!(
+            d,
+            crate::chat::events::ChatDelta::ResponseFinished {
+                stop: crate::chat::events::ModelStepStop::TruncatedToolCalls
+            }
+        )),
+        "expected ModelStepStop::TruncatedToolCalls, got {deltas:?}"
+    );
+}
+
+#[test]
+fn review_p2_4_anthropic_missing_index_text_preserves_tool_use_and_message_stop_rejects_unreleased()
+{
+    let mut dec = super::decoder_for("anthropic", 843);
+    dec.decode_frame(
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+    )
+    .expect("start tool at 0");
+    dec.decode_frame(r#"{"type":"content_block_stop","index":0}"#)
+        .expect("stop tool at 0");
+    // 缺省 index 的 text 块不得覆盖 index 0 已闭合的 ToolUse 状态。
+    dec.decode_frame(r#"{"type":"content_block_start","content_block":{"type":"text","text":""}}"#)
+        .expect("text block without index");
+    assert_eq!(dec.take_confirmed_tool_calls().len(), 1);
+    let reuse_err = dec
+        .decode_frame(
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"b","name":"read","input":{}}}"#,
+        )
+        .expect_err("reusing closed tool_use index 0 must still fail");
+    assert!(reuse_err.contains("protocol error"));
+
+    // 缺少 message_delta 直接 message_stop 时，若有 pending_release 必须报错而不是静默丢弃。
+    let mut dec2 = super::decoder_for("anthropic", 844);
+    dec2.decode_frame(
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+    )
+    .expect("start");
+    dec2.decode_frame(r#"{"type":"content_block_stop","index":0}"#)
+        .expect("stop");
+    let stop_err = dec2
+        .decode_frame(r#"{"type":"message_stop"}"#)
+        .expect_err("message_stop without message_delta while tool pending must fail");
+    assert!(stop_err.contains("protocol error"));
+}
+
+#[test]
+fn review_p2_5_responses_arguments_delta_and_done_validate_call_id_and_name() {
+    let mut dec = super::decoder_for("openai-responses", 845);
+    dec.decode_frame(
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"item_1","call_id":"call_1","name":"read","arguments":""}}"#,
+    )
+    .expect("added");
+    let delta_err = dec
+        .decode_frame(
+            r#"{"type":"response.function_call_arguments.delta","output_index":0,"item_id":"item_1","call_id":"call_WRONG","delta":"{}"}"#,
+        )
+        .expect_err("mismatched call_id on delta must fail");
+    assert!(delta_err.contains("protocol error"));
+
+    let mut dec2 = super::decoder_for("openai-responses", 846);
+    dec2.decode_frame(
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"item_1","call_id":"call_1","name":"read","arguments":""}}"#,
+    )
+    .expect("added");
+    let done_err = dec2
+        .decode_frame(
+            r#"{"type":"response.function_call_arguments.done","output_index":0,"item_id":"item_1","name":"write","arguments":"{}"}"#,
+        )
+        .expect_err("mismatched name on done must fail");
+    assert!(done_err.contains("protocol error"));
+}

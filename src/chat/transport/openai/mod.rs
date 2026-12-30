@@ -382,6 +382,7 @@ impl StreamDecoder for Decoder {
             {
                 if let ChatDelta::Usage(usage_value) = &usage {
                     self.usage = Some(*usage_value);
+                    frame_usage = Some(*usage_value);
                 }
                 out.push(usage);
             }

@@ -109,6 +109,8 @@ struct RecordingHost {
     cwd_requests: Arc<Mutex<Vec<CwdRequestRecord>>>,
     /// 收到的 `change_directory` 触发方式快照。
     cwd_triggers: Arc<Mutex<Vec<ChangeDirectoryTrigger>>>,
+    /// `enter_plan` 脚本化结果（默认 Cancelled）。
+    enter_plan_result: Arc<Mutex<Result<EnterPlanOutcome, HostError>>>,
 }
 
 impl Default for RecordingHost {
@@ -137,6 +139,7 @@ impl Default for RecordingHost {
             cwd_results: Arc::new(Mutex::new(VecDeque::new())),
             cwd_requests: Arc::new(Mutex::new(Vec::new())),
             cwd_triggers: Arc::new(Mutex::new(Vec::new())),
+            enter_plan_result: Arc::new(Mutex::new(Err(HostError::Cancelled))),
         }
     }
 }
@@ -266,6 +269,11 @@ impl RecordingHost {
         self
     }
 
+    fn with_enter_plan_result(self, result: Result<EnterPlanOutcome, HostError>) -> Self {
+        *self.enter_plan_result.lock().expect("lock") = result;
+        self
+    }
+
     fn steer_trace(&self) -> Vec<SteerTrace> {
         self.steer_trace.lock().expect("lock").clone()
     }
@@ -366,7 +374,8 @@ impl AgentHost for RecordingHost {
                 let _ = reply.send(result);
             }
             AgentHostRequest::EnterPlan { reply, .. } => {
-                let _ = reply.send(Err(HostError::Cancelled));
+                let result = self.enter_plan_result.lock().expect("lock").clone();
+                let _ = reply.send(result);
             }
             AgentHostRequest::RequestBuild { reply, .. } => {
                 let _ = reply.send(Err(HostError::Cancelled));

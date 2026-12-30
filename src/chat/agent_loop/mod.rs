@@ -1093,15 +1093,30 @@ where
             let mut unstarted = Vec::new();
             for item in remaining {
                 if step_res.dispatched_call_ids.contains(&item.call.call_id) {
-                    if let Some(replay) = step_res.persisted_replays.remove(&item.call.ordinal) {
+                    if let Some(replay) = step_res.persisted_replays.remove(&item.call.call_id) {
                         replay.apply_to_context(&mut context);
                     }
                 } else {
+                    if step_res.work_mode_cancel_rest && !step_res.work_mode_end_turn {
+                        context.push_tool_result(
+                            &item.call.call_id,
+                            "Cancelled because work mode changed.".to_string(),
+                            true,
+                            Vec::new(),
+                        );
+                    }
                     unstarted.push(item.call);
                 }
             }
             if !unstarted.is_empty() {
                 cancel_unstarted(&mut host, unstarted).await;
+            }
+            if !step_res.persisted_replays.is_empty() {
+                tracing::warn!(
+                    target: "lx::agent",
+                    remaining_replays = step_res.persisted_replays.len(),
+                    "unconsumed streaming tool replays after work mode transition"
+                );
             }
             if step_res.work_mode_end_turn {
                 hooks::flush_hook_contexts(&mut context, step_hook_contexts);
@@ -1115,7 +1130,7 @@ where
                     .dispatched_call_ids
                     .contains(&step_call.call.call_id)
                 {
-                    if let Some(replay) = step_res.persisted_replays.remove(&step_call.call.ordinal)
+                    if let Some(replay) = step_res.persisted_replays.remove(&step_call.call.call_id)
                     {
                         replay.apply_to_context(&mut context);
                     }
@@ -1657,6 +1672,13 @@ where
                         throughput,
                     );
                 }
+            }
+            if !step_res.persisted_replays.is_empty() {
+                tracing::warn!(
+                    target: "lx::agent",
+                    remaining_replays = step_res.persisted_replays.len(),
+                    "unconsumed streaming tool replays at end of step"
+                );
             }
         }
         // 所有 call/result 对已成对闭合后，再追加本步 Hook 上下文。

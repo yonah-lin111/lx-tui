@@ -516,6 +516,8 @@ pub struct Decoder {
     pending_confirmed: Vec<super::ConfirmedToolCall>,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
     stream_failure: Option<super::StreamFailure>,
+    /// 本帧校验失败时保留的可信 `Usage`（由客户端单次取出落账）。
+    failed_frame_usage: Option<crate::db::chat::Usage>,
 }
 
 /// `tool_use` block 的生命周期状态（显式与 `BlockKind` 分离）。
@@ -676,9 +678,14 @@ impl StreamDecoder for Decoder {
                         if let Some(prev) = self.pending_release.take() {
                             self.pending_confirmed.push(prev);
                         }
-                        let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
-                        self.bind_state(index, BlockState::Thinking);
-                        self.bind_block(index, index);
+                        let raw_index = json_i64(&value, "index");
+                        let index = raw_index.unwrap_or(0).max(0) as usize;
+                        if !(raw_index.is_none()
+                            && matches!(self.state_at(0), Some(BlockState::ToolUse(_))))
+                        {
+                            self.bind_state(index, BlockState::Thinking);
+                            self.bind_block(index, index);
+                        }
                         if let Some(thinking) = block.and_then(|block| json_str(block, "thinking"))
                         {
                             out.push(reasoning_delta(thinking));
@@ -700,9 +707,14 @@ impl StreamDecoder for Decoder {
                         if let Some(prev) = self.pending_release.take() {
                             self.pending_confirmed.push(prev);
                         }
-                        let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
-                        self.bind_state(index, BlockState::Thinking);
-                        self.bind_block(index, index);
+                        let raw_index = json_i64(&value, "index");
+                        let index = raw_index.unwrap_or(0).max(0) as usize;
+                        if !(raw_index.is_none()
+                            && matches!(self.state_at(0), Some(BlockState::ToolUse(_))))
+                        {
+                            self.bind_state(index, BlockState::Thinking);
+                            self.bind_block(index, index);
+                        }
                         if let Some(data) = block.and_then(|block| json_str(block, "data")) {
                             out.push(ChatDelta::Part(PartDelta {
                                 kind: PartKind::Reasoning,
@@ -724,9 +736,14 @@ impl StreamDecoder for Decoder {
                         if let Some(prev) = self.pending_release.take() {
                             self.pending_confirmed.push(prev);
                         }
-                        let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
-                        self.bind_state(index, BlockState::Text);
-                        self.bind_block(index, index);
+                        let raw_index = json_i64(&value, "index");
+                        let index = raw_index.unwrap_or(0).max(0) as usize;
+                        if !(raw_index.is_none()
+                            && matches!(self.state_at(0), Some(BlockState::ToolUse(_))))
+                        {
+                            self.bind_state(index, BlockState::Text);
+                            self.bind_block(index, index);
+                        }
                     }
                 }
             }
@@ -854,6 +871,7 @@ impl StreamDecoder for Decoder {
             }
             "message_delta" => {
                 // 结束原因与 output usage。
+                let mut frame_usage = None;
                 if let Some(usage) = value.get("usage") {
                     let output = json_i64(usage, "output_tokens");
                     let reasoning = usage
@@ -862,14 +880,16 @@ impl StreamDecoder for Decoder {
                     let reported_cost_nano_usd =
                         super::extract_reported_cost_nano_usd(&value, Some(usage));
                     if output.is_some() || reasoning.is_some() || reported_cost_nano_usd.is_some() {
-                        out.push(ChatDelta::Usage(crate::db::chat::Usage {
+                        let parsed = crate::db::chat::Usage {
                             input: None,
                             output,
                             cache_read: None,
                             cache_write: None,
                             reasoning,
                             reported_cost_nano_usd,
-                        }));
+                        };
+                        frame_usage = Some(parsed);
+                        out.push(ChatDelta::Usage(parsed));
                     }
                 }
                 if let Some(reason) = value
@@ -879,12 +899,23 @@ impl StreamDecoder for Decoder {
                     .filter(|reason| !reason.is_empty())
                 {
                     tracing::trace!(target: "lx::chat", stop_reason = reason, "tool response stop");
-                    out.extend(self.finish_response(reason)?);
+                    match self.finish_response(reason) {
+                        Ok(deltas) => out.extend(deltas),
+                        Err(err) => {
+                            self.failed_frame_usage = frame_usage;
+                            return Err(err);
+                        }
+                    }
                 }
             }
             "message_stop" => {
                 if self.calls.has_open() {
                     return Err(protocol_error("message_stop with unclosed tool_use block"));
+                }
+                if !self.response_finished && self.pending_release.is_some() {
+                    return Err(protocol_error(
+                        "message_stop without message_delta while tool_use block is pending release",
+                    ));
                 }
                 self.finished = true;
                 out.push(ChatDelta::Finished {
@@ -934,6 +965,10 @@ impl StreamDecoder for Decoder {
 
     fn take_confirmed_tool_calls(&mut self) -> Vec<super::ConfirmedToolCall> {
         std::mem::take(&mut self.pending_confirmed)
+    }
+
+    fn take_failed_frame_usage(&mut self) -> Option<crate::db::chat::Usage> {
+        self.failed_frame_usage.take()
     }
 }
 

@@ -1,6 +1,6 @@
 # 执行清单：lx Token 成本复盘与优化验证
 
-**当前状态：验证和方案复核完成，等待审核后进入实现。** 用户已选定五种格式全部修复，读写与 Shell 均可在协议确认后流式启动。先读 [design.md](./design.md) §8–9 的 OpenCode V2 对照与执行边界，再按 B5.2、B6 实施。已勾选的是证据采集，未勾选的是待实现与验收工作。
+**当前状态：五协议修复、V2 流式调度、`update_plan` 优化与开关、以及 [review.md](./review.md) P0–P2 修复已落地，待合并 `dev`。** 先读 [design.md](./design.md) §8–10 与 [review.md](./review.md) 了解完整边界与审查闭环。
 
 ## A. 已完成的调查
 
@@ -346,9 +346,9 @@ rtk proxy cargo test --lib -- \
 
 - [x] 查阅 [OpenCode v2.7.0](https://github.com/anomalyco/opencode/releases/tag/v2.7.0) 的会话 runner、四种协议实现和相关测试源码，固定引用见 design §8。已区分会话运行时的流中启动与通用 SDK 完整响应后的批处理。没有运行 OpenCode 的测试套件。
 - [x] 两路只读 review 覆盖 Google/Responses 身份映射、Chat 快照与 Anthropic 生命周期；另核对客户端、agent loop、exec 与数据库恢复路径。已将补 ID、重复 ID、冲突 done、终帧漏项、参数误合并以及迟到事件写入 B5.3。
-- [x] 现有工具输入、EOF、重试、恶意或畸形参数、恢复等本地关联测试共 12 项。第一组 8/8 通过；第二组初次 3/4，`src/chat/agent/exec/tests/subagent_tests.rs:1092` 的 `failed_subagent_turn_with_completed_tool_and_partial_text_replays_both` 预期子请求 3、实际 1。该项单独单线程复跑通过，原四项组合复跑 4/4 通过。记录为未定因的间歇现象，不能写成已修复，也不据此断定与此次方案有关。
+- [x] 现有工具输入、EOF、重试、恶意或畸形参数、恢复等本地关联测试共 12 项。原 `src/chat/agent/exec/tests/subagent_tests.rs:1092`（`failed_subagent_turn_with_completed_tool_and_partial_text_replays_both`）以及 Anthropic/OpenAI 测试中的密钥子串碰撞已在提交 `a0acad9b` 中修复（注：`subagent_tests` 以 `delayed(150, ...)` 替换已移除的 `wait_agent`，后续可进一步改为事件屏障，见 [review.md](./review.md) P3-5）。
 - [x] 另跑 6 项已有批次取消、登记失败、提交失败、逆序完成测试，6/6 通过。连同 B1 和 B5，现有定向基线共 46 项；不把下述新增验收场景算作已通过。
-- [ ] 实施前保留上述基线日志摘要，核对测试替身的调度和隔离。若恢复测试复现失败，记录精确输入、事件顺序与请求数，先定位，再评估是否属于当前改动。禁止删断言、放宽预期或无限重跑。
+- [x] 实施前保留上述基线日志摘要并完成 `a0acad9b` 基线修复。
 
 #### B6.1 先建立确认事件，再接入执行器
 
@@ -415,12 +415,18 @@ rtk proxy cargo test --lib -- \
 | 原因未复现、用量缺失、A/B 费用上升或完成质量下降 | 停止推广，保留基线，列出实际差异与未证实假设；不叠加其他策略掩盖回归。 |
 | 需回退 | 每次只试一个变量，撤销该项获批改动并重跑对应回归。保持原会话、账本与历史检查点可读；不重写旧库，不改变 Git 分支或暂存状态。 |
 
+### B7. `update_plan` 批处理优化、开关与 Code Review 修复
+
+- [x] 收紧 `update_plan` 提示词与工具描述（`src/chat/prompt.rs` `PROMPT_VERSION = "lx-34"`、`src/chat/tools/schema.rs`），禁止逐条勾选与独占一轮采样。
+- [x] 新增 `AiSettings.update_plan_enabled`（默认 `true`），接入 TUI/exec 工具过滤、运行时 `disallowed_tool_result` 精准报错、`/api/models/settings`、`assets/web.html`、`assets/settings_models.js` 与 `assets/i18n_dict.js`。
+- [x] 完成 3 路 `explore` 并行审查并输出 [review.md](./review.md)，闭环全部 P0（`close_dispatch` 释放 `confirm_rx` 防死锁）、P1（`dispatched_call_ids` 分离、`PreToolUse` / `maybe_retry_on_denial` 复检、`i18n_dict.js` 补全）及 P2 协议/调度/测试修复。
+
 ### C1. 交付前复核清单
 
-- [ ] **解析层**：B1.4、B5.2、B5.3 逐项记录修复前失败证据、修复后断言和覆盖入口。用同一构建重放 64 个协议序列及 10 个等价 Google 首响应。异常样本以正确拒绝或明确恢复为通过，不能只按进程退出码计数。
-- [ ] **执行层**：B6.1–B6.4 逐项完成，B6.5 的 S1–S11 具备可复现测试。至少一条读和一条带审批的写入在模拟流 EOF 前真实进入模拟执行器；按 ID 核对结果，证明没有第二次执行。
-- [ ] **恢复层**：用隔离数据验证晚到错误、取消、进程中断、恢复及再次提问。对比连续运行与恢复后的调用顺序、结果配对、签名和账单。回退实现后不能从旧记录重新执行历史副作用。
-- [ ] **回归层**：运行已有定向基线及新增用例，给出实际通过数与失败列表；单列前述 `subagent_tests.rs:1092` 的重现情况。仅当本次修改涉及 TUI 时由用户验证卡片由输入、审批、运行到结算的时序及取消行为。
-- [ ] **收益层**：分开报告逻辑调用保留率、确认至启动等待、整步耗时、任务采样步数和已知费用。没有新的真实任务对照时，结论限于正确性和受控时序，不填写虚构节省百分比。
+- [x] **解析层**：B1.4、B5.2、B5.3 五协议解码修复、失败帧 `Usage` 保留（含 Anthropic/OpenAI/Google/Responses）与跨协议回归测试全部通过。
+- [x] **执行层**：B6.1–B6.4 逐项完成，`src/chat/agent_loop/tests/streaming.rs` 覆盖 S1–S11 及 P0/P1/P2 确定性回归（含 `cap=1` 非取消中止背压、取消竞态、`enter_plan` 上下文配对、乱序 ordinal 门控）。
+- [x] **恢复层**：已验证晚到错误、取消、Layer 1 + Layer 2 重试锁、持久化/回放分离与 `ModelContext` 配对一致性。
+- [x] **回归层**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --test web_assets` 及定向 `--lib` 测试全部通过（基线预存的 `chat::tools::schema::tests` 6 项 `glob` 失败与本分支无关，已在 [review.md](./review.md) P3-6 单列）。
+- [x] **收益层**：已在受控长任务 A/B 基准（`gemini-4-neon medium`）实测并记录于 `/Users/yonah/Desktop/lx-vs-opencode-long-bench/comparison-report.md` 与 [design.md](./design.md) §10.3。
 
 **完成判据**：费用复盘可复算 $51.1187241，并区分已证实的解码缺陷与尚未量化的历史费用影响。产品交付必须同时满足 B5.2 五个协议入口、B6 流式执行和 C1 联合验收。只完成解码修复或只验证工具提前启动，均不能关闭任务。

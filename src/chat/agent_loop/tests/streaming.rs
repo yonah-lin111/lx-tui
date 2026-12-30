@@ -7,7 +7,7 @@ use tokio::sync::{Notify, oneshot};
 
 use super::*;
 use crate::chat::client::ConfirmedToolSender;
-use crate::chat::transport::decoder_for;
+use crate::chat::transport::{ConfirmedToolCall, decoder_for};
 
 /// 可观测启动/完成回执并支持按 call_id 暂停放行的模拟执行器。
 struct BarrierExecutor {
@@ -1129,4 +1129,372 @@ async fn s5_s7_s9_write_runs_before_eof_and_late_same_frame_conflict_executes_ze
     );
     assert_eq!(summary.billing.input, Some(77));
     assert_eq!(summary.billing.output, Some(11));
+}
+
+#[tokio::test]
+async fn review_p0_1_and_p1_1_enter_plan_backpressure_no_deadlock_and_unstarted_cancelled() {
+    // 1. P0-1: 使用 cap=1 通道模拟背压，enter_plan 触发 work_mode_cancel_rest 封闭派发并释放 confirm_rx，
+    //    上游继续向已满通道发送第 2、3 批确认不得死锁。
+    // 2. P1-1: 排在 enter_plan 之后的 read_b 尚未派发就被清空，必须不执行且走 cancel_unstarted。
+    let host = RecordingHost::new().with_enter_plan_result(Ok(EnterPlanOutcome::Entered {
+        snapshot: crate::chat::work_mode::ModeSnapshot {
+            mode: crate::chat::work_mode::WorkMode::Plan,
+            epoch: 1,
+        },
+        bound_docs: Vec::new(),
+    }));
+    let executor = BarrierExecutor::new();
+    let exec_counts = Arc::clone(&executor.exec_counts);
+
+    let (cancel_tx, cancel) = watch::channel(false);
+    let _keep_tx = cancel_tx;
+    let step_idx = Arc::new(AtomicUsize::new(0));
+    let stream_one = {
+        let step_idx = Arc::clone(&step_idx);
+        move |_req: ChatRequest,
+              _cancel: watch::Receiver<bool>,
+              confirm_tx: Option<ConfirmedToolSender>| {
+            let idx = step_idx.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if idx > 0 {
+                    return StreamOutcome {
+                        deltas: vec![
+                            ChatDelta::Part(PartDelta {
+                                kind: PartKind::Text,
+                                text: "plan started".to_string(),
+                                metadata: None,
+                            }),
+                            ChatDelta::ResponseFinished {
+                                stop: ModelStepStop::Final,
+                            },
+                            ChatDelta::Finished {
+                                reason: StopReason::Complete,
+                            },
+                        ],
+                        stop: StopReason::Complete,
+                        metrics: Default::default(),
+                    };
+                }
+                let calls = vec![
+                    ConfirmedToolCall {
+                        call_id: "c_plan".to_string(),
+                        name: "enter_plan".to_string(),
+                        ordinal: 0,
+                        arguments_json: r#"{"reason":"design first"}"#.to_string(),
+                        provider_metadata_json: None,
+                    },
+                    ConfirmedToolCall {
+                        call_id: "c_read_after".to_string(),
+                        name: "read".to_string(),
+                        ordinal: 1,
+                        arguments_json: r#"{"path":"a.rs"}"#.to_string(),
+                        provider_metadata_json: None,
+                    },
+                    ConfirmedToolCall {
+                        call_id: "c_read_after_2".to_string(),
+                        name: "read".to_string(),
+                        ordinal: 2,
+                        arguments_json: r#"{"path":"b.rs"}"#.to_string(),
+                        provider_metadata_json: None,
+                    },
+                ];
+                if let Some(tx) = confirm_tx {
+                    for call in &calls {
+                        let _ = tx.send(vec![call.clone()]).await;
+                    }
+                }
+                let mut deltas = Vec::new();
+                for call in calls {
+                    deltas.push(ChatDelta::ToolInputStarted {
+                        call_id: call.call_id.clone(),
+                        name: call.name,
+                        ordinal: call.ordinal,
+                    });
+                    deltas.push(ChatDelta::ToolInputEnded {
+                        call_id: call.call_id,
+                        arguments_json: call.arguments_json,
+                        provider_metadata_json: None,
+                    });
+                }
+                deltas.push(ChatDelta::ResponseFinished {
+                    stop: ModelStepStop::ToolCalls,
+                });
+                deltas.push(ChatDelta::Finished {
+                    reason: StopReason::Complete,
+                });
+                StreamOutcome {
+                    deltas,
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        }
+    };
+
+    let fixture = Fixture::new("p0-1-enter-plan");
+    let summary = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_agent_turn_streaming_with_cap(
+            context(fixture.path()),
+            host.clone(),
+            executor,
+            stream_one,
+            cancel,
+            1,
+        ),
+    )
+    .await
+    .expect("enter_plan with cap=1 must not deadlock");
+
+    assert!(matches!(summary.outcome, TurnOutcome::Complete));
+    assert_eq!(
+        exec_counts.lock().expect("lock").len(),
+        0,
+        "read calls queued behind enter_plan must not execute"
+    );
+    let traces = host.trace();
+    assert!(
+        traces
+            .iter()
+            .any(|t| matches!(t, HostTrace::Finish(id, true) if id == "c_read_after")),
+        "queued read after enter_plan must be recorded cancelled via cancel_unstarted: {traces:?}"
+    );
+}
+
+#[tokio::test]
+async fn review_s7_cancel_mid_stream_stops_new_dispatch_and_settles_cleanly() {
+    let host = RecordingHost::new();
+    let executor = BarrierExecutor::new();
+    let started_a = executor.watch_start("c_a");
+    let release_a = executor.gate("c_a");
+    let exec_counts = Arc::clone(&executor.exec_counts);
+    let release_frame2 = Arc::new(Notify::new());
+
+    let (cancel_tx, cancel) = watch::channel(false);
+    let stream_one = {
+        let release_frame2 = Arc::clone(&release_frame2);
+        move |_req: ChatRequest,
+              _cancel: watch::Receiver<bool>,
+              confirm_tx: Option<ConfirmedToolSender>| {
+            let release_frame2 = Arc::clone(&release_frame2);
+            async move {
+                if let Some(tx) = confirm_tx.as_ref() {
+                    let _ = tx
+                        .send(vec![ConfirmedToolCall {
+                            call_id: "c_a".to_string(),
+                            name: "read".to_string(),
+                            ordinal: 0,
+                            arguments_json: r#"{"path":"a"}"#.to_string(),
+                            provider_metadata_json: None,
+                        }])
+                        .await;
+                }
+                release_frame2.notified().await;
+                if let Some(tx) = confirm_tx.as_ref() {
+                    let _ = tx
+                        .send(vec![ConfirmedToolCall {
+                            call_id: "c_b".to_string(),
+                            name: "read".to_string(),
+                            ordinal: 1,
+                            arguments_json: r#"{"path":"b"}"#.to_string(),
+                            provider_metadata_json: None,
+                        }])
+                        .await;
+                }
+                StreamOutcome {
+                    deltas: vec![ChatDelta::Finished {
+                        reason: StopReason::Cancelled,
+                    }],
+                    stop: StopReason::Cancelled,
+                    metrics: Default::default(),
+                }
+            }
+        }
+    };
+
+    let driver = tokio::spawn({
+        let started_a = Arc::clone(&started_a);
+        let release_a = Arc::clone(&release_a);
+        let release_frame2 = Arc::clone(&release_frame2);
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), started_a.notified())
+                .await
+                .expect("c_a must start");
+            let _ = cancel_tx.send(true);
+            release_a.notify_one();
+            release_frame2.notify_one();
+        }
+    });
+
+    let fixture = Fixture::new("s7-cancel");
+    let summary = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_agent_turn_streaming(
+            context(fixture.path()),
+            host.clone(),
+            executor,
+            stream_one,
+            cancel,
+        ),
+    )
+    .await
+    .expect("cancel mid-stream must not deadlock");
+    driver.await.expect("driver");
+
+    assert!(matches!(summary.outcome, TurnOutcome::Interrupted));
+    assert_eq!(
+        exec_counts.lock().expect("lock").get("c_a").copied(),
+        Some(1)
+    );
+    assert_eq!(
+        exec_counts.lock().expect("lock").get("c_b").copied(),
+        None,
+        "c_b arriving after cancel must not execute"
+    );
+}
+
+#[tokio::test]
+async fn review_p2_7_out_of_order_ordinal_waits_for_earlier_ordinal() {
+    let host = RecordingHost::new();
+    let executor = BarrierExecutor::new();
+    let started_0 = executor.watch_start("c_0");
+    let started_1 = executor.watch_start("c_1");
+    let exec_counts = Arc::clone(&executor.exec_counts);
+    let release_0 = Arc::new(Notify::new());
+
+    let (_cancel_tx, cancel) = watch::channel(false);
+    let step_idx = Arc::new(AtomicUsize::new(0));
+    let stream_one = {
+        let step_idx = Arc::clone(&step_idx);
+        let release_0 = Arc::clone(&release_0);
+        move |_req: ChatRequest,
+              _cancel: watch::Receiver<bool>,
+              confirm_tx: Option<ConfirmedToolSender>| {
+            let idx = step_idx.fetch_add(1, Ordering::SeqCst);
+            let release_0 = Arc::clone(&release_0);
+            async move {
+                if idx > 0 {
+                    return StreamOutcome {
+                        deltas: vec![
+                            ChatDelta::Part(PartDelta {
+                                kind: PartKind::Text,
+                                text: "done".to_string(),
+                                metadata: None,
+                            }),
+                            ChatDelta::ResponseFinished {
+                                stop: ModelStepStop::Final,
+                            },
+                            ChatDelta::Finished {
+                                reason: StopReason::Complete,
+                            },
+                        ],
+                        stop: StopReason::Complete,
+                        metrics: Default::default(),
+                    };
+                }
+                // 先确认 ordinal=1，暂不发 ordinal=0。
+                if let Some(tx) = confirm_tx.as_ref() {
+                    let _ = tx
+                        .send(vec![ConfirmedToolCall {
+                            call_id: "c_1".to_string(),
+                            name: "read".to_string(),
+                            ordinal: 1,
+                            arguments_json: r#"{"path":"b"}"#.to_string(),
+                            provider_metadata_json: None,
+                        }])
+                        .await;
+                }
+                release_0.notified().await;
+                if let Some(tx) = confirm_tx.as_ref() {
+                    let _ = tx
+                        .send(vec![ConfirmedToolCall {
+                            call_id: "c_0".to_string(),
+                            name: "read".to_string(),
+                            ordinal: 0,
+                            arguments_json: r#"{"path":"a"}"#.to_string(),
+                            provider_metadata_json: None,
+                        }])
+                        .await;
+                }
+                StreamOutcome {
+                    deltas: vec![
+                        ChatDelta::ToolInputStarted {
+                            call_id: "c_0".to_string(),
+                            name: "read".to_string(),
+                            ordinal: 0,
+                        },
+                        ChatDelta::ToolInputEnded {
+                            call_id: "c_0".to_string(),
+                            arguments_json: r#"{"path":"a"}"#.to_string(),
+                            provider_metadata_json: None,
+                        },
+                        ChatDelta::ToolInputStarted {
+                            call_id: "c_1".to_string(),
+                            name: "read".to_string(),
+                            ordinal: 1,
+                        },
+                        ChatDelta::ToolInputEnded {
+                            call_id: "c_1".to_string(),
+                            arguments_json: r#"{"path":"b"}"#.to_string(),
+                            provider_metadata_json: None,
+                        },
+                        ChatDelta::ResponseFinished {
+                            stop: ModelStepStop::ToolCalls,
+                        },
+                        ChatDelta::Finished {
+                            reason: StopReason::Complete,
+                        },
+                    ],
+                    stop: StopReason::Complete,
+                    metrics: Default::default(),
+                }
+            }
+        }
+    };
+
+    let driver = tokio::spawn({
+        let started_0 = Arc::clone(&started_0);
+        let started_1 = Arc::clone(&started_1);
+        let release_0 = Arc::clone(&release_0);
+        async move {
+            // 在 ordinal=0 尚未确认前，ordinal=1 不得提前启动。
+            let early = tokio::time::timeout(Duration::from_millis(80), started_1.notified()).await;
+            assert!(
+                early.is_err(),
+                "ordinal=1 must wait while ordinal=0 is unconfirmed"
+            );
+            release_0.notify_one();
+            tokio::time::timeout(Duration::from_secs(5), started_0.notified())
+                .await
+                .expect("ordinal=0 must start once confirmed");
+            tokio::time::timeout(Duration::from_secs(5), started_1.notified())
+                .await
+                .expect("ordinal=1 must start after ordinal=0");
+        }
+    });
+
+    let fixture = Fixture::new("p2-7-ordinal");
+    let summary = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_agent_turn_streaming(
+            context(fixture.path()),
+            host.clone(),
+            executor,
+            stream_one,
+            cancel,
+        ),
+    )
+    .await
+    .expect("out-of-order ordinal must not deadlock");
+    driver.await.expect("driver");
+
+    assert!(matches!(summary.outcome, TurnOutcome::Complete));
+    assert_eq!(
+        exec_counts.lock().expect("lock").get("c_0").copied(),
+        Some(1)
+    );
+    assert_eq!(
+        exec_counts.lock().expect("lock").get("c_1").copied(),
+        Some(1)
+    );
 }

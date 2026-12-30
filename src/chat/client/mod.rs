@@ -762,6 +762,7 @@ async fn stream_once_inner(
     let mut decoder = transport::decoder_for(transport_kind, transport::next_response_seq());
     let mut total_text = 0_usize;
     let mut confirmed_any_tool = false;
+    let mut active_confirm_tx = confirm_tx;
     use tokio_stream::StreamExt;
     loop {
         let chunk = tokio::select! {
@@ -872,7 +873,7 @@ async fn stream_once_inner(
                 Ok(confirmed) => {
                     if !confirmed.is_empty() && built.tools_requested {
                         confirmed_any_tool = true;
-                        if let Some(tx) = confirm_tx {
+                        if let Some(tx) = active_confirm_tx {
                             // 有界通道背压等待独立于上游空闲超时，且随时响应取消。
                             tokio::select! {
                                 biased;
@@ -894,7 +895,14 @@ async fn stream_once_inner(
                                     );
                                 }
                                 send_res = tx.send(confirmed) => {
-                                    let _ = send_res;
+                                    if send_res.is_err() {
+                                        tracing::debug!(
+                                            target: "lx::agent::request",
+                                            request_id,
+                                            "confirmed tool receiver dropped; stop forwarding confirmations while finishing stream"
+                                        );
+                                        active_confirm_tx = None;
+                                    }
                                 }
                             }
                         }
@@ -963,7 +971,7 @@ async fn stream_once_inner(
             Ok(confirmed) => {
                 if !confirmed.is_empty() && built.tools_requested {
                     confirmed_any_tool = true;
-                    if let Some(tx) = confirm_tx {
+                    if let Some(tx) = active_confirm_tx {
                         tokio::select! {
                             biased;
                             _ = wait_cancel(cancel) => {
@@ -984,7 +992,13 @@ async fn stream_once_inner(
                                 );
                             }
                             send_res = tx.send(confirmed) => {
-                                let _ = send_res;
+                                if send_res.is_err() {
+                                    tracing::debug!(
+                                        target: "lx::agent::request",
+                                        request_id,
+                                        "confirmed tool receiver dropped on EOF flush"
+                                    );
+                                }
                             }
                         }
                     }
