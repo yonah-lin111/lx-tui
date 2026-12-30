@@ -167,12 +167,9 @@ pub(super) fn start_stream(
                             Some(&pane_bound_docs),
                             false,
                         ) {
-                            Ok(snap) => (
-                                snap.mode,
-                                snap.epoch,
-                                pane_bound_docs,
-                                db_wm.pending_review,
-                            ),
+                            Ok(snap) => {
+                                (snap.mode, snap.epoch, pane_bound_docs, db_wm.pending_review)
+                            }
                             Err(err) => {
                                 tracing::warn!(
                                     %err,

@@ -136,7 +136,10 @@ async fn d1_d2_d3_a8_document_review_reuse_conflict_and_discussion_preservation(
     };
     assert_eq!(id1, "rev-v1");
     assert_eq!(files1, vec!["docs/feature/demo/design.md".to_string()]);
-    assert!(prop1.is_none(), "A8: 文档型提交不得在工具详情中携带被忽略的 proposal");
+    assert!(
+        prop1.is_none(),
+        "A8: 文档型提交不得在工具详情中携带被忽略的 proposal"
+    );
     assert!(matches!(
         state.pane_anywhere(pane).unwrap().lx.slash,
         Some(SlashPanel::BuildReview(_))
@@ -281,7 +284,10 @@ async fn d4_d5_d6_d9_k5_s5_needs_review_conditional_invalidation_and_transaction
             message: "my note".into(),
         },
     ));
-    assert_eq!(state.pane_anywhere(pane).unwrap().lx.work_mode, WorkMode::Plan);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.work_mode,
+        WorkMode::Plan
+    );
     assert_eq!(
         state.pane_anywhere(pane).unwrap().lx.input,
         "my note",
@@ -292,7 +298,8 @@ async fn d4_d5_d6_d9_k5_s5_needs_review_conditional_invalidation_and_transaction
     let elig = db.plan_build_eligibility(&sid, true).expect("elig");
     assert!(matches!(elig, PlanBuildEligibility::NeedsReview { .. }));
     assert_eq!(
-        db.switch_plan_context_to_build(&sid, epoch, &bound).expect("ctx"),
+        db.switch_plan_context_to_build(&sid, epoch, &bound)
+            .expect("ctx"),
         SwitchToBuildOutcome::Stale,
         "D5: 需重审态绝不允许退回按讨论上下文执行"
     );
@@ -361,22 +368,29 @@ async fn d4_d5_d6_d9_k5_s5_needs_review_conditional_invalidation_and_transaction
         .lx
         .replace_input("keep draft");
     state.effects.clear();
-    assert!(crate::event::chat::work_mode::finalize_direct_build_from_plan(
-        &mut state,
-        &no_db,
-        pane,
-        &sid,
-        epoch,
-        &bound,
-        Some("frozen".into()),
-        None,
-        false,
-    ));
-    assert_eq!(state.pane_anywhere(pane).unwrap().lx.work_mode, WorkMode::Plan);
-    assert!(!state
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::BeginChatTurn { .. })));
+    assert!(
+        crate::event::chat::work_mode::finalize_direct_build_from_plan(
+            &mut state,
+            &no_db,
+            pane,
+            &sid,
+            epoch,
+            &bound,
+            Some("frozen".into()),
+            None,
+            false,
+        )
+    );
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.work_mode,
+        WorkMode::Plan
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::BeginChatTurn { .. }))
+    );
 
     // D9: 显式 Switch to Build only（带当前 pending v2）成功切 Build、保留草稿、清 D、不发新轮。
     state
@@ -397,10 +411,12 @@ async fn d4_d5_d6_d9_k5_s5_needs_review_conditional_invalidation_and_transaction
     assert_eq!(target.lx.work_mode, WorkMode::Build);
     assert_eq!(target.lx.input, "keep my draft");
     assert!(!db.session_work_mode(&sid).unwrap().plan_doc_review_started);
-    assert!(!state
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::BeginChatTurn { .. })));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::BeginChatTurn { .. }))
+    );
 }
 
 /// S6 + S7 + S8：切目录同事务失效/清绑定/单次递增 epoch 且保留 D；跨模式撤销重算目标段 D；
@@ -486,7 +502,10 @@ fn s6_s7_s8_cwd_switch_rewind_and_fork_preserve_doc_review_invariants() {
     let forked = db.fork_chat_session(ws, &sid, None).unwrap();
     let fork_wm = db.session_work_mode(&forked.session_id).unwrap();
     assert_eq!(fork_wm.mode, WorkMode::Plan);
-    assert!(!fork_wm.plan_doc_review_started, "S8: fork 新会话 D 必须为 0");
+    assert!(
+        !fork_wm.plan_doc_review_started,
+        "S8: fork 新会话 D 必须为 0"
+    );
     assert!(
         db.session_work_mode(&sid).unwrap().plan_doc_review_started,
         "S8: fork 不得修改源会话"
@@ -509,7 +528,9 @@ fn s6_s7_s8_cwd_switch_rewind_and_fork_preserve_doc_review_invariants() {
     .unwrap();
     db.set_session_work_mode(&sid, WorkMode::Build, None, true)
         .unwrap();
-    let t2 = db.begin_turn(ws, Some(&sid), "build turn 2", &model).unwrap();
+    let t2 = db
+        .begin_turn(ws, Some(&sid), "build turn 2", &model)
+        .unwrap();
     db.finish(
         ws,
         &t2.assistant_message_id,
@@ -523,7 +544,9 @@ fn s6_s7_s8_cwd_switch_rewind_and_fork_preserve_doc_review_invariants() {
     db.set_session_work_mode(&sid, WorkMode::Plan, None, true)
         .unwrap();
     assert!(!db.session_work_mode(&sid).unwrap().plan_doc_review_started);
-    let t3 = db.begin_turn(ws, Some(&sid), "plan2 turn 3", &model).unwrap();
+    let t3 = db
+        .begin_turn(ws, Some(&sid), "plan2 turn 3", &model)
+        .unwrap();
     db.finish(
         ws,
         &t3.assistant_message_id,

@@ -1257,10 +1257,11 @@ async fn a1_a2_a3_a5_plan_mode_blocks_detail_followups_late_effects_and_undelive
     {
         let target = state.pane_mut_anywhere(key.pane).expect("pane");
         target.lx.work_mode = WorkMode::Plan;
-        let mut page = crate::app::state::TaskPage::default();
-        page.tab = crate::app::state::TaskTab::Agents;
-        page.agent_edit = Some(agent_id.clone());
-        target.lx.task = Some(page);
+        target.lx.task = Some(crate::app::state::TaskPage {
+            tab: crate::app::state::TaskTab::Agents,
+            agent_edit: Some(agent_id.clone()),
+            ..Default::default()
+        });
         target
             .lx
             .agents
@@ -1272,10 +1273,10 @@ async fn a1_a2_a3_a5_plan_mode_blocks_detail_followups_late_effects_and_undelive
     let hist_before = state.agent_detail_history.len();
     crate::app::update::apply_lx_input(&mut state, crate::app::actions::LxInput::Enter);
     assert!(
-        !state
-            .effects
-            .iter()
-            .any(|e| matches!(e, Effect::SteerSubagent { .. } | Effect::SendSubagentUserInput { .. })),
+        !state.effects.iter().any(|e| matches!(
+            e,
+            Effect::SteerSubagent { .. } | Effect::SendSubagentUserInput { .. }
+        )),
         "A2: Plan 模式下详情页不得发射 SteerSubagent 或 SendSubagentUserInput"
     );
     assert_eq!(state.agent_detail_history.len(), hist_before);
@@ -1414,7 +1415,12 @@ fn a6_a7_plan_reference_blocks_and_exec_plan_summary_match_capabilities() {
 
     let sub_cfg = crate::config::subagents::SubagentsSection::default();
     let runs = vec![
-        mention_run("agent-exp-run", Some("Curie"), AgentRole::Explorer, "running"),
+        mention_run(
+            "agent-exp-run",
+            Some("Curie"),
+            AgentRole::Explorer,
+            "running",
+        ),
         mention_run(
             "agent-exec-done",
             Some("Turing"),
@@ -1443,7 +1449,11 @@ fn a6_a7_plan_reference_blocks_and_exec_plan_summary_match_capabilities() {
             assert!(!guidance.contains("resume_agent"), "{guidance}");
             assert!(!guidance.contains("wait_agent"), "{guidance}");
             assert!(!guidance.contains("list_agents"), "{guidance}");
-            assert_eq!(guidance.contains("`explorer`"), expect_explorer_hint, "{guidance}");
+            assert_eq!(
+                guidance.contains("`explorer`"),
+                expect_explorer_hint,
+                "{guidance}"
+            );
         }
     }
 
@@ -1459,7 +1469,10 @@ fn a6_a7_plan_reference_blocks_and_exec_plan_summary_match_capabilities() {
     let exp_guidance = role_blocks_on[0].split("guidance:").nth(1).unwrap();
     assert!(exp_guidance.contains("spawn_agent"), "{exp_guidance}");
     let exec_guidance = role_blocks_on[1].split("guidance:").nth(1).unwrap();
-    assert!(exec_guidance.contains("disabled in Plan mode"), "{exec_guidance}");
+    assert!(
+        exec_guidance.contains("disabled in Plan mode"),
+        "{exec_guidance}"
+    );
 
     let role_blocks_off = subagent_reference_blocks_for_mode(
         "check @[refer-subagent](explorer)",

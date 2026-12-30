@@ -123,9 +123,11 @@ fn u1_u11_u12_build_approved_renders_two_blocks_and_invalidates_persistent_pane_
 
     let mut lx = Lx::new();
     lx.chat.messages.push(msg);
-    lx.chat
-        .messages
-        .push(assistant_message("msg-asst-1", "Working on phase 1...", "streaming"));
+    lx.chat.messages.push(assistant_message(
+        "msg-asst-1",
+        "Working on phase 1...",
+        "streaming",
+    ));
 
     let area = Rect::new(0, 0, 84, 30);
     let mut cache = PaneCache::default();
@@ -142,12 +144,9 @@ fn u1_u11_u12_build_approved_renders_two_blocks_and_invalidates_persistent_pane_
             .iter()
             .any(|c| matches!(c.kind, CardKind::BuildApproved { ref message_id } if message_id == "msg-build-1")),
     );
-    assert!(
-        lay_collapsed
-            .cards
-            .iter()
-            .any(|c| matches!(c.kind, CardKind::UserAction { ref message_id } if message_id == "msg-build-1")),
-    );
+    assert!(lay_collapsed.cards.iter().any(
+        |c| matches!(c.kind, CardKind::UserAction { ref message_id } if message_id == "msg-build-1")
+    ),);
     let asst_start_collapsed = lay_collapsed.messages[1].start;
     let collapsed_lines = render_lines_with_cache(&lx, 84, 30, 0, &mut cache);
     let collapsed = collapsed_lines.join("\n");
@@ -236,9 +235,11 @@ fn u2_u3_u5_u13_u16_default_note_context_handoff_copy_sticky_rewind_and_plain_qu
 
     let mut lx = Lx::new();
     lx.chat.messages.push(msg);
-    lx.chat
-        .messages
-        .push(assistant_message("msg-asst-2", &"line\n".repeat(20), "complete"));
+    lx.chat.messages.push(assistant_message(
+        "msg-asst-2",
+        &"line\n".repeat(20),
+        "complete",
+    ));
 
     let area = Rect::new(0, 0, 80, 24);
     let mut cache = PaneCache::default();
@@ -280,9 +281,17 @@ fn u2_u3_u5_u13_u16_default_note_context_handoff_copy_sticky_rewind_and_plain_qu
     let mut grid = Grid::new(area);
     let _ = history::render(&mut grid, area, &lx, 0, &mut cache);
     let target_bg = crate::ui::style::chat_user_target_bg().bg;
-    assert_eq!(grid.cell(2, 0).style.bg, target_bg, "U13: 上方正文行应被撤销高亮");
+    assert_eq!(
+        grid.cell(2, 0).style.bg,
+        target_bg,
+        "U13: 上方正文行应被撤销高亮"
+    );
     // 卡片起始行在 row 2（0=正文, 1=空行, 2=◆ Build approved）
-    assert_eq!(grid.cell(2, 2).style.bg, target_bg, "U13: 下方卡片行应与上方正文共同被撤销高亮");
+    assert_eq!(
+        grid.cell(2, 2).style.bg,
+        target_bg,
+        "U13: 下方卡片行应与上方正文共同被撤销高亮"
+    );
 
     // U16: 普通文本引用 `<build_approved>` 或缺少合法开场语绝不触发 Build 交接判定。
     let plain_quote = build_approved_message(

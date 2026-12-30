@@ -763,14 +763,13 @@ impl Database {
                 )
                 .optional()?;
             // 跨模式边界撤销前先取目标 Plan 段的进入 epoch 下界与首次离开该段的排他上界（design §4.6）。
-            let lower: i64 = transaction
-                .query_row(
-                    r#"SELECT COALESCE(MAX(epoch), 0)
+            let lower: i64 = transaction.query_row(
+                r#"SELECT COALESCE(MAX(epoch), 0)
                        FROM agent_work_mode_switch
                        WHERE session_id = ?1 AND sequence < ?2 AND to_mode = 'plan'"#,
-                    params![commit.session_id, target_sequence],
-                    |row| row.get(0),
-                )?;
+                params![commit.session_id, target_sequence],
+                |row| row.get(0),
+            )?;
             let upper_excl: Option<i64> = transaction
                 .query_row(
                     r#"SELECT MIN(epoch)

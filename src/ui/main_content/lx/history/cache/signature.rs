@@ -243,7 +243,9 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
         if message.is_build_approved() {
             hash.write_u8(1);
             hash.write_u8(u8::from(
-                source.chat.detail_is_expanded(&message.id, "build_approved"),
+                source
+                    .chat
+                    .detail_is_expanded(&message.id, "build_approved"),
             ));
         } else {
             hash.write_u8(0);

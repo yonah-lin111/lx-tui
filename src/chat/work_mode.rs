@@ -498,8 +498,8 @@ pub fn verify_bound_documents_detailed(
     })?;
     let mut out = Vec::with_capacity(relative_paths.len());
     for raw in relative_paths {
-        let norm = normalize_plan_doc_relative(raw)
-            .map_err(VerifyBoundDocsError::DocumentInvalid)?;
+        let norm =
+            normalize_plan_doc_relative(raw).map_err(VerifyBoundDocsError::DocumentInvalid)?;
         let full = root.join(&norm);
         let meta = std::fs::symlink_metadata(&full).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -847,7 +847,10 @@ fn has_valid_build_approved_open_tag(trimmed: &str) -> bool {
     let Some(rest) = trimmed.strip_prefix(BUILD_APPROVED_OPEN_TAG) else {
         return false;
     };
-    matches!(rest.as_bytes().first(), Some(b'>' | b' ' | b'\t' | b'\n' | b'\r'))
+    matches!(
+        rest.as_bytes().first(),
+        Some(b'>' | b' ' | b'\t' | b'\n' | b'\r')
+    )
 }
 
 fn has_known_build_approved_lead_in(inner: &str) -> bool {

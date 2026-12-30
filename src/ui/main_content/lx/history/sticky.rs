@@ -223,8 +223,8 @@ fn sticky_display(message: &crate::app::state::ChatMessageView) -> Option<Sticky
     let mut projected_chips: Vec<(Range<usize>, crate::app::paste::FoldedKind)> = Vec::new();
     if let Some(display) = message.build_approved_display() {
         has_text_part = true;
-        let visible =
-            display.display_note_or_default(crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE);
+        let visible = display
+            .display_note_or_default(crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE);
         let head: String = visible.trim().chars().take(SAMPLE_CHARS).collect();
         let projection = crate::app::paste::Projection::new(
             &head,

@@ -760,8 +760,8 @@ impl SessionCoordinator {
                 if work_mode_epoch < run.live.work_mode_epoch {
                     return;
                 }
-                let same_epoch_mode_conflict = work_mode_epoch == run.live.work_mode_epoch
-                    && run.live.work_mode != work_mode;
+                let same_epoch_mode_conflict =
+                    work_mode_epoch == run.live.work_mode_epoch && run.live.work_mode != work_mode;
                 let same_epoch_review_conflict = work_mode_epoch == run.live.work_mode_epoch
                     && match (
                         run.live.pending_build_review.as_ref(),
@@ -789,9 +789,7 @@ impl SessionCoordinator {
             if let Ok(db) = Database::open(&self.inner.db_path)
                 && let Ok(wm) = db.session_work_mode(session_id)
             {
-                let incoming_id = pending_build_review
-                    .as_ref()
-                    .map(|r| r.request_id.as_str());
+                let incoming_id = pending_build_review.as_ref().map(|r| r.request_id.as_str());
                 let db_id = wm.pending_review.as_ref().map(|r| r.request_id.as_str());
                 open_review_panel = open_review_panel && incoming_id == db_id && db_id.is_some();
                 work_mode = wm.mode;

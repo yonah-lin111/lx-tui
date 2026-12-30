@@ -462,35 +462,35 @@ fn commit_tool_move(
     );
     // `record_cwd_switch` 已在同一 DB 事务内失效 Plan 旧待审单、清相对绑定并推进一次 epoch；
     // 这里统一重读 DB 权威快照同步所有同会话窗格、Daemon 与本轮 `ModelContext`。
-    let work_mode_sync = if let Some(wm) = persistence.with_db(|db| db.session_work_mode(&key.session))
-    {
-        let snap = crate::chat::work_mode::ModeSnapshot {
-            mode: wm.mode,
-            epoch: wm.epoch,
+    let work_mode_sync =
+        if let Some(wm) = persistence.with_db(|db| db.session_work_mode(&key.session)) {
+            let snap = crate::chat::work_mode::ModeSnapshot {
+                mode: wm.mode,
+                epoch: wm.epoch,
+            };
+            update::work_mode::sync_work_mode_across_panes(
+                state,
+                &key.session,
+                snap,
+                Some(wm.bound_docs.clone()),
+                wm.pending_review.clone(),
+            );
+            update::work_mode::sync_plan_doc_review_started_across_panes(
+                state,
+                &key.session,
+                wm.plan_doc_review_started,
+            );
+            if wm.mode == crate::chat::work_mode::WorkMode::Plan {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                        session_id: key.session.clone(),
+                    });
+            }
+            Some((snap, wm.bound_docs))
+        } else {
+            None
         };
-        update::work_mode::sync_work_mode_across_panes(
-            state,
-            &key.session,
-            snap,
-            Some(wm.bound_docs.clone()),
-            wm.pending_review.clone(),
-        );
-        update::work_mode::sync_plan_doc_review_started_across_panes(
-            state,
-            &key.session,
-            wm.plan_doc_review_started,
-        );
-        if wm.mode == crate::chat::work_mode::WorkMode::Plan {
-            state
-                .effects
-                .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
-                    session_id: key.session.clone(),
-                });
-        }
-        Some((snap, wm.bound_docs))
-    } else {
-        None
-    };
     let rules = persistence
         .with_db(|db| db.sandbox_rules(&workspace, &key.session))
         .unwrap_or_default();

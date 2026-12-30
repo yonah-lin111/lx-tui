@@ -680,7 +680,8 @@ pub fn handle_rewind_finished(
                         );
                         // 截断对话后从 DB 重读权威工作模式/epoch/绑定/pending 与 `plan_doc_review_started`，
                         // 同步所有同会话窗格、关闭过期审批面板、清理挂起压缩回调并通知 Daemon（design §4.6 / S7）。
-                        if let Some(wm) = persistence.with_db(|db| db.session_work_mode(session_id)) {
+                        if let Some(wm) = persistence.with_db(|db| db.session_work_mode(session_id))
+                        {
                             crate::app::update::work_mode::sync_work_mode_across_panes(
                                 state,
                                 session_id,

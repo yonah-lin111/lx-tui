@@ -282,6 +282,7 @@ pub fn apply_build_command_with_note(
 /// - 已进入文档审批流程但当前无有效 pending -> 2 项需重审受限面板；
 /// - 无正式提案但存在对话消息或已绑定文档 -> 4 项 Plan 上下文切 Build 面板；
 /// - 真正空 Plan（0 消息且无绑定文档）-> 2 项退出空 Plan 面板。
+///
 /// 已有持久会话同时派发 `Effect::OpenBuildReviewPanel`，由事件层用 DB 权威资格对账刷新。
 fn open_build_panel_for_plan(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_anywhere(pane) else {
@@ -399,7 +400,10 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
                     pane,
                     session_id: sid,
                     epoch: work_mode_epoch,
-                    expected_pending_request_id: panel.request.as_ref().map(|r| r.request_id.clone()),
+                    expected_pending_request_id: panel
+                        .request
+                        .as_ref()
+                        .map(|r| r.request_id.clone()),
                 });
             } else {
                 if let Some(t) = state.pane_mut_anywhere(pane) {

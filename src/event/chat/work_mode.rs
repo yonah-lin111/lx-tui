@@ -154,7 +154,10 @@ pub(super) fn handle_open_build_review_panel(
                 snapshot.plan_doc_review_started,
             );
             if let Some(t) = state.pane_mut_anywhere(pane)
-                && matches!(t.lx.slash, Some(crate::app::state::SlashPanel::BuildReview(_)))
+                && matches!(
+                    t.lx.slash,
+                    Some(crate::app::state::SlashPanel::BuildReview(_))
+                )
             {
                 t.lx.slash = None;
             }
@@ -176,15 +179,13 @@ pub(super) fn handle_open_build_review_panel(
                 session_id,
                 snapshot.plan_doc_review_started,
             );
-            if snapshot.epoch != expected_epoch
-                || state.pane_anywhere(pane).is_none_or(|t| {
-                    !matches!(
-                        &t.lx.slash,
-                        Some(crate::app::state::SlashPanel::BuildReview(p))
-                            if p.request.as_ref().map(|r| &r.request_id) == Some(&request.request_id)
-                    )
-                })
-            {
+            if snapshot.epoch != expected_epoch || state.pane_anywhere(pane).is_none_or(|t| {
+                !matches!(
+                    &t.lx.slash,
+                    Some(crate::app::state::SlashPanel::BuildReview(p))
+                        if p.request.as_ref().map(|r| &r.request_id) == Some(&request.request_id)
+                )
+            }) {
                 update::work_mode::open_build_review_panel(state, pane, request);
             } else if let Some(t) = state.pane_mut_anywhere(pane) {
                 t.lx.dismissed_build_review_id = None;
@@ -259,7 +260,10 @@ pub(super) fn handle_open_build_review_panel(
         Err(err) => {
             tracing::warn!(%err, session_id, "plan_build_eligibility failed");
             if let Some(t) = state.pane_mut_anywhere(pane)
-                && matches!(t.lx.slash, Some(crate::app::state::SlashPanel::BuildReview(_)))
+                && matches!(
+                    t.lx.slash,
+                    Some(crate::app::state::SlashPanel::BuildReview(_))
+                )
             {
                 t.lx.slash = None;
             }
@@ -1441,9 +1445,7 @@ pub(super) fn handle_request_build(
         update::work_mode::open_build_review_panel(state, key.pane, effective_req.clone());
     }
     let (resolved_files, resolved_proposal) = match &effective_req.body {
-        ReviewBody::Documents { files } => {
-            (files.iter().map(|f| f.path.clone()).collect(), None)
-        }
+        ReviewBody::Documents { files } => (files.iter().map(|f| f.path.clone()).collect(), None),
         ReviewBody::Proposal { text } => (Vec::new(), Some(text.clone())),
     };
     let short_ver = &effective_req.content_version[..effective_req.content_version.len().min(8)];

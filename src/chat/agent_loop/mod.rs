@@ -1497,47 +1497,42 @@ where
                     match crate::chat::work_mode::parse_request_build_args(&call.arguments_json) {
                         Err(msg) => ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
                             .into_result(Vec::new()),
-                        Ok(args) => {
-                            match host.request_build(call.call_id.clone(), args).await {
-                                Ok(RequestBuildOutcome::Submitted {
-                                    content_version,
+                        Ok(args) => match host.request_build(call.call_id.clone(), args).await {
+                            Ok(RequestBuildOutcome::Submitted {
+                                content_version,
+                                summary,
+                                title,
+                                files,
+                                proposal,
+                                ..
+                            }) => {
+                                work_mode_end_turn = true;
+                                ToolExecutionResult::WorkMode {
+                                    action: crate::chat::work_mode::REQUEST_BUILD_TOOL,
                                     summary,
-                                    title,
-                                    files,
-                                    proposal,
-                                    ..
-                                }) => {
-                                    work_mode_end_turn = true;
-                                    ToolExecutionResult::WorkMode {
-                                        action: crate::chat::work_mode::REQUEST_BUILD_TOOL,
-                                        summary,
-                                        detail:
-                                            crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
-                                                title,
-                                                files,
-                                                proposal,
-                                                content_version: Some(content_version),
-                                            },
-                                    }
-                                }
-                                Ok(RequestBuildOutcome::Rejected { reason }) => {
-                                    ToolFailure::new(ToolErrorCode::InvalidArguments, reason)
-                                        .into_result(Vec::new())
-                                }
-                                Err(HostError::Cancelled) => {
-                                    let _ = host
-                                        .finish_tool(ticket, ToolOutcome::Cancelled, None)
-                                        .await;
-                                    cancel_unstarted(&mut host, remaining.map(|item| item.call))
-                                        .await;
-                                    return interrupted_turn(usage, billing, throughput);
-                                }
-                                Err(HostError::Failed { code }) => {
-                                    ToolFailure::new(ToolErrorCode::Io, code)
-                                        .into_result(Vec::new())
+                                    detail:
+                                        crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
+                                            title,
+                                            files,
+                                            proposal,
+                                            content_version: Some(content_version),
+                                        },
                                 }
                             }
-                        }
+                            Ok(RequestBuildOutcome::Rejected { reason }) => {
+                                ToolFailure::new(ToolErrorCode::InvalidArguments, reason)
+                                    .into_result(Vec::new())
+                            }
+                            Err(HostError::Cancelled) => {
+                                let _ =
+                                    host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                                return interrupted_turn(usage, billing, throughput);
+                            }
+                            Err(HostError::Failed { code }) => {
+                                ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                            }
+                        },
                     }
                 } else if call.name == "change_directory" {
                     match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {

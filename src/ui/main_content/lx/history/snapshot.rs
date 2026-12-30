@@ -815,7 +815,9 @@ impl Builder<'_> {
             let width = self.width;
             let user_expanded = source.chat.user_message_expanded(&message.id);
             let display_text = display
-                .display_note_or_default(crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE)
+                .display_note_or_default(
+                    crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE,
+                )
                 .trim_matches(['\r', '\n'])
                 .trim_end()
                 .to_string();
@@ -1241,14 +1243,16 @@ impl Builder<'_> {
         }
         if fold_hint.is_some() {
             let hint_offset = text_lines.len();
-            let hint_cols = fold_hint.as_deref().and_then(text_cols::line_cols).map(
-                |(start_col, end_col)| {
-                    (
-                        super::USER_INDENT.saturating_add(start_col).min(self.width),
-                        super::USER_INDENT.saturating_add(end_col).min(self.width),
-                    )
-                },
-            );
+            let hint_cols =
+                fold_hint
+                    .as_deref()
+                    .and_then(text_cols::line_cols)
+                    .map(|(start_col, end_col)| {
+                        (
+                            super::USER_INDENT.saturating_add(start_col).min(self.width),
+                            super::USER_INDENT.saturating_add(end_col).min(self.width),
+                        )
+                    });
             self.snapshot.cards.push(CardRegion {
                 kind: CardKind::UserMessage {
                     message_id: message.id.clone(),

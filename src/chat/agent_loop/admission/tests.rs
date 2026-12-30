@@ -573,7 +573,10 @@ fn plan_mode_admission_blocks_resume_agent_and_send_input_and_limits_spawn_to_ex
     assert!(
         check_tool_admission(
             &ctx_plan,
-            &call("spawn_agent", json!({"role": "explorer", "message": "audit"})),
+            &call(
+                "spawn_agent",
+                json!({"role": "explorer", "message": "audit"})
+            ),
             Some(&mcp)
         )
         .is_none()
@@ -581,7 +584,10 @@ fn plan_mode_admission_blocks_resume_agent_and_send_input_and_limits_spawn_to_ex
     assert!(matches!(
         check_tool_admission(
             &ctx_plan,
-            &call("spawn_agent", json!({"role": "executor", "message": "edit"})),
+            &call(
+                "spawn_agent",
+                json!({"role": "executor", "message": "edit"})
+            ),
             Some(&mcp)
         ),
         Some(ToolExecutionResult::Failed {
@@ -599,7 +605,10 @@ fn plan_mode_admission_blocks_resume_agent_and_send_input_and_limits_spawn_to_ex
     assert!(matches!(
         check_tool_admission(
             &ctx_no_spawn,
-            &call("spawn_agent", json!({"role": "explorer", "message": "audit"})),
+            &call(
+                "spawn_agent",
+                json!({"role": "explorer", "message": "audit"})
+            ),
             Some(&mcp)
         ),
         Some(ToolExecutionResult::Failed {

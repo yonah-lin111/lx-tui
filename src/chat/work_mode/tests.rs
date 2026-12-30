@@ -211,7 +211,10 @@ fn u14_u15_project_build_approved_display_handles_notes_default_and_ambiguous_se
     let no_note = build_approved_execution_prompt("P", &docs_body, "12345678", None, false);
     let d0 = project_build_approved_display(&no_note).expect("display");
     assert_eq!(d0.user_note, None);
-    assert_eq!(d0.display_note_or_default("Implement the plan."), "Implement the plan.");
+    assert_eq!(
+        d0.display_note_or_default("Implement the plan."),
+        "Implement the plan."
+    );
 
     // 2. U14: 用户手写 `Implement the plan.` -> user_note=Some("Implement the plan.")，与无附言来源区分！
     let hand_written = build_approved_execution_prompt(
@@ -398,8 +401,13 @@ fn render_plan_review_superseded_context_wraps_system_tag() {
     assert!(plan_ctx.contains("update_plan"));
     assert!(plan_ctx.contains("disabled in Plan mode"));
     assert!(plan_ctx.contains("User messages do not authorize Build."));
-    assert!(plan_ctx.contains("Discuss submitted documents without resubmitting an unchanged version."));
-    assert!(plan_ctx.contains("After revising the documents, request a new review when the plan is ready."));
+    assert!(
+        plan_ctx.contains("Discuss submitted documents without resubmitting an unchanged version.")
+    );
+    assert!(
+        plan_ctx
+            .contains("After revising the documents, request a new review when the plan is ready.")
+    );
     assert!(plan_ctx.contains("Do not resume or send input to existing subagents in Plan mode."));
     assert!(plan_ctx.contains(
         "Plan mode disables `exec_command` and `write_stdin`, even for read-only commands."

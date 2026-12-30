@@ -85,19 +85,15 @@ pub(super) fn handle_change_directory(
                 }));
                 return None;
             }
-            let work_mode_sync = ctx
-                .db
-                .session_work_mode(ctx.session_id)
-                .ok()
-                .map(|wm| {
-                    (
-                        crate::chat::work_mode::ModeSnapshot {
-                            mode: wm.mode,
-                            epoch: wm.epoch,
-                        },
-                        wm.bound_docs,
-                    )
-                });
+            let work_mode_sync = ctx.db.session_work_mode(ctx.session_id).ok().map(|wm| {
+                (
+                    crate::chat::work_mode::ModeSnapshot {
+                        mode: wm.mode,
+                        epoch: wm.epoch,
+                    },
+                    wm.bound_docs,
+                )
+            });
             let sandbox_plan = exec_sandbox_plan(ctx.db, ctx.workspace, ctx.session_id, &target);
             let next_cwd = target.clone();
             let _ = reply.send(Ok(ChangeDirectoryHostOutcome::Moved {

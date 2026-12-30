@@ -69,7 +69,7 @@ async fn r1_s1_fresh_plan_first_turn_syncs_epoch_and_allows_direct_request_build
         };
 
         // 2. 启动首轮流：必须把首次写 Plan 递增后的 epoch 同步回窗格。
-        let started = pump_chat_streams(&mut state, &mut streams, &ev_tx, &mut persistence);
+        let started = pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
         assert!(started, "start_stream 必须启动首轮流");
         let _ = streams.cancels.remove(&key);
 
@@ -117,12 +117,7 @@ async fn r1_s1_fresh_plan_first_turn_syncs_epoch_and_allows_direct_request_build
         assert!(pending.is_some(), "DB 必须存在首轮创建的 pending_review");
 
         // 4. 结束首轮后重载会话，仍保持 Plan 与一致 epoch。
-        state
-            .pane_mut_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .request = RequestState::Idle;
+        state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Idle;
         assert!(persistence.load_chat_session_into_pane(
             &mut state,
             pane,
@@ -163,7 +158,7 @@ async fn s1_fresh_plan_with_drifted_initial_epoch_syncs_before_request_build() {
             &mut state,
             &mut streams,
             &ev_tx,
-            &mut persistence
+            &persistence
         ));
         let _ = streams.cancels.remove(&key);
 
@@ -261,7 +256,7 @@ async fn r2_s2_existing_session_plan_preserves_state_and_never_clobbers_db_build
         &mut state,
         &mut streams,
         &ev_tx,
-        &mut persistence
+        &persistence
     ));
     let db_after_q1 = persistence
         .database()
@@ -291,7 +286,7 @@ async fn r2_s2_existing_session_plan_preserves_state_and_never_clobbers_db_build
     streams.cancels.clear();
     assert!(crate::app::update::try_send(&mut state, pane));
     persistence.pump(&mut state);
-    let _ = pump_chat_streams(&mut state, &mut streams, &ev_tx, &mut persistence);
+    let _ = pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
 
     let db_after_stale = persistence
         .database()

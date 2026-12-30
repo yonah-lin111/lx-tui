@@ -364,11 +364,12 @@ impl DaemonBridge {
                             (mode, p.lx.sandbox_allow_all, cwd, p.lx.work_mode)
                         })
                     else {
-                        let _ = sender.send(AppEvent::Daemon(DaemonClientEvent::TurnSubmitFailed {
-                            pane,
-                            local_generation: generation,
-                            error: "source pane unavailable or session binding changed".into(),
-                        }));
+                        let _ =
+                            sender.send(AppEvent::Daemon(DaemonClientEvent::TurnSubmitFailed {
+                                pane,
+                                local_generation: generation,
+                                error: "source pane unavailable or session binding changed".into(),
+                            }));
                         changed = true;
                         continue;
                     };

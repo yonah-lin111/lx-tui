@@ -1083,7 +1083,11 @@ fn shift_tab_switches_modes_opens_qa_four_option_panel_and_confirms_active_item(
 
     // 4. 再次 Shift+Tab 打开面板，显式方向键选中 BuildFromPlanContext 后按 Enter 才切 Build 并发送带附言的 <build_approved>。
     apply_lx_input(&mut state, LxInput::PrevStep);
-    select_build_option(&mut state, pane, BuildReviewOptionKind::BuildFromPlanContext);
+    select_build_option(
+        &mut state,
+        pane,
+        BuildReviewOptionKind::BuildFromPlanContext,
+    );
     state.effects.clear();
     apply_lx_input(&mut state, LxInput::Enter);
     let target = state.pane_anywhere(pane).expect("pane");

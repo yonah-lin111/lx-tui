@@ -533,7 +533,9 @@ impl ChatMessageView {
     pub fn user_visible_text(&self) -> String {
         if let Some(display) = self.build_approved_display() {
             display
-                .display_note_or_default(crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE)
+                .display_note_or_default(
+                    crate::ui::text::work_mode::LX_BUILD_DEFAULT_IMPLEMENT_NOTE,
+                )
                 .to_string()
         } else {
             self.text()
