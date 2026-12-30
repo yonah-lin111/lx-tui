@@ -504,6 +504,8 @@ const I18N_ZH = {
   '{rate} of input': '占输入 {rate}',
   '{rate} of total': '占总数 {rate}',
   '{today} today · {overdue} overdue': '今日 {today} · 逾期 {overdue}',
+  'Spend ({range})': '花费（{range}）',
+  '{open} open in {range}': '{range}内 {open} 项未完成',
 
   // ===== Settings 通用、命令、粘贴、待办类型、模型与快捷连接动态文案 =====
   'Saved': '已保存',

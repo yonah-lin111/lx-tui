@@ -73,6 +73,11 @@
             </div>
           </div>
           <div class="home-hero-right">
+            <div class="range-group" role="group" aria-label="Time range" data-i18n-aria>
+              <button type="button" class="range-btn active" data-home-range="today" aria-pressed="true" data-i18n>Today</button>
+              <button type="button" class="range-btn" data-home-range="7d" aria-pressed="false" data-i18n>7d</button>
+              <button type="button" class="range-btn" data-home-range="30d" aria-pressed="false" data-i18n>30d</button>
+            </div>
             <span class="home-updated home-mono">
               <span id="home-last-updated">Loading…</span>
               <span id="home-status-spinner" class="status-spinner" aria-hidden="true"></span>
@@ -84,11 +89,7 @@
         <section class="home-kpis" aria-label="Key metrics" data-i18n-aria>
           <article class="home-card home-kpi">
             <div class="home-kpi-top">
-              <span class="home-eyebrow" data-i18n>Spend</span>
-              <div class="range-group" role="group" aria-label="Usage window" data-i18n-aria>
-                <button type="button" class="range-btn active" data-home-usage-range="7d" aria-pressed="true" data-i18n>7d</button>
-                <button type="button" class="range-btn" data-home-usage-range="30d" aria-pressed="false" data-i18n>30d</button>
-              </div>
+              <span id="home-usage-spend-label" class="home-eyebrow">Spend (Today)</span>
             </div>
             <div id="home-usage-cost" class="home-kpi-val home-mono">--</div>
             <div id="home-usage-requests" class="home-kpi-sub home-mono">--</div>
@@ -96,7 +97,7 @@
 
           <article class="home-card home-kpi">
             <div class="home-kpi-top">
-              <span id="home-usage-tokens-label" class="home-eyebrow">Tokens (7d)</span>
+              <span id="home-usage-tokens-label" class="home-eyebrow">Tokens (Today)</span>
             </div>
             <div id="home-usage-tokens" class="home-kpi-val home-mono">--</div>
             <div id="home-usage-model" class="home-kpi-sub home-mono" title="">--</div>
@@ -114,7 +115,7 @@
 
           <article class="home-card home-kpi">
             <div class="home-kpi-top">
-              <span id="home-todo-completion-label" class="home-eyebrow">Todo Completion (7d)</span>
+              <span id="home-todo-completion-label" class="home-eyebrow">Todo Completion (Today)</span>
               <span id="home-todo-pct" class="home-kpi-pct home-mono">--</span>
             </div>
             <div class="home-kpi-val home-mono">

@@ -6,7 +6,7 @@
 // todo.js（todoFocusFromHome）与 home_charts.js。
 
 const homeState = {
-  usageRange: '7d',
+  range: 'today',
   heatmapMetric: 'tokens',
   initialRendered: false,
   requestSeq: 0,
@@ -88,10 +88,17 @@ function homeSetError(message) {
   el.classList.toggle('hidden', !message);
 }
 
+function homeRangeLabel(range) {
+  if (range === 'today') { return t('Today'); }
+  if (range === '30d') { return t('30d'); }
+  return t('7d');
+}
+
 function homeRefreshStaticLabels() {
-  const rangeKey = homeState.usageRange || '7d';
-  homeSetText('home-usage-tokens-label', tf('Tokens ({range})', {range: t(rangeKey)}));
-  homeSetText('home-todo-completion-label', tf('Todo Completion ({range})', {range: t('7d')}));
+  const rangeLabel = homeRangeLabel(homeState.range || 'today');
+  homeSetText('home-usage-spend-label', tf('Spend ({range})', {range: rangeLabel}));
+  homeSetText('home-usage-tokens-label', tf('Tokens ({range})', {range: rangeLabel}));
+  homeSetText('home-todo-completion-label', tf('Todo Completion ({range})', {range: rangeLabel}));
   const note = document.getElementById('home-heatmap-note');
   if (note) {
     note.textContent = t('Click any active day to inspect in Usage');
@@ -184,7 +191,9 @@ function homeRenderActivity(heatmap) {
 }
 
 function homeRenderUsage(usage) {
-  homeSetText('home-usage-tokens-label', tf('Tokens ({range})', {range: t(homeState.usageRange)}));
+  const rangeLabel = homeRangeLabel((usage && usage.range) || homeState.range || 'today');
+  homeSetText('home-usage-spend-label', tf('Spend ({range})', {range: rangeLabel}));
+  homeSetText('home-usage-tokens-label', tf('Tokens ({range})', {range: rangeLabel}));
   if (usage && usage.error) {
     homeSetText('home-usage-cost', '--');
     homeSetText('home-usage-tokens', '--');
@@ -214,7 +223,7 @@ function homeRenderUsage(usage) {
   }
 }
 
-function homeRenderTodoItem(item, today) {
+function homeRenderTodoItem(item, today, range) {
   const row = domEl('button', 'home-todo-row');
   row.type = 'button';
   row.title = item.text || '';
@@ -222,16 +231,22 @@ function homeRenderTodoItem(item, today) {
   row.appendChild(domEl('span', 'home-todo-priority ' + priority.toLowerCase(), priority));
   row.appendChild(domEl('span', 'home-todo-text', item.text || ''));
   const overdue = !!item.date && item.date < today;
-  const when = overdue ? t('overdue') : t('today');
-  row.appendChild(domEl('span', 'home-todo-when' + (overdue ? ' overdue' : ''), when));
+  const isToday = !item.date || item.date === today;
+  let when;
+  if (range === 'today') {
+    when = overdue ? t('overdue') : t('today');
+  } else {
+    when = isToday ? t('today') : String(item.date).slice(5);
+  }
+  const overdueClass = range === 'today' && overdue ? ' overdue' : '';
+  row.appendChild(domEl('span', 'home-todo-when' + overdueClass, when));
   row.addEventListener('click', () => homeOpenTodo(item));
   return row;
 }
 
 function homeRenderTodo(todo, fallbackDate) {
-  const rangeDays = todo && todo.rangeDays ? Number(todo.rangeDays) : 7;
-  const rangeKey = rangeDays + 'd';
-  const rangeText = t(rangeKey) !== rangeKey ? t(rangeKey) : tf('{days}d', {days: rangeDays});
+  const range = (todo && todo.range) || homeState.range || 'today';
+  const rangeText = homeRangeLabel(range);
   homeSetText(
     'home-todo-completion-label',
     tf('Todo Completion ({range})', {range: rangeText})
@@ -266,10 +281,18 @@ function homeRenderTodo(todo, fallbackDate) {
   homeSetText('home-todo-pct', rate + '%');
   if (progress) { progress.style.width = rate + '%'; }
   if (meta) {
-    meta.textContent = tf('{today} today · {overdue} overdue', {
-      today: Number(summary.todayOpen || 0),
-      overdue: overdue
-    });
+    if (range === 'today') {
+      meta.textContent = tf('{today} today · {overdue} overdue', {
+        today: Number(summary.todayOpen || 0),
+        overdue: overdue
+      });
+    } else {
+      const openCount = Number(summary.open || 0) + Number(summary.inProgress || 0);
+      meta.textContent = tf('{open} open in {range}', {
+        open: openCount,
+        range: rangeText
+      });
+    }
   }
 
   if (list) {
@@ -283,7 +306,7 @@ function homeRenderTodo(todo, fallbackDate) {
     } else {
       for (const item of items) {
         const li = document.createElement('li');
-        li.appendChild(homeRenderTodoItem(item, today));
+        li.appendChild(homeRenderTodoItem(item, today, range));
         list.appendChild(li);
       }
     }
@@ -410,7 +433,7 @@ async function loadHomeDashboard() {
   const reqId = ++homeState.requestSeq;
   homeSetStatus('loading');
   try {
-    const data = await apiGet('/api/home', {usageRange: homeState.usageRange});
+    const data = await apiGet('/api/home', {range: homeState.range});
     if (reqId !== homeState.requestSeq) { return; }
     homeState.data = data || {};
     homeRenderDashboard(homeState.data);
@@ -467,12 +490,13 @@ function initHomeView() {
     });
   }
 
-  for (const btn of document.querySelectorAll('#view-home [data-home-usage-range]')) {
+  for (const btn of document.querySelectorAll('#view-home [data-home-range]')) {
     btn.addEventListener('click', () => {
-      const next = btn.dataset.homeUsageRange === '30d' ? '30d' : '7d';
-      if (homeState.usageRange === next) { return; }
-      homeState.usageRange = next;
-      homeToggleSegment('#view-home [data-home-usage-range]', btn);
+      const raw = btn.dataset.homeRange;
+      const next = (raw === '7d' || raw === '30d') ? raw : 'today';
+      if (homeState.range === next) { return; }
+      homeState.range = next;
+      homeToggleSegment('#view-home [data-home-range]', btn);
       loadHomeDashboard();
     });
   }
