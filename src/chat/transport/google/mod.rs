@@ -430,6 +430,35 @@ fn is_function_response(part: &Value) -> bool {
     part.get("functionResponse").is_some_and(Value::is_object)
 }
 
+/// 已接受并登记的一次 Google `functionCall` 身份记录（按响应隔离）。
+#[derive(Debug, Clone)]
+struct RecordedCall {
+    candidate: usize,
+    frame_part: usize,
+    wire_id: Option<String>,
+    name: String,
+    args_value: Value,
+}
+
+/// 单帧校验通过后待原子提交的动作。
+enum StagedItem {
+    Part(PartDelta),
+    BackfillWireId {
+        recorded_index: usize,
+        wire_id: String,
+    },
+    NewFunctionCall {
+        candidate: usize,
+        frame_part: usize,
+        wire_id: Option<String>,
+        name: String,
+        args_value: Value,
+        arguments_json: String,
+        provider_metadata_json: Option<String>,
+    },
+    FinishResponse,
+}
+
 /// Gemini SSE 解码器：每帧是一个完整 JSON（非事件流），含 candidates parts。
 #[derive(Debug, Default)]
 pub struct Decoder {
@@ -438,10 +467,12 @@ pub struct Decoder {
     response_seq: u64,
     /// 跨帧工具缓冲（按内部 ordinal 去重；每响应独立实例）。
     calls: ToolCallBuffer,
-    /// `(candidate index, part index) -> 内部 ordinal`，保证同一 part 只有一条调用。
-    part_slots: Vec<(usize, usize, usize)>,
-    /// 已去重登记的 `(candidate, part, name, args)` 快照键。
-    seen: Vec<(usize, usize, String, String)>,
+    /// 本响应内已确认的 `functionCall` 身份台账（区分帧内位置、响应序号与合成 slot）。
+    recorded_calls: Vec<RecordedCall>,
+    /// 每个 candidate 下一个空闲合成 slot（单调递增，避免前置文本后跨帧复用到旧位置）。
+    next_free_slot: Vec<(usize, usize)>,
+    /// 同帧内出现重复 `functionCall.id` 的 `(candidate, wire_id)` 集合：后续帧不可仅凭该 ID 归属。
+    ambiguous_wire_ids: Vec<(usize, String)>,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
@@ -457,29 +488,49 @@ impl Decoder {
         }
     }
 
-    /// 取或创建 `(candidate, part)` 对应的内部 ordinal。
-    fn slot_of(&mut self, candidate: usize, part: usize) -> usize {
-        if let Some((_, _, ordinal)) = self
-            .part_slots
+    fn next_free_slot_for(&self, candidate: usize) -> usize {
+        self.next_free_slot
             .iter()
-            .find(|(c, p, _)| *c == candidate && *p == part)
-        {
-            return *ordinal;
-        }
-        let ordinal = self.part_slots.len();
-        self.part_slots.push((candidate, part, ordinal));
-        ordinal
+            .find(|(c, _)| *c == candidate)
+            .map(|(_, slot)| *slot)
+            .unwrap_or(0)
     }
 
-    /// 处理一个 `functionCall` part：去重后一次性发出 Started + Ended（携带可选 `thoughtSignature` 元数据）。
-    fn absorb_function_call(
-        &mut self,
+    fn set_next_free_slot(&mut self, candidate: usize, next_slot: usize) {
+        if let Some((_, slot)) = self
+            .next_free_slot
+            .iter_mut()
+            .find(|(c, _)| *c == candidate)
+        {
+            *slot = next_slot;
+        } else {
+            self.next_free_slot.push((candidate, next_slot));
+        }
+    }
+
+    fn is_ambiguous_wire_id(&self, candidate: usize, wire_id: &str) -> bool {
+        self.ambiguous_wire_ids
+            .iter()
+            .any(|(c, id)| *c == candidate && id == wire_id)
+    }
+
+    /// 校验单个 `functionCall` part 并生成待提交动作，不提前修改 `Decoder` 状态。
+    #[allow(clippy::too_many_arguments)]
+    fn stage_function_call(
+        &self,
         candidate: usize,
-        part: usize,
+        frame_part: usize,
         call: &Value,
         provider_metadata_json: Option<String>,
-        out: &mut Vec<ChatDelta>,
-    ) -> Result<(), String> {
+        frame_wire_ids: &mut Vec<(usize, String)>,
+        pending_backfills: &mut Vec<(usize, String)>,
+        pending_ambiguous: &mut Vec<(usize, String)>,
+    ) -> Result<Option<StagedItem>, String> {
+        if call.get("willContinue").and_then(Value::as_bool) == Some(true)
+            || call.get("partialArgs").is_some()
+        {
+            return Err(protocol_error("incomplete partial Google functionCall"));
+        }
         let name = call
             .get("name")
             .and_then(Value::as_str)
@@ -487,28 +538,200 @@ impl Decoder {
             .ok_or_else(|| protocol_error("functionCall without name"))?;
         // Gemini 的 `functionCall.args` 缺省按空对象处理；若是非对象（含双重编码字符串），
         // 统一序列化后交由 `normalize_or_defer_arguments` 解包或延迟到工具结算层自纠。
-        let args = call.get("args").cloned().unwrap_or_else(|| json!({}));
-        let arguments_json = arguments_string(&args)?;
-        let key = (candidate, part, name.to_string(), arguments_json.clone());
-        // 累计快照重复给同一 functionCall：只执行一次。
-        if self.seen.contains(&key) {
-            return Ok(());
+        let args_value = call.get("args").cloned().unwrap_or_else(|| json!({}));
+        let arguments_json = arguments_string(&args_value)?;
+        if arguments_json.len() > crate::chat::events::MAX_TOOL_ARGUMENTS_BYTES {
+            return Err(crate::chat::events::TOOL_ARGUMENTS_TOO_LARGE_CODE.to_string());
         }
-        self.seen.push(key);
-        // 合成稳定内部 call ID：(response seq, candidate, part, name)，不含时间戳。
-        // 响应序号保证同一轮第 2 次采样不会与第 1 次同名调用撞 ID。
-        let ordinal = self.slot_of(candidate, part);
-        let synthesized_id = format!("gemini-{}-{candidate}-{part}-{name}", self.response_seq);
+        let wire_id = call
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+
+        fn effective_wire_id<'a>(
+            idx: usize,
+            rec: &'a RecordedCall,
+            backfills: &'a [(usize, String)],
+        ) -> Option<&'a str> {
+            rec.wire_id.as_deref().or_else(|| {
+                backfills
+                    .iter()
+                    .find(|(r_idx, _)| *r_idx == idx)
+                    .map(|(_, id)| id.as_str())
+            })
+        }
+
+        if let Some(id) = wire_id.as_deref() {
+            // 同帧内重复 wire_id：按 V2 给兄弟调用分配独立本地位置，并标记该 wire_id 存在歧义。
+            if frame_wire_ids
+                .iter()
+                .any(|(c, seen)| *c == candidate && seen == id)
+            {
+                if !pending_ambiguous
+                    .iter()
+                    .any(|(c, seen)| *c == candidate && seen == id)
+                {
+                    pending_ambiguous.push((candidate, id.to_string()));
+                }
+                return Ok(Some(StagedItem::NewFunctionCall {
+                    candidate,
+                    frame_part,
+                    wire_id,
+                    name: name.to_string(),
+                    args_value,
+                    arguments_json,
+                    provider_metadata_json,
+                }));
+            }
+            frame_wire_ids.push((candidate, id.to_string()));
+
+            if self.is_ambiguous_wire_id(candidate, id) {
+                let exact_replay = self.recorded_calls.iter().enumerate().any(|(idx, rec)| {
+                    rec.candidate == candidate
+                        && rec.frame_part == frame_part
+                        && effective_wire_id(idx, rec, pending_backfills) == Some(id)
+                        && rec.name == name
+                        && rec.args_value == args_value
+                });
+                if exact_replay {
+                    return Ok(None);
+                }
+                return Err(protocol_error(format!(
+                    "ambiguous duplicate Google functionCall id: {id}"
+                )));
+            }
+
+            if let Some(existing) = self
+                .recorded_calls
+                .iter()
+                .enumerate()
+                .find_map(|(idx, rec)| {
+                    (rec.candidate == candidate
+                        && effective_wire_id(idx, rec, pending_backfills) == Some(id))
+                    .then_some(rec)
+                })
+            {
+                if existing.name == name && existing.args_value == args_value {
+                    return Ok(None);
+                }
+                return Err(protocol_error(format!(
+                    "conflicting Google functionCall for existing id: {id}"
+                )));
+            }
+
+            // 混合 ID：若新 ID 唯一匹配同候选、同帧内位置、同名同参的历史无 ID 项，回填绑定且不重发事件。
+            let backfill_matches: Vec<usize> = self
+                .recorded_calls
+                .iter()
+                .enumerate()
+                .filter(|(idx, rec)| {
+                    rec.candidate == candidate
+                        && rec.frame_part == frame_part
+                        && effective_wire_id(*idx, rec, pending_backfills).is_none()
+                        && rec.name == name
+                        && rec.args_value == args_value
+                })
+                .map(|(idx, _)| idx)
+                .collect();
+            match backfill_matches.as_slice() {
+                [recorded_index] => {
+                    pending_backfills.push((*recorded_index, id.to_string()));
+                    return Ok(Some(StagedItem::BackfillWireId {
+                        recorded_index: *recorded_index,
+                        wire_id: id.to_string(),
+                    }));
+                }
+                [] => {}
+                _ => {
+                    return Err(protocol_error(format!(
+                        "ambiguous Google functionCall id backfill: {id}"
+                    )));
+                }
+            }
+        } else {
+            // 无 ID 精确快照重发（含历史已绑定 wire_id 的反向丢 ID 场景）：幂等且保留原绑定。
+            if self.recorded_calls.iter().any(|rec| {
+                rec.candidate == candidate
+                    && rec.frame_part == frame_part
+                    && rec.name == name
+                    && rec.args_value == args_value
+            }) {
+                return Ok(None);
+            }
+            // 无 ID、同位置、同名、不同参数：禁止把增长快照或无法区分的副作用调用当作第二次写入。
+            let same_pos_same_name: Vec<&RecordedCall> = self
+                .recorded_calls
+                .iter()
+                .filter(|rec| {
+                    rec.candidate == candidate && rec.frame_part == frame_part && rec.name == name
+                })
+                .collect();
+            if !same_pos_same_name.is_empty() {
+                if same_pos_same_name
+                    .iter()
+                    .any(|rec| is_strict_object_extension(&rec.args_value, &args_value))
+                {
+                    return Err(protocol_error(
+                        "ambiguous growing Google functionCall snapshot without id",
+                    ));
+                }
+                if !crate::chat::tools::is_parallel_safe(name) {
+                    return Err(protocol_error(
+                        "ambiguous mutating Google functionCall at same part without id",
+                    ));
+                }
+            }
+        }
+
+        Ok(Some(StagedItem::NewFunctionCall {
+            candidate,
+            frame_part,
+            wire_id,
+            name: name.to_string(),
+            args_value,
+            arguments_json,
+            provider_metadata_json,
+        }))
+    }
+
+    /// 提交一个已通过单帧原子校验的新 `functionCall`。
+    #[allow(clippy::too_many_arguments)]
+    fn commit_new_function_call(
+        &mut self,
+        candidate: usize,
+        frame_part: usize,
+        wire_id: Option<String>,
+        name: String,
+        args_value: Value,
+        arguments_json: String,
+        provider_metadata_json: Option<String>,
+        out: &mut Vec<ChatDelta>,
+    ) -> Result<(), String> {
+        let ordinal = self.recorded_calls.len();
+        let slot = frame_part.max(self.next_free_slot_for(candidate));
+        let synthesized_id = format!("gemini-{}-{candidate}-{slot}-{name}", self.response_seq);
         let Some((call_id, arguments_json)) =
             self.calls
-                .start_complete(ordinal, &synthesized_id, name, &arguments_json)?
+                .start_complete(ordinal, &synthesized_id, &name, &arguments_json)?
         else {
-            return Ok(());
+            return Err(protocol_error(format!(
+                "unexpected duplicate Google tool ordinal {ordinal}"
+            )));
         };
+        self.set_next_free_slot(candidate, slot + 1);
+        self.recorded_calls.push(RecordedCall {
+            candidate,
+            frame_part,
+            wire_id,
+            name: name.clone(),
+            args_value,
+        });
         let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
         out.push(ChatDelta::ToolInputStarted {
             call_id: call_id.clone(),
-            name: name.to_string(),
+            name,
             ordinal,
         });
         out.push(ChatDelta::ToolInputEnded {
@@ -538,6 +761,19 @@ impl Decoder {
         });
         out
     }
+}
+
+/// 判断 `new` 是否是 `old` 的严格对象字段扩展（保留全部旧键旧值且新增字段）。
+fn is_strict_object_extension(old: &Value, new: &Value) -> bool {
+    let (Some(old_map), Some(new_map)) = (old.as_object(), new.as_object()) else {
+        return false;
+    };
+    if new_map.len() <= old_map.len() {
+        return false;
+    }
+    old_map
+        .iter()
+        .all(|(key, value)| new_map.get(key) == Some(value))
 }
 
 impl StreamDecoder for Decoder {
@@ -593,7 +829,11 @@ impl StreamDecoder for Decoder {
                 }));
             }
         }
-        // candidates：parts 数组逐项保持顺序（同帧可多 part）。
+        // candidates：单帧原子校验，所有兄弟 part 与 finishReason 验证通过后再提交本帧状态与事件。
+        let mut staged_items: Vec<StagedItem> = Vec::new();
+        let mut frame_wire_ids: Vec<(usize, String)> = Vec::new();
+        let mut pending_backfills: Vec<(usize, String)> = Vec::new();
+        let mut pending_ambiguous: Vec<(usize, String)> = Vec::new();
         if let Some(candidates) = value.get("candidates").and_then(Value::as_array) {
             for (candidate_index, candidate) in candidates.iter().enumerate() {
                 let parts = candidate
@@ -611,13 +851,17 @@ impl StreamDecoder for Decoder {
                     // 纯文本 part 里带 `"functionCall": null` 占位，不能据此报协议错误。
                     if let Some(call) = part.get("functionCall").filter(|call| call.is_object()) {
                         let sig_json = sig_value.map(|value| value.to_string());
-                        self.absorb_function_call(
+                        if let Some(item) = self.stage_function_call(
                             candidate_index,
                             part_index,
                             call,
                             sig_json,
-                            &mut out,
-                        )?;
+                            &mut frame_wire_ids,
+                            &mut pending_backfills,
+                            &mut pending_ambiguous,
+                        )? {
+                            staged_items.push(item);
+                        }
                         continue;
                     }
                     let thought = part
@@ -635,7 +879,7 @@ impl StreamDecoder for Decoder {
                     } else {
                         PartKind::Text
                     };
-                    out.push(ChatDelta::Part(PartDelta {
+                    staged_items.push(StagedItem::Part(PartDelta {
                         kind,
                         text: text.to_string(),
                         metadata: sig_value,
@@ -645,7 +889,7 @@ impl StreamDecoder for Decoder {
                 if let Some(reason) = json_str(candidate, "finishReason") {
                     match reason {
                         "STOP" | "MAX_TOKENS" | "OTHER" | "FINISH_REASON_UNSPECIFIED" => {
-                            out.extend(self.finish_response());
+                            staged_items.push(StagedItem::FinishResponse);
                         }
                         "SAFETY"
                         | "RECITATION"
@@ -658,6 +902,48 @@ impl StreamDecoder for Decoder {
                         }
                         _ => {}
                     }
+                }
+            }
+        }
+        // 整帧校验通过，原子提交状态与输出事件。
+        for (candidate, wire_id) in pending_ambiguous {
+            if !self.is_ambiguous_wire_id(candidate, &wire_id) {
+                self.ambiguous_wire_ids.push((candidate, wire_id));
+            }
+        }
+        for item in staged_items {
+            match item {
+                StagedItem::Part(part) => out.push(ChatDelta::Part(part)),
+                StagedItem::BackfillWireId {
+                    recorded_index,
+                    wire_id,
+                } => {
+                    if let Some(rec) = self.recorded_calls.get_mut(recorded_index) {
+                        rec.wire_id = Some(wire_id);
+                    }
+                }
+                StagedItem::NewFunctionCall {
+                    candidate,
+                    frame_part,
+                    wire_id,
+                    name,
+                    args_value,
+                    arguments_json,
+                    provider_metadata_json,
+                } => {
+                    self.commit_new_function_call(
+                        candidate,
+                        frame_part,
+                        wire_id,
+                        name,
+                        args_value,
+                        arguments_json,
+                        provider_metadata_json,
+                        &mut out,
+                    )?;
+                }
+                StagedItem::FinishResponse => {
+                    out.extend(self.finish_response());
                 }
             }
         }

@@ -1393,3 +1393,421 @@ fn contents_of_skips_empty_or_foreign_provider_reasoning_blocks() {
     assert_eq!(model_parts[0]["thoughtSignature"], "sig-g");
     assert_eq!(model_parts[1]["text"], "ok");
 }
+
+// ------------------------------------------------- 跨帧多调用与身份回归（B1.3 / B1.4 / G1–G3）
+
+/// B1.3 最小失败样本：两帧各自携带一个 `part_index=0` 的不同 `read` 调用。
+#[test]
+fn separate_frames_with_part_zero_function_calls_keep_both_calls() {
+    let mut decoder = decoder();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"a"}}}]}}]}"#,
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"b"}}}]},"finishReason":"STOP"}]}"#,
+        ],
+    );
+    let started: Vec<(String, String, usize)> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::ToolInputStarted {
+                call_id,
+                name,
+                ordinal,
+            } => Some((call_id.clone(), name.clone(), *ordinal)),
+            _ => None,
+        })
+        .collect();
+    let ended: Vec<(String, String)> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::ToolInputEnded {
+                call_id,
+                arguments_json,
+                ..
+            } => Some((call_id.clone(), arguments_json.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        started.len(),
+        2,
+        "must decode both cross-frame calls: {deltas:?}"
+    );
+    assert_eq!(ended.len(), 2);
+    assert_ne!(started[0].0, started[1].0);
+    assert_eq!(vec![started[0].2, started[1].2], vec![0, 1]);
+    assert_eq!(
+        ended[0],
+        (started[0].0.clone(), r#"{"path":"a"}"#.to_string())
+    );
+    assert_eq!(
+        ended[1],
+        (started[1].0.clone(), r#"{"path":"b"}"#.to_string())
+    );
+    assert_eq!(
+        deltas
+            .iter()
+            .filter(|d| matches!(
+                d,
+                ChatDelta::ResponseFinished {
+                    stop: ModelStepStop::ToolCalls
+                }
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        deltas
+            .iter()
+            .filter(|d| matches!(
+                d,
+                ChatDelta::Finished {
+                    reason: StopReason::Complete
+                }
+            ))
+            .count(),
+        1
+    );
+}
+
+/// G1：文本占 part 0、首函数在 part 1（带 thoughtSignature），下一帧从 part 0 开始。
+#[test]
+fn g1_text_part_zero_then_cross_frame_part_zero_uses_monotonic_slot_and_preserves_signature() {
+    let mut decoder = decoder();
+    let deltas = decode_all(
+        &mut decoder,
+        &[
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"checking"},{"functionCall":{"name":"read","args":{"path":"a"}},"thoughtSignature":"sig-first"}]}}]}"#,
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"b"}}}]},"finishReason":"STOP"}]}"#,
+        ],
+    );
+    let started: Vec<(String, usize)> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::ToolInputStarted {
+                call_id, ordinal, ..
+            } => Some((call_id.clone(), *ordinal)),
+            _ => None,
+        })
+        .collect();
+    let ended: Vec<(String, Option<String>)> = deltas
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::ToolInputEnded {
+                call_id,
+                provider_metadata_json,
+                ..
+            } => Some((call_id.clone(), provider_metadata_json.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[0], ("gemini-7-0-1-read".to_string(), 0));
+    assert_eq!(started[1], ("gemini-7-0-2-read".to_string(), 1));
+    assert_eq!(
+        extract_google_signature(ended[0].1.as_deref()).as_deref(),
+        Some("sig-first")
+    );
+    assert!(
+        ended[1].1.is_none(),
+        "sibling must not inherit first signature"
+    );
+}
+
+/// G2：同帧两个兄弟复用 `f1` 各自保留独立本地 ID；后续帧不得靠歧义 `f1` 猜测。
+#[test]
+fn g2_same_frame_duplicate_wire_id_keeps_both_and_rejects_ambiguous_followup() {
+    let mut decoder = decoder();
+    let first = decoder
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a"}}},{"functionCall":{"id":"f1","name":"read","args":{"path":"b"}}}]}}]}"#,
+        )
+        .expect("same-frame duplicate wire id gets independent local slots");
+    let started: Vec<String> = first
+        .iter()
+        .filter_map(|d| match d {
+            ChatDelta::ToolInputStarted { call_id, .. } => Some(call_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 2);
+    assert_ne!(started[0], started[1]);
+
+    // 跨帧补发同 ID 同名但无法唯一定位（参数不同）必须报错，不能启动第三次。
+    let err = decoder
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"c"}}}]},"finishReason":"STOP"}]}"#,
+        )
+        .expect_err("ambiguous duplicate wire id followup must fail");
+    assert!(err.contains("protocol error"), "{err}");
+}
+
+/// G3：无 ID 的 `write(path=a)` 后续同位置追加 `content` 必须报冲突（不能二次写入）；
+/// 独立 `read(a)`、`read(b)` 跨帧保留两项。
+#[test]
+fn g3_no_id_growing_write_snapshot_conflicts_while_independent_reads_keep_both() {
+    let mut write_decoder = decoder();
+    let first = write_decoder
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"write","args":{"path":"a"}}}]}}]}"#,
+        )
+        .expect("first write ok");
+    assert_eq!(
+        first
+            .iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputStarted { .. }))
+            .count(),
+        1
+    );
+    let err = write_decoder
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"write","args":{"path":"a","content":"hello"}}}]},"finishReason":"STOP"}]}"#,
+        )
+        .expect_err("growing write snapshot without id must fail");
+    assert!(err.contains("protocol error"), "{err}");
+
+    let mut read_decoder = decoder();
+    let deltas = decode_all(
+        &mut read_decoder,
+        &[
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"a"}}}]}}]}"#,
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"b"}}}]},"finishReason":"STOP"}]}"#,
+        ],
+    );
+    assert_eq!(
+        deltas
+            .iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputStarted { .. }))
+            .count(),
+        2
+    );
+}
+
+/// B1.3 原生 ID 回归：不同 ID 同参保留两项、同 ID 同参幂等、同 ID 异参冲突、混合 ID 回填与丢失 ID。
+#[test]
+fn native_wire_id_dedup_conflict_backfill_and_lost_id() {
+    // 1. 不同 ID 同参：保留两项。
+    let mut d1 = decoder();
+    let deltas1 = decode_all(
+        &mut d1,
+        &[
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a"}}}]}}]}"#,
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f2","name":"read","args":{"path":"a"}}}]},"finishReason":"STOP"}]}"#,
+        ],
+    );
+    assert_eq!(
+        deltas1
+            .iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputStarted { .. }))
+            .count(),
+        2
+    );
+
+    // 2. 同 ID 同参（含不同 JSON 键序）：幂等。
+    let mut d2 = decoder();
+    let deltas2 = decode_all(
+        &mut d2,
+        &[
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a","offset":1}}}]}}]}"#,
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"offset":1,"path":"a"}}}]},"finishReason":"STOP"}]}"#,
+        ],
+    );
+    assert_eq!(
+        deltas2
+            .iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputStarted { .. }))
+            .count(),
+        1
+    );
+
+    // 3. 无 ID -> 补发 f1 -> 再用 f1 改参：第 2 帧回填不重发，第 3 帧报冲突。
+    let mut d3 = decoder();
+    let f1 = d3
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"a"}}}]}}]}"#,
+        )
+        .expect("frame 1");
+    assert_eq!(
+        f1.iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputStarted { .. }))
+            .count(),
+        1
+    );
+    let f2 = d3
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a"}}}]}}]}"#,
+        )
+        .expect("frame 2 backfill");
+    assert_eq!(
+        f2.iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputStarted { .. }))
+            .count(),
+        0,
+        "backfill must not emit duplicate call"
+    );
+    let err3 = d3
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"b"}}}]},"finishReason":"STOP"}]}"#,
+        )
+        .expect_err("mutated args for backfilled id must conflict");
+    assert!(err3.contains("protocol error"), "{err3}");
+
+    // 4. 反向丢失 ID 不抹掉原有绑定：f1 -> 无 ID 重发 -> f1 改参仍冲突。
+    let mut d4 = decoder();
+    d4.decode_frame(
+        r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a"}}}]}}]}"#,
+    )
+    .expect("frame 1");
+    let replay = d4
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"a"}}}]}}]}"#,
+        )
+        .expect("frame 2 lost id replay");
+    assert_eq!(
+        replay
+            .iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputStarted { .. }))
+            .count(),
+        0
+    );
+    let err4 = d4
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"b"}}}]},"finishReason":"STOP"}]}"#,
+        )
+        .expect_err("existing id binding must survive lost-id replay");
+    assert!(err4.contains("protocol error"), "{err4}");
+}
+
+/// B1.4 验收：重建 10 组实测跨帧布局（2+2+3+3+4 × 2 = 28 调用），全部保留且顺序/路径/签名一致；
+/// 同帧 `[a,b,c,d]` 与拆帧 `[a,b] [c,d]` 结果等价。
+#[test]
+fn b1_4_reconstructed_28_calls_and_split_frame_parity() {
+    let layouts: [&[&str]; 10] = [
+        &["a.env", "b.env"],
+        &["a.env", "b.env"],
+        &["east.txt", "west.txt"],
+        &["east.txt", "west.txt"],
+        &["red.cfg", "green.cfg", "blue.cfg"],
+        &["red.cfg", "green.cfg", "blue.cfg"],
+        &["lib/one.ini", "lib/two.ini", "lib/three.ini"],
+        &["lib/one.ini", "lib/two.ini", "lib/three.ini"],
+        &["p.txt", "q.txt", "r.txt", "s.txt"],
+        &["p.txt", "q.txt", "r.txt", "s.txt"],
+    ];
+    let mut total_calls = 0usize;
+    let mut total_stops = 0usize;
+    for (idx, paths) in layouts.iter().enumerate() {
+        let mut dec = Decoder::new(100 + idx as u64);
+        let frames: Vec<String> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut part = json!({
+                    "functionCall": {
+                        "id": format!("f{}", i + 1),
+                        "name": "read",
+                        "args": {"path": p}
+                    }
+                });
+                if i == 0 {
+                    part["thoughtSignature"] = json!("sig-0");
+                }
+                let mut cand = json!({
+                    "index": 0,
+                    "content": {"role": "model", "parts": [part]}
+                });
+                if i + 1 == paths.len() {
+                    cand["finishReason"] = json!("STOP");
+                }
+                json!({"candidates": [cand]}).to_string()
+            })
+            .collect();
+        let frame_refs: Vec<&str> = frames.iter().map(String::as_str).collect();
+        let deltas = decode_all(&mut dec, &frame_refs);
+        let ended_paths: Vec<String> = deltas
+            .iter()
+            .filter_map(|d| match d {
+                ChatDelta::ToolInputEnded { arguments_json, .. } => {
+                    let v: Value = serde_json::from_str(arguments_json).ok()?;
+                    v.get("path").and_then(Value::as_str).map(str::to_string)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ended_paths,
+            paths.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        );
+        total_calls += ended_paths.len();
+        total_stops += deltas
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d,
+                    ChatDelta::ResponseFinished {
+                        stop: ModelStepStop::ToolCalls
+                    }
+                )
+            })
+            .count();
+    }
+    assert_eq!(total_calls, 28);
+    assert_eq!(total_stops, 10);
+
+    // 同帧 [a,b,c,d] 与拆帧 [a,b] [c,d] 均得 4 个有序调用。
+    let mut single = Decoder::new(201);
+    let d_single = decode_all(
+        &mut single,
+        &[
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"a"}}},{"functionCall":{"name":"read","args":{"path":"b"}}},{"functionCall":{"name":"read","args":{"path":"c"}}},{"functionCall":{"name":"read","args":{"path":"d"}}}]},"finishReason":"STOP"}]}"#,
+        ],
+    );
+    let mut split = Decoder::new(202);
+    let d_split = decode_all(
+        &mut split,
+        &[
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"a"}}},{"functionCall":{"name":"read","args":{"path":"b"}}}]}}]}"#,
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{"path":"c"}}},{"functionCall":{"name":"read","args":{"path":"d"}}}]},"finishReason":"STOP"}]}"#,
+        ],
+    );
+    let args_of = |deltas: &[ChatDelta]| -> Vec<String> {
+        deltas
+            .iter()
+            .filter_map(|d| match d {
+                ChatDelta::ToolInputEnded { arguments_json, .. } => Some(arguments_json.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(args_of(&d_single).len(), 4);
+    assert_eq!(args_of(&d_single), args_of(&d_split));
+}
+
+/// 单帧原子校验：同帧后一个兄弟冲突时，整帧报错且不提交同帧前一个合法兄弟。
+#[test]
+fn same_frame_sibling_conflict_is_atomic() {
+    let mut dec = decoder();
+    dec.decode_frame(
+        r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a"}}}]}}]}"#,
+    )
+    .expect("frame 1");
+    let err = dec
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f2","name":"read","args":{"path":"b"}}},{"functionCall":{"id":"f1","name":"read","args":{"path":"conflict"}}}]}}]}"#,
+        )
+        .expect_err("conflicting sibling must reject entire frame");
+    assert!(err.contains("protocol error"), "{err}");
+    // 确认 f2 未被提前写入状态：后续合法帧仍可正常接收 f2。
+    let next = dec
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f2","name":"read","args":{"path":"b"}}}]},"finishReason":"STOP"}]}"#,
+        )
+        .expect("f2 should still be accepted after rejected frame");
+    assert_eq!(
+        next.iter()
+            .filter(|d| matches!(d, ChatDelta::ToolInputStarted { .. }))
+            .count(),
+        1
+    );
+}
