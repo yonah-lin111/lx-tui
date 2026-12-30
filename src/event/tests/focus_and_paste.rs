@@ -997,3 +997,135 @@ fn outer_terminal_selection_takes_priority_over_lx_super_c_forwarding() {
         "copying outer selection must keep selection instead of clearing it via Routed::Pane"
     );
 }
+
+#[test]
+fn clicking_sidebar_workspace_focuses_panes_from_sidebar_and_todo() {
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "ws-a".to_string();
+    update::create_workspace_with_cwd(&mut state, Some(std::path::PathBuf::from("/tmp/ws-b")));
+    state.workspaces[1].name = "ws-b".to_string();
+    assert_eq!(state.active_workspace, 1);
+
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let sections =
+        crate::ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
+            .expect("sections");
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1. 从 Sidebar 聚焦态点击第 0 个工作区 -> 切到 ws-a 且焦点落主区 Panes。
+    update::focus_sidebar(&mut state);
+    assert!(state.sidebar_focused());
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sections.workspaces.x + 2,
+            sections.workspaces.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.active_workspace, 0);
+    assert!(
+        state.panes_focused(),
+        "clicking workspace from sidebar must focus main panes"
+    );
+
+    // 2. 从 Todo 聚焦态点击第 1 个工作区 -> 切到 ws-b 且焦点落主区 Panes。
+    state.set_focus(crate::app::state::FocusedContainer::Todo);
+    assert!(state.todo_focused());
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sections.workspaces.x + 2,
+            sections.workspaces.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.active_workspace, 1);
+    assert!(
+        state.panes_focused(),
+        "clicking workspace from Todo must focus main panes"
+    );
+
+    // 3. 点击当前已激活工作区同样聚焦主区 Panes。
+    update::focus_sidebar(&mut state);
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sections.workspaces.x + 2,
+            sections.workspaces.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.active_workspace, 1);
+    assert!(
+        state.panes_focused(),
+        "clicking already-active workspace must focus main panes"
+    );
+}
+
+#[test]
+fn clicking_sidebar_agent_focuses_panes_while_blank_keeps_sidebar() {
+    use crate::detect::{AgentKind, AgentState};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Working);
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let sections =
+        crate::ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
+            .expect("sections");
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1. 点击侧栏空白处聚焦 Sidebar。
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sections.agents.x + 1,
+            sections.agents.y + sections.agents.height.saturating_sub(1),
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.sidebar_focused());
+
+    // 2. 点击 Agents 条目后切回主区 Panes 并聚焦该窗格。
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sections.agents.x + 2,
+            sections.agents.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.panes_focused());
+    assert_eq!(state.active_tab().layout.focus(), pane);
+}
