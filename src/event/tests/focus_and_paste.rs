@@ -1008,9 +1008,8 @@ fn clicking_sidebar_workspace_focuses_panes_from_sidebar_and_todo() {
     assert_eq!(state.active_workspace, 1);
 
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
-    let sections =
-        crate::ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
-            .expect("sections");
+    let sections = crate::ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
+        .expect("sections");
     let mut sessions = HashMap::new();
     let mut cache = ui::RenderCache::default();
     let mut dirty = false;
@@ -1089,9 +1088,8 @@ fn clicking_sidebar_agent_focuses_panes_while_blank_keeps_sidebar() {
     let mut state = demo_terminal();
     let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Working);
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
-    let sections =
-        crate::ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
-            .expect("sections");
+    let sections = crate::ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
+        .expect("sections");
     let mut sessions = HashMap::new();
     let mut cache = ui::RenderCache::default();
     let mut dirty = false;

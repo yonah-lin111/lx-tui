@@ -273,7 +273,8 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 if *parent && *collapsed {
                     for member in state.workspace_block(*index) {
                         if member != *index && !visible_open.get(member).copied().unwrap_or(false) {
-                            row_badge = merge_badge(row_badge, badges.get(member).copied().flatten());
+                            row_badge =
+                                merge_badge(row_badge, badges.get(member).copied().flatten());
                         }
                     }
                 }
@@ -300,7 +301,7 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 let (badge_glyph, badge_style, badge_width, badge_min_gap) = match badge {
                     Some((glyph, style)) => {
                         let gw = UnicodeWidthStr::width(glyph);
-                        if remaining_after_prefix >= gw + 1 {
+                        if remaining_after_prefix > gw {
                             (Some(glyph), style, gw, 1)
                         } else if remaining_after_prefix >= gw {
                             (Some(glyph), style, gw, 0)

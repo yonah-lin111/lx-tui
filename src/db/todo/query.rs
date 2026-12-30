@@ -262,7 +262,11 @@ impl Database {
                      LIMIT ?3"#;
         let mut statement = self.conn.prepare(sql)?;
         let rows = statement.query_map(
-            params![start_date, end_date, i64::try_from(limit).unwrap_or(i64::MAX)],
+            params![
+                start_date,
+                end_date,
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
             |row| {
                 Ok(TodoItemRow {
                     record: map_todo_row(row)?,

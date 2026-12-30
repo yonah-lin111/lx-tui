@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use super::*;
 use crate::app::state::{WorkspaceAgentBadge, WorkspaceRemote};
 
-fn workspace_row_text_and_last_cell(state: &AppState, row_offset: u16) -> (String, (String, Color)) {
+fn workspace_row_text_and_last_cell(
+    state: &AppState,
+    row_offset: u16,
+) -> (String, (String, Color)) {
     let view = view_for(state);
     let sections =
         layout::sidebar_sections(view.left_panel, state.agents_collapsed).expect("sections");
