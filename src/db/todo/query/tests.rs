@@ -1028,6 +1028,33 @@ fn home_is_empty_on_blank_database() {
 }
 
 #[test]
+fn open_in_range_filters_window_orders_by_status_priority_date_desc_and_limits() {
+    let db = open_test_database();
+    let records = [
+        TodoRecord::new_on("2026-11-01", "before-window", TodoStatus::Todo, TodoPriority::P0, 0),
+        TodoRecord::new_on("2026-11-10", "done-in-window", TodoStatus::Done, TodoPriority::P0, 0),
+        TodoRecord::new_on("2026-11-16", "after-window", TodoStatus::Todo, TodoPriority::P0, 0),
+        TodoRecord::new_on("2026-11-10", "doing-older-p2", TodoStatus::InProgress, TodoPriority::P2, 0),
+        TodoRecord::new_on("2026-11-14", "doing-newer-p2", TodoStatus::InProgress, TodoPriority::P2, 0),
+        TodoRecord::new_on("2026-11-12", "open-p0", TodoStatus::Todo, TodoPriority::P0, 0),
+        TodoRecord::new_on("2026-11-15", "open-p1", TodoStatus::Todo, TodoPriority::P1, 0),
+    ];
+    for record in &records {
+        db.save_todo(record).expect("save");
+    }
+
+    let rows = db
+        .query_todo_open_in_range("2026-11-09", "2026-11-15", 3)
+        .expect("open in range");
+    let texts: Vec<&str> = rows.iter().map(|r| r.record.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec!["doing-newer-p2", "doing-older-p2", "open-p0"],
+        "窗口内排除 done 与窗外条目，按 in_progress→todo、优先级、日期降序并截断 limit"
+    );
+}
+
+#[test]
 fn multi_scope_groups_isolate_group_labels_and_group_rows() {
     let db = open_test_database();
     let date = "2026-11-10";

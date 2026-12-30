@@ -229,6 +229,54 @@ impl Database {
         })
     }
 
+    /// 查询指定日期窗口 `[start_date, end_date]` 内未完成 Todo，按状态（`in_progress` → `todo`）、
+    /// 优先级（P0→P3）、日期降序（窗口内最近优先）与位置排序，返回前 `limit` 条。
+    pub fn query_todo_open_in_range(
+        &self,
+        start_date: &str,
+        end_date: &str,
+        limit: usize,
+    ) -> Result<Vec<TodoItemRow>> {
+        let limit = limit.clamp(1, 20);
+        let sql = r#"SELECT t.id, t.workspace_key, t.entry_date, t.text, t.status, t.priority,
+                            t.completed_date, t.position, t.group_id,
+                            (SELECT t2.text FROM todo t2
+                              WHERE t2.workspace_key = t.workspace_key
+                                AND t2.group_id = t.group_id
+                              ORDER BY t2.entry_date ASC, t2.position ASC, t2.id ASC
+                              LIMIT 1) AS group_label
+                     FROM todo t
+                     WHERE t.entry_date >= ?1 AND t.entry_date <= ?2 AND t.status != 'done'
+                     ORDER BY CASE t.status
+                                WHEN 'in_progress' THEN 0
+                                WHEN 'todo' THEN 1
+                                ELSE 2
+                              END,
+                              CASE t.priority
+                                WHEN 'P0' THEN 0
+                                WHEN 'P1' THEN 1
+                                WHEN 'P2' THEN 2
+                                ELSE 3
+                              END,
+                              t.entry_date DESC, t.position ASC, t.id ASC
+                     LIMIT ?3"#;
+        let mut statement = self.conn.prepare(sql)?;
+        let rows = statement.query_map(
+            params![start_date, end_date, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |row| {
+                Ok(TodoItemRow {
+                    record: map_todo_row(row)?,
+                    group_label: row.get(9)?,
+                })
+            },
+        )?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
     /// 汇总卡片计数；`overdue` 统计 `entry_date < today` 且未完成的条目，
     /// 忽略日期范围但遵守状态、优先级与搜索筛选。
     pub fn query_todo_summary(&self, filter: &TodoFilter, today: &str) -> Result<TodoSummary> {
