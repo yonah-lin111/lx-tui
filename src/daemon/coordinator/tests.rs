@@ -329,6 +329,7 @@ async fn notify_session_title_updated_updates_live_title_and_publishes_metadata_
                 work_mode: crate::chat::work_mode::WorkMode::Build,
                 ..Default::default()
             },
+            LiveWorkModeSnapshot::default(),
             false,
         )
         .expect("begin run");
@@ -375,6 +376,88 @@ async fn notify_session_title_updated_updates_live_title_and_publishes_metadata_
         seq_before,
         "DB 已被并发 /rename 覆写时，notify_session_title_updated 不得再广播过期自动标题"
     );
+
+    let _ = std::fs::remove_dir_all(db_path.parent().expect("parent"));
+}
+
+/// S3: `begin_run_with_reports` 在发布 `SessionExecutionStarted` 之前即完成 `live` 工作模式、epoch、
+/// 绑定文档与待审提案初始化；订阅者收到启动事件后立即可查到真实快照，不再出现占位 `Build/0` 窗口。
+#[tokio::test]
+async fn s3_begin_run_initializes_live_work_mode_before_publish_and_rejects_stale_updates() {
+    use crate::chat::work_mode::{BuildReviewRequest, ReviewBody, WorkMode};
+
+    let db_path = temp_db_path("s3-live-wm");
+    let coord = SessionCoordinator::new(db_path.clone(), EventFeed::default());
+    let (mut sub, _) = coord.bus().subscribe(1, "fp");
+    let ws = Path::new("/tmp/ws-s3-live-wm");
+
+    let req = BuildReviewRequest::new(
+        "sess-s3".into(),
+        "rev-1".into(),
+        2,
+        "Plan S3".into(),
+        ReviewBody::Proposal {
+            text: "Plan body".into(),
+        },
+    );
+    let initial_wm = LiveWorkModeSnapshot {
+        work_mode: WorkMode::Plan,
+        work_mode_epoch: 2,
+        plan_bound_docs: vec!["docs/plan.md".into()],
+        pending_build_review: Some(req.clone()),
+    };
+
+    let _ = coord
+        .begin_run_with_reports(
+            "sess-s3".into(),
+            ws.to_string_lossy().into_owned(),
+            "S3".into(),
+            "u1".into(),
+            "analyze".into(),
+            Vec::new(),
+            None,
+            None,
+            "a1".into(),
+            1,
+            None,
+            1000,
+            ClientTurnEnv {
+                workspace: ws.to_path_buf(),
+                cwd: ws.to_path_buf(),
+                work_mode: WorkMode::Plan,
+                ..Default::default()
+            },
+            initial_wm,
+            false,
+        )
+        .expect("begin run");
+
+    let frame = sub.recv().await.expect("started frame");
+    let env = decode_sse_data(frame.trim()).expect("started env");
+    assert!(matches!(
+        env.event,
+        DaemonEvent::SessionExecutionStarted { .. }
+    ));
+
+    let snap = coord.session_snapshot("sess-s3");
+    let live = snap.live.expect("live");
+    assert_eq!(live.work_mode, WorkMode::Plan);
+    assert_eq!(live.work_mode_epoch, 2);
+    assert_eq!(live.plan_bound_docs, vec!["docs/plan.md".to_string()]);
+    assert_eq!(
+        live.pending_build_review
+            .as_ref()
+            .map(|r| r.request_id.as_str()),
+        Some("rev-1")
+    );
+
+    // 更小 epoch 的过期 WorkModeUpdated 必须被 coordinator 丢弃且不发 SSE。
+    let seq_before = coord.bus().current_seq();
+    coord.emit_work_mode_updated("sess-s3", WorkMode::Build, 1, Vec::new(), None, false);
+    assert_eq!(coord.bus().current_seq(), seq_before);
+    let live_after_stale = coord.session_snapshot("sess-s3").live.expect("live");
+    assert_eq!(live_after_stale.work_mode, WorkMode::Plan);
+    assert_eq!(live_after_stale.work_mode_epoch, 2);
 
     let _ = std::fs::remove_dir_all(db_path.parent().expect("parent"));
 }

@@ -650,6 +650,7 @@ pub fn on_async_answer_committed(
         .push(crate::app::effects::Effect::StartChatStream {
             key,
             assistant_id: committed.assistant_message_id.clone(),
+            is_new_session: false,
         });
     true
 }
@@ -758,6 +759,7 @@ pub fn on_report_batch_committed(
         .push(crate::app::effects::Effect::StartChatStream {
             key,
             assistant_id: committed.assistant_message_id.clone(),
+            is_new_session: false,
         });
     // 报告轮不消费用户草稿。
     true

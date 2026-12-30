@@ -345,8 +345,13 @@ impl DaemonBridge {
                     let Some(client) = self.client.clone() else {
                         continue;
                     };
-                    let (entry_mode, sandbox_allow_all, cwd) = state
+                    let Some((entry_mode, sandbox_allow_all, cwd, work_mode)) = state
                         .pane_anywhere(pane)
+                        .filter(|p| {
+                            session_id
+                                .as_deref()
+                                .is_none_or(|sid| p.lx.chat.session_id.as_deref() == Some(sid))
+                        })
                         .map(|p| {
                             let mode = if p.lx.entry.is_hybrid() {
                                 "hybrid".to_string()
@@ -356,9 +361,17 @@ impl DaemonBridge {
                             let cwd = state
                                 .session_cwd_for_pane(pane)
                                 .unwrap_or_else(|| workspace.clone());
-                            (mode, p.lx.sandbox_allow_all, cwd)
+                            (mode, p.lx.sandbox_allow_all, cwd, p.lx.work_mode)
                         })
-                        .unwrap_or_else(|| ("native".into(), false, workspace.clone()));
+                    else {
+                        let _ = sender.send(AppEvent::Daemon(DaemonClientEvent::TurnSubmitFailed {
+                            pane,
+                            local_generation: generation,
+                            error: "source pane unavailable or session binding changed".into(),
+                        }));
+                        changed = true;
+                        continue;
+                    };
                     let superseded_build_review_title = state
                         .pane_mut_anywhere(pane)
                         .and_then(|p| p.lx.superseded_build_review_title.take());
@@ -375,11 +388,7 @@ impl DaemonBridge {
                             entry_mode,
                             sandbox_mode: "default".into(),
                             sandbox_allow_all,
-                            work_mode: state
-                                .pane_anywhere(pane)
-                                .map_or(crate::chat::work_mode::WorkMode::Build, |p| {
-                                    p.lx.work_mode
-                                }),
+                            work_mode,
                             env_vars: capture_sanitized_client_env(),
                         },
                         attachments,

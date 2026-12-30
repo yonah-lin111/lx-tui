@@ -73,6 +73,7 @@ pub(super) fn start_stream(
     persistence: &Persistence,
     key: RequestKey,
     assistant_id: String,
+    is_new_session: bool,
 ) -> bool {
     // 效应可能在 session 切换/新会话生效之后才被泵到：key 必须仍对应当前窗格的
     // 在途请求与 assistant 占位。否则会把新会话的消息装配到旧 session（或反过来）。
@@ -141,6 +142,109 @@ pub(super) fn start_stream(
         };
         frozen
     };
+    let (pane_work_mode, pane_work_mode_epoch, pane_bound_docs, pane_pending_review) = {
+        let Some(pane) = state.pane_anywhere(key.pane) else {
+            return false;
+        };
+        (
+            pane.lx.work_mode,
+            pane.lx.work_mode_epoch,
+            pane.lx.plan_bound_docs.clone(),
+            pane.lx.pending_build_review.clone(),
+        )
+    };
+    let (auth_work_mode, auth_work_mode_epoch, auth_bound_docs, auth_pending_review) =
+        if let Some(db) = persistence.database() {
+            match db.session_work_mode(&key.session) {
+                Ok(db_wm) => {
+                    if is_new_session
+                        && pane_work_mode == crate::chat::work_mode::WorkMode::Plan
+                        && db_wm.mode != crate::chat::work_mode::WorkMode::Plan
+                    {
+                        match db.set_session_work_mode(
+                            &key.session,
+                            crate::chat::work_mode::WorkMode::Plan,
+                            Some(&pane_bound_docs),
+                            false,
+                        ) {
+                            Ok(snap) => (
+                                snap.mode,
+                                snap.epoch,
+                                pane_bound_docs,
+                                db_wm.pending_review,
+                            ),
+                            Err(err) => {
+                                tracing::warn!(
+                                    %err,
+                                    session = %key.session,
+                                    "failed to persist initial Plan mode"
+                                );
+                                fail_turn(
+                                    sender,
+                                    key,
+                                    &format!("failed to persist Plan mode: {err}"),
+                                );
+                                return true;
+                            }
+                        }
+                    } else if !is_new_session && pane_work_mode != db_wm.mode {
+                        if let Some(pane) = state.pane_mut_anywhere(key.pane)
+                            && pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+                            && matches!(
+                                &pane.lx.chat.request,
+                                RequestState::Streaming { key: active, .. } if active == &key
+                            )
+                        {
+                            pane.lx.work_mode = db_wm.mode;
+                            pane.lx.work_mode_epoch = db_wm.epoch;
+                            pane.lx.plan_bound_docs = db_wm.bound_docs;
+                            pane.lx.pending_build_review = db_wm.pending_review;
+                        }
+                        fail_turn(
+                            sender,
+                            key,
+                            "session work mode changed; review mode and resend",
+                        );
+                        return true;
+                    } else {
+                        (
+                            db_wm.mode,
+                            db_wm.epoch,
+                            db_wm.bound_docs,
+                            db_wm.pending_review,
+                        )
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        %err,
+                        session = %key.session,
+                        "failed to read session work_mode before start"
+                    );
+                    fail_turn(sender, key, &format!("failed to verify work mode: {err}"));
+                    return true;
+                }
+            }
+        } else {
+            (
+                pane_work_mode,
+                pane_work_mode_epoch,
+                pane_bound_docs,
+                pane_pending_review,
+            )
+        };
+    if let Some(pane) = state.pane_mut_anywhere(key.pane)
+        && pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+        && matches!(
+            &pane.lx.chat.request,
+            RequestState::Streaming { key: active, .. } if active == &key
+        )
+    {
+        pane.lx.work_mode = auth_work_mode;
+        pane.lx.work_mode_epoch = auth_work_mode_epoch;
+        pane.lx.plan_bound_docs = auth_bound_docs.clone();
+        pane.lx.pending_build_review = auth_pending_review;
+    }
     let (
         frozen,
         assembled,
@@ -301,7 +405,7 @@ pub(super) fn start_stream(
             .iter()
             .map(crate::app::state::CwdSwitchNoticeView::to_record)
             .collect();
-        let (work_mode, plan_bound_docs) = (pane.lx.work_mode, pane.lx.plan_bound_docs.clone());
+        let (work_mode, plan_bound_docs) = (auth_work_mode, auth_bound_docs.clone());
         let superseded_review_title = pane.lx.superseded_build_review_title.clone();
         // 先构建运行摘要（存活进程 + 当前计划 + 工作模式 + 委派模式 + 在册子 agent），
         // 再交由 `context::assemble` 与环境快照合并成增量 `<turn_context>`。
@@ -448,33 +552,6 @@ pub(super) fn start_stream(
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
         });
-        let mut plan_persist_error: Option<String> = None;
-        if work_mode == crate::chat::work_mode::WorkMode::Plan
-            && let Some(db) = persistence.database()
-        {
-            match db.session_work_mode(&key.session) {
-                Ok(s) if s.mode == crate::chat::work_mode::WorkMode::Plan => {}
-                Ok(_) => {
-                    if let Err(err) = db.set_session_work_mode(
-                        &key.session,
-                        crate::chat::work_mode::WorkMode::Plan,
-                        Some(&plan_bound_docs),
-                        false,
-                    ) {
-                        tracing::warn!(%err, session = %key.session, "failed to persist initial Plan mode");
-                        plan_persist_error = Some(format!("failed to persist Plan mode: {err}"));
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(%err, session = %key.session, "failed to read session work_mode before start");
-                    plan_persist_error = Some(format!("failed to verify Plan mode: {err}"));
-                }
-            }
-        }
-        if let Some(err) = plan_persist_error {
-            fail_turn(sender, key, &err);
-            return true;
-        }
         let mut tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
             crate::chat::tools::turn_tools_with_hybrid_for_model(
@@ -621,17 +698,11 @@ pub(super) fn start_stream(
         .with_native_main_dynamic_thresholds(is_native_main && frozen.context_limit.is_some())
         .with_native_main_cache_defer(is_native_main && frozen.context_limit.is_some())
         .with_idle_cache_ttl_ms(idle_ttl_ms);
-    if let Some(pane) = state.pane_anywhere(key.pane) {
-        prepared.context = prepared
-            .context
-            .with_work_mode(
-                pane.lx.work_mode,
-                pane.lx.work_mode_epoch,
-                pane.lx.plan_bound_docs.clone(),
-            )
-            .with_plan_mode_config(std::sync::Arc::new(state.plan_mode_config.clone()))
-            .with_previous_turn_finished_at_ms(prev_turn_finished_at_ms);
-    }
+    prepared.context = prepared
+        .context
+        .with_work_mode(auth_work_mode, auth_work_mode_epoch, auth_bound_docs)
+        .with_plan_mode_config(std::sync::Arc::new(state.plan_mode_config.clone()))
+        .with_previous_turn_finished_at_ms(prev_turn_finished_at_ms);
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。
     let guard = match streams.pending_guards.remove(&(key.pane, key.generation)) {

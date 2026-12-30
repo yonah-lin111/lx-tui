@@ -1810,3 +1810,132 @@ fn context_feedback_snapshot_updates_same_total_breakdown_and_clears_stale_on_le
     assert_eq!(chat.context_usage.estimate, None);
     assert_eq!(chat.context_usage.input, Some(200));
 }
+
+/// S4: `WorkModeUpdated` 与 `LiveTurnSnapshot` 投影在同 epoch 模式冲突时不盲目覆盖、
+/// 无变化的空 pending 刷新不关闭手动打开的面板、已收起同单不重弹、高 epoch 合法切换只提示一次。
+#[test]
+fn s4_work_mode_sync_guards_conflicts_manual_panels_and_dismissed_reviews() {
+    use crate::app::effects::Effect;
+    use crate::app::state::SlashPanel;
+    use crate::app::state::lx::work_mode::BuildReviewPanel;
+    use crate::chat::work_mode::{BuildReviewRequest, ReviewBody, WorkMode};
+
+    let mut state = ready_state("s4-wm");
+    let pane = focus_pane(&state);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-s4".into());
+        target.lx.work_mode = WorkMode::Plan;
+        target.lx.work_mode_epoch = 2;
+        target.lx.slash = Some(SlashPanel::BuildReview(Box::new(
+            BuildReviewPanel::for_plan_context_with_usage(&[], None),
+        )));
+    }
+    state.effects.clear();
+
+    // 1. 同 epoch 同模式、pending 为 None 的刷新不得关闭手动打开的上下文面板。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-s4".into(),
+                work_mode: WorkMode::Plan,
+                work_mode_epoch: 2,
+                bound_docs: Vec::new(),
+                pending_build_review: None,
+                open_review_panel: false,
+            },
+        }]),
+    ));
+    assert!(
+        matches!(
+            state.pane_anywhere(pane).expect("pane").lx.slash,
+            Some(SlashPanel::BuildReview(_))
+        ),
+        "S4: 同 epoch 空 pending 刷新不得关闭手动打开的讨论/空 Plan 面板"
+    );
+
+    // 2. 同 epoch 但模式冲突（Build vs Plan）：不得盲目覆盖为 Build，必须触发权威同步。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 2,
+            timestamp_ms: 1_010,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-s4".into(),
+                work_mode: WorkMode::Build,
+                work_mode_epoch: 2,
+                bound_docs: Vec::new(),
+                pending_build_review: None,
+                open_review_panel: false,
+            },
+        }]),
+    ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.work_mode,
+        WorkMode::Plan,
+        "S4: 同 epoch 模式冲突不得盲目覆盖"
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::NotifyDaemonWorkModeSync { session_id } if session_id == "sess-s4"
+    )));
+
+    // 3. 已收起的同一待审请求在重复 WorkModeUpdated 时不得重弹面板。
+    let rev1 = BuildReviewRequest::new(
+        "sess-s4".into(),
+        "rev-s4-1".into(),
+        2,
+        "Plan".into(),
+        ReviewBody::Proposal {
+            text: "body".into(),
+        },
+    );
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.slash = None;
+        target.lx.dismissed_build_review_id = Some("rev-s4-1".into());
+    }
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 3,
+            timestamp_ms: 1_020,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-s4".into(),
+                work_mode: WorkMode::Plan,
+                work_mode_epoch: 2,
+                bound_docs: Vec::new(),
+                pending_build_review: Some(rev1),
+                open_review_panel: true,
+            },
+        }]),
+    ));
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.slash.is_none(),
+        "S4: 已收起同单不得因重复广播重弹"
+    );
+
+    // 4. 更高 epoch 的合法远端 Build 切换：生效并关闭面板、窗格内提示一次。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 4,
+            timestamp_ms: 1_030,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-s4".into(),
+                work_mode: WorkMode::Build,
+                work_mode_epoch: 3,
+                bound_docs: Vec::new(),
+                pending_build_review: None,
+                open_review_panel: false,
+            },
+        }]),
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.work_mode, WorkMode::Build);
+    assert_eq!(target.lx.work_mode_epoch, 3);
+    assert!(target.lx.toast.is_some());
+}

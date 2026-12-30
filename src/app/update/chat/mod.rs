@@ -813,6 +813,7 @@ pub fn on_turn_committed(
         .push(crate::app::effects::Effect::StartChatStream {
             key,
             assistant_id: committed.assistant_message_id.clone(),
+            is_new_session: is_first_turn,
         });
     if is_first_turn {
         title::maybe_schedule_session_title(state, pane, committed, &draft_for_title);

@@ -15,6 +15,16 @@ use super::protocol::{
     LiveTurnSnapshot, SessionActivitySummary, SessionRunStatus,
 };
 
+/// 轮次登记时随 `LiveTurnBuffer` 一并初始化的权威工作模式快照，避免 `active.insert`
+/// 与 `SessionExecutionStarted` 发布之间暴露默认的 `Build/0` 占位窗口。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveWorkModeSnapshot {
+    pub work_mode: crate::chat::work_mode::WorkMode,
+    pub work_mode_epoch: u64,
+    pub plan_bound_docs: Vec<String>,
+    pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+}
+
 /// 单个正在运行的会话在 Daemon 内存中的实时状态投影。
 #[derive(Debug, Clone)]
 pub struct LiveTurnBuffer {

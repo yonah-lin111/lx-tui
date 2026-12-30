@@ -388,6 +388,7 @@ fn start_stream_fails_the_turn_when_draft_exceeds_context() {
     state.effects.push(Effect::StartChatStream {
         key: key.clone(),
         assistant_id,
+        is_new_session: false,
     });
     let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
     let mut streams = ChatStreams::default();

@@ -782,8 +782,20 @@ pub fn pump_chat_streams(
     }
     for effect in effects {
         match effect {
-            Effect::StartChatStream { key, assistant_id } => {
-                changed |= start_stream(state, streams, sender, persistence, key, assistant_id);
+            Effect::StartChatStream {
+                key,
+                assistant_id,
+                is_new_session,
+            } => {
+                changed |= start_stream(
+                    state,
+                    streams,
+                    sender,
+                    persistence,
+                    key,
+                    assistant_id,
+                    is_new_session,
+                );
             }
             Effect::CancelChatStream { key } => {
                 // loop 在下一个检查点停止未开始的工具与后续采样。
@@ -857,7 +869,12 @@ pub fn pump_chat_streams(
                     }
                     state.effects = rest;
                     for eff in start_effects {
-                        if let Effect::StartChatStream { key, assistant_id } = eff {
+                        if let Effect::StartChatStream {
+                            key,
+                            assistant_id,
+                            is_new_session,
+                        } = eff
+                        {
                             changed |= start_stream(
                                 state,
                                 streams,
@@ -865,6 +882,7 @@ pub fn pump_chat_streams(
                                 persistence,
                                 key,
                                 assistant_id,
+                                is_new_session,
                             );
                         }
                     }

@@ -614,8 +614,18 @@ async fn handle_start_turn(
     // 读库失败或未知枚举必须 Fail-Closed 拒绝启动，绝不回退默认 Build；仅新会话按客户端传入的 `req.env.work_mode` 初始化。
     let db_work_mode = match session_id.as_deref() {
         Some(sid) => match persistence.db_result(|db| db.session_work_mode(sid)) {
-            Ok(wm) => Some(wm),
-            Err(crate::db::DbError::Unavailable) => None,
+            Ok(wm) => {
+                // 既有会话上客户端提交时冻结了期望模式；若与 DB 权威模式冲突，
+                // 同步最新模式给客户端并取消本次发送（保留草稿，避免旧 Plan 追问转成 Build 执行）。
+                if req.subagent_report_json.is_none() && req.env.work_mode != wm.mode {
+                    let _ = coordinator.sync_work_mode_from_db(sid);
+                    return Err(CoordinatorError::Busy(format!(
+                        "Session work mode changed to {}; refresh and resend.",
+                        wm.mode.as_str()
+                    )));
+                }
+                Some(wm)
+            }
             Err(err) => {
                 return Err(CoordinatorError::Internal(format!(
                     "failed to load authoritative work_mode for session {sid}: {err}"
@@ -737,14 +747,18 @@ async fn handle_start_turn(
         .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
 
     session_panes.insert(bound_sid.clone(), pane);
-    let initial_wm = state.pane_anywhere(pane).map(|p| {
-        (
-            p.lx.work_mode,
-            p.lx.work_mode_epoch,
-            p.lx.plan_bound_docs.clone(),
-            p.lx.pending_build_review.clone(),
-        )
-    });
+    let initial_work_mode = state
+        .pane_anywhere(pane)
+        .map(|p| crate::daemon::LiveWorkModeSnapshot {
+            work_mode: p.lx.work_mode,
+            work_mode_epoch: p.lx.work_mode_epoch,
+            plan_bound_docs: p.lx.plan_bound_docs.clone(),
+            pending_build_review: p.lx.pending_build_review.clone(),
+        })
+        .unwrap_or_else(|| crate::daemon::LiveWorkModeSnapshot {
+            work_mode: req.env.work_mode,
+            ..Default::default()
+        });
     let (resp, _cancel_rx, steer_rx) = coordinator.begin_run_with_reports(
         bound_sid.clone(),
         req.env.workspace.to_string_lossy().into_owned(),
@@ -759,11 +773,9 @@ async fn handle_start_turn(
         req.model,
         started_at,
         req.env,
+        initial_work_mode,
         false,
     )?;
-    if let Some((mode, epoch, bound_docs, pending_review)) = initial_wm {
-        coordinator.sync_live_work_mode(&bound_sid, mode, epoch, bound_docs, pending_review);
-    }
     steer_rxs.insert(bound_sid, steer_rx);
     Ok(resp)
 }

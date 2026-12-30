@@ -20,7 +20,7 @@ use crate::db::Database;
 
 use super::bus::EventFeed;
 use super::discovery::binary_fingerprint;
-use super::live_state::LiveTurnBuffer;
+use super::live_state::{LiveTurnBuffer, LiveWorkModeSnapshot};
 use super::protocol::{
     ActiveSessionsResponse, AsyncAskAnswerRequest, AttentionPrompt, AttentionReply, ClientTurnEnv,
     DAEMON_PROTOCOL_VERSION, DaemonEvent, FavoriteResponse, HealthResponse, LiveToolSnapshot,
@@ -313,6 +313,10 @@ impl SessionCoordinator {
         ),
         CoordinatorError,
     > {
+        let initial_work_mode = LiveWorkModeSnapshot {
+            work_mode: env.work_mode,
+            ..Default::default()
+        };
         self.begin_run_with_reports(
             session_id,
             workspace,
@@ -327,11 +331,13 @@ impl SessionCoordinator {
             model,
             started_at_ms,
             env,
+            initial_work_mode,
             acquire_file_lock,
         )
     }
 
-    /// 登记一轮新的活跃执行（可选携带 `user_attachments`、`subagent_report_json` 与 `turn_context` 供 TUI 立即渲染）。
+    /// 登记一轮新的活跃执行（可选携带 `user_attachments`、`subagent_report_json`、`turn_context`
+    /// 与初始工作模式快照，在发布启动事件之前完成 `live` 初始化）。
     #[allow(clippy::too_many_arguments)]
     pub fn begin_run_with_reports(
         &self,
@@ -348,6 +354,7 @@ impl SessionCoordinator {
         model: Option<ModelSelection>,
         started_at_ms: i64,
         env: ClientTurnEnv,
+        initial_work_mode: LiveWorkModeSnapshot,
         acquire_file_lock: bool,
     ) -> Result<
         (
@@ -391,6 +398,10 @@ impl SessionCoordinator {
         live.user_attachments = user_attachments.clone();
         live.subagent_report_json = subagent_report_json.clone();
         live.turn_context = turn_context.clone();
+        live.work_mode = initial_work_mode.work_mode;
+        live.work_mode_epoch = initial_work_mode.work_mode_epoch;
+        live.plan_bound_docs = initial_work_mode.plan_bound_docs;
+        live.pending_build_review = initial_work_mode.pending_build_review;
         st.active.insert(
             session_id.clone(),
             ActiveSessionRun {
@@ -731,22 +742,74 @@ impl SessionCoordinator {
     }
 
     /// 广播会话工作模式（Plan / Build）与待审提案变化，并同步写入内存实时投影。
+    ///
+    /// 同一会话活跃轮内拒绝更小 epoch；同 epoch 下若模式冲突或出现不同待审请求竞争，
+    /// 以 SQLite 权威快照为准而非到达顺序。
     pub fn emit_work_mode_updated(
         &self,
         session_id: &str,
-        work_mode: crate::chat::work_mode::WorkMode,
-        work_mode_epoch: u64,
-        bound_docs: Vec<String>,
-        pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
-        open_review_panel: bool,
+        mut work_mode: crate::chat::work_mode::WorkMode,
+        mut work_mode_epoch: u64,
+        mut bound_docs: Vec<String>,
+        mut pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+        mut open_review_panel: bool,
     ) {
-        {
+        let needs_db_reconcile = {
             let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(run) = st.active.get_mut(session_id) {
-                run.live.work_mode = work_mode;
-                run.live.work_mode_epoch = work_mode_epoch;
-                run.live.plan_bound_docs = bound_docs.clone();
-                run.live.pending_build_review = pending_build_review.clone();
+                if work_mode_epoch < run.live.work_mode_epoch {
+                    return;
+                }
+                let same_epoch_mode_conflict = work_mode_epoch == run.live.work_mode_epoch
+                    && run.live.work_mode != work_mode;
+                let same_epoch_review_conflict = work_mode_epoch == run.live.work_mode_epoch
+                    && match (
+                        run.live.pending_build_review.as_ref(),
+                        pending_build_review.as_ref(),
+                    ) {
+                        (Some(existing), Some(incoming)) => {
+                            existing.request_id != incoming.request_id
+                        }
+                        _ => false,
+                    };
+                if same_epoch_mode_conflict || same_epoch_review_conflict {
+                    true
+                } else {
+                    run.live.work_mode = work_mode;
+                    run.live.work_mode_epoch = work_mode_epoch;
+                    run.live.plan_bound_docs = bound_docs.clone();
+                    run.live.pending_build_review = pending_build_review.clone();
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if needs_db_reconcile {
+            if let Ok(db) = Database::open(&self.inner.db_path)
+                && let Ok(wm) = db.session_work_mode(session_id)
+            {
+                let incoming_id = pending_build_review
+                    .as_ref()
+                    .map(|r| r.request_id.as_str());
+                let db_id = wm.pending_review.as_ref().map(|r| r.request_id.as_str());
+                open_review_panel = open_review_panel && incoming_id == db_id && db_id.is_some();
+                work_mode = wm.mode;
+                work_mode_epoch = wm.epoch;
+                bound_docs = wm.bound_docs;
+                pending_build_review = wm.pending_review;
+                let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(run) = st.active.get_mut(session_id) {
+                    if work_mode_epoch < run.live.work_mode_epoch {
+                        return;
+                    }
+                    run.live.work_mode = work_mode;
+                    run.live.work_mode_epoch = work_mode_epoch;
+                    run.live.plan_bound_docs = bound_docs.clone();
+                    run.live.pending_build_review = pending_build_review.clone();
+                }
+            } else {
+                return;
             }
         }
         self.inner.bus.publish(DaemonEvent::WorkModeUpdated {

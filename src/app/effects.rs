@@ -187,6 +187,8 @@ pub enum Effect {
     StartChatStream {
         key: crate::app::state::lx::RequestKey,
         assistant_id: String,
+        /// 本轮是否新建了会话行：仅 `true` 时允许把默认 `build` 初始行持久化为窗格选中的 `Plan`。
+        is_new_session: bool,
     },
     /// 启动 AI Web 网页对话流（通过本机 ego-browser 驱动网页端并以行协议回投）。
     StartAiWebStream {

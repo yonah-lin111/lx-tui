@@ -599,6 +599,7 @@ fn sync_triggers_on_focus_panel_keys_and_turn_effects_while_skipping_new_enter()
             generation: 1,
         },
         assistant_id: "a1".into(),
+        is_new_session: false,
     });
     assert!(has_turn_start_effect(&state));
 }
@@ -655,6 +656,7 @@ fn pump_disk_config_handles_reload_effect_and_turn_start_sync() {
             generation: 1,
         },
         assistant_id: "a1".into(),
+        is_new_session: false,
     });
     assert!(pump_disk_config(
         &mut watcher,
