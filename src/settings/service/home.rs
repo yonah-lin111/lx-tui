@@ -26,26 +26,33 @@ use super::mcp::McpOverview;
 const HEATMAP_DAYS: i32 = 365;
 const HOME_TODO_ITEM_LIMIT: usize = 6;
 const HOME_TOP_MODEL_LIMIT: usize = 5;
-const TODO_OVERVIEW_DAYS: i32 = 7;
 const ONE_DAY_MS: i64 = 86_400_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HomeUsageRange {
+enum HomeRange {
+    Today,
     Days7,
     Days30,
 }
 
-impl HomeUsageRange {
-    fn parse(raw: Option<&str>) -> Result<Self, String> {
-        match raw.map(str::trim).filter(|value| !value.is_empty()) {
-            None | Some("7d") => Ok(Self::Days7),
+impl HomeRange {
+    /// 解析首页统一时间范围：优先读取 `range`，兼容旧参数 `usageRange`，缺省为 `today`。
+    fn parse(range: Option<&str>, legacy_usage_range: Option<&str>) -> Result<Self, String> {
+        let raw = range
+            .or(legacy_usage_range)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        match raw {
+            None | Some("today") => Ok(Self::Today),
+            Some("7d") => Ok(Self::Days7),
             Some("30d") => Ok(Self::Days30),
-            Some(_) => Err("invalid query parameter 'usageRange'".to_string()),
+            Some(_) => Err("invalid query parameter 'range'".to_string()),
         }
     }
 
     fn days(self) -> i32 {
         match self {
+            Self::Today => 1,
             Self::Days7 => 7,
             Self::Days30 => 30,
         }
@@ -53,6 +60,7 @@ impl HomeUsageRange {
 
     fn as_str(self) -> &'static str {
         match self {
+            Self::Today => "today",
             Self::Days7 => "7d",
             Self::Days30 => "30d",
         }
@@ -63,6 +71,7 @@ impl HomeUsageRange {
 #[serde(rename_all = "camelCase")]
 struct HomeOverviewResponse {
     date: String,
+    range: &'static str,
     usage_range: &'static str,
     syncing: bool,
     heatmap: HomeHeatmapSection,
@@ -129,7 +138,7 @@ struct HomeUsageSection {
 }
 
 impl HomeUsageSection {
-    fn failed(today: &str, range: HomeUsageRange, message: String) -> Self {
+    fn failed(today: &str, range: HomeRange, message: String) -> Self {
         Self {
             range: range.as_str(),
             days: range.days(),
@@ -188,6 +197,7 @@ impl From<&TodoItemRow> for HomeTodoItem {
 #[serde(rename_all = "camelCase")]
 struct HomeTodoSection {
     date: String,
+    range: &'static str,
     range_days: i32,
     summary: HomeTodoSummary,
     items: Vec<HomeTodoItem>,
@@ -195,10 +205,11 @@ struct HomeTodoSection {
 }
 
 impl HomeTodoSection {
-    fn failed(today: &str, message: String) -> Self {
+    fn failed(today: &str, range: HomeRange, message: String) -> Self {
         Self {
             date: today.to_string(),
-            range_days: TODO_OVERVIEW_DAYS,
+            range: range.as_str(),
+            range_days: range.days(),
             summary: HomeTodoSummary::default(),
             items: Vec::new(),
             error: Some(message),
@@ -283,13 +294,15 @@ pub(super) async fn route(request: &Request, state: Arc<ServiceState>) -> Respon
     if request.method != "GET" {
         return Response::error(405, "method not allowed");
     }
-    let usage_range =
-        match HomeUsageRange::parse(request.query.get("usageRange").map(String::as_str)) {
-            Ok(range) => range,
-            Err(message) => return Response::error(422, &message),
-        };
+    let range = match HomeRange::parse(
+        request.query.get("range").map(String::as_str),
+        request.query.get("usageRange").map(String::as_str),
+    ) {
+        Ok(range) => range,
+        Err(message) => return Response::error(422, &message),
+    };
 
-    match tokio::task::spawn_blocking(move || build_home_response(&state, usage_range)).await {
+    match tokio::task::spawn_blocking(move || build_home_response(&state, range)).await {
         Ok(response) => response,
         Err(error) => {
             tracing::warn!(target: "lx::settings", %error, "home overview task failed");
@@ -298,7 +311,7 @@ pub(super) async fn route(request: &Request, state: Arc<ServiceState>) -> Respon
     }
 }
 
-fn build_home_response(state: &ServiceState, usage_range: HomeUsageRange) -> Response {
+fn build_home_response(state: &ServiceState, range: HomeRange) -> Response {
     let today = today_date();
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -332,8 +345,8 @@ fn build_home_response(state: &ServiceState, usage_range: HomeUsageRange) -> Res
             crate::usage_external::trigger_background_sync(state.db_path(), false);
             (
                 build_heatmap(&db, &today, now_ms),
-                build_usage(&db, &today, now_ms, usage_range),
-                build_todo(&db, &today),
+                build_usage(&db, &today, now_ms, range),
+                build_todo(&db, &today, range),
             )
         }
         Err(error) => {
@@ -341,8 +354,8 @@ fn build_home_response(state: &ServiceState, usage_range: HomeUsageRange) -> Res
             let message = format!("database unavailable ({})", error.code());
             (
                 HomeHeatmapSection::failed(&today, message.clone()),
-                HomeUsageSection::failed(&today, usage_range, message.clone()),
-                HomeTodoSection::failed(&today, message),
+                HomeUsageSection::failed(&today, range, message.clone()),
+                HomeTodoSection::failed(&today, range, message),
             )
         }
     };
@@ -350,7 +363,8 @@ fn build_home_response(state: &ServiceState, usage_range: HomeUsageRange) -> Res
     let settings = build_settings(state, &raw_ai, &connect, &runtime_ai, settings_errors);
     let payload = HomeOverviewResponse {
         date: today,
-        usage_range: usage_range.as_str(),
+        range: range.as_str(),
+        usage_range: range.as_str(),
         syncing: crate::usage_external::is_syncing(),
         heatmap,
         usage,
@@ -476,7 +490,7 @@ fn compute_streaks(start_date: &str, end_date: &str, active: &HashSet<&str>) -> 
     (current, longest)
 }
 
-fn build_usage(db: &Database, today: &str, now_ms: i64, range: HomeUsageRange) -> HomeUsageSection {
+fn build_usage(db: &Database, today: &str, now_ms: i64, range: HomeRange) -> HomeUsageSection {
     let days = range.days();
     let start_date = shift_date(today, -(days - 1));
     let start_ms = db
@@ -511,33 +525,45 @@ fn build_usage(db: &Database, today: &str, now_ms: i64, range: HomeUsageRange) -
     }
 }
 
-fn build_todo(db: &Database, today: &str) -> HomeTodoSection {
+fn build_todo(db: &Database, today: &str, range: HomeRange) -> HomeTodoSection {
+    let days = range.days();
+    let start_date = shift_date(today, -(days - 1));
     let home = match db.query_todo_home(today, HOME_TODO_ITEM_LIMIT) {
         Ok(home) => home,
-        Err(error) => return HomeTodoSection::failed(today, error.to_string()),
+        Err(error) => return HomeTodoSection::failed(today, range, error.to_string()),
     };
-    let recent_filter = TodoFilter {
-        start_date: Some(shift_date(today, -(TODO_OVERVIEW_DAYS - 1))),
+    let range_filter = TodoFilter {
+        start_date: Some(start_date.clone()),
         end_date: Some(today.to_string()),
         ..TodoFilter::default()
     };
-    let overview_summary = match db.query_todo_summary(&recent_filter, today) {
+    let overview_summary = match db.query_todo_summary(&range_filter, today) {
         Ok(summary) => summary,
-        Err(error) => return HomeTodoSection::failed(today, error.to_string()),
+        Err(error) => return HomeTodoSection::failed(today, range, error.to_string()),
+    };
+    let items = match range {
+        HomeRange::Today => home.items,
+        HomeRange::Days7 | HomeRange::Days30 => {
+            match db.query_todo_open_in_range(&start_date, today, HOME_TODO_ITEM_LIMIT) {
+                Ok(rows) => rows,
+                Err(error) => return HomeTodoSection::failed(today, range, error.to_string()),
+            }
+        }
     };
 
     HomeTodoSection {
         date: today.to_string(),
-        range_days: TODO_OVERVIEW_DAYS,
+        range: range.as_str(),
+        range_days: days,
         summary: HomeTodoSummary {
             today_open: home.today_open,
-            in_progress: home.in_progress,
+            in_progress: overview_summary.in_progress,
             overdue: home.overdue,
             total: overview_summary.total,
             open: overview_summary.open,
             done: overview_summary.done,
         },
-        items: home.items.iter().map(HomeTodoItem::from).collect(),
+        items: items.iter().map(HomeTodoItem::from).collect(),
         error: None,
     }
 }

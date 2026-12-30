@@ -99,10 +99,17 @@ async fn home_api_enforces_token_method_and_param_validation() {
     .await;
     assert_eq!(status(&bad_range), 422);
 
+    let bad_unified = request(port, &get(&format!("/api/home?token={token}&range=14d"))).await;
+    assert_eq!(status(&bad_unified), 422);
+
     let blank = request(port, &get(&format!("/api/home?token={token}"))).await;
     assert_eq!(status(&blank), 200);
     let payload: Value = serde_json::from_str(body(&blank)).expect("valid json");
-    assert_eq!(payload["usageRange"], "7d");
+    assert_eq!(payload["range"], "today");
+    assert_eq!(payload["usageRange"], "today");
+    assert_eq!(payload["usage"]["range"], "today");
+    assert_eq!(payload["todo"]["range"], "today");
+    assert_eq!(payload["todo"]["rangeDays"], 1);
     assert_eq!(payload["heatmap"]["activeDays"], 0);
     assert_eq!(payload["heatmap"]["currentStreak"], 0);
     assert_eq!(payload["usage"]["summary"]["requestCount"], 0);
@@ -230,11 +237,15 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
     let today = today_date();
     let yesterday = shift_date(&today, -1);
     let old_day = shift_date(&today, -15);
-    let today_ms = db
+    let today_start = db
         .local_day_start_ms(&today)
         .expect("ms")
-        .expect("today ms")
-        + 3_600_000;
+        .expect("today ms");
+    let now_ms = crate::db::now_ms();
+    // 凌晨 00:00–01:00 跑测时避免 `+1h` 落到未来而被 `end_time_ms = now_ms` 滤掉。
+    let today_ms = (today_start + 3_600_000)
+        .min(now_ms.saturating_sub(10_000))
+        .max(today_start);
     let yest_ms = db
         .local_day_start_ms(&yesterday)
         .expect("ms")
@@ -422,16 +433,33 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
         "failed server sorted first for visibility"
     );
 
-    // 切换 30d 应把 15 天前的记录纳入 Usage 统计。
-    let resp_30d = request(
-        port,
-        &get(&format!("/api/home?token={token}&usageRange=30d")),
-    )
-    .await;
+    // 默认 range=today：Usage 仅统计当日，Todo Completion 仅统计当日，Focus Todos 含今日 + 逾期。
+    let resp_today = request(port, &get(&format!("/api/home?token={token}"))).await;
+    assert_eq!(status(&resp_today), 200);
+    let payload_today: Value = serde_json::from_str(body(&resp_today)).expect("json today");
+    assert_eq!(payload_today["range"], "today");
+    assert_eq!(payload_today["usage"]["range"], "today");
+    assert_eq!(payload_today["todo"]["range"], "today");
+    assert_eq!(payload_today["todo"]["rangeDays"], 1);
+    assert_eq!(payload_today["heatmap"]["activeDays"], 3);
+    assert_eq!(payload_today["heatmap"]["totalRequests"], 8);
+    assert!(
+        payload_today["todo"]["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["text"] == "overdue-p0")),
+        "Today 模式下逾期 P0 仍应出现在焦点队列中"
+    );
+
+    // 切换 30d 应把 15 天前的记录纳入 Usage 统计，且支持新参数 `range=30d`。
+    let resp_30d = request(port, &get(&format!("/api/home?token={token}&range=30d"))).await;
     assert_eq!(status(&resp_30d), 200);
     let payload_30d: Value = serde_json::from_str(body(&resp_30d)).expect("json 30d");
+    assert_eq!(payload_30d["range"], "30d");
     assert_eq!(payload_30d["usage"]["range"], "30d");
+    assert_eq!(payload_30d["todo"]["range"], "30d");
+    assert_eq!(payload_30d["todo"]["rangeDays"], 30);
     assert_eq!(payload_30d["usage"]["summary"]["requestCount"], 8);
+    assert_eq!(payload_30d["heatmap"]["totalRequests"], 8);
 
     service.shutdown();
 }
