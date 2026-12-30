@@ -626,6 +626,13 @@ fn parse_ai_sanitizes_dangling_title_summary_and_unknown_language_on_load() {
     assert!(settings.providers.contains_key("example"));
     assert!(settings.title_summary.is_none());
     assert!(!settings.recap_enabled, "显式 false 必须保留");
+    assert!(
+        AiSettings::empty().update_plan_enabled,
+        "默认开启 update_plan 任务清单工具"
+    );
+    let disabled_plan: AiSettings =
+        serde_json::from_str(r#"{"updatePlanEnabled": false}"#).expect("parse updatePlanEnabled");
+    assert!(!disabled_plan.update_plan_enabled, "显式 false 必须保留");
     assert!(settings.recap_summary.is_none(), "悬空 recap 选择被清理");
     assert!(
         settings.compact_summary.is_none(),

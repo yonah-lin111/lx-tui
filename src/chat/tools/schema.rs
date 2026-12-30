@@ -69,7 +69,8 @@ static TOOLS: [ToolSpec; 24] = [
     ToolSpec::new(
         "update_plan",
         "Replace the Build-mode task progress checklist (NOT read-only Plan mode / `enter_plan`; disabled in Plan mode). \
-         Each step has `step` and `status` (`pending` / `in_progress` / `completed`; max one `in_progress`). Empty `plan` clears it.",
+         Each step has `step` and `status` (`pending` / `in_progress` / `completed`; max one `in_progress`). \
+         Batch independent edits/implementations and mark completed steps together—never tick off steps one by one or spend a dedicated turn calling only `update_plan`. Empty `plan` clears it.",
         update_plan_parameters,
     ),
     ToolSpec::new(

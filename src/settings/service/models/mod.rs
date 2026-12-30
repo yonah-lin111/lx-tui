@@ -77,6 +77,7 @@ fn revision_value(
         "defaultModel": &settings.default_model,
         "titleSummary": &settings.title_summary,
         "recapEnabled": settings.recap_enabled,
+        "updatePlanEnabled": settings.update_plan_enabled,
         "recapSummary": &settings.recap_summary,
         "compactSummary": &settings.compact_summary,
         "reportSummary": &settings.report_summary,
@@ -139,6 +140,7 @@ fn get_settings(state: &ServiceState) -> Response {
         "defaultModel": selection_json(settings.default_model.as_ref()),
         "titleSummary": selection_json(settings.title_summary.as_ref()),
         "recapEnabled": settings.recap_enabled,
+        "updatePlanEnabled": settings.update_plan_enabled,
         "recapSummary": selection_json(settings.recap_summary.as_ref()),
         "compactSummary": selection_json(settings.compact_summary.as_ref()),
         "reportSummary": selection_json(settings.report_summary.as_ref()),
@@ -348,6 +350,10 @@ fn merge_settings(
         .get("recapEnabled")
         .and_then(Value::as_bool)
         .unwrap_or(settings.recap_enabled);
+    settings.update_plan_enabled = body
+        .get("updatePlanEnabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(settings.update_plan_enabled);
     settings.recap_summary = parse_model_selection_field(body, "recapSummary")?;
     settings.compact_summary = parse_model_selection_field(body, "compactSummary")?;
     settings.report_summary = parse_model_selection_field(body, "reportSummary")?;

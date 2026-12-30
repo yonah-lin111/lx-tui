@@ -104,6 +104,7 @@ function isModelSettingsDirty() {
     defaultModel: modelsDraft.defaultModel,
     titleSummary: modelsDraft.titleSummary,
     recapEnabled: modelsDraft.recapEnabled,
+    updatePlanEnabled: modelsDraft.updatePlanEnabled,
     recapSummary: modelsDraft.recapSummary,
     compactSummary: modelsDraft.compactSummary,
     reportSummary: modelsDraft.reportSummary,
@@ -112,6 +113,7 @@ function isModelSettingsDirty() {
     defaultModel: modelsBaseline.defaultModel,
     titleSummary: modelsBaseline.titleSummary,
     recapEnabled: modelsBaseline.recapEnabled,
+    updatePlanEnabled: modelsBaseline.updatePlanEnabled,
     recapSummary: modelsBaseline.recapSummary,
     compactSummary: modelsBaseline.compactSummary,
     reportSummary: modelsBaseline.reportSummary,
@@ -248,6 +250,7 @@ function snapshotToDraft(snapshot) {
     defaultModel: snapshot.defaultModel || null,
     titleSummary: snapshot.titleSummary || null,
     recapEnabled: snapshot.recapEnabled !== false,
+    updatePlanEnabled: snapshot.updatePlanEnabled !== false,
     recapSummary: snapshot.recapSummary || null,
     compactSummary: snapshot.compactSummary || null,
     reportSummary: snapshot.reportSummary || null,
@@ -438,6 +441,10 @@ function renderDefaultModel() {
   if (recapToggle) {
     recapToggle.checked = modelsDraft.recapEnabled !== false;
   }
+  const updatePlanToggle = document.getElementById('update-plan-enabled');
+  if (updatePlanToggle) {
+    updatePlanToggle.checked = modelsDraft.updatePlanEnabled !== false;
+  }
   if (modelSelects.titleLanguage) {
     const lang = modelsDraft.titleLanguage || 'auto';
     modelSelects.titleLanguage.setOptions(titleLanguageOptions(), lang);
@@ -513,6 +520,7 @@ function buildPayload() {
     defaultModel: defaultModel,
     titleSummary: titleSummary,
     recapEnabled: modelsDraft.recapEnabled !== false,
+    updatePlanEnabled: modelsDraft.updatePlanEnabled !== false,
     recapSummary: recapSummary,
     compactSummary: compactSummary,
     reportSummary: reportSummary,
@@ -649,6 +657,14 @@ function initModelsView() {
     recapToggle.onchange = () => {
       if (!modelsDraft) { return; }
       modelsDraft.recapEnabled = recapToggle.checked;
+      markModelsDirty();
+    };
+  }
+  const updatePlanToggle = document.getElementById('update-plan-enabled');
+  if (updatePlanToggle) {
+    updatePlanToggle.onchange = () => {
+      if (!modelsDraft) { return; }
+      modelsDraft.updatePlanEnabled = updatePlanToggle.checked;
       markModelsDirty();
     };
   }

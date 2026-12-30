@@ -1093,6 +1093,7 @@ async fn put_and_get_round_trip_title_summary_model() {
   "defaultModel": {{"provider": "p", "model": "m1"}},
   "titleSummary": {{"provider": "p", "model": "m2"}},
   "recapEnabled": false,
+  "updatePlanEnabled": false,
   "recapSummary": {{"provider": "p", "model": "m2"}},
   "titleLanguage": "en",
   "streamIdleTimeoutMs": 60000,
@@ -1127,6 +1128,7 @@ async fn put_and_get_round_trip_title_summary_model() {
         serde_json::json!({"provider": "p", "model": "m2", "variant": null})
     );
     assert_eq!(parsed["recapEnabled"], serde_json::json!(false));
+    assert_eq!(parsed["updatePlanEnabled"], serde_json::json!(false));
     assert_eq!(parsed["titleLanguage"], serde_json::json!("en"));
     service.shutdown();
 }

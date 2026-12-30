@@ -475,7 +475,7 @@ pub(super) fn start_stream(
             fail_turn(sender, key, &err);
             return true;
         }
-        let tool_decls = if is_hybrid {
+        let mut tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
             crate::chat::tools::turn_tools_with_hybrid_for_model(
                 crate::chat::agent::ToolSurface::HybridMain,
@@ -492,6 +492,9 @@ pub(super) fn start_stream(
                 Some((&frozen.provider, &frozen.model)),
             )
         };
+        if !state.models.settings.update_plan_enabled {
+            tool_decls.retain(|d| d.name != "update_plan");
+        }
         // 保持会话级 `tools` 数组恒定（含 `request_build`），避免 Plan↔Build 切换与 `bound_docs` 变更
         // 触发 `tools_changed=true` 击穿 Prompt Cache；全部 Plan 模式约束由尾部 `<turn_context>` 与
         // `admission::check_tool_admission` 运行时硬拦截保证。

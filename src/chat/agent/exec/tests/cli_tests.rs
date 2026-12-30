@@ -563,6 +563,7 @@ fn ai_settings(
         favorite_models: Vec::new(),
         title_summary: None,
         recap_enabled: true,
+        update_plan_enabled: true,
         recap_summary: None,
         compact_summary: None,
         report_summary: None,

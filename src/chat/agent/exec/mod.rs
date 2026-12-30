@@ -320,15 +320,13 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     );
     request.purpose = RequestPurpose::ExecTurn;
     request.system_prompt = Some(assembly.system_prompt);
-    let all_tools = crate::chat::tools::turn_tools_with_subagents_for_model(
+    let mut all_tools = crate::chat::tools::turn_tools_with_subagents_for_model(
         crate::chat::agent::ToolSurface::ExecMain,
         &mcp_snapshot,
         Some(&subagents_config),
         Some((&model.provider, &model.model)),
     );
     let plan_mode_config = Arc::new(crate::config::plan_mode::load_plan_mode().unwrap_or_default());
-    // 保持 `tools` 数组恒定以保护 Prompt Cache，Plan 模式边界由运行时 `admission` 硬拦截。
-    request.tools = Arc::new(all_tools);
     let ai_settings = crate::config::ai::ai_config_path()
         .ok()
         .and_then(|path| {
@@ -337,6 +335,11 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
                 .flatten()
         })
         .unwrap_or_else(crate::config::ai::AiSettings::empty);
+    if !ai_settings.update_plan_enabled {
+        all_tools.retain(|d| d.name != "update_plan");
+    }
+    // 保持 `tools` 数组恒定以保护 Prompt Cache，Plan 模式边界由运行时 `admission` 硬拦截。
+    request.tools = Arc::new(all_tools);
     let cache_policy = ai_settings.prompt_cache_policy(
         &model.provider,
         &model.model,

@@ -346,6 +346,7 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "reportModel",
         "taskDefaultOptionLabel",
         "recapEnabled",
+        "updatePlanEnabled",
         "/api/models/settings",
         "/api/models/fetch",
     ] {

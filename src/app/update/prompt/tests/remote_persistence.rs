@@ -101,6 +101,7 @@ fn sample_title_models() -> ModelsSnapshot {
                 variant: None,
             }),
             recap_enabled: true,
+            update_plan_enabled: true,
             recap_summary: None,
             compact_summary: None,
             report_summary: None,
