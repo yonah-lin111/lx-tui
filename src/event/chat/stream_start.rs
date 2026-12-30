@@ -363,10 +363,12 @@ pub(super) fn start_stream(
             skill_blocks.extend(crate::chat::prepare::remote_reference_blocks(
                 &draft_attachments,
             ));
-            skill_blocks.extend(subagent::snapshot::subagent_reference_blocks(
+            skill_blocks.extend(subagent::snapshot::subagent_reference_blocks_for_mode(
                 &draft_text,
                 &effective_subagents,
                 &pane.lx.agents.runs,
+                auth_work_mode,
+                &state.plan_mode_config,
             ));
             if is_hybrid {
                 skill_blocks.extend(hybrid::snapshot::external_reference_blocks(

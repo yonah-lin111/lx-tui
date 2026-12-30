@@ -794,7 +794,7 @@ fn submit_agent_edit(state: &mut AppState, pane: PaneId) -> bool {
     if super::super::chat::composer::try_submit(state, pane) {
         return true;
     }
-    let (agent_id, text, closed, running, pending_steers, session_id) = {
+    let (agent_id, text, closed, running, pending_steers, in_plan, session_id) = {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;
         };
@@ -814,16 +814,32 @@ fn submit_agent_edit(state: &mut AppState, pane: PaneId) -> bool {
         let closed = run.is_some_and(|run| run.status == "cancelled" && !run.stopped_by_user);
         let running = run.is_some_and(|run| run.status == "running");
         let pending_steers = run.map_or(0, |run| run.chat.pending_steers.len());
+        let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
         (
             agent_id,
             text,
             closed,
             running,
             pending_steers,
+            in_plan,
             target.lx.chat.session_id.clone(),
         )
     };
     if text.is_empty() {
+        return true;
+    }
+    if in_plan {
+        // Plan 模式下禁止从 Agents 详情页向运行中或终态子代理发追问/steer（保留草稿，不记历史，不发 effect）。
+        crate::app::update::show_lx_toast(
+            state,
+            pane,
+            crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Warning,
+                crate::ui::text::work_mode::LX_WORK_MODE_SUBAGENT_FOLLOWUP_DISABLED,
+                Some(pane),
+                std::time::Instant::now(),
+            ),
+        );
         return true;
     }
     if closed {

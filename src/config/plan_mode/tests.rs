@@ -108,3 +108,23 @@ fn save_and_reload_round_trips_and_strips_default_rules() {
 
     let _ = std::fs::remove_dir_all(path.parent().expect("parent"));
 }
+
+#[test]
+fn plan_mode_config_hard_blocks_resume_agent_and_send_input_regardless_of_spawn_agent() {
+    for toggle_spawn in [true, false] {
+        for forbidden in ["resume_agent", "send_input"] {
+            let mut cfg = PlanModeConfig::default();
+            if !toggle_spawn {
+                cfg.enabled_builtin_tools.remove("spawn_agent");
+            } else {
+                cfg.enabled_builtin_tools.insert("spawn_agent".to_string());
+            }
+            cfg.enabled_builtin_tools.insert(forbidden.to_string());
+            assert!(
+                cfg.validate().is_err(),
+                "{forbidden} must remain rejected in PlanModeConfig (spawn_agent={toggle_spawn})"
+            );
+            assert!(!PlanModeConfig::default().is_builtin_enabled(forbidden));
+        }
+    }
+}

@@ -674,18 +674,99 @@ pub fn render_plan_mode_context_with_tools(
     } else {
         ""
     };
+    let spawn_allowed = plan_config.is_builtin_enabled("spawn_agent");
+    let subagent_allowed_note = if spawn_allowed {
+        ", read-only `explorer` subagents"
+    } else {
+        ""
+    };
+    let subagent_spawn_line = if spawn_allowed {
+        "\nFor new research, spawn only a read-only explorer."
+    } else {
+        ""
+    };
     format!(
         "<plan_mode>\n\
          Plan mode is active. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents. Plan mode disables `exec_command` and `write_stdin`, even for read-only commands.\n\
+         User messages do not authorize Build. Plan the work even when asked to execute it.\n\
+         Only the host can switch modes after an explicit selection in the Build panel.\n\
+         Discuss submitted documents without resubmitting an unchanged version.\n\
+         After revising the documents, request a new review when the plan is ready.\n\
+         Do not resume or send input to existing subagents in Plan mode.\n\
+         Use available reports to answer questions about earlier work.{subagent_spawn_line}\n\
          Note: `update_plan` is a Build-mode task execution checklist and is disabled in Plan mode; author plans in bound `.md`/`.txt` documents or pass a proposal to `request_build`.\n\
-         Allowed actions: read-only inspection (`read`, `search`, `glob`{inspect_note}, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`, read-only `explorer` subagents), clarifying user questions (`ask`){cwd_note}, binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
+         Allowed actions: read-only inspection (`read`, `search`, `glob`{inspect_note}, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`{subagent_allowed_note}), clarifying user questions (`ask`){cwd_note}, binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
          {inspect_summary}\n\
          {mcp_summary}\n\
          {docs_block}\n\
          Workflow:\n\
          1. Explore the codebase inside Plan mode before designing; use `ask` only when genuine requirements or approach choices need user input.\n\
          2. Bind plan documents via `enter_plan(bound_docs=[...])` if writing `.md`/`.txt` files, then write/update them (or prepare a concise proposal).\n\
-         3. Once your Q&A discussion converges on an actionable implementation plan (or bound plan docs are ready), proactively call `request_build` and end your turn to open the host approval/build options panel. Never ask in plain text \"ready to implement?\" or use `ask` for plan approval — use `ask` only while genuine ambiguities remain, and `request_build` once ready for Build sign-off.\n\
+         3. First submission: when the plan is ready for sign-off, call `request_build` and end your turn (never ask in plain text \"ready to implement?\" or use `ask` for approval).\n\
+         4. Discussing already-submitted documents: answer questions directly in Plan mode without calling `request_build` again if the documents have not changed.\n\
+         5. After revising documents: once edits are complete and ready, call `request_build` to submit the updated version.\n\
+         </plan_mode>"
+    )
+}
+
+/// 生成注入无头 `exec` 模式 `<runtime_context>` 的裁剪版 Plan 英文规则：
+/// 保留权限、文档、子代理禁续用与只读调查边界，不引导调用无头 `ExecMain` 缺失的交互工具（`ask` / `enter_plan` / `request_build`）。
+pub fn render_exec_plan_mode_context_with_tools(
+    bound_docs: &[String],
+    plan_config: &crate::config::plan_mode::PlanModeConfig,
+    mcp_snapshot: &crate::mcp::McpToolSnapshot,
+) -> String {
+    let docs_block = if bound_docs.is_empty() {
+        "Bound writable plan documents: none. File write tools (`write`/`edit`/`apply_patch`) are blocked at runtime."
+            .to_string()
+    } else {
+        let list = bound_docs
+            .iter()
+            .map(|doc| format!("  - `{doc}`"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Bound writable plan documents (the ONLY files you may write or edit in Plan mode):\n{list}"
+        )
+    };
+    let inspect_allowed = plan_config.is_builtin_enabled("inspect_command")
+        && !plan_config.inspect_programs.is_empty();
+    let inspect_note = if inspect_allowed {
+        ", `inspect_command`"
+    } else {
+        ""
+    };
+    let spawn_allowed = plan_config.is_builtin_enabled("spawn_agent");
+    let subagent_spawn_line = if spawn_allowed {
+        "\nFor new research, spawn only a read-only explorer."
+    } else {
+        ""
+    };
+    let allowed_mcp: Vec<&str> = mcp_snapshot
+        .tools()
+        .iter()
+        .filter(|tool| crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, plan_config))
+        .map(|tool| tool.qualified.as_str())
+        .collect();
+    let mcp_summary = if allowed_mcp.is_empty() {
+        "Available Plan-mode MCP tools: none currently connected.".to_string()
+    } else {
+        let shown: Vec<&str> = allowed_mcp.iter().copied().take(24).collect();
+        format!(
+            "Available Plan-mode MCP tools ({}): {}.",
+            allowed_mcp.len(),
+            shown.join(", ")
+        )
+    };
+    format!(
+        "<plan_mode>\n\
+         Plan mode is active in headless exec. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents. `exec_command`, `write_stdin`, and `update_plan` are disabled in Plan mode.\n\
+         User messages do not authorize Build. Headless exec cannot switch modes or open an interactive approval panel; if Build approval is needed, explain in plain text that the user should approve in an interactive session.\n\
+         Do not resume or send input to existing subagents in Plan mode.\n\
+         Use available reports to answer questions about earlier work.{subagent_spawn_line}\n\
+         Allowed read-only tools: `read`, `search`, `glob`{inspect_note}, `web_search`.\n\
+         {mcp_summary}\n\
+         {docs_block}\n\
          </plan_mode>"
     )
 }

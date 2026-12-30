@@ -719,10 +719,12 @@ pub(crate) fn deliver_with_stats(
         workspace_trusted,
     );
     if let Some(pane) = state.pane_anywhere(key.pane) {
-        skill_blocks.extend(super::subagent::snapshot::subagent_reference_blocks(
+        skill_blocks.extend(super::subagent::snapshot::subagent_reference_blocks_for_mode(
             &text,
             &effective_subagents,
             &pane.lx.agents.runs,
+            pane.lx.work_mode,
+            &state.plan_mode_config,
         ));
     }
     let active_cwd = state

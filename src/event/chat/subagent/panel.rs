@@ -5,6 +5,58 @@ use std::time::Instant;
 use super::snapshot;
 use super::*;
 
+/// 校验父会话归属与权威工作模式：Plan 模式下禁止从详情页恢复或投递追问（design §5.2）。
+fn reject_if_parent_in_plan_or_unbound(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    expected_session_id: Option<&str>,
+    agent_id: &str,
+    text: &str,
+) -> bool {
+    let Some((bound_session, pane_mode)) = state
+        .pane_anywhere(pane)
+        .map(|t| (t.lx.chat.session_id.clone(), t.lx.work_mode))
+    else {
+        return true;
+    };
+    if let Some(expected) = expected_session_id
+        && bound_session.as_deref() != Some(expected)
+    {
+        // 窗格已切换会话：静默丢弃迟到追问，绝不向当前会话编辑器回填文本。
+        return true;
+    }
+    let db_in_plan = bound_session.as_deref().is_some_and(|sid| {
+        persistence
+            .with_db(|db| db.session_work_mode(sid))
+            .is_some_and(|wm| wm.mode == crate::chat::work_mode::WorkMode::Plan)
+    });
+    if pane_mode != crate::chat::work_mode::WorkMode::Plan && !db_in_plan {
+        return false;
+    }
+    // 父会话已处于 Plan 模式：拒绝恢复/入队，仅在原实例编辑器为空时回填文本，绝不覆盖新稿。
+    if !text.trim().is_empty()
+        && let Some(target) = state.pane_mut_anywhere(pane)
+        && target.lx.agents.by_agent(agent_id).is_some()
+    {
+        let composer = target.lx.agents.ensure_composer(agent_id);
+        if composer.is_empty() {
+            composer.editor_mut().insert_str(text);
+        }
+    }
+    crate::app::update::show_lx_toast(
+        state,
+        pane,
+        crate::app::toast::Toast::new(
+            crate::app::toast::ToastKind::Warning,
+            crate::ui::text::work_mode::LX_WORK_MODE_SUBAGENT_FOLLOWUP_DISABLED,
+            Some(pane),
+            Instant::now(),
+        ),
+    );
+    true
+}
+
 /// 面板普通追问：私聊只留在子会话，汇报沿用逐轮报告。
 pub(super) fn send_from_panel(
     state: &mut AppState,
@@ -16,6 +68,16 @@ pub(super) fn send_from_panel(
     text: &str,
     notify_parent: bool,
 ) -> bool {
+    if reject_if_parent_in_plan_or_unbound(
+        state,
+        persistence,
+        pane,
+        Some(session_id),
+        agent_id,
+        text,
+    ) {
+        return true;
+    }
     snapshot::send_user_input_from_panel(
         state,
         streams,
@@ -41,6 +103,9 @@ pub(super) fn steer_from_panel(
     let text = text.trim();
     if text.is_empty() {
         return false;
+    }
+    if reject_if_parent_in_plan_or_unbound(state, persistence, pane, None, agent_id, text) {
+        return true;
     }
     if text.len() > crate::db::chat::MAX_MESSAGE_BYTES {
         crate::app::update::show_lx_toast(

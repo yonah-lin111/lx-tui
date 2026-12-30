@@ -30,6 +30,8 @@ pub const LX_WORK_MODE_BUSY_EXTERNAL: &str =
 pub const LX_WORK_MODE_BUSY_QUEUE: &str =
     "Cannot enter Plan mode while queued or steered inputs are pending";
 pub const LX_WORK_MODE_BUSY_COMPACT: &str = "Cannot enter Plan mode while compaction is running";
+pub const LX_WORK_MODE_SUBAGENT_FOLLOWUP_DISABLED: &str =
+    "Subagent follow-ups are disabled in Plan mode.";
 
 pub const LX_BUILD_REVIEW_HEADER: &str = "Build Approval";
 pub const LX_BUILD_REVIEW_PLAN_CONTEXT_HEADER: &str = "Switch to Build";

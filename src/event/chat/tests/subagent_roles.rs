@@ -1237,6 +1237,256 @@ async fn resumed_completed_agent_deltas_land_in_the_detail_chat() {
     let _ = fixture;
 }
 
+/// A1 + A2 + A3 + A5：Plan 模式下详情页发追问/steer、迟到的 SendSubagentUserInput/SteerSubagent、
+/// 以及子轮正常完成时未投递的 steer 均不得恢复旧实例或新起子轮；切回 Build 后不自动重发，主动发送恢复正常。
+#[tokio::test]
+async fn a1_a2_a3_a5_plan_mode_blocks_detail_followups_late_effects_and_undelivered_steers() {
+    use crate::chat::work_mode::WorkMode;
+
+    let (_fixture, mut state, key, persistence, mut streams, _parent) = fixture_with_parent();
+    let agent_id = spawn_explorer(&mut state, &mut streams, &persistence, &key, "first task").await;
+    let child_session = streams
+        .subagents
+        .values()
+        .find(|handle| handle.agent_id == agent_id)
+        .expect("handle")
+        .child_session_id
+        .clone();
+
+    // 1. A2: 运行中实例 + 父会话切到 Plan -> 详情页 Enter 被拦截，不发 SteerSubagent，保留草稿，不记历史。
+    {
+        let target = state.pane_mut_anywhere(key.pane).expect("pane");
+        target.lx.work_mode = WorkMode::Plan;
+        let mut page = crate::app::state::TaskPage::default();
+        page.tab = crate::app::state::TaskTab::Agents;
+        page.agent_edit = Some(agent_id.clone());
+        target.lx.task = Some(page);
+        target
+            .lx
+            .agents
+            .ensure_composer(&agent_id)
+            .editor_mut()
+            .insert_str("steer while plan");
+    }
+    state.effects.clear();
+    let hist_before = state.agent_detail_history.len();
+    crate::app::update::apply_lx_input(&mut state, crate::app::actions::LxInput::Enter);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SteerSubagent { .. } | Effect::SendSubagentUserInput { .. })),
+        "A2: Plan 模式下详情页不得发射 SteerSubagent 或 SendSubagentUserInput"
+    );
+    assert_eq!(state.agent_detail_history.len(), hist_before);
+    assert_eq!(
+        state
+            .pane_anywhere(key.pane)
+            .unwrap()
+            .lx
+            .agents
+            .composer(&agent_id)
+            .unwrap()
+            .text(),
+        "steer while plan",
+        "A2: 被拒后草稿必须保留在原编辑器"
+    );
+
+    // 2. A3: 运行中子轮挂有未投递 steer，父会话切到 Plan 后子轮正常完成 -> 必须还原到 composer 而非发 SendSubagentUserInput。
+    {
+        let target = state.pane_mut_anywhere(key.pane).expect("pane");
+        target.lx.agents.composer_mut(&agent_id).unwrap().clear();
+        target
+            .lx
+            .agents
+            .by_agent_mut(&agent_id)
+            .unwrap()
+            .chat
+            .pending_steers
+            .push(crate::app::state::lx::chat::PendingSteer {
+                text: "queued steer before plan".into(),
+                attachments: Vec::new(),
+                model_images: Vec::new(),
+                model: crate::db::chat::ModelSnapshot {
+                    provider: "p".into(),
+                    model: "m".into(),
+                    variant: None,
+                },
+            });
+    }
+    state.effects.clear();
+    crate::event::chat::finish_subagent(
+        &mut state,
+        &mut streams,
+        &persistence,
+        RequestKey {
+            pane: key.pane,
+            session: child_session.clone(),
+            generation: key.generation,
+        },
+        StopReason::Complete,
+        Usage::default(),
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SendSubagentUserInput { .. })),
+        "A3: Plan 模式下未投递 steer 绝不能在子轮结束后自动转成 SendSubagentUserInput"
+    );
+    assert!(
+        state
+            .pane_anywhere(key.pane)
+            .unwrap()
+            .lx
+            .agents
+            .composer(&agent_id)
+            .unwrap()
+            .text()
+            .contains("queued steer before plan")
+    );
+
+    // 3. A1 + A3: 迟到到达的 SendSubagentUserInput 在父会话处于 Plan 时绝不恢复旧实例；空编辑器才回填。
+    state
+        .pane_mut_anywhere(key.pane)
+        .unwrap()
+        .lx
+        .agents
+        .composer_mut(&agent_id)
+        .unwrap()
+        .clear();
+    state.effects.push(Effect::SendSubagentUserInput {
+        pane: key.pane,
+        session_id: key.session.clone(),
+        agent_id: agent_id.clone(),
+        text: "late followup".into(),
+        notify_parent: false,
+    });
+    assert!(crate::event::chat::apply_subagent_effects(
+        &mut state,
+        &mut streams,
+        &persistence
+    ));
+    assert!(
+        !streams.subagents.contains_key(&child_session),
+        "A1/A3: 迟到追问在 Plan 模式下绝不能恢复旧实例"
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(key.pane)
+            .unwrap()
+            .lx
+            .agents
+            .composer(&agent_id)
+            .unwrap()
+            .text(),
+        "late followup"
+    );
+
+    // 4. A5: 切回 Build 后不自动重发；用户主动再发正常恢复子轮。
+    state.pane_mut_anywhere(key.pane).unwrap().lx.work_mode = WorkMode::Build;
+    assert!(!streams.subagents.contains_key(&child_session));
+    state.effects.push(Effect::SendSubagentUserInput {
+        pane: key.pane,
+        session_id: key.session.clone(),
+        agent_id: agent_id.clone(),
+        text: "manual build followup".into(),
+        notify_parent: false,
+    });
+    assert!(crate::event::chat::apply_subagent_effects(
+        &mut state,
+        &mut streams,
+        &persistence
+    ));
+    assert!(
+        streams.subagents.contains_key(&child_session),
+        "A5: 切回 Build 后用户主动发送应正常工作"
+    );
+}
+
+/// A6 + A7：Plan 模式下实例/角色引用块不推荐续用或可写角色，关闭 spawn_agent 时不推荐派发；
+/// 无头 exec 的 Plan 提示保留约束但不虚构交互工具。
+#[test]
+fn a6_a7_plan_reference_blocks_and_exec_plan_summary_match_capabilities() {
+    use crate::chat::work_mode::{WorkMode, render_exec_plan_mode_context_with_tools};
+    use crate::config::plan_mode::PlanModeConfig;
+    use crate::event::chat::subagent::snapshot::subagent_reference_blocks_for_mode;
+
+    let sub_cfg = crate::config::subagents::SubagentsSection::default();
+    let runs = vec![
+        mention_run("agent-exp-run", Some("Curie"), AgentRole::Explorer, "running"),
+        mention_run(
+            "agent-exec-done",
+            Some("Turing"),
+            AgentRole::Executor,
+            "completed",
+        ),
+    ];
+
+    let plan_spawn_on = PlanModeConfig::default();
+    let mut plan_spawn_off = PlanModeConfig::default();
+    plan_spawn_off.enabled_builtin_tools.remove("spawn_agent");
+
+    // 活动/终态实例引用（spawn_agent 开与关）均不建议 send_input / resume_agent / wait_agent。
+    for (cfg, expect_explorer_hint) in [(&plan_spawn_on, true), (&plan_spawn_off, false)] {
+        let blocks = subagent_reference_blocks_for_mode(
+            "check @[refer-subagent](Curie:explorer) and @[refer-subagent](Turing:executor)",
+            &sub_cfg,
+            &runs,
+            WorkMode::Plan,
+            cfg,
+        );
+        assert_eq!(blocks.len(), 2);
+        for block in &blocks {
+            let guidance = block.split("guidance:").nth(1).expect("guidance");
+            assert!(!guidance.contains("send_input"), "{guidance}");
+            assert!(!guidance.contains("resume_agent"), "{guidance}");
+            assert!(!guidance.contains("wait_agent"), "{guidance}");
+            assert!(!guidance.contains("list_agents"), "{guidance}");
+            assert_eq!(guidance.contains("`explorer`"), expect_explorer_hint, "{guidance}");
+        }
+    }
+
+    // 角色引用：Explorer 在 spawn_agent 开时可推荐，关时不推荐；Executor 始终禁止派发。
+    let role_blocks_on = subagent_reference_blocks_for_mode(
+        "compare @[refer-subagent](explorer) and @[refer-subagent](executor)",
+        &sub_cfg,
+        &runs,
+        WorkMode::Plan,
+        &plan_spawn_on,
+    );
+    assert_eq!(role_blocks_on.len(), 2);
+    let exp_guidance = role_blocks_on[0].split("guidance:").nth(1).unwrap();
+    assert!(exp_guidance.contains("spawn_agent"), "{exp_guidance}");
+    let exec_guidance = role_blocks_on[1].split("guidance:").nth(1).unwrap();
+    assert!(exec_guidance.contains("disabled in Plan mode"), "{exec_guidance}");
+
+    let role_blocks_off = subagent_reference_blocks_for_mode(
+        "check @[refer-subagent](explorer)",
+        &sub_cfg,
+        &runs,
+        WorkMode::Plan,
+        &plan_spawn_off,
+    );
+    let exp_off_guidance = role_blocks_off[0].split("guidance:").nth(1).unwrap();
+    assert!(
+        exp_off_guidance.contains("disabled in Plan mode"),
+        "{exp_off_guidance}"
+    );
+
+    // A7: 无头 exec Plan 提示保留 Plan / 绑定 / 禁续用，不引导调用 ask / enter_plan / request_build。
+    let exec_summary = render_exec_plan_mode_context_with_tools(
+        &["docs/design.md".into()],
+        &plan_spawn_on,
+        &crate::mcp::McpToolSnapshot::default(),
+    );
+    assert!(exec_summary.contains("docs/design.md"));
+    assert!(exec_summary.contains("Do not resume or send input to existing subagents"));
+    assert!(!exec_summary.contains("request_build"));
+    assert!(!exec_summary.contains("enter_plan"));
+    assert!(!exec_summary.contains("`ask`"));
+}
+
 /// 运行中子 agent 的 steer：DB 切片段、handle 锚点前移、pending 被消费并回执给 loop。
 #[tokio::test]
 async fn running_subagent_steer_commits_a_new_segment_and_returns_input() {

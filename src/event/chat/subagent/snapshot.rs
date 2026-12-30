@@ -178,10 +178,33 @@ pub(crate) fn is_synthetic_report_turn(messages: &[crate::app::state::ChatMessag
 
 /// 从用户当轮草稿中提取 `@[refer-subagent](...)` 引用，生成英文自身规格与调度提示块
 /// （仅当轮注入，不落库）。重复点名同一目标只生成一个块。
+/// 默认按 Build 模式生成指引（保留历史单测与 Build 调用口径）；主轮、steer 与无头 exec
+/// 必须使用 [`subagent_reference_blocks_for_mode`] 传入当前有效工作模式与 Plan 配置。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn subagent_reference_blocks(
     draft_text: &str,
     effective_subagents: &crate::config::subagents::SubagentsSection,
     runs: &[crate::app::state::SubagentRun],
+) -> Vec<String> {
+    let default_plan = crate::config::plan_mode::PlanModeConfig::default();
+    subagent_reference_blocks_for_mode(
+        draft_text,
+        effective_subagents,
+        runs,
+        crate::chat::work_mode::WorkMode::Build,
+        &default_plan,
+    )
+}
+
+/// 按当前工作模式与 Plan 配置生成子代理实例/角色引用规格块：
+/// Plan 模式下不推荐 `resume_agent` / `send_input` / `wait_agent` 或派发可写角色，
+/// 关闭 `spawn_agent` 时也不推荐派发或 `list_agents`。
+pub(crate) fn subagent_reference_blocks_for_mode(
+    draft_text: &str,
+    effective_subagents: &crate::config::subagents::SubagentsSection,
+    runs: &[crate::app::state::SubagentRun],
+    work_mode: crate::chat::work_mode::WorkMode,
+    plan_config: &crate::config::plan_mode::PlanModeConfig,
 ) -> Vec<String> {
     let mut blocks = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -211,7 +234,12 @@ pub(crate) fn subagent_reference_blocks(
             && let Some(run) = find_mentioned_run(runs, instance_key)
         {
             if seen_agent_ids.insert(run.agent_id.to_ascii_lowercase()) {
-                blocks.push(instance_reference_block(raw_target, run));
+                blocks.push(instance_reference_block(
+                    raw_target,
+                    run,
+                    work_mode,
+                    plan_config,
+                ));
             }
             continue;
         }
@@ -224,6 +252,8 @@ pub(crate) fn subagent_reference_blocks(
             raw_target,
             &spec,
             effective_subagents.max_depth,
+            work_mode,
+            plan_config,
         ));
     }
     blocks
@@ -257,8 +287,13 @@ fn instance_matches(run: &crate::app::state::SubagentRun, instance_key: &str) ->
             .is_some_and(|nickname| nickname.eq_ignore_ascii_case(instance_key))
 }
 
-/// 存活或已结束实例的自身规格块；两者只差 `kind` 与追问/续作指引。
-fn instance_reference_block(raw_target: &str, run: &crate::app::state::SubagentRun) -> String {
+/// 存活或已结束实例的自身规格块；按当前工作模式与 Plan 配置裁剪行动指引。
+fn instance_reference_block(
+    raw_target: &str,
+    run: &crate::app::state::SubagentRun,
+    work_mode: crate::chat::work_mode::WorkMode,
+    plan_config: &crate::config::plan_mode::PlanModeConfig,
+) -> String {
     let active = crate::app::state::AgentFilter::Active.matches(run);
     let nickname = run
         .nickname
@@ -300,7 +335,21 @@ fn instance_reference_block(raw_target: &str, run: &crate::app::state::SubagentR
         block.push_str(&format!("\nlatest_report: {report}"));
     }
     let target = reference_scalar(&run.agent_id);
-    if active {
+    if work_mode == crate::chat::work_mode::WorkMode::Plan {
+        let spawn_allowed = plan_config.is_builtin_enabled("spawn_agent");
+        let extra_research = if spawn_allowed {
+            " For new read-only research, spawn a fresh read-only `explorer` subagent."
+        } else {
+            ""
+        };
+        let state_word = if active { "active" } else { "finished" };
+        block.push_str(&format!(
+            "\nguidance: The user explicitly referenced this {state_word} subagent in Plan mode. \
+             Answer directly from the details and latest_report above without searching workspace \
+             files unnecessarily. Do not resume or send input to existing subagents in Plan mode.{extra_research}\n\
+             </subagent_reference>"
+        ));
+    } else if active {
         block.push_str(&format!(
             "\nguidance: The user explicitly referenced this active subagent in the current session. \
              If the user is asking about this subagent (its role, task, status, or progress), \
@@ -329,6 +378,8 @@ fn role_reference_block(
     raw_target: &str,
     spec: &crate::config::subagents::ResolvedRoleSpec,
     max_depth: usize,
+    work_mode: crate::chat::work_mode::WorkMode,
+    plan_config: &crate::config::plan_mode::PlanModeConfig,
 ) -> String {
     let scope = if spec.is_builtin {
         "built-in"
@@ -386,11 +437,41 @@ fn role_reference_block(
         .as_deref()
         .filter(|prompt| !prompt.trim().is_empty())
         .unwrap_or_else(|| base_agent_role.system_prompt());
+    let role_name = reference_scalar(&spec.name);
+    let guidance = if work_mode == crate::chat::work_mode::WorkMode::Plan {
+        let spawn_allowed = plan_config.is_builtin_enabled("spawn_agent");
+        if spec.base_role == BaseRole::Explorer && spawn_allowed {
+            format!(
+                "The user explicitly referenced the `{role_name}` subagent role in Plan mode. \
+                 Its complete specification, tool surface, capabilities, and role system prompt are \
+                 provided above. If the user is asking how this role works, answer directly from \
+                 the specification above. For new read-only research, you may spawn a fresh \
+                 read-only explorer with `spawn_agent` (`role: \"{role_name}\"`)."
+            )
+        } else {
+            format!(
+                "The user explicitly referenced the `{role_name}` subagent role in Plan mode. \
+                 Its complete specification, tool surface, capabilities, and role system prompt are \
+                 provided above for reference only. Spawning this role is disabled in Plan mode; \
+                 answer from the specification above without calling `spawn_agent` for this role."
+            )
+        }
+    } else {
+        format!(
+            "The user explicitly referenced the `{role_name}` subagent role. \
+             Its complete specification, tool surface, capabilities, and role system prompt are \
+             provided above (and general lx subagent documentation is available in the built-in \
+             `lx-guide` skill). If the user is asking what this subagent role is, how it works, \
+             or what tools/prompt it uses, answer directly from the specification above without \
+             searching workspace files. If the user is asking to perform a task with this role, \
+             delegate the relevant task by calling `spawn_agent` with `role: \"{role_name}\"`."
+        )
+    };
     format!(
         "<subagent_reference>\n\
          kind: role\n\
          reference: @[refer-subagent]({})\n\
-         role: {}\n\
+         role: {role_name}\n\
          base_role: {}\n\
          scope: {scope}\n\
          description: {}\n\
@@ -399,22 +480,13 @@ fn role_reference_block(
          model: {}\n\
          system_prompt:\n\
          {}\n\
-         guidance: The user explicitly referenced the `{}` subagent role. \
-         Its complete specification, tool surface, capabilities, and role system prompt are \
-         provided above (and general lx subagent documentation is available in the built-in \
-         `lx-guide` skill). If the user is asking what this subagent role is, how it works, \
-         or what tools/prompt it uses, answer directly from the specification above without \
-         searching workspace files. If the user is asking to perform a task with this role, \
-         delegate the relevant task by calling `spawn_agent` with `role: \"{}\"`.\n\
+         guidance: {guidance}\n\
          </subagent_reference>",
         reference_scalar(raw_target),
-        reference_scalar(&spec.name),
         spec.base_role.as_str(),
         reference_field(&spec.description).unwrap_or_default(),
         reference_scalar(&model),
         reference_prompt(system_prompt),
-        reference_scalar(&spec.name),
-        reference_scalar(&spec.name),
     )
 }
 

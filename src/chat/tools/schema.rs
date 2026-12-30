@@ -110,12 +110,12 @@ static TOOLS: [ToolSpec; 24] = [
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
         "Enter read-only Plan mode as your VERY FIRST tool call when asked to design, write design/task docs, or review/approve an implementation plan before coding (NOT `update_plan`). \
-         `bound_docs` may be omitted initially and updated later. Call alone in its own step.",
+         While already in Plan mode, call `enter_plan(bound_docs=[...])` alone to bind additional `.md`/`.txt` plan files.",
         enter_plan_parameters,
     ),
     ToolSpec::new(
         crate::chat::work_mode::REQUEST_BUILD_TOOL,
-        "Plan mode only: submit the completed plan or bound plan docs for explicit user approval to switch to Build mode, then end your turn.",
+        "Plan mode only: submit a ready plan or bound plan docs for explicit user approval in the Build panel, then end your turn. Do not resubmit unchanged documents during follow-up discussion; call again only after revising documents.",
         request_build_parameters,
     ),
 ];

@@ -151,13 +151,23 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         Some(&startup_cwd),
         true,
     );
+    // 恢复会话时先读取权威 WorkMode 与 PlanModeConfig，确保引用块、runtime_summary 与 ModelContext 同源。
+    let session_work_mode = match existing_session {
+        Some(session_id) => db
+            .session_work_mode(session_id)
+            .map_err(|err| format!("failed to load session work_mode: {err}"))?,
+        None => crate::db::work_mode::SessionWorkModeState::default(),
+    };
+    let plan_mode_config = Arc::new(crate::config::plan_mode::load_plan_mode().unwrap_or_default());
     let skills = skills_catalog_prompt(workspace, false);
     let mut skill_blocks = skill_reference_blocks(workspace, raw_prompt);
     skill_blocks.extend(
-        crate::event::chat::subagent::snapshot::subagent_reference_blocks(
+        crate::event::chat::subagent::snapshot::subagent_reference_blocks_for_mode(
             &prepared.raw_text,
             &subagents_config,
             &[],
+            session_work_mode.mode,
+            &plan_mode_config,
         ),
     );
     let instructions = load_instructions(workspace, &startup_cwd);
@@ -215,13 +225,6 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         None => None,
     };
 
-    // 恢复会话时先校验持久化 WorkMode（未知枚举或读库失败 Fail-Closed，绝不在开轮后放行 Build）。
-    let session_work_mode = match existing_session {
-        Some(session_id) => db
-            .session_work_mode(session_id)
-            .map_err(|err| format!("failed to load session work_mode: {err}"))?,
-        None => crate::db::work_mode::SessionWorkModeState::default(),
-    };
     let committed = db
         .begin_turn_with_attachments(
             workspace,
@@ -240,7 +243,15 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         &sandbox_settings,
     );
     let mut runtime_summary: Option<String> = None;
-    if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
+    if session_work_mode.mode == crate::chat::work_mode::WorkMode::Plan {
+        runtime_summary = Some(
+            crate::chat::work_mode::render_exec_plan_mode_context_with_tools(
+                &session_work_mode.bound_docs,
+                &plan_mode_config,
+                &mcp_snapshot,
+            ),
+        );
+    } else if let Some(guidance) = crate::chat::agent::delegation_mode_guidance(
         subagents_config.delegation_mode,
         model.variant.as_deref(),
     ) {
@@ -326,7 +337,6 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         Some(&subagents_config),
         Some((&model.provider, &model.model)),
     );
-    let plan_mode_config = Arc::new(crate::config::plan_mode::load_plan_mode().unwrap_or_default());
     let ai_settings = crate::config::ai::ai_config_path()
         .ok()
         .and_then(|path| {

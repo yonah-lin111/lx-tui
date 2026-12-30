@@ -228,12 +228,21 @@ pub(crate) fn finish_subagent_with_billing(
                 .collect()
         })
         .unwrap_or_default();
-    // 只有正常完成才自动起新一轮；停止/中断/预算/失败后重启会绕过暂停语义。
+    // 只有正常完成且父会话不在 Plan 模式才自动起新一轮；
+    // 停止/中断/预算/失败或父会话已切入 Plan 时走草稿还原，禁止借未送达 steer 续开新轮（design §5.2 / A3）。
+    let parent_in_plan = state
+        .pane_anywhere(handle.parent.pane)
+        .filter(|t| t.lx.chat.session_id.as_deref() == Some(handle.parent.session.as_str()))
+        .is_some_and(|t| t.lx.work_mode == crate::chat::work_mode::WorkMode::Plan)
+        || persistence
+            .with_db(|db| db.session_work_mode(&handle.parent.session))
+            .is_some_and(|wm| wm.mode == crate::chat::work_mode::WorkMode::Plan);
     let safe_to_restart = matches!(&reason, StopReason::Complete)
         && !was_closed
         && !was_stopped_by_user
         && !was_paused_by_interrupt
-        && !budget_hit;
+        && !budget_hit
+        && !parent_in_plan;
     if safe_to_restart {
         let mut parent_steers_left = handle.pending_parent_steers;
         for text in undelivered {
