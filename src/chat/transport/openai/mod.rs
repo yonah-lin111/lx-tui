@@ -336,6 +336,10 @@ pub struct Decoder {
     slot_closed_by_alias: Vec<usize>,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
+    /// 已通过 `finish_reason=tool_calls` 确认边界、可进入调度的工具调用队列。
+    pending_confirmed: Vec<super::ConfirmedToolCall>,
+    /// 若终帧校验失败但同帧包含可信 usage，暂存供客户端单次落账。
+    failed_frame_usage: Option<crate::db::chat::Usage>,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
     stream_failure: Option<super::StreamFailure>,
 }
@@ -361,9 +365,11 @@ impl StreamDecoder for Decoder {
         }
         // usage：可选字段，可能与 finish_reason 同帧（部分 OpenAI 兼容端点如此），
         // 因此必须先记录、但不提前返回，继续解析 choices 与 finish_reason。
+        let mut frame_usage = None;
         if let Some(usage) = openai_usage(&value) {
             if let ChatDelta::Usage(usage_value) = &usage {
                 self.usage = Some(*usage_value);
+                frame_usage = Some(*usage_value);
             }
             out.push(usage);
         }
@@ -459,7 +465,13 @@ impl StreamDecoder for Decoder {
                 .and_then(Value::as_str)
                 .filter(|reason| !reason.is_empty())
             {
-                out.extend(self.finish_response(reason)?);
+                match self.finish_response(reason) {
+                    Ok(finished_deltas) => out.extend(finished_deltas),
+                    Err(err) => {
+                        self.failed_frame_usage = frame_usage;
+                        return Err(err);
+                    }
+                }
             }
         }
         Ok(out)
@@ -491,6 +503,14 @@ impl StreamDecoder for Decoder {
 
     fn stream_failure(&self) -> Option<super::StreamFailure> {
         self.stream_failure
+    }
+
+    fn take_confirmed_tool_calls(&mut self) -> Vec<super::ConfirmedToolCall> {
+        std::mem::take(&mut self.pending_confirmed)
+    }
+
+    fn take_failed_frame_usage(&mut self) -> Option<crate::db::chat::Usage> {
+        self.failed_frame_usage.take()
     }
 }
 
@@ -668,10 +688,21 @@ impl Decoder {
                     )));
                 }
                 let mut resolved = Vec::with_capacity(ended.len());
+                let mut confirmed = Vec::with_capacity(ended.len());
                 for (ordinal, call_id, raw_args) in ended {
                     let final_args = self.resolve_closed_arguments(ordinal, &call_id, raw_args)?;
+                    if let Some(name) = self.calls.name_at(ordinal) {
+                        confirmed.push(super::ConfirmedToolCall {
+                            call_id: call_id.clone(),
+                            name: name.to_string(),
+                            ordinal,
+                            arguments_json: final_args.clone(),
+                            provider_metadata_json: None,
+                        });
+                    }
                     resolved.push((call_id, final_args));
                 }
+                self.pending_confirmed.extend(confirmed);
                 self.emit_ended_tool_calls(resolved, &mut out);
             }
             "length" if self.calls.has_calls() => {

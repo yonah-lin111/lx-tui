@@ -237,3 +237,182 @@ fn extract_reported_cost_handles_opencode_allowance_locations_and_bounds() {
         None
     );
 }
+
+// ------------------------------------------------- B6.1 逐协议工具确认边界与失败终帧 usage 保留
+
+#[test]
+fn b6_1_google_confirms_on_accepted_frame_and_blocks_max_tokens_or_conflict() {
+    let mut dec = super::decoder_for("google", 801);
+    dec.decode_frame(
+        r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a"}},"thoughtSignature":"sig-a"}]}}]}"#,
+    )
+    .expect("frame 1");
+    let c1 = dec.take_confirmed_tool_calls();
+    assert_eq!(
+        c1.len(),
+        1,
+        "Google must confirm on accepted frame before EOF"
+    );
+    assert_eq!(c1[0].name, "read");
+    assert_eq!(c1[0].ordinal, 0);
+    assert!(c1[0].provider_metadata_json.is_some());
+
+    // 同帧 MAX_TOKENS 不得放行确认。
+    let mut dec_cut = super::decoder_for("google", 802);
+    dec_cut
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a"}}}]},"finishReason":"MAX_TOKENS"}]}"#,
+        )
+        .expect("max_tokens frame");
+    assert!(
+        dec_cut.take_confirmed_tool_calls().is_empty(),
+        "MAX_TOKENS frame must not emit confirmed tool call"
+    );
+
+    // 同帧兄弟冲突：确认数为 0，但可信 usageMetadata 通过 take_failed_frame_usage 保留。
+    let mut dec_err = super::decoder_for("google", 803);
+    dec_err
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f1","name":"read","args":{"path":"a"}}}]}}]}"#,
+        )
+        .expect("frame 1");
+    assert_eq!(dec_err.take_confirmed_tool_calls().len(), 1);
+    let err = dec_err
+        .decode_frame(
+            r#"{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"f2","name":"read","args":{"path":"b"}}},{"functionCall":{"id":"f1","name":"read","args":{"path":"conflict"}}}]}}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":10}}"#,
+        )
+        .expect_err("sibling conflict must fail");
+    assert!(err.contains("protocol error"));
+    assert!(dec_err.take_confirmed_tool_calls().is_empty());
+    let salvaged = dec_err
+        .take_failed_frame_usage()
+        .expect("trusted usage must be salvaged on failed frame");
+    assert_eq!(salvaged.input, Some(50));
+    assert_eq!(salvaged.output, Some(10));
+}
+
+#[test]
+fn b6_1_responses_confirms_on_item_done_not_arguments_done_and_preserves_r4_usage() {
+    let mut dec = super::decoder_for("openai-responses", 810);
+    dec.decode_frame(
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":""}}"#,
+    )
+    .expect("added a");
+    dec.decode_frame(
+        r#"{"type":"response.function_call_arguments.done","output_index":0,"item_id":"ita","arguments":"{\"path\":\"a\"}"}"#,
+    )
+    .expect("args done a");
+    assert!(
+        dec.take_confirmed_tool_calls().is_empty(),
+        "arguments.done alone must not confirm execution"
+    );
+    dec.decode_frame(
+        r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":"{\"path\":\"a\"}"}}"#,
+    )
+    .expect("item done a");
+    let confirmed = dec.take_confirmed_tool_calls();
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].call_id, "a");
+
+    // R4：再登记 b（未 item.done），终帧遗漏 b 且带 usage -> 报错、不放行 b、保留 usage。
+    dec.decode_frame(
+        r#"{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"itb","call_id":"b","name":"read","arguments":""}}"#,
+    )
+    .expect("added b");
+    let err = dec
+        .decode_frame(
+            r#"{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":120,"output_tokens":30},"output":[{"type":"function_call","id":"ita","call_id":"a","name":"read","arguments":"{\"path\":\"a\"}"}]}}"#,
+        )
+        .expect_err("completed missing b must fail");
+    assert!(err.contains("protocol error"));
+    assert!(dec.take_confirmed_tool_calls().is_empty());
+    let salvaged = dec
+        .take_failed_frame_usage()
+        .expect("R4 failed completed frame must preserve usage");
+    assert_eq!(salvaged.input, Some(120));
+    assert_eq!(salvaged.output, Some(30));
+}
+
+#[test]
+fn b6_1_anthropic_holds_last_closed_block_until_next_block_or_tool_use_stop() {
+    let mut dec = super::decoder_for("anthropic", 820);
+    dec.decode_frame(r#"{"type":"message_start","message":{"role":"assistant","content":[]}}"#)
+        .expect("start");
+    dec.decode_frame(
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}"#,
+    )
+    .expect("start a");
+    dec.decode_frame(
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a\"}"}}"#,
+    )
+    .expect("delta a");
+    dec.decode_frame(r#"{"type":"content_block_stop","index":0}"#)
+        .expect("stop a");
+    assert!(
+        dec.take_confirmed_tool_calls().is_empty(),
+        "A must wait for next block or tool_use stop"
+    );
+
+    // B block start 到达立即释放 A。
+    dec.decode_frame(
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"b","name":"read","input":{}}}"#,
+    )
+    .expect("start b");
+    let released_a = dec.take_confirmed_tool_calls();
+    assert_eq!(released_a.len(), 1);
+    assert_eq!(released_a[0].call_id, "a");
+
+    dec.decode_frame(
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"b\"}"}}"#,
+    )
+    .expect("delta b");
+    dec.decode_frame(r#"{"type":"content_block_stop","index":1}"#)
+        .expect("stop b");
+    assert!(dec.take_confirmed_tool_calls().is_empty());
+
+    // pause_turn 不得释放尾项 B。
+    dec.decode_frame(r#"{"type":"message_delta","delta":{"stop_reason":"pause_turn"}}"#)
+        .expect("pause_turn");
+    assert!(
+        dec.take_confirmed_tool_calls().is_empty(),
+        "pause_turn must not release tail tool call"
+    );
+
+    // 对照：stop_reason=tool_use 释放尾项 B。
+    let mut dec_ok = super::decoder_for("anthropic", 821);
+    dec_ok
+        .decode_frame(
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"b","name":"read","input":{}}}"#,
+        )
+        .expect("start b");
+    dec_ok
+        .decode_frame(r#"{"type":"content_block_stop","index":0}"#)
+        .expect("stop b");
+    assert!(dec_ok.take_confirmed_tool_calls().is_empty());
+    dec_ok
+        .decode_frame(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#)
+        .expect("tool_use stop");
+    let released_b = dec_ok.take_confirmed_tool_calls();
+    assert_eq!(released_b.len(), 1);
+    assert_eq!(released_b[0].call_id, "b");
+}
+
+#[test]
+fn b6_1_openai_and_compatible_confirm_only_on_tool_calls_finish() {
+    for transport in ["openai", "openai-compatible"] {
+        let mut dec = super::decoder_for(transport, 830);
+        dec.decode_frame(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+        )
+        .expect("complete json without finish");
+        assert!(
+            dec.take_confirmed_tool_calls().is_empty(),
+            "{transport}: complete json before finish_reason must not confirm"
+        );
+        dec.decode_frame(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#)
+            .expect("tool_calls finish");
+        let confirmed = dec.take_confirmed_tool_calls();
+        assert_eq!(confirmed.len(), 1, "{transport}");
+        assert_eq!(confirmed[0].call_id, "c1");
+    }
+}

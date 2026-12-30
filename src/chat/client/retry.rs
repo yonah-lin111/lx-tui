@@ -33,6 +33,8 @@ pub(super) struct AttemptMeta {
     pub stream_failure: Option<StreamFailure>,
     /// 结束本次尝试时解码器是否仍持有未闭合的工具参数。
     pub open_tool_input: bool,
+    /// 本次尝试是否已发出过协议确认的可执行工具调用（一旦置 true，永久锁定禁止透明重试）。
+    pub confirmed_tool_call: bool,
 }
 
 /// 仅主对话与子代理采样请求获得流内临时故障重试资格。
@@ -63,7 +65,7 @@ pub(super) fn should_retry_attempt_for_purpose(
     timeout_retries: u32,
     purpose: RequestPurpose,
 ) -> bool {
-    if attempt >= MAX_RETRIES || has_produced_output(deltas) {
+    if attempt >= MAX_RETRIES || meta.confirmed_tool_call || has_produced_output(deltas) {
         return false;
     }
     let StopReason::Failed { code } = reason else {

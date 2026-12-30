@@ -306,6 +306,18 @@ fn should_retry_respects_header_override_and_terminal_error() {
         1,
         0
     ));
+    // 一旦已发出协议确认的工具调用，即使显式 `x-should-retry: true` 或瞬时超时也不得透明重试。
+    assert!(!should_retry_attempt(
+        &[],
+        &classified_timeout,
+        &AttemptMeta {
+            should_retry_header: Some(true),
+            confirmed_tool_call: true,
+            ..AttemptMeta::default()
+        },
+        0,
+        0
+    ));
 }
 
 /// `MAX_TIMEOUT_RETRIES = 3` 把连续超时限制为最多 3 次重试，常规临时错误上限对齐 Codex 为 5 次。

@@ -510,6 +510,10 @@ pub struct Decoder {
     blocks: Vec<Option<BlockState>>,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
+    /// 最近一个已闭合、等待后继 block 或允许工具的 `stop_reason` 释放的 `tool_use` 调用（对齐 V2）。
+    pending_release: Option<super::ConfirmedToolCall>,
+    /// 已通过协议确认边界、可立即进入调度的工具调用队列。
+    pending_confirmed: Vec<super::ConfirmedToolCall>,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
     stream_failure: Option<super::StreamFailure>,
 }
@@ -646,6 +650,10 @@ impl StreamDecoder for Decoder {
                             )));
                         }
                         self.calls.identify(index, call_id, name)?;
+                        // 后继有效 block 开始时，释放上一个已闭合待确认的 tool_use 调用。
+                        if let Some(prev) = self.pending_release.take() {
+                            self.pending_confirmed.push(prev);
+                        }
                         self.bind_state(index, BlockState::ToolUse(ToolBlockLifecycle::Open));
                         self.bind_block(index, index);
                         if let Some((call_id, name)) = self.calls.take_start(index) {
@@ -665,6 +673,9 @@ impl StreamDecoder for Decoder {
                         }
                     }
                     "thinking" => {
+                        if let Some(prev) = self.pending_release.take() {
+                            self.pending_confirmed.push(prev);
+                        }
                         let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
                         self.bind_state(index, BlockState::Thinking);
                         self.bind_block(index, index);
@@ -686,6 +697,9 @@ impl StreamDecoder for Decoder {
                         }
                     }
                     "redacted_thinking" => {
+                        if let Some(prev) = self.pending_release.take() {
+                            self.pending_confirmed.push(prev);
+                        }
                         let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
                         self.bind_state(index, BlockState::Thinking);
                         self.bind_block(index, index);
@@ -707,6 +721,9 @@ impl StreamDecoder for Decoder {
                         )));
                     }
                     _ => {
+                        if let Some(prev) = self.pending_release.take() {
+                            self.pending_confirmed.push(prev);
+                        }
                         let index = json_i64(&value, "index").unwrap_or(0).max(0) as usize;
                         self.bind_state(index, BlockState::Text);
                         self.bind_block(index, index);
@@ -794,6 +811,7 @@ impl StreamDecoder for Decoder {
                 };
                 match self.state_at(index) {
                     Some(BlockState::ToolUse(ToolBlockLifecycle::Open)) => {
+                        let name = self.calls.name_at(index).map(str::to_string);
                         if let Some((call_id, arguments_json)) = self.calls.end(index) {
                             let arguments_json =
                                 normalize_or_defer_arguments(&call_id, arguments_json);
@@ -803,6 +821,18 @@ impl StreamDecoder for Decoder {
                                     final_args: arguments_json.clone(),
                                 }),
                             );
+                            if let Some(prev) = self.pending_release.take() {
+                                self.pending_confirmed.push(prev);
+                            }
+                            if let Some(name) = name {
+                                self.pending_release = Some(super::ConfirmedToolCall {
+                                    call_id: call_id.clone(),
+                                    name,
+                                    ordinal: index,
+                                    arguments_json: arguments_json.clone(),
+                                    provider_metadata_json: None,
+                                });
+                            }
                             out.push(ChatDelta::ToolInputEnded {
                                 call_id,
                                 arguments_json,
@@ -901,6 +931,10 @@ impl StreamDecoder for Decoder {
     fn stream_failure(&self) -> Option<super::StreamFailure> {
         self.stream_failure
     }
+
+    fn take_confirmed_tool_calls(&mut self) -> Vec<super::ConfirmedToolCall> {
+        std::mem::take(&mut self.pending_confirmed)
+    }
 }
 
 impl Decoder {
@@ -951,9 +985,18 @@ impl Decoder {
         };
         if stop == ModelStepStop::ToolCalls && self.calls.has_open() {
             // 工具阶段仍有未闭合 block：参数不完整，不得执行。
+            self.pending_release = None;
             return Err(protocol_error(
                 "stop_reason=tool_use with unclosed tool_use block",
             ));
+        }
+        if stop == ModelStepStop::ToolCalls {
+            if let Some(last) = self.pending_release.take() {
+                self.pending_confirmed.push(last);
+            }
+        } else {
+            // `max_tokens` / `pause_turn` / `end_turn` / `stop_sequence` 不放行尾项工具调用。
+            self.pending_release = None;
         }
         out.push(ChatDelta::ResponseFinished { stop });
         self.response_finished = true;

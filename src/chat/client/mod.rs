@@ -23,6 +23,9 @@ mod headers;
 pub(crate) mod retry;
 pub(crate) use retry::is_reliable_context_overflow_code;
 
+/// 有界流式确认通道：transport/client 在协议确认单帧后将已校验的工具调用批量交接给调度器。
+pub type ConfirmedToolSender = tokio::sync::mpsc::Sender<Vec<transport::ConfirmedToolCall>>;
+
 /// 一次流式请求的最终结果（恰好一个终态）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamOutcome {
@@ -219,6 +222,7 @@ pub async fn run_stream(
 }
 
 /// 与 [`run_stream`] 相同，但带上会话/轮次关联字段用于日志与 payload。
+#[allow(clippy::too_many_arguments)]
 pub async fn run_stream_with_log(
     transport_kind: &str,
     base_url: &str,
@@ -226,7 +230,36 @@ pub async fn run_stream_with_log(
     idle_timeout: Duration,
     request: ChatRequest,
     log: &StreamLog,
+    cancel: watch::Receiver<bool>,
+    on_delta: impl FnMut(&[ChatDelta]),
+) -> StreamOutcome {
+    run_stream_with_log_and_confirm(
+        transport_kind,
+        base_url,
+        api_key,
+        idle_timeout,
+        request,
+        log,
+        cancel,
+        None,
+        on_delta,
+    )
+    .await
+}
+
+/// 与 [`run_stream_with_log`] 相同，并允许接入有界流式工具确认通道（`confirm_tx`）。
+///
+/// 无工具请求（`!built.tools_requested` 或 `CompactSummary`）绝不向 `confirm_tx` 投递任何调用。
+#[allow(clippy::too_many_arguments)]
+pub async fn run_stream_with_log_and_confirm(
+    transport_kind: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+    idle_timeout: Duration,
+    request: ChatRequest,
+    log: &StreamLog,
     mut cancel: watch::Receiver<bool>,
+    confirm_tx: Option<ConfirmedToolSender>,
     mut on_delta: impl FnMut(&[ChatDelta]),
 ) -> StreamOutcome {
     let request_id = crate::logging::new_request_id();
@@ -291,6 +324,13 @@ pub async fn run_stream_with_log(
         url = %crate::logging::url_origin_and_path(&built.url),
         "agent request built"
     );
+    let effective_confirm_tx = if built.tools_requested
+        && request.purpose != crate::chat::events::RequestPurpose::CompactSummary
+    {
+        confirm_tx
+    } else {
+        None
+    };
     let mut deltas = Vec::new();
     let mut attempt = 0u32;
     let mut timeout_retries = 0u32;
@@ -311,6 +351,7 @@ pub async fn run_stream_with_log(
             idle_timeout,
             force_fresh_client,
             &mut cancel,
+            effective_confirm_tx.as_ref(),
             &mut attempt_deltas,
             &mut on_delta,
             &request_id,
@@ -476,6 +517,7 @@ async fn stream_once(
     idle_timeout: Duration,
     force_fresh_client: bool,
     cancel: &mut watch::Receiver<bool>,
+    confirm_tx: Option<&ConfirmedToolSender>,
     deltas: &mut Vec<ChatDelta>,
     on_delta: &mut impl FnMut(&[ChatDelta]),
     request_id: &str,
@@ -504,6 +546,7 @@ async fn stream_once(
         idle_timeout,
         force_fresh_client,
         cancel,
+        confirm_tx,
         deltas,
         on_delta,
         request_id,
@@ -575,6 +618,7 @@ async fn stream_once_inner(
     idle_timeout: Duration,
     force_fresh_client: bool,
     cancel: &mut watch::Receiver<bool>,
+    confirm_tx: Option<&ConfirmedToolSender>,
     deltas: &mut Vec<ChatDelta>,
     on_delta: &mut impl FnMut(&[ChatDelta]),
     request_id: &str,
@@ -717,6 +761,7 @@ async fn stream_once_inner(
     // Google 用它合成跨响应唯一的 call ID（同轮第 2 次采样不得复用第 1 次）。
     let mut decoder = transport::decoder_for(transport_kind, transport::next_response_seq());
     let mut total_text = 0_usize;
+    let mut confirmed_any_tool = false;
     use tokio_stream::StreamExt;
     loop {
         let chunk = tokio::select! {
@@ -738,7 +783,10 @@ async fn stream_once_inner(
                             on_delta,
                             timing,
                         ),
-                        stream_base_meta.clone(),
+                        retry::AttemptMeta {
+                            confirmed_tool_call: confirmed_any_tool,
+                            ..stream_base_meta.clone()
+                        },
                     );
                 }
                 Ok(None) => break,
@@ -759,7 +807,10 @@ async fn stream_once_inner(
                             on_delta,
                             timing,
                         ),
-                        stream_base_meta.clone(),
+                        retry::AttemptMeta {
+                            confirmed_tool_call: confirmed_any_tool,
+                            ..stream_base_meta.clone()
+                        },
                     );
                 }
             },
@@ -778,7 +829,10 @@ async fn stream_once_inner(
                         on_delta,
                         timing,
                     ),
-                    retry::AttemptMeta::default(),
+                    retry::AttemptMeta {
+                        confirmed_tool_call: confirmed_any_tool,
+                        ..retry::AttemptMeta::default()
+                    },
                 );
             }
         };
@@ -799,7 +853,10 @@ async fn stream_once_inner(
                     on_delta,
                     timing,
                 ),
-                retry::AttemptMeta::default(),
+                retry::AttemptMeta {
+                    confirmed_tool_call: confirmed_any_tool,
+                    ..retry::AttemptMeta::default()
+                },
             );
         }
         for frame in parser.take_frames() {
@@ -812,7 +869,36 @@ async fn stream_once_inner(
                 on_delta,
                 timing,
             ) {
-                Ok(()) => {
+                Ok(confirmed) => {
+                    if !confirmed.is_empty() && built.tools_requested {
+                        confirmed_any_tool = true;
+                        if let Some(tx) = confirm_tx {
+                            // 有界通道背压等待独立于上游空闲超时，且随时响应取消。
+                            tokio::select! {
+                                biased;
+                                _ = wait_cancel(cancel) => {
+                                    let meta = collect_stream_meta(
+                                        &stream_base_meta,
+                                        decoder.as_ref(),
+                                        confirmed_any_tool,
+                                    );
+                                    return (
+                                        finalize_partial(
+                                            decoder.as_mut(),
+                                            deltas,
+                                            StopReason::Cancelled,
+                                            on_delta,
+                                            timing,
+                                        ),
+                                        meta,
+                                    );
+                                }
+                                send_res = tx.send(confirmed) => {
+                                    let _ = send_res;
+                                }
+                            }
+                        }
+                    }
                     // Responses `response.failed` 等明确失败终态：及时结束本次尝试，
                     // 防止连接迟迟不关闭时被空闲超时覆写，且复用已有 Finished 不补第二个。
                     if let Some(reason @ StopReason::Failed { .. }) =
@@ -821,11 +907,21 @@ async fn stream_once_inner(
                             _ => None,
                         })
                     {
-                        let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref());
+                        let meta = collect_stream_meta(
+                            &stream_base_meta,
+                            decoder.as_ref(),
+                            confirmed_any_tool,
+                        );
                         return (reason, meta);
                     }
                 }
                 Err(code) => {
+                    // 终帧带 usage 且身份校验失败：只提取可信 usage 供计费路径落账，绝不放行未校验工具。
+                    if let Some(usage) = decoder.take_failed_frame_usage() {
+                        let usage_delta = ChatDelta::Usage(usage);
+                        on_delta(std::slice::from_ref(&usage_delta));
+                        deltas.push(usage_delta);
+                    }
                     tracing::warn!(
                         target: "lx::agent::request",
                         request_id,
@@ -834,7 +930,11 @@ async fn stream_once_inner(
                         frame_bytes = frame.data.len(),
                         "agent stream frame decode failed"
                     );
-                    let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref());
+                    let meta = collect_stream_meta(
+                        &stream_base_meta,
+                        decoder.as_ref(),
+                        confirmed_any_tool,
+                    );
                     return (
                         finalize_partial(
                             decoder.as_mut(),
@@ -852,7 +952,7 @@ async fn stream_once_inner(
     // EOF：半帧 flush（协议层判定完成性）。
     if let Some(frame) = parser.flush() {
         capture.record_frame(frame.event.as_deref(), &frame.data);
-        if let Err(code) = decode_frame(
+        match decode_frame(
             decoder.as_mut(),
             &frame,
             deltas,
@@ -860,25 +960,63 @@ async fn stream_once_inner(
             on_delta,
             timing,
         ) {
-            tracing::warn!(
-                target: "lx::agent::request",
-                request_id,
-                code = %code,
-                frame_event = ?frame.event,
-                frame_bytes = frame.data.len(),
-                "agent stream frame decode failed"
-            );
-            let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref());
-            return (
-                finalize_partial(
-                    decoder.as_mut(),
-                    deltas,
-                    StopReason::Failed { code },
-                    on_delta,
-                    timing,
-                ),
-                meta,
-            );
+            Ok(confirmed) => {
+                if !confirmed.is_empty() && built.tools_requested {
+                    confirmed_any_tool = true;
+                    if let Some(tx) = confirm_tx {
+                        tokio::select! {
+                            biased;
+                            _ = wait_cancel(cancel) => {
+                                let meta = collect_stream_meta(
+                                    &stream_base_meta,
+                                    decoder.as_ref(),
+                                    confirmed_any_tool,
+                                );
+                                return (
+                                    finalize_partial(
+                                        decoder.as_mut(),
+                                        deltas,
+                                        StopReason::Cancelled,
+                                        on_delta,
+                                        timing,
+                                    ),
+                                    meta,
+                                );
+                            }
+                            send_res = tx.send(confirmed) => {
+                                let _ = send_res;
+                            }
+                        }
+                    }
+                }
+            }
+            Err(code) => {
+                if let Some(usage) = decoder.take_failed_frame_usage() {
+                    let usage_delta = ChatDelta::Usage(usage);
+                    on_delta(std::slice::from_ref(&usage_delta));
+                    deltas.push(usage_delta);
+                }
+                tracing::warn!(
+                    target: "lx::agent::request",
+                    request_id,
+                    code = %code,
+                    frame_event = ?frame.event,
+                    frame_bytes = frame.data.len(),
+                    "agent stream frame decode failed"
+                );
+                let meta =
+                    collect_stream_meta(&stream_base_meta, decoder.as_ref(), confirmed_any_tool);
+                return (
+                    finalize_partial(
+                        decoder.as_mut(),
+                        deltas,
+                        StopReason::Failed { code },
+                        on_delta,
+                        timing,
+                    ),
+                    meta,
+                );
+            }
         }
     }
     let residual = decoder.finish();
@@ -900,6 +1038,7 @@ async fn stream_once_inner(
             },
             retry::AttemptMeta {
                 open_tool_input: true,
+                confirmed_tool_call: confirmed_any_tool,
                 ..stream_base_meta
             },
         );
@@ -910,7 +1049,7 @@ async fn stream_once_inner(
         ChatDelta::Finished { reason } => Some(reason.clone()),
         _ => None,
     }) {
-        let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref());
+        let meta = collect_stream_meta(&stream_base_meta, decoder.as_ref(), confirmed_any_tool);
         return (reason, meta);
     }
     let reason = if decoder.has_completion() {
@@ -926,13 +1065,20 @@ async fn stream_once_inner(
         reason = reason.as_str(),
         "agent stream eof"
     );
-    (reason, stream_base_meta)
+    (
+        reason,
+        retry::AttemptMeta {
+            confirmed_tool_call: confirmed_any_tool,
+            ..stream_base_meta
+        },
+    )
 }
 
 /// 从流内解码器提取尝试级错误分类与未闭合工具状态，合并响应头否决信息。
 fn collect_stream_meta(
     base: &retry::AttemptMeta,
     decoder: &dyn transport::StreamDecoder,
+    confirmed_tool_call: bool,
 ) -> retry::AttemptMeta {
     let failure = decoder.stream_failure();
     retry::AttemptMeta {
@@ -941,10 +1087,11 @@ fn collect_stream_meta(
         terminal_error: matches!(failure, Some(transport::StreamFailure::Terminal)),
         stream_failure: failure,
         open_tool_input: decoder.has_open_tool_input(),
+        confirmed_tool_call,
     }
 }
 
-/// 解码一帧并累计正文大小；新增量即时回调 `on_delta`（打字机效果）。
+/// 解码一帧并累计正文大小；新增量即时回调 `on_delta`（打字机效果），随后返回本帧已确认的工具调用。
 fn decode_frame(
     decoder: &mut dyn transport::StreamDecoder,
     frame: &SseFrame,
@@ -952,12 +1099,12 @@ fn decode_frame(
     total_text: &mut usize,
     on_delta: &mut impl FnMut(&[ChatDelta]),
     timing: &mut StreamTiming,
-) -> Result<(), String> {
+) -> Result<Vec<transport::ConfirmedToolCall>, String> {
     // [DONE] 标记：OpenAI 兼容流的正常结束信号，等价于完成（EOF 后据此判定完成，
     // 不再误报 "stream ended without completion"）。跳过 JSON 解析。
     if frame.data.trim() == "[DONE]" {
         decoder.mark_done();
-        return Ok(());
+        return Ok(Vec::new());
     }
     let produced = decoder.decode_frame(&frame.data)?;
     let mut fresh: Vec<ChatDelta> = Vec::new();
@@ -983,7 +1130,7 @@ fn decode_frame(
         timing.observe(&fresh);
         on_delta(&fresh);
     }
-    Ok(())
+    Ok(decoder.take_confirmed_tool_calls())
 }
 
 /// 流中断时：冲刷解码器残余内容（不产生终态），再追加**恰好一个**终态。

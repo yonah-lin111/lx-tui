@@ -242,6 +242,7 @@ struct ResponseSlot {
     name: String,
     args_done: bool,
     item_done: bool,
+    confirmed_emitted: bool,
     confirmed_args: Option<String>,
 }
 
@@ -257,6 +258,10 @@ pub struct Decoder {
     slots: Vec<ResponseSlot>,
     /// 非工具 output item（如 `reasoning`/`message`）占用的显式 `output_index`。
     non_tool_indices: Vec<usize>,
+    /// 本帧已确认可执行的工具调用队列（仅在 `output_item.done` 或 `completed` 核对后释放）。
+    pending_confirmed: Vec<super::ConfirmedToolCall>,
+    /// 若终帧校验失败但包含可信 usage，暂存供客户端单次落账。
+    failed_frame_usage: Option<crate::db::chat::Usage>,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
     stream_failure: Option<super::StreamFailure>,
 }
@@ -464,6 +469,7 @@ impl StreamDecoder for Decoder {
                     u.get("output_tokens_details")
                         .and_then(|details| json_i64(details, "reasoning_tokens"))
                 });
+                let mut frame_usage = None;
                 if input.is_some()
                     || output.is_some()
                     || cache_read.is_some()
@@ -471,19 +477,27 @@ impl StreamDecoder for Decoder {
                     || reasoning.is_some()
                     || reported_cost_nano_usd.is_some()
                 {
-                    out.push(ChatDelta::Usage(crate::db::chat::Usage {
+                    let parsed_usage = crate::db::chat::Usage {
                         input,
                         output,
                         cache_read,
                         cache_write,
                         reasoning,
                         reported_cost_nano_usd,
-                    }));
+                    };
+                    frame_usage = Some(parsed_usage);
+                    out.push(ChatDelta::Usage(parsed_usage));
                 }
                 let output_field = value
                     .get("response")
                     .and_then(|response| response.get("output"));
-                out.extend(self.complete(output_field)?);
+                match self.complete(output_field) {
+                    Ok(completed_deltas) => out.extend(completed_deltas),
+                    Err(err) => {
+                        self.failed_frame_usage = frame_usage;
+                        return Err(err);
+                    }
+                }
             }
             "response.failed" => {
                 self.finished = true;
@@ -551,6 +565,14 @@ impl StreamDecoder for Decoder {
 
     fn stream_failure(&self) -> Option<super::StreamFailure> {
         self.stream_failure
+    }
+
+    fn take_confirmed_tool_calls(&mut self) -> Vec<super::ConfirmedToolCall> {
+        std::mem::take(&mut self.pending_confirmed)
+    }
+
+    fn take_failed_frame_usage(&mut self) -> Option<crate::db::chat::Usage> {
+        self.failed_frame_usage.take()
     }
 }
 
@@ -662,6 +684,7 @@ impl Decoder {
             name: name.to_string(),
             args_done: false,
             item_done: false,
+            confirmed_emitted: false,
             confirmed_args: None,
         });
         Ok((self.slots.len() - 1, true))
@@ -791,6 +814,7 @@ impl Decoder {
             }
             if is_item_done {
                 self.slots[slot_idx].item_done = true;
+                self.emit_confirmed_if_needed(slot_idx);
             } else {
                 self.slots[slot_idx].args_done = true;
             }
@@ -812,10 +836,29 @@ impl Decoder {
         if is_item_done {
             self.slots[slot_idx].item_done = true;
             self.slots[slot_idx].args_done = true;
+            self.emit_confirmed_if_needed(slot_idx);
         } else {
             self.slots[slot_idx].args_done = true;
         }
         Ok(())
+    }
+
+    fn emit_confirmed_if_needed(&mut self, slot_idx: usize) {
+        let slot = &mut self.slots[slot_idx];
+        if slot.confirmed_emitted {
+            return;
+        }
+        let Some(arguments_json) = slot.confirmed_args.clone() else {
+            return;
+        };
+        slot.confirmed_emitted = true;
+        self.pending_confirmed.push(super::ConfirmedToolCall {
+            call_id: slot.call_id.clone(),
+            name: slot.name.clone(),
+            ordinal: slot.ordinal,
+            arguments_json,
+            provider_metadata_json: None,
+        });
     }
 
     /// 把缓冲里尚未发出的参数片段作为 `ToolInputDelta` 推出。
@@ -925,6 +968,12 @@ impl Decoder {
                 arguments_json,
                 provider_metadata_json: None,
             });
+        }
+        // `response.completed` 核对通过后，释放尚未由 `output_item.done` 释放的剩余有效调用。
+        let mut slot_order: Vec<usize> = (0..self.slots.len()).collect();
+        slot_order.sort_by_key(|&idx| self.slots[idx].ordinal);
+        for slot_idx in slot_order {
+            self.emit_confirmed_if_needed(slot_idx);
         }
         let stop = if self.calls.has_calls() {
             ModelStepStop::ToolCalls

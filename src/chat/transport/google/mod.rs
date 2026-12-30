@@ -475,6 +475,10 @@ pub struct Decoder {
     ambiguous_wire_ids: Vec<(usize, String)>,
     /// 本响应是否已发出 `ResponseFinished`（防重复）。
     response_finished: bool,
+    /// 本帧已通过原子校验并确认可执行的工具调用队列。
+    pending_confirmed: Vec<super::ConfirmedToolCall>,
+    /// 若本帧校验失败但包含可信 `usageMetadata`，暂存供客户端单次计费。
+    failed_frame_usage: Option<crate::db::chat::Usage>,
     /// 若本帧触发上游协议错误，记录提取的尝试级错误分类。
     stream_failure: Option<super::StreamFailure>,
 }
@@ -707,6 +711,7 @@ impl Decoder {
         args_value: Value,
         arguments_json: String,
         provider_metadata_json: Option<String>,
+        allow_confirm: bool,
         out: &mut Vec<ChatDelta>,
     ) -> Result<(), String> {
         let ordinal = self.recorded_calls.len();
@@ -729,6 +734,15 @@ impl Decoder {
             args_value,
         });
         let arguments_json = normalize_or_defer_arguments(&call_id, arguments_json);
+        if allow_confirm {
+            self.pending_confirmed.push(super::ConfirmedToolCall {
+                call_id: call_id.clone(),
+                name: name.clone(),
+                ordinal,
+                arguments_json: arguments_json.clone(),
+                provider_metadata_json: provider_metadata_json.clone(),
+            });
+        }
         out.push(ChatDelta::ToolInputStarted {
             call_id: call_id.clone(),
             name,
@@ -798,6 +812,7 @@ impl StreamDecoder for Decoder {
         // 对齐 opencode-dev（protocols/gemini.ts）：
         // - output = candidatesTokenCount（可见输出）+ thoughtsTokenCount（思考输出）
         // - cache_read 优先读取顶层 cachedContentTokenCount，兼容 promptTokensDetails.cachedTokens。
+        let mut frame_usage = None;
         if let Some(usage) = value.get("usageMetadata") {
             let input = json_i64(usage, "promptTokenCount");
             let visible = json_i64(usage, "candidatesTokenCount");
@@ -819,14 +834,16 @@ impl StreamDecoder for Decoder {
                 || cache_read.is_some()
                 || reported_cost_nano_usd.is_some()
             {
-                out.push(ChatDelta::Usage(crate::db::chat::Usage {
+                let parsed_usage = crate::db::chat::Usage {
                     input,
                     output,
                     cache_read,
                     cache_write: None,
                     reasoning: thoughts.filter(|value| *value > 0),
                     reported_cost_nano_usd,
-                }));
+                };
+                frame_usage = Some(parsed_usage);
+                out.push(ChatDelta::Usage(parsed_usage));
             }
         }
         // candidates：单帧原子校验，所有兄弟 part 与 finishReason 验证通过后再提交本帧状态与事件。
@@ -834,6 +851,7 @@ impl StreamDecoder for Decoder {
         let mut frame_wire_ids: Vec<(usize, String)> = Vec::new();
         let mut pending_backfills: Vec<(usize, String)> = Vec::new();
         let mut pending_ambiguous: Vec<(usize, String)> = Vec::new();
+        let mut frame_has_max_tokens = false;
         if let Some(candidates) = value.get("candidates").and_then(Value::as_array) {
             for (candidate_index, candidate) in candidates.iter().enumerate() {
                 let parts = candidate
@@ -851,7 +869,7 @@ impl StreamDecoder for Decoder {
                     // 纯文本 part 里带 `"functionCall": null` 占位，不能据此报协议错误。
                     if let Some(call) = part.get("functionCall").filter(|call| call.is_object()) {
                         let sig_json = sig_value.map(|value| value.to_string());
-                        if let Some(item) = self.stage_function_call(
+                        match self.stage_function_call(
                             candidate_index,
                             part_index,
                             call,
@@ -859,8 +877,13 @@ impl StreamDecoder for Decoder {
                             &mut frame_wire_ids,
                             &mut pending_backfills,
                             &mut pending_ambiguous,
-                        )? {
-                            staged_items.push(item);
+                        ) {
+                            Ok(Some(item)) => staged_items.push(item),
+                            Ok(None) => {}
+                            Err(err) => {
+                                self.failed_frame_usage = frame_usage;
+                                return Err(err);
+                            }
                         }
                         continue;
                     }
@@ -888,7 +911,11 @@ impl StreamDecoder for Decoder {
                 // finishReason：正常完成 / 安全拦截 / 未知（等待客户端兜底）。
                 if let Some(reason) = json_str(candidate, "finishReason") {
                     match reason {
-                        "STOP" | "MAX_TOKENS" | "OTHER" | "FINISH_REASON_UNSPECIFIED" => {
+                        "STOP" | "OTHER" | "FINISH_REASON_UNSPECIFIED" => {
+                            staged_items.push(StagedItem::FinishResponse);
+                        }
+                        "MAX_TOKENS" => {
+                            frame_has_max_tokens = true;
                             staged_items.push(StagedItem::FinishResponse);
                         }
                         "SAFETY"
@@ -898,6 +925,7 @@ impl StreamDecoder for Decoder {
                         | "SPII"
                         | "IMAGE_SAFETY"
                         | "MALFORMED_FUNCTION_CALL" => {
+                            self.failed_frame_usage = frame_usage;
                             return Err(protocol_error(format!("generation stopped: {reason}")));
                         }
                         _ => {}
@@ -911,6 +939,7 @@ impl StreamDecoder for Decoder {
                 self.ambiguous_wire_ids.push((candidate, wire_id));
             }
         }
+        let allow_confirm = !frame_has_max_tokens;
         for item in staged_items {
             match item {
                 StagedItem::Part(part) => out.push(ChatDelta::Part(part)),
@@ -939,6 +968,7 @@ impl StreamDecoder for Decoder {
                         args_value,
                         arguments_json,
                         provider_metadata_json,
+                        allow_confirm,
                         &mut out,
                     )?;
                 }
@@ -964,6 +994,14 @@ impl StreamDecoder for Decoder {
 
     fn stream_failure(&self) -> Option<super::StreamFailure> {
         self.stream_failure
+    }
+
+    fn take_confirmed_tool_calls(&mut self) -> Vec<super::ConfirmedToolCall> {
+        std::mem::take(&mut self.pending_confirmed)
+    }
+
+    fn take_failed_frame_usage(&mut self) -> Option<crate::db::chat::Usage> {
+        self.failed_frame_usage.take()
     }
 }
 

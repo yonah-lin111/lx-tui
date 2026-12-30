@@ -163,6 +163,16 @@ pub struct TransportRequest {
     pub tools_requested: bool,
 }
 
+/// 协议层已确认可进入持久化与调度的单个工具调用（内部流式确认载荷，不直接发给渲染层）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedToolCall {
+    pub call_id: String,
+    pub name: String,
+    pub ordinal: usize,
+    pub arguments_json: String,
+    pub provider_metadata_json: Option<String>,
+}
+
 /// 适配器解码出的流结果：完整 delta 列表 + 结束原因。
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedStream {
@@ -215,6 +225,20 @@ pub trait StreamDecoder {
     /// 若本次尝试因上游协议错误帧失败，返回提取的尝试级错误分类；
     /// `None` 表示并非上游错误帧（不可与已识别但不可判定的 `Unknown` 混用）。
     fn stream_failure(&self) -> Option<StreamFailure> {
+        None
+    }
+
+    /// 取出本帧（或最近已接受帧）新确认可执行的工具调用；调用后清空内部缓冲。
+    ///
+    /// 必须晚于同帧 `ToolInputStarted` / `ToolInputEnded` 展示事件消费；
+    /// 绝不可从 `ToolInputEnded` 直接推导可执行，必须遵循各协议确认边界。
+    fn take_confirmed_tool_calls(&mut self) -> Vec<ConfirmedToolCall> {
+        Vec::new()
+    }
+
+    /// 若最近一帧校验失败返回 `Err`，但同帧包含可信的 `Usage`（如终帧校验失败但带账单），
+    /// 返回该 `Usage` 供计费路径单次落账，同时绝不放行未校验的工具事件。
+    fn take_failed_frame_usage(&mut self) -> Option<crate::db::chat::Usage> {
         None
     }
 }
