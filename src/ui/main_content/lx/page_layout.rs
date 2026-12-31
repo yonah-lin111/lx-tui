@@ -36,8 +36,6 @@ pub(super) struct Layout {
     pub chat_bar: Option<Rect>,
     /// 聊天栏上方的 pending steer 提示区（每条一行，最多 `MAX_VISIBLE` 行）；无则为 None。
     pub pending: Option<Rect>,
-    /// 常驻 Todo 清单区（贴 pending/聊天栏上方，仅当前会话有非空清单时占位）。
-    pub todo: Option<Rect>,
     /// 待答异步提问通知条（输入框上沿一行）；无则为 None。
     pub async_notice: Option<Rect>,
     /// 后台任务**输出容器**矩形：占用原历史区（消息列表的位置）；未打开时为 None。
@@ -69,7 +67,6 @@ impl Layout {
             input_visible: 0,
             chat_bar: None,
             pending: None,
-            todo: None,
             async_notice: None,
             task_output: None,
             task_list: None,
@@ -204,15 +201,6 @@ pub(super) fn layout_with_openclaw(
         let top = stack_top(&out, input);
         if top > area.y {
             out.async_notice = Some(Rect::new(input.x, top.saturating_sub(1), input.width, 1));
-        }
-    }
-    if super::todo::visible(lx) {
-        let height = super::todo::height(lx, input.width);
-        let top = stack_top(&out, input);
-        if height > 0
-            && let Some(y) = top.checked_sub(height).filter(|y| *y >= area.y)
-        {
-            out.todo = Some(Rect::new(input.x, y, input.width, height));
         }
     }
 
@@ -379,11 +367,8 @@ pub(super) fn layout_with_openclaw(
     out
 }
 
-/// 输入框上方堆叠区（Todo 清单 → pending 提示区 → 聊天栏 → 输入框）的最上沿。
+/// 输入框上方堆叠区（pending 提示区 → 聊天栏 → 输入框）的最上沿。
 pub(super) fn stack_top(lay: &Layout, input: Rect) -> u16 {
-    if let Some(todo) = lay.todo {
-        return todo.y;
-    }
     if let Some(notice) = lay.async_notice {
         return notice.y;
     }
@@ -393,11 +378,8 @@ pub(super) fn stack_top(lay: &Layout, input: Rect) -> u16 {
     lay.chat_bar.map_or(input.y, |bar| bar.y)
 }
 
-/// 历史区底边：Todo 清单/异步通知条/pending 提示区上沿 > 聊天栏上沿 > 输入框/ask/task 列表上沿。
+/// 历史区底边：异步通知条/pending 提示区上沿 > 聊天栏上沿 > 输入框/ask/task 列表上沿。
 pub(super) fn history_bottom(area: Rect, lay: &Layout) -> u16 {
-    if let Some(todo) = lay.todo {
-        return todo.y;
-    }
     if let Some(notice) = lay.async_notice {
         return notice.y;
     }

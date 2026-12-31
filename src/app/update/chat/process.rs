@@ -560,9 +560,6 @@ pub fn commit_plan(
     if target.lx.chat.plan.as_ref() == Some(&next) {
         return false;
     }
-    if snapshot.steps.is_empty() {
-        target.lx.reset_todo_expanded();
-    }
     target.lx.chat.plan = Some(next);
     true
 }
@@ -603,9 +600,6 @@ pub fn restore_plan(state: &mut AppState, pane: PaneId, messages: &[ChatMessageV
     };
     if target.lx.chat.plan.as_ref() == Some(&next) {
         return false;
-    }
-    if next.is_empty() {
-        target.lx.reset_todo_expanded();
     }
     target.lx.chat.plan = Some(next);
     true

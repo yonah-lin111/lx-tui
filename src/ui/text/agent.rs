@@ -596,14 +596,6 @@ pub fn plan_progress(completed: usize, total: usize) -> String {
     format!("{completed}/{total} {PLAN_COMPLETED_SUFFIX}")
 }
 
-/// 常驻 Todo 清单的展开/收起动作提示。
-pub const TODO_TOGGLE_SHOW: &str = "show";
-pub const TODO_TOGGLE_HIDE: &str = "hide";
-/// 收起态下一项前缀。
-pub const TODO_NEXT_PREFIX: &str = "Next: ";
-/// 快照合并组内折叠态展开提示。
-pub const TODO_SHOW_STEPS: &str = "Show steps";
-
 /// 计划步骤标记（与 Todo 条目三态标记 `[ ]` / `[~]` / `[x]` 统一）。
 pub fn plan_marker(status: crate::app::state::PlanStepView) -> &'static str {
     match status {

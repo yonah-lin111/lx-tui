@@ -373,36 +373,39 @@
 
 ### 5.7 `update_todo`
 
-默认折叠的单体：
+始终展开的窗口化卡片：
 
 ```text
-■ Todo · 1/3 completed
-```
-
-点击展开完整快照：
-
-```text
-■ Todo · 1/3 completed
-  └─ [x] Implement command tools
-     [>] Verify process cleanup
+■ Todo · 3/8 completed
+  └─ … 1 completed above
+     [x] Update protocol docs
+     [x] Add request schema
+     [~] Verify process cleanup
      [ ] Review terminal display
+     [ ] Add regression tests
+     … 2 more below
 ```
 
-快照合并默认折叠：
+快照合并：
 
 ```text
-■ Todo · 3 updates · 2/3 completed
-  └─ Show steps
+■ Todo · 3 updates · 3/8 completed
+  └─ … 1 completed above
+     [x] Update protocol docs
+     [x] Add request schema
+     [~] Verify process cleanup
+     [ ] Review terminal display
+     [ ] Add regression tests
+     … 2 more below
 ```
 
 规则：
 
-- 连续 `update_todo` 是**同一清单的状态快照**，不逐条铺开历史快照；组内折叠态保留一行 `Show steps` 点击入口。
+- 不折叠、不登记点击面；连续 `update_todo` 是同一清单的状态快照，组内只显示最后一次快照，组头写 `· N updates` 与完成计数。
+- 最多显示以 `in_progress`（否则首个 `pending`，否则开头）为中心的连续 5 条窗口，保持原顺序并保留已完成项；窗口外显示 `… N completed above` / `… N more below`。
+- 单条步骤最多折行 2 行，超出在第二行用 `…` 截断；保持中英文词边界、中文避头点与零宽组合符保护；续行额外缩进 4 列与标记正文对齐（总前缀 9 列）；极窄屏退回无悬挂缩进。
 - 接收参数/等待/运行中（`InputStreaming` / `Pending` / `Running`）且尚未结算时，标题显示 `■ Todo · receiving input` / `pending` / `running`，绝不回落展示裸参数 JSON。
-- 组头 `· N updates`；正文只显示最后一次快照，组头完成计数取最后一次快照。
-- 空清单固定显示 `Todo cleared`，不登记点击面。
-- 展开后的步骤按原顺序完整折行：单条超宽步骤按中英文词边界软折行（内容宽 `< 8` 退回无额外缩进），续行额外缩进 4 列与标记后方正文首列对齐（总前缀 9 列）；`[x]` 已完成 dim、`[>]` 进行中柔暖橙、`[ ]` 待办默认正文色。
-- 当前会话最新非空快照还会显示在输入框上方的常驻 Todo 清单（`ui/main_content/lx/todo.rs`）：收起态一行 `■ Todo · X/Y completed · Next: <当前/下一项>` + 右侧 `show`；展开态最多 5 条以当前进行中/首个待办为中心的连续窗口，每条最多折行 2 行，超出窗口用 `… N above` / `… N below` 摘要；整块鼠标点击切换展开/收起（无快捷键），展开状态按会话记忆；无清单或清空时不占位。
+- 空清单固定显示 `Todo cleared`，不显示完成计数。
 
 ### 5.8 `ask`
 

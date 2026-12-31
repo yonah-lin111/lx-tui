@@ -423,11 +423,11 @@ fn plan_snapshot_group_shows_only_the_latest_update_and_header_progress() {
     );
     assert!(lines[0].contains("2 updates"), "{text}");
     assert!(lines[0].contains("1/1 completed"), "进度显示在组头：{text}");
+    assert!(lines[1].contains("[x] new step"), "{text}");
     assert!(
-        lines[1].contains(text::agent::TODO_SHOW_STEPS),
-        "折叠态保留 Show steps 点击入口：{text}"
+        !lines[1].contains("completed"),
+        "步骤行不再拼接完成进度：{text}"
     );
-    assert!(!text.contains("new step"), "折叠态不铺步骤：{text}");
     assert!(!text.contains("old step"), "旧快照不铺列表：{text}");
     assert!(
         !lines

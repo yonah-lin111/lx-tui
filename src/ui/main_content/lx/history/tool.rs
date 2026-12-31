@@ -163,9 +163,7 @@ pub(super) fn rows_with_group(
         | Some(crate::app::state::ToolDetailView::Interaction(_)) => {
             command::rows_with_group(call, width, folds, in_group)
         }
-        Some(crate::app::state::ToolDetailView::Plan(_)) => {
-            plan::rows_with_group(call, width, folds.body, in_group)
-        }
+        Some(crate::app::state::ToolDetailView::Plan(_)) => plan::rows(call, width, folds.body),
         Some(crate::app::state::ToolDetailView::Ask(_)) => ask::rows(call, width, folds.body),
         Some(crate::app::state::ToolDetailView::Subagent(_)) => {
             subagent::rows_with_group(call, width, folds.body, in_group)
@@ -733,7 +731,7 @@ pub(super) fn has_expandable_content_with_group(
             command::params_expandable(call, width)
                 || command::output_expandable_with_group(call, width, in_group)
         }
-        Some(crate::app::state::ToolDetailView::Plan(view)) => plan::has_more(view, width),
+        Some(crate::app::state::ToolDetailView::Plan(_)) => false,
 
         Some(crate::app::state::ToolDetailView::Ask(_))
         | Some(crate::app::state::ToolDetailView::Skill(_)) => false,
@@ -987,25 +985,7 @@ pub(super) fn card_regions_with_group(
             command::blocks_with_group(call, width, folds, in_group, last),
             in_group,
         ),
-        Some(crate::app::state::ToolDetailView::Plan(view)) => {
-            if !plan::has_more(view, width) {
-                return Vec::new();
-            }
-            let cols = card_text_cols(
-                plan::header_cols(call, width),
-                plan::body_cols(view, width, folds.body),
-                step_rows,
-            );
-            vec![CardRegion::toggle(
-                CardSection::Body,
-                RowSpan {
-                    offset: 0,
-                    rows: step_rows,
-                },
-                cols,
-                true,
-            )]
-        }
+        Some(crate::app::state::ToolDetailView::Plan(_)) => Vec::new(),
         Some(crate::app::state::ToolDetailView::Ask(_)) => Vec::new(),
         None if crate::chat::plan::is_todo_tool_name(&call.name)
             || call.name == crate::chat::tools::ask::ASK_TOOL

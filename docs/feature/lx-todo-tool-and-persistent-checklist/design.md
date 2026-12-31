@@ -14,12 +14,8 @@
 
 - **工具更名**：模型可见工具名 `update_plan` → `update_todo`，卡片动词 `Plan` → `Todo`，空态 `Todo cleared`，结果文本 `Todo updated`；`PROMPT_VERSION = "lx-37"`。
 - **兼容**：`PlanSnapshot::from_json`、`ToolDetailView::from_result_json`、历史卡片渲染、`restore_plan`、Hooks 映射同时接受旧 `update_plan` 与新 `update_todo`；旧落库记录不改写。
-- **历史卡片**：默认折叠仅一行标题；点击标题/正文展开完整快照（原顺序、全部步骤、完整折行）。空清单始终显示 `Todo cleared` 且不可点击。连续调用仍合并为快照组，组内折叠态保留 `Show steps` 点击入口。
-- **常驻 Todo 清单**（`src/ui/main_content/lx/todo.rs`）：位于历史区下方、`chat_bar` 上方；无清单/清空时不占位。
-  - 收起态 1 行：`■ Todo · X/Y completed · Next: <当前/下一项>` + 右侧 `show`；全部完成时省略 `Next`。
-  - 展开态：标题 + 最多 5 条连续窗口（以 `in_progress` 或首个 `pending` 为中心），保持原顺序并保留已完成项；窗口外显示 `… N completed above` / `… N more below`；每条最多折行 2 行，超出以 `…` 截断。
-  - 仅鼠标点击整块切换展开/收起，不绑定快捷键；展开态按会话（session external id）记忆在 `Lx`，清单清空时重置。
-- **布局**：`Layout.todo` 占用输入框宽度，历史区底边与堆叠区让位；后台任务面板 / `ask` 激活时隐藏。
+- **历史卡片**：不做折叠/点击开关，始终展开显示窗口化清单：最多以当前 `in_progress`（否则首个 `pending`）为中心的连续 5 条，保持原始顺序并保留已完成项；窗口外显示 `… N completed above` / `… N more below`；每条最多折行 2 行，超出以 `…` 截断。空清单显示 `Todo cleared`。连续调用仍合并为快照组，只显示最新快照，组头显示完成计数。
+- **不显示常驻区**：输入框上方不展示 Todo 内容；`Layout` 不新增 Todo 槽位，不绑定鼠标/快捷键交互。
 
 ## 3. 验证
 

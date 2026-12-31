@@ -310,8 +310,8 @@ fn wrap_step_text_preserves_zero_width_combining_and_zwj_clusters() {
         let body_width = tree::content_width(width);
         assert!(body_width >= MARKER_COLS + MIN_HANG_BODY_WIDTH);
         let text_width = body_width.saturating_sub(MARKER_COLS).max(1);
-        let expected_body_rows = wrap_step_text("更新文档、代码与测试", text_width).len()
-            + wrap_step_text(sample, text_width).len();
+        let expected_body_rows = step_lines("更新文档、代码与测试", text_width).len()
+            + step_lines(sample, text_width).len();
         assert_eq!(
             rows(&call, width, true),
             title_rows() + expected_body_rows,
@@ -536,69 +536,53 @@ fn ask_and_rich_tools_suppress_raw_json_while_streaming_without_detail() {
 }
 
 #[test]
-fn collapsed_card_shows_title_only_and_expands_full_snapshot() {
+fn always_expanded_window_keeps_order_and_overflow_summaries() {
     let call = plan(
         vec![
-            ("done one", PlanStepView::Completed),
-            ("done two", PlanStepView::InProgress),
-            ("todo three", PlanStepView::Pending),
-            ("todo four", PlanStepView::Pending),
-            ("todo five", PlanStepView::Pending),
-            ("todo six", PlanStepView::Pending),
+            ("done 0", PlanStepView::Completed),
+            ("done 1", PlanStepView::Completed),
+            ("done 2", PlanStepView::Completed),
+            ("active 3", PlanStepView::InProgress),
+            ("todo 4", PlanStepView::Pending),
+            ("todo 5", PlanStepView::Pending),
+            ("todo 6", PlanStepView::Pending),
+            ("todo 7", PlanStepView::Pending),
         ],
         None,
     );
-    let view = match call.detail.as_deref() {
-        Some(ToolDetailView::Plan(view)) => view,
-        _ => panic!("expected plan view"),
-    };
-    assert!(has_more(view, 60));
-    assert!(super::super::has_expandable_content(&call, 60));
-    assert_eq!(rows(&call, 60, false), 1, "默认折叠只留标题一行");
-    let collapsed = flat(&call, 60, false);
-    assert!(collapsed.contains("Todo · 1/6 completed"), "{collapsed}");
+    let text = flat(&call, 80, false);
+    assert!(text.contains("3/8 completed"), "{text}");
+    assert!(text.contains("… 1 completed above"), "{text}");
+    assert!(text.contains("… 2 more below"), "{text}");
+    assert!(text.contains("[~] active 3"), "{text}");
+    assert!(text.contains("[ ] todo 5"), "{text}");
+    assert!(!text.contains("[x] done 0"), "窗口外条目不展开：{text}");
+    assert!(!text.contains("[ ] todo 6"), "窗口外条目不展开：{text}");
+    let expanded = flat(&call, 80, true);
+    assert_eq!(text, expanded, "Todo 卡片始终展开，不响应折叠状态");
+    assert_eq!(rows(&call, 80, false), rows(&call, 80, true));
+    assert!(!super::super::has_expandable_content(&call, 80));
+    let step_rows = rows(&call, 80, false);
     assert!(
-        !collapsed.contains("done one"),
-        "折叠态不铺步骤：{collapsed}"
-    );
-    assert_eq!(
-        super::super::card_regions(&call, 60, super::super::Folds::default(), 1).len(),
-        1,
-        "折叠卡片标题可点击展开"
-    );
-    let expanded = flat(&call, 60, true);
-    assert!(expanded.contains("[x] done one"), "{expanded}");
-    assert!(expanded.contains("[~] done two"), "{expanded}");
-    assert!(expanded.contains("[ ] todo six"), "{expanded}");
-    assert!(rows(&call, 60, true) > 1);
-}
-
-#[test]
-fn group_collapsed_card_reserves_a_show_steps_body_row() {
-    let call = plan(
-        vec![
-            ("one", PlanStepView::Completed),
-            ("two", PlanStepView::Pending),
-        ],
-        None,
-    );
-    assert_eq!(rows_with_group(&call, 60, false, true), 2);
-    assert!(rows_with_group(&call, 60, true, true) > 2);
-    assert_eq!(
-        rows_with_group(&call, 60, false, false),
-        1,
-        "独立卡片折叠态没有组内 Show steps 行"
+        super::super::card_regions(&call, 80, super::super::Folds::default(), step_rows).is_empty(),
+        "始终展开的 Todo 卡片不登记点击面"
     );
 }
 
 #[test]
-fn empty_todo_card_shows_cleared_and_is_not_expandable() {
+fn item_wraps_at_most_two_lines_with_ellipsis() {
+    let long = "step one alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu";
+    let call = plan(vec![(long, PlanStepView::Pending)], None);
+    let width = 34u16;
+    let text = flat(&call, width, false);
+    assert_eq!(rows(&call, width, false), 3, "标题 + 最多两行正文");
+    assert!(text.contains('…'), "超过两行必须截断提示：{text}");
+    assert_eq!(text.lines().count(), 3);
+}
+
+#[test]
+fn empty_todo_card_shows_cleared_and_is_not_clickable() {
     let call = plan(Vec::new(), None);
-    let view = match call.detail.as_deref() {
-        Some(ToolDetailView::Plan(view)) => view,
-        _ => panic!("expected plan view"),
-    };
-    assert!(!has_more(view, 60));
     assert!(!super::super::has_expandable_content(&call, 60));
     assert_eq!(rows(&call, 60, false), 2, "标题 + Todo cleared");
     let text = flat(&call, 60, false);

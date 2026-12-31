@@ -259,9 +259,6 @@ pub struct Lx {
     pub slash: Option<super::lx::SlashPanel>,
     /// 聊天会话状态：会话引用、历史视图与请求状态机。
     pub chat: LxChat,
-    /// 已展开常驻 Todo 清单的会话 key（会话 external id；空白草稿为空串）；
-    /// 按会话记忆展开状态，不写库，清空清单时移除。
-    todo_expanded_sessions: std::collections::HashSet<String>,
     /// 流式期间入队的统一有序待生效会话动作（Model / Permission / Usage / `!cmd`），与 `pending_steers` 独立。
     pub pending_actions: Vec<PendingTurnAction>,
     /// 本窗格派发的子 agent 展示态（面板关闭时依然保留）。
@@ -479,7 +476,6 @@ impl Lx {
             refer_suppressed: false,
             slash: None,
             chat: LxChat::new(),
-            todo_expanded_sessions: std::collections::HashSet::new(),
             pending_actions: Vec::new(),
             agents: AgentsState::default(),
             external_agents: ExternalAgentsState::default(),
@@ -530,34 +526,6 @@ impl Lx {
             redo: Vec::new(),
             history: HistoryBrowse::default(),
         }
-    }
-
-    /// 常驻 Todo 清单展开状态 key：当前会话 external id（空白草稿用空串）。
-    fn todo_session_key(&self) -> String {
-        self.chat.session_id.clone().unwrap_or_default()
-    }
-
-    /// 当前会话的常驻 Todo 清单是否展开。
-    pub fn todo_expanded(&self) -> bool {
-        self.todo_expanded_sessions
-            .contains(&self.todo_session_key())
-    }
-
-    /// 切换当前会话常驻 Todo 清单的展开状态，返回切换后的状态。
-    pub fn toggle_todo_expanded(&mut self) -> bool {
-        let key = self.todo_session_key();
-        if self.todo_expanded_sessions.remove(&key) {
-            false
-        } else {
-            self.todo_expanded_sessions.insert(key);
-            true
-        }
-    }
-
-    /// 清空当前会话的常驻 Todo 展开记忆（清单清空后下一次重新开始默认收起）。
-    pub fn reset_todo_expanded(&mut self) {
-        let key = self.todo_session_key();
-        self.todo_expanded_sessions.remove(&key);
     }
 
     /// 当前窗格已禁用的 MCP server 集合。

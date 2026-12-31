@@ -326,18 +326,6 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
-    // 常驻 Todo 清单：鼠标点击整块切换展开/收起（不提供快捷键）。
-    if state.pane_mut_anywhere(pane).is_some_and(|target| {
-        if !ui::main_content::lx::todo_hit(inner, &target.lx, mouse.column, mouse.row) {
-            return false;
-        }
-        target.lx.toggle_todo_expanded();
-        true
-    }) {
-        update::clear_selection(state);
-        *dirty = true;
-        return;
-    }
     // 聊天控件：thinking 折叠头部 / 停止按钮 / 历史入口。
     let chat_hit = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::chat_hit(inner, &target.lx, mouse.column, mouse.row, cache.pane(pane))

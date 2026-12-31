@@ -226,42 +226,6 @@ where
 }
 
 #[test]
-fn todo_click_toggles_expanded_state_without_shortcut() {
-    let config = desktop_config();
-    let mut state = AppState::demo_lx();
-    let pane = state.active_tab().layout.focus();
-    {
-        let target = state.pane_mut_anywhere(pane).expect("pane");
-        target.lx.chat.session_id = Some("sess-todo-click".into());
-        target.lx.chat.plan = Some(crate::app::state::PlanSnapshotView {
-            revision: 1,
-            explanation: None,
-            steps: vec![
-                ("done".into(), crate::app::state::PlanStepView::Completed),
-                ("todo".into(), crate::app::state::PlanStepView::Pending),
-            ],
-        });
-    }
-    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 34));
-    let inner = pane_inner(&state, &geo, pane);
-    let point = find_point(inner, |col, row| {
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        ui::main_content::lx::todo_hit(inner, lx, col, row)
-    });
-    assert!(!state.pane_anywhere(pane).expect("pane").lx.todo_expanded());
-    assert!(click_at(&mut state, &geo, &config, point.0, point.1));
-    assert!(
-        state.pane_anywhere(pane).expect("pane").lx.todo_expanded(),
-        "点击常驻 Todo 清单切换为展开"
-    );
-    assert!(click_at(&mut state, &geo, &config, point.0, point.1));
-    assert!(
-        !state.pane_anywhere(pane).expect("pane").lx.todo_expanded(),
-        "再次点击收起"
-    );
-}
-
-#[test]
 fn status_notice_badge_and_modal_mouse_interactions_work_in_workspace_and_standalone() {
     let config = desktop_config();
     let (mut state, pane) = automation_state();
