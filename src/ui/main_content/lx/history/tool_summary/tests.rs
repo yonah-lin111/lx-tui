@@ -213,7 +213,7 @@ fn is_collapsible_tool_matches_inclusion_and_exclusion_lists() {
     for non_collapsible in [
         "ask",
         "ask_async",
-        "update_plan",
+        "update_todo",
         "enter_plan",
         "request_build",
         "spawn_agent",
@@ -321,10 +321,10 @@ fn scan_group_ignores_standalone_thoughts_and_breaks_on_non_collapsible_steps() 
         assert_eq!(scan_group(source, 0, &chat.messages[0], idx), None);
     }
 
-    // 在 ask / update_plan / spawn_agent / Text 处断开
+    // 在 ask / update_todo / spawn_agent / Text 处断开
     for breaker in [
         tool_step("b3", "ask", ToolStatus::Completed),
-        tool_step("b4", "update_plan", ToolStatus::Completed),
+        tool_step("b4", "update_todo", ToolStatus::Completed),
         tool_step("b5", "spawn_agent", ToolStatus::Completed),
         AssistantStepView::Part {
             position: 1,

@@ -315,7 +315,7 @@ pub(crate) struct PendingApproval {
 pub(crate) struct PendingAsk {
     pub call_id: String,
     /// 回执通道由本结构独占；轮次结束/取消时取走并回 `Cancelled`。
-    pub reply: oneshot::Sender<Result<crate::chat::tools::AskAnswers, HostError>>,
+    pub reply: oneshot::Sender<Result<crate::chat::tools::AskSubmission, HostError>>,
 }
 
 /// 一次待回执的 BeginTool：DB pending 已提交，UI 已转 Pending。
@@ -887,21 +887,25 @@ pub fn pump_chat_streams(
             Effect::AnswerAsk {
                 key,
                 call_id,
-                answers,
+                submission,
             } => {
                 if call_id.starts_with(hybrid::elicitation::EXTERNAL_ASK_PREFIX) {
                     changed |= hybrid::elicitation::try_answer_external_ask(
-                        state, streams, key.pane, &call_id, &answers,
+                        state,
+                        streams,
+                        key.pane,
+                        &call_id,
+                        &submission.answers,
                     );
                 } else {
-                    changed |= ask::answer(state, streams, &key, &call_id, answers);
+                    changed |= ask::answer(state, streams, &key, &call_id, submission);
                 }
             }
             Effect::AnswerAsyncAsk {
                 pane,
                 call_id,
                 questions,
-                answers,
+                submission,
             } => {
                 if ask_async::answer(
                     state,
@@ -910,7 +914,7 @@ pub fn pump_chat_streams(
                     pane,
                     &call_id,
                     &questions,
-                    &answers,
+                    &submission,
                 ) {
                     changed = true;
                     // 空闲态投递会同步推入 `Effect::StartChatStream`：同拍立刻启动，避免悬空等待下一事件。

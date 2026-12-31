@@ -138,7 +138,7 @@ impl CardRegion {
 ///
 /// - 文件工具：标题 + 文件头 / 预览（折叠最多 3 个正文物理行，见 [`file_diff`]）；
 /// - `exec_command` / `write_stdin`：标题 + 参数区 + 输出区（或运行中的一行引导）；
-/// - `update_plan`：标题 + 步骤（长步骤换行）+ 解释行。
+/// - `update_todo`：标题 + 顶部连续已完成摘要/步骤（每条最多 2 行，长步骤悬挂缩进）。
 ///
 /// 命令卡片的参数区与输出区按 [`Folds`] 各自折叠；没有动作按钮、没有点击热区以外的
 /// 控件——折叠/展开全靠「点该区块」，与键盘 `^o` 共用同一份展开状态。
@@ -193,7 +193,9 @@ pub(super) fn rows_with_group(
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::rows_with_group(call, width, folds.body, in_group)
         }
-        None if call.name == "update_plan" => plan::rows(call, width, folds.body),
+        None if crate::chat::plan::is_todo_tool_name(&call.name) => {
+            plan::rows(call, width, folds.body)
+        }
         None if call.name == "preview" => preview::rows(width),
         None if matches!(
             call.name.as_str(),
@@ -406,6 +408,7 @@ pub(super) fn draw_animated(
                 call,
                 loading_frame,
                 animating,
+                folds.body,
             );
             return;
         }
@@ -558,7 +561,7 @@ pub(super) fn draw_animated(
             );
             return;
         }
-        None if call.name == "update_plan" => {
+        None if crate::chat::plan::is_todo_tool_name(&call.name) => {
             plan::draw(
                 grid,
                 rect,
@@ -567,6 +570,7 @@ pub(super) fn draw_animated(
                 call,
                 loading_frame,
                 animating,
+                folds.body,
             );
             return;
         }
@@ -727,10 +731,11 @@ pub(super) fn has_expandable_content_with_group(
             command::params_expandable(call, width)
                 || command::output_expandable_with_group(call, width, in_group)
         }
-        Some(crate::app::state::ToolDetailView::Plan(_))
-        | Some(crate::app::state::ToolDetailView::Ask(_))
+        Some(crate::app::state::ToolDetailView::Plan(view)) => plan::has_more(view, width),
+
+        Some(crate::app::state::ToolDetailView::Ask(_))
         | Some(crate::app::state::ToolDetailView::Skill(_)) => false,
-        None if call.name == "update_plan"
+        None if crate::chat::plan::is_todo_tool_name(&call.name)
             || call.name == crate::chat::tools::ask::ASK_TOOL
             || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL
             || call.name == "preview" =>
@@ -980,9 +985,22 @@ pub(super) fn card_regions_with_group(
             command::blocks_with_group(call, width, folds, in_group, last),
             in_group,
         ),
-        Some(crate::app::state::ToolDetailView::Plan(_))
-        | Some(crate::app::state::ToolDetailView::Ask(_)) => Vec::new(),
-        None if call.name == "update_plan"
+        Some(crate::app::state::ToolDetailView::Plan(view)) => {
+            let Some(cols) = plan::toggle_cols(view, width, folds.body, step_rows) else {
+                return Vec::new();
+            };
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                CardCols::Text(cols),
+                true,
+            )]
+        }
+        Some(crate::app::state::ToolDetailView::Ask(_)) => Vec::new(),
+        None if crate::chat::plan::is_todo_tool_name(&call.name)
             || call.name == crate::chat::tools::ask::ASK_TOOL
             || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL =>
         {

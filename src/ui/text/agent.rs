@@ -412,8 +412,8 @@ pub const VERB_EXEC_COMMAND: &str = "Run command";
 pub const VERB_READ_OUTPUT: &str = "Read command output";
 pub const VERB_SEND_INPUT: &str = "Send input";
 pub const VERB_STOP_COMMAND: &str = "Stop command";
-/// `update_plan` 卡片动词。
-pub const VERB_UPDATE_PLAN: &str = "Plan";
+/// `update_todo` 卡片动词。
+pub const VERB_UPDATE_TODO: &str = "Todo";
 /// `change_directory` 工具卡片动词与详情标签。
 pub const VERB_CHANGE_DIR: &str = "Change directory";
 pub const CWD_TOOL_FROM_LABEL: &str = "from:";
@@ -504,8 +504,8 @@ pub const CWD_PREFIX: &str = "cwd:";
 pub const INPUT_PREFIX: &str = "stdin:";
 /// 计划完成计数后缀。
 pub const PLAN_COMPLETED_SUFFIX: &str = "completed";
-/// 空计划文案。
-pub const PLAN_EMPTY: &str = "Plan cleared";
+/// 空 Todo 清单文案。
+pub const TODO_CLEARED: &str = "Todo cleared";
 
 // ===== 文件工具差异卡片 =====
 
@@ -545,11 +545,6 @@ pub fn file_diff_unavailable(reason: &str) -> &'static str {
         _ => FILE_DIFF_UNAVAILABLE,
     }
 }
-
-/// 计划三态标记（ASCII，与模型结果同一口径）。
-pub const PLAN_PENDING: &str = "[ ]";
-pub const PLAN_IN_PROGRESS: &str = "[>]";
-pub const PLAN_COMPLETED: &str = "[x]";
 
 /// 进程状态 → 固定文案。
 pub fn proc_state_label(state: ProcessStateView) -> &'static str {
@@ -686,7 +681,15 @@ pub const ASK_FOOTER_KEYS_MULTI: &str = "⇆ tab · ↑↓ select · ↵ toggle"
 pub const ASK_FOOTER_KEYS_SINGLE: &str = "↑↓ select · ↵ submit";
 /// 0 选项纯自由文本题：直接键入，回车提交。
 pub const ASK_FOOTER_KEYS_FREE_TEXT: &str = "type answer · ↵ submit";
-pub const ASK_FOOTER_KEYS_CONFIRM: &str = "⇆ tab · ↑↓ scroll · ↵ submit";
+pub const ASK_FOOTER_KEYS_CONFIRM: &str = "⇆ tab · ↑↓ move · ↵ edit/submit";
+/// Submit 汇总页：单题备注前缀与占位符。
+pub const ASK_NOTE_PREFIX: &str = "Note: ";
+pub const ASK_NOTE_PLACEHOLDER: &str = "Add note…";
+/// Submit 汇总页：整轮总备注标题与占位符。
+pub const ASK_OVERALL_NOTE_HEADER: &str = "Overall note";
+pub const ASK_OVERALL_NOTE_PLACEHOLDER: &str = "Add overall note…";
+/// Submit 汇总页：最底部提交按钮文案。
+pub const ASK_SUBMIT_BUTTON: &str = "Submit answers";
 /// 按当前题预设选项数量动态生成带数字快捷键提示的底栏文案（无预设选项时回退默认文案）。
 pub fn ask_footer_keys_for_options(
     option_count: usize,

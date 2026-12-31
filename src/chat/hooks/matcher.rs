@@ -188,7 +188,17 @@ pub fn tool_matcher_candidates(canonical_name: &str) -> Vec<&str> {
         "glob" => names.extend(["Glob"]),
         "web_search" => names.push("WebSearch"),
         "spawn_agent" => names.push("Agent"),
-        "update_plan" => names.push("TodoWrite"),
+        name if crate::chat::plan::is_todo_tool_name(name) => {
+            for alias in [
+                crate::chat::plan::UPDATE_TODO_TOOL,
+                crate::chat::plan::LEGACY_UPDATE_PLAN_TOOL,
+                "TodoWrite",
+            ] {
+                if !names.contains(&alias) {
+                    names.push(alias);
+                }
+            }
+        }
         _ => {}
     }
     names

@@ -67,11 +67,12 @@ static TOOLS: [ToolSpec; 25] = [
         write_stdin_parameters,
     ),
     ToolSpec::new(
-        "update_plan",
-        "Replace the Build-mode task progress checklist (NOT read-only Plan mode / `enter_plan`; disabled in Plan mode). \
+        crate::chat::plan::UPDATE_TODO_TOOL,
+        "Replace the Build-mode todo checklist (NOT read-only Plan mode / `enter_plan`; disabled in Plan mode). \
          Each step has `step` and `status` (`pending` / `in_progress` / `completed`; max one `in_progress`). \
-         Batch independent edits/implementations and mark completed steps together—never tick off steps one by one or spend a dedicated turn calling only `update_plan`. Empty `plan` clears it.",
-        update_plan_parameters,
+         Keep each `step` concise (short verb phrase, ~5-10 words; no long explanations). \
+         Batch independent edits/implementations and mark completed steps together—never tick off steps one by one or spend a dedicated turn calling only `update_todo`. Empty `plan` clears it.",
+        update_todo_parameters,
     ),
     ToolSpec::new(
         "ask",
@@ -109,7 +110,7 @@ static TOOLS: [ToolSpec; 25] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
-        "Build mode only: enter read-only Plan mode as your VERY FIRST tool call when asked to design, write design/task docs, or review/approve an implementation plan before coding (NOT `update_plan`). \
+        "Build mode only: enter read-only Plan mode as your VERY FIRST tool call when asked to design, write design/task docs, or review/approve an implementation plan before coding (NOT `update_todo`). \
          Optionally pass `bound_docs` to bind `.md`/`.txt` plan files immediately.",
         enter_plan_parameters,
     ),
@@ -1088,8 +1089,8 @@ fn write_stdin_parameters() -> Value {
     })
 }
 
-/// `update_plan` 参数 schema。
-fn update_plan_parameters() -> Value {
+/// `update_todo` 参数 schema。
+fn update_todo_parameters() -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -1100,13 +1101,13 @@ fn update_plan_parameters() -> Value {
             "plan": {
                 "type": "array",
                 "maxItems": MAX_PLAN_STEPS,
-                "description": format!("Complete plan; replaces the previous one (max {MAX_PLAN_STEPS} steps, empty array clears it)."),
+                "description": format!("Complete todo checklist; replaces the previous one (max {MAX_PLAN_STEPS} steps, empty array clears it)."),
                 "items": {
                     "type": "object",
                     "properties": {
                         "step": {
                             "type": "string",
-                            "description": format!("Short step description (max {MAX_STEP_CHARS} characters).")
+                            "description": format!("Short action phrase (~5-10 words; no long sentences or implementation details); max {MAX_STEP_CHARS} characters.")
                         },
                         "status": {
                             "type": "string",

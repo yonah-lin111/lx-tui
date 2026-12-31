@@ -159,9 +159,6 @@ pub(crate) fn running_compact_block_signature(compact: &crate::app::state::LxCom
     let mut hash = Fnv::new();
     hash.write_str(compact.running.as_deref().unwrap_or(""));
     hash.write_u8(u8::from(compact.running_report));
-    hash.write_i64(crate::ui::text::elapsed_seconds(
-        compact.elapsed_ms.unwrap_or(0),
-    ));
     hash.finish()
 }
 

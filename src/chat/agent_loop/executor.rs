@@ -5,7 +5,7 @@
 //! ```text
 //! exec_command -> ProcessManager::exec（跨轮复用同一实例）
 //! write_stdin  -> ProcessManager::interact / stop
-//! update_plan  -> 纯校验 + 修订号分配（提交由 FinishTool 后的落库完成）
+//! update_todo  -> 纯校验 + 修订号分配（提交由 FinishTool 后的落库完成）
 //! 其它         -> 既有两个文件工具执行器（保持 `spawn_blocking`）
 //! ```
 //!
@@ -88,7 +88,7 @@ impl TurnExecution {
 pub struct AgentTools {
     processes: Arc<ProcessManager>,
     turn: Arc<Mutex<TurnExecution>>,
-    /// 计划修订计数（每次成功 update_plan 单调递增）。
+    /// 计划修订计数（每次成功 update_todo 单调递增）。
     plan_revision: Arc<std::sync::atomic::AtomicU64>,
     /// 文件 mutation recorder 工厂；生产入口必注入，测试可留空。
     recorder: Option<Arc<dyn MutationRecorderFactory>>,
@@ -656,7 +656,7 @@ impl AgentTools {
             name if name == crate::chat::tools::INSPECT_COMMAND_TOOL => {
                 crate::chat::tools::execute_inspect_command(cwd, &call.arguments_json).await
             }
-            "update_plan" => {
+            "update_todo" => {
                 // 修订号先取号后校验：校验失败不消耗可观察的提交（顶层不落库）。
                 let next = self
                     .plan_revision

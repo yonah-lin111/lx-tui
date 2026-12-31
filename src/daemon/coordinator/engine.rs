@@ -61,7 +61,7 @@ pub enum EngineCommand {
         session_id: String,
         call_id: String,
         questions: Vec<crate::chat::tools::ask::AskQuestion>,
-        answers: crate::chat::tools::ask::AskAnswers,
+        submission: crate::chat::tools::ask::AskSubmission,
         reply: oneshot::Sender<Result<(), CoordinatorError>>,
     },
     DismissAsyncAsk {
@@ -221,7 +221,7 @@ async fn run_engine_loop(
                         session_id,
                         call_id,
                         questions,
-                        answers,
+                        submission,
                         reply,
                     }) => {
                         // 幂等去重：多终端并发提交同一 call_id 时先到先胜，已消解项直接返回 Ok 不重复注入。
@@ -315,7 +315,7 @@ async fn run_engine_loop(
                                     pane,
                                     &call_id,
                                     &questions,
-                                    &answers,
+                                    &submission,
                                 );
                                 if ok {
                                     persistence.pump(&mut state);
@@ -334,7 +334,7 @@ async fn run_engine_loop(
                                     coordinator.resolve_async_ask_state(
                                         &session_id,
                                         &call_id,
-                                        Some(answers),
+                                        Some(submission),
                                     );
                                     Ok(())
                                 } else {
@@ -1049,6 +1049,8 @@ fn handle_engine_event(
                             Ok(AttentionReply::AskUser {
                                 answers,
                                 answer,
+                                notes,
+                                overall_note,
                                 cancelled: false,
                             }) => {
                                 let map = if !answers.is_empty() {
@@ -1064,7 +1066,11 @@ fn handle_engine_event(
                                     let _ = reply
                                         .send(Err(crate::chat::agent_loop::HostError::Cancelled));
                                 } else {
-                                    let _ = reply.send(Ok(map));
+                                    let _ = reply.send(Ok(crate::chat::tools::AskSubmission {
+                                        answers: map,
+                                        notes,
+                                        overall_note,
+                                    }));
                                 }
                             }
                             _ => {

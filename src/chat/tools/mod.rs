@@ -50,8 +50,8 @@ mod test_support;
 mod tests;
 
 pub use ask::{
-    ASK_ASYNC_TOOL, ASK_TOOL, AnsweredQuestion, AskAnswers, AskOption, AskQuestion,
-    answered_result, async_accepted_result, parse_arguments as parse_ask_arguments,
+    ASK_ASYNC_TOOL, ASK_TOOL, AnsweredQuestion, AskAnswers, AskOption, AskQuestion, AskResult,
+    AskSubmission, answered_result, async_accepted_result, parse_arguments as parse_ask_arguments,
     parse_async_arguments,
 };
 pub use diff::{
@@ -106,7 +106,7 @@ pub use web_search::{
 
 use types::ToolResult;
 
-/// `update_plan` 的限额常量（与 schema 同源）。
+/// `update_todo` 的限额常量（与 schema 同源）。
 pub use crate::chat::plan::{MAX_EXPLANATION_CHARS, MAX_PLAN_STEPS, MAX_STEP_CHARS};
 /// 进程工具的参数与限额常量（与 schema 同源）。
 pub use crate::chat::process::{
@@ -170,7 +170,7 @@ pub const MAX_TOOL_RESULT_BYTES: usize = crate::db::chat::MAX_TOOL_RESULT_BYTES;
 /// `Failed{UnknownTool}`；任何失败都不会产生文件副作用（校验先于 IO）。
 /// 执行本身同步阻塞，调用方应在后台线程调用。
 ///
-/// 进程工具（`exec_command` / `write_stdin`）与 `update_plan` 不经过本函数：
+/// 进程工具（`exec_command` / `write_stdin`）与 `update_todo` 不经过本函数：
 /// 它们需要跨轮存活的会话句柄，由生产执行器直接分派（见
 /// [`crate::chat::agent_loop::AgentTools`]）；此处的同名分支只做参数校验失败，
 /// 保证“走错入口”也不会产生副作用。
@@ -208,7 +208,8 @@ pub fn execute_with(
         // 本入口不执行，返回明确的错误而不是静默成功。
         "exec_command"
         | "write_stdin"
-        | "update_plan"
+        | crate::chat::plan::UPDATE_TODO_TOOL
+        | crate::chat::plan::LEGACY_UPDATE_PLAN_TOOL
         | ASK_TOOL
         | ask::ASK_ASYNC_TOOL
         | web_search::WEB_SEARCH_TOOL

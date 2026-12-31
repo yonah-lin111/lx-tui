@@ -1,4 +1,4 @@
-//! `update_plan` 参数入口测试：失败不产生任何结果、修订号递增、快照形状。
+//! `update_todo` 参数入口测试：失败不产生任何结果、修订号递增、快照形状。
 
 use super::*;
 use crate::chat::plan::{MAX_PLAN_STEPS, PlanStepStatus};

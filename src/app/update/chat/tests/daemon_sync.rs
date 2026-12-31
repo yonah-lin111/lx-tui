@@ -228,6 +228,8 @@ fn background_attention_updates_status_without_toast_or_overwrite() {
             session_id: "sess-fg".into(),
             call_id: "async-1".into(),
             answers: None,
+            notes: std::collections::BTreeMap::new(),
+            overall_note: None,
         },
     };
     on_daemon_client_event(
@@ -719,7 +721,7 @@ fn live_tool_projection_derives_rich_detail_for_ask_and_plan() {
                     assistant_message_id: "a-1".into(),
                     tool: crate::daemon::protocol::LiveToolSnapshot {
                         call_id: "c-plan".into(),
-                        name: "update_plan".into(),
+                        name: "update_todo".into(),
                         position: 1,
                         arguments_json:
                             r#"{"plan":[{"step":"Create demo","status":"in_progress"}]}"#.into(),
@@ -727,7 +729,7 @@ fn live_tool_projection_derives_rich_detail_for_ask_and_plan() {
                         summary_json: None,
                         error: None,
                         result_json: Some(
-                            r#"{"tool":"update_plan","plan":[{"step":"Create demo","status":"in_progress"}]}"#
+                            r#"{"tool":"update_todo","plan":[{"step":"Create demo","status":"in_progress"}]}"#
                                 .into(),
                         ),
                     },
@@ -1321,6 +1323,8 @@ fn daemon_async_ask_survives_turn_settle_and_resolves_across_events_and_snapshot
                 session_id: "sess-async".into(),
                 call_id: "call-a1".into(),
                 answers: None,
+                notes: std::collections::BTreeMap::new(),
+                overall_note: None,
             },
         }]),
     ));

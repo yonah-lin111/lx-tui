@@ -694,7 +694,7 @@ pub fn on_session_reloaded(
             .map(|(provider, model)| format!("{provider}/{model}"))
     });
     target.lx.chat.recompute_context_tokens(&target.lx.compact);
-    // 计划从剩余消息的最后一条成功 update_plan 重建：revert_only 时对话未变，
+    // 计划从剩余消息的最后一条成功 update_todo 重建：revert_only 时对话未变，
     // 计划卡片与下一轮运行上下文都不能因重载而丢。
     let restored_messages = target.lx.chat.messages.clone();
     refresh_lx_status(state, pane);

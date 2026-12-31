@@ -585,7 +585,7 @@ pub(super) fn start_stream(
             )
         };
         if !state.models.settings.update_plan_enabled {
-            tool_decls.retain(|d| d.name != "update_plan");
+            tool_decls.retain(|d| d.name != "update_todo");
         }
         // 保持会话级 `tools` 数组恒定（含 `request_build`），避免 Plan↔Build 切换与 `bound_docs` 变更
         // 触发 `tools_changed=true` 击穿 Prompt Cache；全部 Plan 模式约束由尾部 `<turn_context>` 与
@@ -1114,7 +1114,7 @@ fn append_summary(summary: &mut Option<String>, block: &str) {
 
 fn plan_summary_fallback(plan: &Option<crate::app::state::PlanSnapshotView>) -> Option<String> {
     let plan = plan.as_ref().filter(|plan| !plan.is_empty())?;
-    let mut lines = vec!["[local runtime] current plan:".to_string()];
+    let mut lines = vec!["[local runtime] current todo:".to_string()];
     for (step, status) in plan.steps.iter().take(16) {
         let marker = text::agent::plan_marker(*status);
         lines.push(format!("- {marker} {step}"));

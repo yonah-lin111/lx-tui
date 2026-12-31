@@ -344,7 +344,7 @@ fn v3_full_tui_render_shows_waiting_labels_and_suppresses_raw_json_for_all_rich_
 
     let completed_plan = ToolCallView {
         call_id: "c-plan-1".into(),
-        name: "update_plan".into(),
+        name: "update_todo".into(),
         position: 1,
         arguments_json: r#"{"plan":[{"step":"Old step","status":"completed"}]}"#.into(),
         status: ToolStatus::Completed,
@@ -360,7 +360,7 @@ fn v3_full_tui_render_shows_waiting_labels_and_suppresses_raw_json_for_all_rich_
     };
     let running_plan = empty_tool_call(
         "c-plan-2",
-        "update_plan",
+        "update_todo",
         2,
         ToolStatus::Running,
         r#"{"plan":[{"step":"LEAK_PLAN_JSON","status":"in_progress"}]}"#,
@@ -476,7 +476,7 @@ fn v3_full_tui_render_shows_waiting_labels_and_suppresses_raw_json_for_all_rich_
     update::mark_pane_layout_dirty(&mut state, pane);
 
     let screen = render_screen_text(&mut state, 100, 40);
-    assert!(screen.contains("Plan"), "应展示 Plan 标题:\n{screen}");
+    assert!(screen.contains("Todo"), "应展示 Todo 标题:\n{screen}");
     assert!(
         screen.contains("2 updates") && screen.contains("running"),
         "快照组最新项运行中应展示 `2 updates` 与 `running`:\n{screen}"

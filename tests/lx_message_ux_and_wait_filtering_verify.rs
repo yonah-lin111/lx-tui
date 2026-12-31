@@ -690,10 +690,10 @@ fn v3_pty_plan_card_omits_bottom_explanation_while_keeping_steps() {
     app.must_wait("PLAN_CARD_DONE");
     app.must_wait("1/3 completed");
     let screen = app.screen();
-    assert!(screen.contains(text::agent::VERB_UPDATE_PLAN), "{screen}");
+    assert!(screen.contains(text::agent::VERB_UPDATE_TODO), "{screen}");
     assert!(
         screen.contains("[x] Step one completed item")
-            && screen.contains("[>] Step two active item")
+            && screen.contains("[~] Step two active item")
             && screen.contains("[ ] Step three pending item"),
         "expected all three plan steps:\n{screen}"
     );

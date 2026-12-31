@@ -12,7 +12,7 @@ Use the first matching route, and read its reference only when the requested tas
 
 | Topic | Reference |
 | --- | --- |
-| Built-in tools and tool surfaces (`read`, `edit`, `write`, `search`, `exec_command`, `write_stdin`, `web_search`, `ask`, `update_plan`, `curr_time`), parameters and limits, patch grammar, process/background behavior, MCP tools, and MCP resource tools | `references/tools.md` |
+| Built-in tools and tool surfaces (`read`, `edit`, `write`, `search`, `exec_command`, `write_stdin`, `web_search`, `ask`, `update_todo`, `curr_time`), parameters and limits, patch grammar, process/background behavior, MCP tools, and MCP resource tools | `references/tools.md` |
 | Subagents, built-in roles (`explorer`, `executor`, `monitor`), custom roles (`.lx/agents/*.json`, `.agents/roles/*.json`, `subagents.json`), `@[refer-subagent](...)`, and the 8 subagent control tools | `references/subagents.md` |
 | Slash commands (`/`), `@` mention tabs (`Files`, `refDir`, `Skills`, `MCP`, `Subagents`, `External` in Hybrid mode), `@[refer-*]` reference tokens, the Prompt panel, settings, and keybindings | `references/commands-and-mentions.md` |
 

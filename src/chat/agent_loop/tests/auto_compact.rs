@@ -1253,7 +1253,7 @@ async fn run_a0_cross_turn_scenario(
         String::new(),
         &[ReadyToolCall {
             call_id: "plan-1".into(),
-            name: "update_plan".into(),
+            name: "update_todo".into(),
             arguments_json: r#"{"steps":[]}"#.into(),
             ordinal: 0,
             provider_metadata_json: None,

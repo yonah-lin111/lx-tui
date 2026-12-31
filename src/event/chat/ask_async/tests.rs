@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::state::lx::chat::PendingAsyncAnswer;
-use crate::chat::tools::ask::{AskOption, AskQuestion};
+use crate::chat::tools::ask::{AskAnswers, AskOption, AskQuestion, AskSubmission};
 use crate::db::Database;
 
 fn question(id: &str) -> AskQuestion {
@@ -19,10 +19,10 @@ fn question(id: &str) -> AskQuestion {
     }
 }
 
-fn answers() -> AskAnswers {
+fn answers() -> AskSubmission {
     let mut answers = AskAnswers::new();
     answers.insert("layout".into(), vec!["A".into()]);
-    answers
+    AskSubmission::from_answers(answers)
 }
 
 fn models_with() -> crate::app::state::ModelsSnapshot {
@@ -301,7 +301,7 @@ fn pending_reminder_appears_only_when_async_questions_exist() {
     let _ = PendingAsyncAnswer {
         call_id: "c".into(),
         text: "t".into(),
-        answers: AskAnswers::new(),
+        submission: AskSubmission::default(),
         model: crate::db::chat::ModelSnapshot {
             provider: "p".into(),
             model: "m".into(),

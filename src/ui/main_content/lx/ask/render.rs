@@ -7,15 +7,17 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::state::{AskState, Lx};
+use crate::app::state::{AskEditor, AskState, ConfirmFocus, Lx};
 use crate::ui::style;
 use crate::ui::text::agent as a;
 
 use super::super::grid::Grid;
 use super::{
-    AskChrome, AskLayout, PreviewMode, QUESTION_INDENT, REVIEW_INDENT, ROW_PREFIX_OPTION,
-    ROW_PREFIX_OTHER, RowKind, option_text_width, other_text, other_text_width, other_window,
-    review_answer_lines, tab_label, truncate_to_width, wrap,
+    AskChrome, AskLayout, NOTE_CONTENT_INDENT, NOTE_PREFIX_COLS, PreviewMode, QUESTION_INDENT,
+    REVIEW_INDENT, REVIEW_TITLE_INDENT, ROW_PREFIX_OPTION, ROW_PREFIX_OTHER, RowKind,
+    active_editor_content_offset, active_editor_row_matches, editor_row_line, option_text_width,
+    other_text, other_text_width, other_window, review_answer_lines, tab_label, truncate_to_width,
+    wrap,
 };
 
 /// 绘制面板；返回聚焦且编辑态时的光标绝对坐标（行, 列）。
@@ -235,6 +237,12 @@ fn draw_rows(grid: &mut Grid, lay: &AskLayout, ask: &AskState) {
             RowKind::ReviewAnswer { index, line } => {
                 draw_review_answer(grid, row.rect, ask, index, line);
             }
+            RowKind::ReviewNote { index, line } => {
+                draw_review_note(grid, row.rect, ask, index, line);
+            }
+            RowKind::OverallNoteHeader => draw_overall_note_header(grid, row.rect, ask),
+            RowKind::OverallNote { line } => draw_overall_note(grid, row.rect, ask, line),
+            RowKind::SubmitButton => draw_submit_button(grid, row.rect, ask),
         }
     }
 }
@@ -536,11 +544,13 @@ pub(super) fn cursor_cell(lay: &AskLayout, ask: &AskState, focused: bool) -> Opt
     let (start, _) = other_window(ask);
     let (cursor_row, cursor_col) = editor.cursor_visual();
     let line = cursor_row.checked_sub(start)?;
-    let target = lay
-        .rows
-        .iter()
-        .find(|row| matches!(row.kind, RowKind::Other { line: l } if l == line))?;
-    let content_x = target.rect.x.saturating_add(ROW_PREFIX_OTHER);
+    let target = lay.rows.iter().find(|row| {
+        active_editor_row_matches(ask, row.kind) && editor_row_line(row.kind) == Some(line)
+    })?;
+    let content_x = target
+        .rect
+        .x
+        .saturating_add(active_editor_content_offset(ask));
     if target.rect.right() <= content_x {
         return None;
     }
@@ -691,6 +701,193 @@ fn draw_review_answer(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize,
         },
         w,
     );
+}
+
+/// `Submit` 汇总：单题备注输入框（`Note: ...`，空态占位 `Add note…`）。
+fn draw_review_note(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, line: usize) {
+    let prefix_x = rect.x.saturating_add(REVIEW_INDENT);
+    let content_x = rect.x.saturating_add(NOTE_CONTENT_INDENT);
+    let content_w = rect.right().saturating_sub(content_x);
+    let pointed = ask.confirm_focus == ConfirmFocus::QuestionNote(index);
+    let editing_this = ask.editing && pointed;
+    if line == 0 {
+        if pointed {
+            grid.put_clipped(rect.x, rect.y, a::ASK_CURSOR, style::accent(), 2);
+        }
+        grid.put_clipped(
+            prefix_x,
+            rect.y,
+            a::ASK_NOTE_PREFIX,
+            if pointed {
+                style::text()
+            } else {
+                style::muted()
+            },
+            NOTE_PREFIX_COLS,
+        );
+    }
+    let editor = if editing_this {
+        ask.editor()
+    } else {
+        ask.question_notes.get(index)
+    };
+    draw_note_body(
+        grid,
+        rect,
+        ask,
+        editor,
+        editing_this,
+        line,
+        content_x,
+        content_w,
+        a::ASK_NOTE_PLACEHOLDER,
+        pointed,
+    );
+}
+
+/// `Submit` 汇总：整轮总备注标题行（标题文字与题目头对齐）。
+fn draw_overall_note_header(grid: &mut Grid, rect: Rect, ask: &AskState) {
+    let pointed = ask.confirm_focus == ConfirmFocus::OverallNote;
+    let x = rect.x.saturating_add(REVIEW_TITLE_INDENT);
+    grid.put_clipped(
+        x,
+        rect.y,
+        a::ASK_OVERALL_NOTE_HEADER,
+        if pointed {
+            style::text()
+        } else {
+            style::muted()
+        },
+        rect.right().saturating_sub(x),
+    );
+}
+
+/// `Submit` 汇总：整轮总备注输入框。
+fn draw_overall_note(grid: &mut Grid, rect: Rect, ask: &AskState, line: usize) {
+    let prefix_x = rect.x.saturating_add(REVIEW_INDENT);
+    let content_x = rect.x.saturating_add(NOTE_CONTENT_INDENT);
+    let content_w = rect.right().saturating_sub(content_x);
+    let pointed = ask.confirm_focus == ConfirmFocus::OverallNote;
+    let editing_this = ask.editing && pointed;
+    if line == 0 {
+        if pointed {
+            grid.put_clipped(rect.x, rect.y, a::ASK_CURSOR, style::accent(), 2);
+        }
+        grid.put_clipped(
+            prefix_x,
+            rect.y,
+            a::ASK_NOTE_PREFIX,
+            if pointed {
+                style::text()
+            } else {
+                style::muted()
+            },
+            NOTE_PREFIX_COLS,
+        );
+    }
+    draw_note_body(
+        grid,
+        rect,
+        ask,
+        Some(ask.overall_note.as_ref()),
+        editing_this,
+        line,
+        content_x,
+        content_w,
+        a::ASK_OVERALL_NOTE_PLACEHOLDER,
+        pointed,
+    );
+}
+
+/// `Submit` 汇总：底部提交按钮行。
+fn draw_submit_button(grid: &mut Grid, rect: Rect, ask: &AskState) {
+    let pointed = ask.confirm_focus == ConfirmFocus::SubmitButton;
+    if pointed {
+        grid.put_clipped(rect.x, rect.y, a::ASK_CURSOR, style::accent(), 2);
+    }
+    grid.put_clipped(
+        rect.x.saturating_add(REVIEW_INDENT),
+        rect.y,
+        a::ASK_SUBMIT_BUTTON,
+        if pointed {
+            style::strong()
+        } else {
+            style::text()
+        },
+        rect.width.saturating_sub(REVIEW_INDENT),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_note_body(
+    grid: &mut Grid,
+    rect: Rect,
+    ask: &AskState,
+    editor: Option<&AskEditor>,
+    editing: bool,
+    line: usize,
+    content_x: u16,
+    content_w: u16,
+    placeholder: &str,
+    pointed: bool,
+) {
+    if content_w == 0 {
+        return;
+    }
+    if editing {
+        let Some(editor) = editor else {
+            return;
+        };
+        let text = editor.text();
+        if text.is_empty() {
+            if line == 0 {
+                grid.put_clipped(content_x, rect.y, placeholder, style::muted(), content_w);
+            }
+            return;
+        }
+        let rows = editor.visual_rows();
+        let (start, _) = other_window(ask);
+        let Some(row) = rows.get(start.saturating_add(line)) else {
+            return;
+        };
+        let Some(segment) = text.get(row.start..row.end) else {
+            return;
+        };
+        draw_segment(
+            grid,
+            content_x,
+            rect.y,
+            segment,
+            row.start,
+            editor.text_selection_range(),
+            content_w,
+        );
+        return;
+    }
+    let Some(text) = editor
+        .map(|editor| editor.text())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+    else {
+        if line == 0 {
+            grid.put_clipped(
+                content_x,
+                rect.y,
+                placeholder,
+                if pointed {
+                    style::text()
+                } else {
+                    style::muted()
+                },
+                content_w,
+            );
+        }
+        return;
+    };
+    let wrapped = wrap(&text, usize::from(content_w));
+    if let Some(segment) = wrapped.get(line) {
+        grid.put_clipped(content_x, rect.y, segment, style::text(), content_w);
+    }
 }
 
 /// 主体与底栏之间的轻细分隔线（极矮窗格自动省略）。

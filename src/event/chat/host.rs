@@ -18,7 +18,7 @@ use crate::chat::agent_loop::{ToolExecutor, run_agent_turn};
 use crate::chat::client::StreamOutcome;
 use crate::chat::events::ChatRequest;
 use crate::chat::tools::ToolFailure;
-use crate::chat::tools::ask::{AskAnswers, AskQuestion};
+use crate::chat::tools::ask::{AskQuestion, AskSubmission};
 use crate::db::chat::ToolCallTicket;
 use crate::event::AppEvent;
 use crate::tiling::PaneId;
@@ -70,7 +70,7 @@ pub enum AgentHostEvent {
         key: RequestKey,
         call_id: String,
         questions: Vec<AskQuestion>,
-        reply: oneshot::Sender<Result<AskAnswers, HostError>>,
+        reply: oneshot::Sender<Result<AskSubmission, HostError>>,
     },
     /// 异步提问登记：挂入窗格 pending 队列后立即回执，不等待作答。
     AskUserAsync {

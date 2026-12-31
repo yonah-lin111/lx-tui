@@ -276,7 +276,7 @@ pub enum Effect {
     AnswerAsk {
         key: crate::app::state::lx::RequestKey,
         call_id: String,
-        answers: crate::chat::tools::AskAnswers,
+        submission: crate::chat::tools::AskSubmission,
     },
     /// 持久化会话沙箱模式覆盖（`None` = 跟随全局默认）；已有消息且模式变化时记录切换时间线。
     PersistSandboxMode {
@@ -378,7 +378,7 @@ pub enum Effect {
         pane: crate::tiling::PaneId,
         call_id: String,
         questions: Vec<crate::chat::tools::ask::AskQuestion>,
-        answers: crate::chat::tools::AskAnswers,
+        submission: crate::chat::tools::AskSubmission,
     },
     /// 显式取消一条异步提问（标记 dismissed，不打断主 Agent 轮次）。
     ///

@@ -254,7 +254,7 @@ impl ToolCallView {
         }
     }
 
-    /// 计划卡片视图（仅 `update_plan` 有）。
+    /// 计划卡片视图（仅 `update_todo` 有）。
     pub fn plan_view(&self) -> Option<&super::tool_view::PlanSnapshotView> {
         match self.detail.as_deref()? {
             super::tool_view::ToolDetailView::Plan(view) => Some(view),

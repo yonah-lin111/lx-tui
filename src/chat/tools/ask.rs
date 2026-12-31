@@ -59,17 +59,48 @@ pub struct AskOption {
     pub preview: Option<String>,
 }
 
-/// 一道题的作答记录：勾选项在前，手写文本在最后。
+/// 一道题的作答记录：勾选项在前，手写文本在最后，另可带该题备注。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnsweredQuestion {
     pub id: String,
     pub header: String,
     pub question: String,
     pub answers: Vec<String>,
+    /// Submit Tab 中该题的可选备注（已 trim，空字符串归一化为 None）。
+    pub note: Option<String>,
 }
 
 /// 按题目 `id` 汇总的答案（客户端把同题勾选与手写文本放进同一数组）。
 pub type AskAnswers = BTreeMap<String, Vec<String>>;
+
+/// 一轮 `ask` / `ask_async` 提交的完整用户作答载荷。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AskSubmission {
+    /// 按题目 `id` 索引的选项/自由文本答案。
+    pub answers: AskAnswers,
+    /// 按题目 `id` 索引的可选单题备注（仅保留非空 trim 文本）。
+    pub notes: BTreeMap<String, String>,
+    /// 本轮 QA 底部的可选总备注（仅保留非空 trim 文本）。
+    pub overall_note: Option<String>,
+}
+
+impl AskSubmission {
+    /// 由旧式答案表构造（无备注）。
+    pub fn from_answers(answers: AskAnswers) -> Self {
+        Self {
+            answers,
+            notes: BTreeMap::new(),
+            overall_note: None,
+        }
+    }
+}
+
+/// `ask` 工具执行结果：按提问顺序的作答记录 + 本轮总备注。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskResult {
+    pub questions: Vec<AnsweredQuestion>,
+    pub overall_note: Option<String>,
+}
 
 /// 结构阶段的中间表示：借用参数 JSON 的字符串，避免逐字段提前复制。
 struct RawQuestion<'a> {
@@ -416,19 +447,41 @@ fn check_previews(raw: &[RawQuestion<'_>]) -> ToolResult<()> {
 ///
 /// 缺失的 `id` 视为空数组（事件层保证全答，这里只做防御）；答案按首次出现去重，
 /// 手写文本由客户端约定放在数组最后，因此顺序天然保留在末尾。
-pub fn answered_result(questions: &[AskQuestion], answers: &AskAnswers) -> ToolExecutionResult {
+pub fn answered_result(
+    questions: &[AskQuestion],
+    submission: &AskSubmission,
+) -> ToolExecutionResult {
     let answered = questions
         .iter()
         .map(|question| AnsweredQuestion {
             id: question.id.clone(),
             header: question.header.clone(),
             question: question.question.clone(),
-            answers: dedupe(answers.get(&question.id).map(Vec::as_slice).unwrap_or(&[])),
+            answers: dedupe(
+                submission
+                    .answers
+                    .get(&question.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+            ),
+            note: submission
+                .notes
+                .get(&question.id)
+                .map(|note| note.trim())
+                .filter(|note| !note.is_empty())
+                .map(str::to_string),
         })
         .collect();
-    ToolExecutionResult::Ask {
+    let overall_note = submission
+        .overall_note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+        .map(str::to_string);
+    ToolExecutionResult::Ask(AskResult {
         questions: answered,
-    }
+        overall_note,
+    })
 }
 
 /// 去重并保留首次出现顺序。

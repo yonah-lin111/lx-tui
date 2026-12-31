@@ -111,6 +111,53 @@ fn signature_memo_reuses_within_epoch() {
     assert_eq!(cache.builds(), 2, "新输入代必须反映新状态");
 }
 
+/// 运行中 compact / recap 的 `elapsed_ms` 每秒变化不得使历史快照失效重建。
+#[test]
+fn running_compact_and_recap_elapsed_does_not_invalidate_history() {
+    use crate::app::state::lx::RecapPending;
+
+    let make = |elapsed_ms: i64| {
+        let mut lx = lx_with(vec![message(
+            "a1",
+            "assistant",
+            "complete",
+            vec![text_part("回答")],
+        )]);
+        lx.compact.start("compact-op-1".into(), 1_000);
+        lx.compact.elapsed_ms = Some(elapsed_ms);
+        lx.recap.pending = Some(RecapPending {
+            message_id: "a1".into(),
+            generation: 1,
+            manual: true,
+            started_at: std::time::Instant::now(),
+            elapsed_ms: u64::try_from(elapsed_ms).unwrap_or(0),
+        });
+        lx
+    };
+
+    let a = make(1_000);
+    let b = make(9_000);
+    assert_eq!(
+        super::block_signature::running_compact_block_signature(&a.compact),
+        super::block_signature::running_compact_block_signature(&b.compact),
+        "运行中 compact 指纹不得包含秒级计时"
+    );
+
+    let mut cache = PaneCache::default();
+    let mut lx = make(1_000);
+    cache.set_signature_epoch(1);
+    let _ = cache.snapshot(40, &lx);
+    assert_eq!(cache.builds(), 1);
+
+    lx.compact.elapsed_ms = Some(9_000);
+    if let Some(pending) = lx.recap.pending.as_mut() {
+        pending.elapsed_ms = 9_000;
+    }
+    cache.set_signature_epoch(2);
+    let _ = cache.snapshot(40, &lx);
+    assert_eq!(cache.builds(), 1, "运行中秒级计时变化不得触发历史快照重建");
+}
+
 /// draw 之后必须关闭指纹记忆：鼠标事件路径不能复用上一帧几何。
 #[test]
 fn finish_frame_disables_signature_memo() {

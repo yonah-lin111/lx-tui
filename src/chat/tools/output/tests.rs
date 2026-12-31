@@ -1292,7 +1292,7 @@ fn chunk_ids_are_six_hex_digits_and_unique() {
 /// `ask` 的模型文本与 codex 同构：`{"answers":{"<id>":{"answers":[...]}}}`。
 #[test]
 fn ask_text_is_the_answers_object() {
-    let result = ToolExecutionResult::Ask {
+    let result = ToolExecutionResult::Ask(crate::chat::tools::AskResult {
         questions: vec![
             lx_ask_answered(
                 "layout",
@@ -1302,7 +1302,8 @@ fn ask_text_is_the_answers_object() {
             ),
             lx_ask_answered("color", "配色", "用哪套配色？", &["暖色"]),
         ],
-    };
+        overall_note: None,
+    });
     let text = format_for_model(&result);
     let value: serde_json::Value = serde_json::from_str(&text).expect("ask 文本必须是 JSON");
     assert_eq!(
@@ -1321,9 +1322,10 @@ fn ask_text_is_the_answers_object() {
 /// `ask` 落库 JSON 自包含（含题面与答案），且绝不携带 preview。
 #[test]
 fn ask_result_json_is_self_contained_without_preview() {
-    let result = ToolExecutionResult::Ask {
+    let result = ToolExecutionResult::Ask(crate::chat::tools::AskResult {
         questions: vec![lx_ask_answered("q", "问", "选哪个？", &["A"])],
-    };
+        overall_note: None,
+    });
     let json = to_result_json(&result).expect("json");
     assert!(
         !json.contains("preview"),
@@ -1335,6 +1337,27 @@ fn ask_result_json_is_self_contained_without_preview() {
     assert_eq!(value["questions"][0]["header"], "问");
     assert_eq!(value["questions"][0]["question"], "选哪个？");
     assert_eq!(value["questions"][0]["answers"], serde_json::json!(["A"]));
+    assert!(value["questions"][0].get("note").is_none());
+    assert!(value.get("overall_note").is_none());
+}
+
+#[test]
+fn ask_notes_are_serialized_only_when_present() {
+    let mut with_note = lx_ask_answered("q", "问", "选哪个？", &["A"]);
+    with_note.note = Some("keep sidebar".into());
+    let result = ToolExecutionResult::Ask(crate::chat::tools::AskResult {
+        questions: vec![with_note],
+        overall_note: Some("prioritize minimal diff".into()),
+    });
+    let text = format_for_model(&result);
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(value["answers"]["q"]["answers"], serde_json::json!(["A"]));
+    assert_eq!(value["answers"]["q"]["note"], "keep sidebar");
+    assert_eq!(value["overall_note"], "prioritize minimal diff");
+    let stored: serde_json::Value =
+        serde_json::from_str(&to_result_json(&result).expect("stored")).expect("json");
+    assert_eq!(stored["questions"][0]["note"], "keep sidebar");
+    assert_eq!(stored["overall_note"], "prioritize minimal diff");
 }
 
 /// 构造一条作答记录（测试辅助）。
@@ -1349,6 +1372,7 @@ fn lx_ask_answered(
         header: header.to_string(),
         question: question.to_string(),
         answers: answers.iter().map(|answer| answer.to_string()).collect(),
+        note: None,
     }
 }
 

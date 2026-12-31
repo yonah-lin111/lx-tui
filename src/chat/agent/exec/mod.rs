@@ -346,7 +346,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         })
         .unwrap_or_else(crate::config::ai::AiSettings::empty);
     if !ai_settings.update_plan_enabled {
-        all_tools.retain(|d| d.name != "update_plan");
+        all_tools.retain(|d| d.name != "update_todo");
     }
     // 保持 `tools` 数组恒定以保护 Prompt Cache，Plan 模式边界由运行时 `admission` 硬拦截。
     request.tools = Arc::new(all_tools);

@@ -157,6 +157,18 @@ fn foreign_or_broken_result_json_yields_no_view() {
 }
 
 #[test]
+fn legacy_update_plan_result_json_still_builds_plan_view() {
+    let legacy = r#"{"tool":"update_plan","explanation":null,"revision":2,"plan":[{"step":"old","status":"in_progress"}]}"#;
+    let view = ToolDetailView::from_result_json(Some(legacy)).expect("legacy plan view");
+    let ToolDetailView::Plan(plan) = view else {
+        panic!("expected plan view");
+    };
+    assert_eq!(plan.revision, 2);
+    assert_eq!(plan.steps[0].0, "old");
+    assert_eq!(plan.steps[0].1, PlanStepView::InProgress);
+}
+
+#[test]
 fn preview_shows_the_last_lines_only() {
     let output: String = (1..=20).map(|index| format!("line {index}\n")).collect();
     let preview = preview_lines(&output);
@@ -196,16 +208,26 @@ fn ask_result_json_round_trip_matches_the_live_view() {
         header: "布局".into(),
         question: "侧栏用哪种布局？".into(),
         answers: vec!["双栏".into(), "自己画一版".into()],
+        note: Some("keep sidebar".into()),
     }];
-    let result = crate::chat::tools::ToolExecutionResult::Ask {
+    let result = crate::chat::tools::ToolExecutionResult::Ask(crate::chat::tools::AskResult {
         questions: questions.clone(),
-    };
+        overall_note: Some("minimal diff".into()),
+    });
     let json = crate::chat::tools::to_result_json(&result).expect("json");
-    let live = ToolDetailView::Ask(AskDetailView::from_answered(&questions));
+    let live = ToolDetailView::Ask(AskDetailView::from_result(match &result {
+        crate::chat::tools::ToolExecutionResult::Ask(result) => result,
+        _ => panic!("expected ask result"),
+    }));
     assert_eq!(
         ToolDetailView::from_result_json(Some(&json)).expect("reload"),
         live
     );
+    let ToolDetailView::Ask(view) = live else {
+        panic!("expected ask view");
+    };
+    assert_eq!(view.overall_note.as_deref(), Some("minimal diff"));
+    assert_eq!(view.questions[0].note.as_deref(), Some("keep sidebar"));
 }
 
 /// `ask` 结果缺字段或不是 ask 时不给视图（旧记录兜底）。
@@ -239,6 +261,14 @@ fn ask_view_keeps_empty_answers() {
     assert_eq!(view.questions.len(), 1);
     assert!(view.questions[0].answers.is_empty());
     assert_eq!(view.questions[0].header, "h");
+    assert!(
+        view.questions[0].note.is_none(),
+        "旧记录缺 note 字段时降级为 None"
+    );
+    assert!(
+        view.overall_note.is_none(),
+        "旧记录缺 overall_note 字段时降级为 None"
+    );
 }
 
 #[test]

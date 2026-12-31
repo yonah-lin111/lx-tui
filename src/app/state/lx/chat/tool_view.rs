@@ -204,7 +204,7 @@ impl From<PlanStepStatus> for PlanStepView {
     }
 }
 
-/// `update_plan` 的展示视图：该次提交的快照（历史卡片不倒改成最新计划）。
+/// `update_todo` 的展示视图：该次提交的快照（历史卡片不倒改成最新计划）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanSnapshotView {
     /// 本次提交的修订号。
@@ -252,6 +252,8 @@ pub struct AskAnsweredView {
     pub question: String,
     /// 勾选项在前、手写文本在最后（已去重）。
     pub answers: Vec<String>,
+    /// Submit Tab 中为该题填写的可选备注。
+    pub note: Option<String>,
 }
 
 /// `ask` 的展示视图：该次提问的题面与答案（自包含，卡片不需要再读参数）。
@@ -261,6 +263,8 @@ pub struct AskDetailView {
     pub questions: Vec<AskAnsweredView>,
     /// 异步提问（`ask_async`）且尚未作答时为 true。
     pub pending: bool,
+    /// 本轮 QA 底部的可选总备注。
+    pub overall_note: Option<String>,
 }
 
 impl AskDetailView {
@@ -274,10 +278,19 @@ impl AskDetailView {
                     header: question.header.clone(),
                     question: question.question.clone(),
                     answers: question.answers.clone(),
+                    note: question.note.clone(),
                 })
                 .collect(),
             pending: false,
+            overall_note: None,
         }
+    }
+
+    /// 由完整 `ask` 结果构造（实时结算路径，含总备注）。
+    pub fn from_result(result: &crate::chat::tools::AskResult) -> Self {
+        let mut view = Self::from_answered(&result.questions);
+        view.overall_note = result.overall_note.clone();
+        view
     }
 
     /// 由 `ask_async` 已登记题目构造待答视图（刚调用时 answers 为空、pending=true）。
@@ -290,9 +303,11 @@ impl AskDetailView {
                     header: question.header.clone(),
                     question: question.question.clone(),
                     answers: Vec::new(),
+                    note: None,
                 })
                 .collect(),
             pending: true,
+            overall_note: None,
         }
     }
 
@@ -307,11 +322,41 @@ impl AskDetailView {
 
     /// 按 id 写回结构化答案（保持题目原序；未答的题保留空数组）。
     pub fn apply_answers(&mut self, answers: &crate::chat::tools::AskAnswers) -> bool {
-        let changed = self.pending;
+        self.apply_submission(&crate::chat::tools::AskSubmission::from_answers(
+            answers.clone(),
+        ))
+    }
+
+    /// 写回完整作答载荷（每题答案、备注与总备注），并标记已作答。
+    pub fn apply_submission(&mut self, submission: &crate::chat::tools::AskSubmission) -> bool {
+        let mut changed = self.pending;
         for question in &mut self.questions {
-            if let Some(found) = answers.get(&question.id) {
+            if let Some(found) = submission.answers.get(&question.id)
+                && question.answers != *found
+            {
                 question.answers = found.clone();
+                changed = true;
             }
+            let note = submission
+                .notes
+                .get(&question.id)
+                .map(|note| note.trim())
+                .filter(|note| !note.is_empty())
+                .map(str::to_string);
+            if question.note != note {
+                question.note = note;
+                changed = true;
+            }
+        }
+        let overall_note = submission
+            .overall_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|note| !note.is_empty())
+            .map(str::to_string);
+        if self.overall_note != overall_note {
+            self.overall_note = overall_note;
+            changed = true;
         }
         self.pending = false;
         changed
@@ -348,9 +393,20 @@ impl AskDetailView {
                 header: entry.get("header")?.as_str()?.to_string(),
                 question: entry.get("question")?.as_str()?.to_string(),
                 answers,
+                note: entry
+                    .get("note")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
             });
         }
-        Some(Self { questions, pending })
+        Some(Self {
+            questions,
+            pending,
+            overall_note: value
+                .get("overall_note")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        })
     }
 }
 
@@ -655,6 +711,10 @@ impl ToolDetailView {
             return McpDetailView::from_parts(Some(result_json?), "").map(Self::Mcp);
         }
         match value.get("tool").and_then(Value::as_str)? {
+            tool if crate::chat::plan::is_todo_tool_name(tool) => {
+                let snapshot = PlanSnapshot::from_json(&value)?;
+                Some(Self::Plan(PlanSnapshotView::from_snapshot(&snapshot)))
+            }
             "exec_command" => Some(Self::Command(CommandView {
                 process_session_id: value.get("session_id").and_then(Value::as_u64),
                 command: value.get("command")?.as_str()?.to_string(),
@@ -731,10 +791,6 @@ impl ToolDetailView {
                         .and_then(Value::as_u64)
                         .unwrap_or(0),
                 }))
-            }
-            "update_plan" => {
-                let snapshot = PlanSnapshot::from_json(&value)?;
-                Some(Self::Plan(PlanSnapshotView::from_snapshot(&snapshot)))
             }
             "ask" | "ask_async" => Some(Self::Ask(AskDetailView::from_value(&value)?)),
             "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "wait_agent"

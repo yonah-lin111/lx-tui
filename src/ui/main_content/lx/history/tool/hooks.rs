@@ -64,7 +64,7 @@ fn header_cols_of(call: &ToolCallView, width: u16) -> Option<(u16, u16)> {
                 width,
                 0,
                 true,
-                text::agent::VERB_UPDATE_PLAN,
+                text::agent::VERB_UPDATE_TODO,
                 super::plan::status_of(call),
             );
             super::super::text_cols::segment_cols(&segs)

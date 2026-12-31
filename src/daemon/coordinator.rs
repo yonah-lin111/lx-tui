@@ -943,7 +943,7 @@ impl SessionCoordinator {
         &self,
         session_id: &str,
         call_id: &str,
-        answers: Option<crate::chat::tools::ask::AskAnswers>,
+        submission: Option<crate::chat::tools::ask::AskSubmission>,
     ) {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let removed = if let Some(list) = st.pending_async_asks.get_mut(session_id) {
@@ -959,10 +959,20 @@ impl SessionCoordinator {
         };
         drop(st);
         if removed {
+            let (answers, notes, overall_note) = match submission {
+                Some(submission) => (
+                    Some(submission.answers),
+                    submission.notes,
+                    submission.overall_note,
+                ),
+                None => (None, std::collections::BTreeMap::new(), None),
+            };
             self.inner.bus.publish(DaemonEvent::AsyncAskResolved {
                 session_id: session_id.to_string(),
                 call_id: call_id.to_string(),
                 answers,
+                notes,
+                overall_note,
             });
         }
     }
@@ -994,6 +1004,8 @@ impl SessionCoordinator {
                 session_id: session_id.to_string(),
                 call_id: item.call_id,
                 answers: None,
+                notes: std::collections::BTreeMap::new(),
+                overall_note: None,
             });
         }
     }
@@ -1027,7 +1039,11 @@ impl SessionCoordinator {
             session_id: session_id.to_string(),
             call_id: call_id.to_string(),
             questions: req.questions,
-            answers: req.answers,
+            submission: crate::chat::tools::AskSubmission {
+                answers: req.answers,
+                notes: req.notes,
+                overall_note: req.overall_note,
+            },
             reply: reply_tx,
         })
         .map_err(|_| CoordinatorError::Internal("daemon engine stopped".into()))?;
@@ -1188,6 +1204,8 @@ impl SessionCoordinator {
                 _ => AttentionReply::AskUser {
                     answers: std::collections::BTreeMap::new(),
                     answer: None,
+                    notes: std::collections::BTreeMap::new(),
+                    overall_note: None,
                     cancelled: true,
                 },
             };

@@ -284,7 +284,7 @@ async fn update_plan_commits_only_after_persistence() {
     .to_string();
     let transport = FakeTransport::new(
         vec![
-            tool_calls(&[("call_plan", "update_plan", &plan_args, 0)], None),
+            tool_calls(&[("call_plan", "update_todo", &plan_args, 0)], None),
             final_response("plan set", None),
         ],
         StopReason::Complete,
@@ -330,7 +330,7 @@ async fn invalid_plan_arguments_fail_without_touching_the_current_plan() {
     let transport = FakeTransport::new(
         vec![
             tool_calls(
-                &[("call_bad", "update_plan", r#"{"plan":"nope"}"#, 0)],
+                &[("call_bad", "update_todo", r#"{"plan":"nope"}"#, 0)],
                 None,
             ),
             final_response("done", None),

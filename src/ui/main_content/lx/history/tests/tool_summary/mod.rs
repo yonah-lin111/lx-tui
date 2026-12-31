@@ -267,7 +267,7 @@ fn non_collapsible_tools_stay_expanded_and_split_groups() {
     let area = Rect::new(0, 0, 80, 20);
     let breakers = [
         ("ask", text::agent::VERB_TOOL_ASK),
-        ("update_plan", text::agent::VERB_UPDATE_PLAN),
+        ("update_todo", text::agent::VERB_UPDATE_TODO),
         ("spawn_agent", "Spawn"),
         ("send_input", "Send"),
         ("resume_agent", "Resume"),

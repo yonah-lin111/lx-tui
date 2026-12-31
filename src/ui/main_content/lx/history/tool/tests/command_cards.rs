@@ -81,7 +81,7 @@ fn interaction(output: &str, input: Option<&str>) -> ToolCallView {
 fn plan(steps: Vec<(&str, PlanStepView)>) -> ToolCallView {
     ToolCallView {
         call_id: "call-3".into(),
-        name: "update_plan".into(),
+        name: "update_todo".into(),
         position: 0,
         arguments_json: "{}".into(),
         status: ToolStatus::Completed,
@@ -235,7 +235,7 @@ fn plan_card_renders_three_markers_and_count() {
         ("Verify process cleanup", PlanStepView::InProgress),
         ("Review terminal display", PlanStepView::Pending),
     ]);
-    let (text, _) = render(&call, 70, false);
+    let (text, _) = render(&call, 70, true);
     assert!(text.contains("[x] Implement command tools"), "{text}");
     assert!(text.contains("[~] Verify process cleanup"), "{text}");
     assert!(text.contains("[ ] Review terminal display"), "{text}");
@@ -252,7 +252,7 @@ fn plan_card_renders_three_markers_and_count() {
 #[test]
 fn empty_plan_card_says_cleared() {
     let (text, _) = render(&plan(Vec::new()), 50, false);
-    assert!(text.contains("Plan cleared"), "{text}");
+    assert!(text.contains("Todo cleared"), "{text}");
     assert!(!text.contains("completed"), "清空不显示计数：{text}");
 }
 
@@ -263,11 +263,11 @@ fn wide_characters_and_long_steps_wrap_without_breaking_geometry() {
         PlanStepView::InProgress,
     )]);
     for width in [10u16, 20, 30] {
-        let (text, advanced) = render(&call, width, false);
+        let (text, advanced) = render(&call, width, true);
         assert_eq!(
             advanced,
-            rows(&call, width, folds(false)),
-            "中文换行后几何仍一致"
+            rows(&call, width, folds(true)),
+            "中文换行后几何一致"
         );
         assert!(!text.contains('\u{fffd}'), "不得按字节切断宽字符：{text}");
     }
@@ -494,7 +494,7 @@ fn plan_steps_use_the_tree_and_omit_explanation() {
         ("one", PlanStepView::Completed),
         ("two", PlanStepView::Pending),
     ]);
-    let (text, _) = render(&call, 60, false);
+    let (text, _) = render(&call, 60, true);
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].contains("1/2 completed"), "完成计数在标题：{text}");
     assert!(
@@ -519,7 +519,7 @@ fn plan_steps_use_the_tree_and_omit_explanation() {
     if let Some(ToolDetailView::Plan(view)) = without.detail.as_deref_mut() {
         view.explanation = None;
     }
-    let (text, _) = render(&without, 60, false);
+    let (text, _) = render(&without, 60, true);
     let lines: Vec<&str> = text.lines().collect();
     assert!(
         lines[1].starts_with(text::agent::TREE_LEAF),
@@ -877,7 +877,7 @@ fn empty_plan_with_an_explanation_keeps_rows_and_draw_in_step() {
     // 清空计划时很常见）就会触发。
     let call = ToolCallView {
         call_id: "call-empty-plan".into(),
-        name: "update_plan".into(),
+        name: "update_todo".into(),
         position: 0,
         arguments_json: "{}".into(),
         status: ToolStatus::Completed,
@@ -911,12 +911,12 @@ fn plan_row_indices_advance_even_when_rows_scroll_out_of_view() {
         ("two", PlanStepView::InProgress),
     ]);
     let width = 40u16;
-    let expected = rows(&call, width, folds(false));
+    let expected = rows(&call, width, folds(true));
     for scroll in [0usize, 1, 2, 5, 50] {
         let area = Rect::new(0, 0, width, 1);
         let mut grid = Grid::new(area);
         let mut row = 0usize;
-        draw(&mut grid, area, scroll, &mut row, &call, 0, folds(false));
+        draw(&mut grid, area, scroll, &mut row, &call, 0, folds(true));
         assert_eq!(
             row, expected,
             "scroll={scroll} 时推进行数必须与 rows 相等（命中靠它）"
@@ -940,8 +940,8 @@ fn plan_long_step_uses_hanging_indent_and_preserves_word_boundaries() {
             PlanStepView::Pending,
         ),
     ]);
-    let (rendered, advanced) = render(&call, 91, false);
-    assert_eq!(advanced, rows(&call, 91, folds(false)));
+    let (rendered, advanced) = render(&call, 91, true);
+    assert_eq!(advanced, rows(&call, 91, folds(true)));
     assert!(rendered.contains("Esc LIFO"), "{rendered}");
     let hang_prefix = format!("{}{}", text::agent::TREE_PAD, "    ");
     let lines: Vec<&str> = rendered.lines().collect();
@@ -959,8 +959,8 @@ fn plan_long_step_uses_hanging_indent_and_preserves_word_boundaries() {
     }
 
     for width in [0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 30, 40, 80] {
-        let (text, adv) = render(&call, width, false);
-        assert_eq!(adv, rows(&call, width, folds(false)), "width={width}");
+        let (text, adv) = render(&call, width, true);
+        assert_eq!(adv, rows(&call, width, folds(true)), "width={width}");
         assert!(!text.contains('\u{fffd}'), "width={width}: {text}");
     }
 }

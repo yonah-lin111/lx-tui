@@ -34,9 +34,6 @@ use super::escape_stop;
 /// 手写答案超过字节上限、写入被拒时的 toast 文案。
 pub const ASK_HINT_TOO_LONG: &str = "answer is too long";
 
-/// `Submit` 汇总 tab 里 `↑`/`↓` 的单次滚动步长（一屏内容按行细看）。
-const CONFIRM_SCROLL_STEP: isize = 1;
-
 /// 单选题的收尾动作（完成后需要跳出 `ask` 的可变借用）。
 enum Follow {
     Submit,
@@ -66,10 +63,10 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool
         return changed;
     }
     match command {
-        // `Submit` 汇总里 `↑`/`↓` 是滚动，不是移动高亮。
-        LxInput::Up if ask.is_confirm() => ask.scroll_window(-CONFIRM_SCROLL_STEP),
+        // `Submit` 汇总里 `↑`/`↓` 在备注框与底部 Submit 按钮之间移动焦点。
+        LxInput::Down if ask.is_confirm() => ask.move_confirm_focus(1),
+        LxInput::Up if ask.is_confirm() => ask.move_confirm_focus(-1),
         LxInput::Up => ask.move_highlight(-1),
-        LxInput::Down if ask.is_confirm() => ask.scroll_window(CONFIRM_SCROLL_STEP),
         LxInput::Down => ask.move_highlight(1),
         // `⇆`：左右与 Tab / Shift+Tab 都在 tab 间循环（含 `Submit` 汇总）。
         LxInput::Left | LxInput::PrevStep => ask.prev_step(),
@@ -246,8 +243,32 @@ fn type_key(state: &mut AppState, pane: PaneId, ch: char) -> bool {
     else {
         return false;
     };
-    if ask.is_confirm() || ch.is_control() {
+    if ch.is_control() {
         return false;
+    }
+    if ask.is_confirm() {
+        let focus = ask.confirm_focus;
+        if focus == crate::app::state::ConfirmFocus::SubmitButton {
+            return false;
+        }
+        let Some(ask) = state
+            .pane_mut_anywhere(pane)
+            .and_then(|target| target.lx.ask.as_mut())
+        else {
+            return false;
+        };
+        let begun = ask.begin_confirm_edit(focus);
+        let inserted = ask.editor_mut().is_some_and(|editor| {
+            if !editor.can_insert(ch.len_utf8()) {
+                return false;
+            }
+            editor.insert_char(ch);
+            true
+        });
+        if !inserted {
+            hint(state, pane, ASK_HINT_TOO_LONG);
+        }
+        return begun || inserted;
     }
     let on_other = ask.highlight.get(ask.current).copied().unwrap_or(0) == ask.other_row();
     if on_other {
@@ -330,9 +351,15 @@ fn enter(state: &mut AppState, pane: PaneId) -> bool {
     else {
         return false;
     };
-    // 在 `Submit` 汇总 tab 按 Enter：全部作答才提交，否则提示并跳到第一个未答题。
+    // 在 `Submit` 汇总 tab 按 Enter：聚焦底部按钮才提交，聚焦备注框则进入编辑态。
     if ask.is_confirm() {
-        return submit_or_warn(state, pane);
+        return match ask.confirm_focus {
+            crate::app::state::ConfirmFocus::SubmitButton => submit_or_warn(state, pane),
+            focus => state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.ask.as_mut())
+                .is_some_and(|ask| ask.begin_confirm_edit(focus)),
+        };
     }
     let highlight = ask.highlight.get(ask.current).copied().unwrap_or(0);
     // 焦点在「其他」：原地进入行内编辑（再次回车才确认文本）。
@@ -425,6 +452,10 @@ fn apply_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) -> boo
         .pane_mut_anywhere(pane)
         .and_then(|target| target.lx.ask.as_mut())
         .is_some_and(|ask| ask.viewport.take().is_some());
+    let confirm = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.ask.as_ref())
+        .is_some_and(AskState::is_confirm);
     let changed = match command {
         LxInput::Enter => commit_edit(state, pane),
         // Shift+Enter / Ctrl+Enter：换行。
@@ -432,7 +463,7 @@ fn apply_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) -> boo
         // Tab / Shift+Tab：提交（或丢弃空文本）并切 tab。
         LxInput::Tab => leave_edit(state, pane) | step(state, pane, true),
         LxInput::PrevStep => leave_edit(state, pane) | step(state, pane, false),
-        // ↑ 在输入框首个视觉行：0 选项题留在编辑框；其余离开编辑框并上移高亮。
+        // ↑ 在输入框首个视觉行：Submit 备注框移到上一槽位；其余离开编辑框并上移高亮。
         LxInput::Up => {
             let (at_top, zero_options) = state
                 .pane_anywhere(pane)
@@ -448,25 +479,57 @@ fn apply_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) -> boo
             if !at_top {
                 return editor_edit(state, pane, command) || scrolled;
             }
-            if zero_options {
-                return scrolled;
+            if confirm {
+                let left = leave_edit(state, pane);
+                let moved = state
+                    .pane_mut_anywhere(pane)
+                    .and_then(|target| target.lx.ask.as_mut())
+                    .is_some_and(|ask| ask.move_confirm_focus(-1));
+                left | moved
+            } else {
+                if zero_options {
+                    return scrolled;
+                }
+                let left = leave_edit(state, pane);
+                let moved = state
+                    .pane_mut_anywhere(pane)
+                    .and_then(|target| target.lx.ask.as_mut())
+                    .is_some_and(|ask| ask.move_highlight(-1));
+                left | moved
             }
-            let left = leave_edit(state, pane);
-            let moved = state
-                .pane_mut_anywhere(pane)
-                .and_then(|target| target.lx.ask.as_mut())
-                .is_some_and(|ask| ask.move_highlight(-1));
-            left | moved
         }
-        // ↓ 在手写编辑框内：下移一个视觉行（已在末行时停在末尾，不离开编辑框）。
-        LxInput::Down => state
-            .pane_mut_anywhere(pane)
-            .and_then(|target| target.lx.ask.as_mut())
-            .and_then(AskState::editor_mut)
-            .is_some_and(|editor| {
-                editor.move_down();
-                true
-            }),
+        // ↓ 在编辑框内：Submit 备注框在末视觉行离开编辑并移到下一槽位；其余下移一个视觉行。
+        LxInput::Down => {
+            if confirm {
+                let at_bottom = state
+                    .pane_anywhere(pane)
+                    .and_then(|target| target.lx.ask.as_ref())
+                    .and_then(AskState::editor)
+                    .is_some_and(|editor| {
+                        let (row, _) = editor.cursor_visual();
+                        row.saturating_add(1) >= editor.visual_rows().len().max(1)
+                    });
+                if at_bottom {
+                    let left = leave_edit(state, pane);
+                    let moved = state
+                        .pane_mut_anywhere(pane)
+                        .and_then(|target| target.lx.ask.as_mut())
+                        .is_some_and(|ask| ask.move_confirm_focus(1));
+                    left | moved
+                } else {
+                    editor_edit(state, pane, command) || scrolled
+                }
+            } else {
+                state
+                    .pane_mut_anywhere(pane)
+                    .and_then(|target| target.lx.ask.as_mut())
+                    .and_then(AskState::editor_mut)
+                    .is_some_and(|editor| {
+                        editor.move_down();
+                        true
+                    })
+            }
+        }
         // Esc：异步题/普通题只退出编辑（异步题不取消也不打断主轮）；单题自由文本
         // 走取消/停止路由（外部取消 elicitation，原生沿用双击停止）。
         LxInput::Escape => {
@@ -521,7 +584,9 @@ fn leave_edit(state: &mut AppState, pane: PaneId) -> bool {
         .and_then(|target| target.lx.ask.as_mut())
         .is_some_and(|ask| {
             let editing = ask.editing;
-            if ask
+            if ask.is_confirm() {
+                ask.cancel_edit();
+            } else if ask
                 .editor()
                 .is_some_and(|editor| !editor.text().trim().is_empty())
             {
@@ -632,6 +697,31 @@ pub fn apply_ask_click(state: &mut AppState, pane: PaneId, hit: AskHit) -> bool 
                 .is_some_and(|ask| ask.goto_tab(index));
             left | switched
         }
+        AskHit::ReviewNote(index) => state
+            .pane_mut_anywhere(pane)
+            .and_then(|target| target.lx.ask.as_mut())
+            .is_some_and(|ask| {
+                ask.begin_confirm_edit(crate::app::state::ConfirmFocus::QuestionNote(index))
+            }),
+        AskHit::OverallNote => state
+            .pane_mut_anywhere(pane)
+            .and_then(|target| target.lx.ask.as_mut())
+            .is_some_and(|ask| {
+                ask.begin_confirm_edit(crate::app::state::ConfirmFocus::OverallNote)
+            }),
+        AskHit::SubmitButton => {
+            let left = leave_edit(state, pane);
+            let focused = state
+                .pane_mut_anywhere(pane)
+                .and_then(|target| target.lx.ask.as_mut())
+                .is_some_and(|ask| {
+                    ask.editing = false;
+                    ask.confirm_focus = crate::app::state::ConfirmFocus::SubmitButton;
+                    ask.viewport = None;
+                    true
+                });
+            left | focused | submit_or_warn(state, pane)
+        }
         AskHit::Option(index) => click_option(state, pane, index),
         AskHit::Other => {
             let Some(ask) = state
@@ -730,9 +820,27 @@ pub fn submit_all(state: &mut AppState, pane: PaneId) -> bool {
         return false;
     }
     let mut answers: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut notes: BTreeMap<String, String> = BTreeMap::new();
     for (index, question) in ask.questions.iter().enumerate() {
         answers.insert(question.id.clone(), ask.answers_at(index));
+        if let Some(note) = ask.question_notes.get(index) {
+            let text = note.text();
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                notes.insert(question.id.clone(), trimmed.to_string());
+            }
+        }
     }
+    let overall_note = {
+        let text = ask.overall_note.text();
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    };
+    let submission = crate::chat::tools::AskSubmission {
+        answers,
+        notes,
+        overall_note,
+    };
     let async_mode = ask.async_mode;
     let key = ask.key.clone();
     let call_id = ask.call_id.clone();
@@ -746,7 +854,7 @@ pub fn submit_all(state: &mut AppState, pane: PaneId) -> bool {
             pane,
             call_id,
             questions,
-            answers,
+            submission,
         });
         let _ = expand_async_ask(state, pane);
         return true;
@@ -766,12 +874,12 @@ pub fn submit_all(state: &mut AppState, pane: PaneId) -> bool {
         ask.compensate_turn_clock(&mut target.lx.chat);
     }
     if let Some(oc_id) = openclaw_id {
-        super::openclaw::resolve_openclaw_question(state, &gateway_id, oc_id, &answers);
+        super::openclaw::resolve_openclaw_question(state, &gateway_id, oc_id, &submission.answers);
     } else {
         state.effects.push(Effect::AnswerAsk {
             key,
             call_id,
-            answers,
+            submission,
         });
     }
     true

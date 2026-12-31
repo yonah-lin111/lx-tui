@@ -386,10 +386,10 @@ fn plan_restore_picks_the_latest_successful_update_only() {
         }],
         revision,
     };
-    let mut completed = ToolCallView::new("call-1", "update_plan", 0);
+    let mut completed = ToolCallView::new("call-1", "update_todo", 0);
     completed.status = ToolStatus::Completed;
     completed.result_json = Some(successful(2, "later").to_json().to_string());
-    let mut failed = ToolCallView::new("call-2", "update_plan", 1);
+    let mut failed = ToolCallView::new("call-2", "update_todo", 1);
     failed.status = ToolStatus::Failed;
     failed.result_json = Some(successful(9, "failed-update").to_json().to_string());
     let mut message = message_with(completed);
@@ -407,6 +407,26 @@ fn plan_restore_picks_the_latest_successful_update_only() {
         .expect("plan");
     assert_eq!(plan.revision, 2, "失败的更新不覆盖最后成功的计划");
     assert_eq!(plan.steps[0].0, "later");
+}
+
+#[test]
+fn plan_restore_accepts_legacy_update_plan_calls() {
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    let mut legacy = ToolCallView::new("call-legacy", "update_plan", 0);
+    legacy.status = ToolStatus::Completed;
+    legacy.result_json = Some(
+        r#"{"tool":"update_plan","explanation":null,"revision":4,"plan":[{"step":"legacy","status":"pending"}]}"#
+            .into(),
+    );
+    let message = message_with(legacy);
+    assert!(restore_plan(&mut state, pane, &[message]));
+    let plan = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.chat.plan.clone())
+        .expect("legacy plan restored");
+    assert_eq!(plan.revision, 4);
+    assert_eq!(plan.steps[0].0, "legacy");
 }
 
 #[test]

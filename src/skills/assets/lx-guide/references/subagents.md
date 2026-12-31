@@ -32,7 +32,7 @@ Referencing a subagent does not bypass the main agent and does not send a privat
 | `monitor` | Long-running command and process watcher. | `read`, `search`, `exec_command`, `write_stdin` (4) |
 
 - `explorer` has zero write, process, or delegation permissions and is always a leaf node at any depth.
-- `executor` has no `ask` and no `update_plan`. It only gains delegation tools when its depth is below `maxDepth`; at the depth limit it is a leaf.
+- `executor` has no `ask` and no `update_todo`. It only gains delegation tools when its depth is below `maxDepth`; at the depth limit it is a leaf.
 - `monitor` cannot edit or write files and cannot delegate; it is always a leaf node.
 
 `executor`-based roles are the only ones that can recursively coordinate subagents. The default maximum depth is `2` (main agent → subagent → grandchild) and the maximum concurrency across the whole root session tree is `4`.

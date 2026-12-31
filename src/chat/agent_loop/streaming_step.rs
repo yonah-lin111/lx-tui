@@ -957,7 +957,7 @@ where
             )
             .await
             {
-                Ok(answers) => crate::chat::tools::ask::answered_result(&questions, &answers),
+                Ok(submission) => crate::chat::tools::ask::answered_result(&questions, &submission),
                 Err(HostError::Cancelled) => {
                     let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                     return Some(StreamingStepAbort::Cancelled);

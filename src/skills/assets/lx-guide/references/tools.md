@@ -8,7 +8,7 @@ This reference is the authoritative map of the tools `lx` exposes to the model. 
 
 | Surface | Used by | Built-in tools | Count |
 | --- | --- | --- | --- |
-| `Main` | Interactive main agent | `read`, `search`, `web_search`, `edit`, `write`, `exec_command`, `write_stdin`, `update_plan`, `ask`, `curr_time`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `wait_agent`, `close_agent`, `list_agents`, `cancel_agent_input` | 18 |
+| `Main` | Interactive main agent | `read`, `search`, `web_search`, `edit`, `write`, `exec_command`, `write_stdin`, `update_todo`, `ask`, `curr_time`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `wait_agent`, `close_agent`, `list_agents`, `cancel_agent_input` | 18 |
 | `ExecMain` | Headless `lx exec` main agent | The same list as `Main` without `ask` | 17 |
 | `ExecutorCoordinator` | `executor`-based role with `depth < max_depth` | `read`, `search`, `web_search`, `edit`, `write`, `exec_command`, `write_stdin`, plus the 8 subagent control tools | 15 |
 | `Executor` | `executor`-based role with `depth >= max_depth` | `read`, `search`, `web_search`, `edit`, `write`, `exec_command`, `write_stdin` | 7 |
@@ -239,7 +239,7 @@ Behavior:
 - `preview` is plain text, not Markdown. Keep alignment with spaces. It is useful for layout, UI, or diagram choices.
 - Invalid arguments reject the entire call; no partial question set is produced.
 
-### `update_plan`
+### `update_todo`
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
@@ -259,7 +259,7 @@ Behavior:
 - At most one step may be `in_progress` at a time. Mark a step `completed` only when the work is actually done.
 - An empty `plan` array clears the plan; it does not mean every previous step completed.
 - The result contains the normalized plan snapshot and revision. Violations such as too many steps or multiple `in_progress` entries fail with `plan_invalid`.
-- The plan is shown to the user as a checklist. Do not repeat the full plan after calling `update_plan`; summarize what changed instead.
+- The plan is shown to the user as a checklist. Do not repeat the full plan after calling `update_todo`; summarize what changed instead.
 
 ### `curr_time`
 

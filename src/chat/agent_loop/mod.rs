@@ -31,7 +31,7 @@ use crate::chat::events::{
     ChatDelta, ChatRequest, ModelItem, ModelStepStop, PartKind, StopReason,
     TOOL_ARGUMENTS_INVALID_CODE,
 };
-use crate::chat::tools::ask::{AskAnswers, AskQuestion};
+use crate::chat::tools::ask::{AskQuestion, AskSubmission};
 use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 #[cfg(test)]
 use crate::chat::transport::tools::TOOL_INPUT_TRUNCATED_CODE;
@@ -201,7 +201,7 @@ pub enum AgentHostRequest {
     AskUser {
         call_id: String,
         questions: Vec<AskQuestion>,
-        reply: oneshot::Sender<Result<AskAnswers, HostError>>,
+        reply: oneshot::Sender<Result<AskSubmission, HostError>>,
     },
     /// 异步提问登记：把题目挂入窗格 pending 队列后立即回执；不等待用户作答。
     AskUserAsync {
@@ -325,7 +325,7 @@ pub trait AgentHost: Send {
         &mut self,
         call_id: String,
         questions: Vec<AskQuestion>,
-    ) -> impl Future<Output = Result<AskAnswers, HostError>> + Send
+    ) -> impl Future<Output = Result<AskSubmission, HostError>> + Send
     where
         Self: Sized,
     {
@@ -1370,9 +1370,10 @@ where
                         Err(failure) => failure.into_result(Vec::new()),
                         Ok(questions) => {
                             match host.ask_user(call.call_id.clone(), questions.clone()).await {
-                                Ok(answers) => {
-                                    crate::chat::tools::ask::answered_result(&questions, &answers)
-                                }
+                                Ok(submission) => crate::chat::tools::ask::answered_result(
+                                    &questions,
+                                    &submission,
+                                ),
                                 Err(HostError::Cancelled) => {
                                     // 本轮被取消：只结算这一行，未开始的调用按 cancelled
                                     // 处理，不再采样。

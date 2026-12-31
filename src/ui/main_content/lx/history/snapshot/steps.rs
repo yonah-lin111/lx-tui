@@ -698,7 +698,7 @@ fn tool_group_range(
     (end, mode)
 }
 
-/// 快照合并组（`update_plan` / `list_agents`）优先选取最后一个已具备有效快照详情的步骤；
+/// 快照合并组（`update_todo` / `list_agents`）优先选取最后一个已具备有效快照详情的步骤；
 /// 若组尾调用尚在流式/待执行且无详情，则保持展示前一次已生效快照。
 fn latest_snapshot_step(
     message: &crate::app::state::ChatMessageView,

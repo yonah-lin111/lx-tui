@@ -609,20 +609,23 @@ impl DaemonBridge {
                 Effect::AnswerAsk {
                     key,
                     call_id,
-                    answers,
+                    submission,
                 } => {
                     let Some(client) = self.client.clone() else {
                         continue;
                     };
                     let sid = key.session;
-                    let joined = answers
+                    let joined = submission
+                        .answers
                         .values()
                         .flat_map(|v| v.iter().cloned())
                         .collect::<Vec<_>>()
                         .join(", ");
                     let reply = AttentionReply::AskUser {
-                        answers,
+                        answers: submission.answers,
                         answer: (!joined.is_empty()).then_some(joined),
+                        notes: submission.notes,
+                        overall_note: submission.overall_note,
                         cancelled: false,
                     };
                     tokio::spawn(async move {
@@ -639,6 +642,8 @@ impl DaemonBridge {
                     let reply = AttentionReply::AskUser {
                         answers: std::collections::BTreeMap::new(),
                         answer: None,
+                        notes: std::collections::BTreeMap::new(),
+                        overall_note: None,
                         cancelled: true,
                     };
                     tokio::spawn(async move {
@@ -651,7 +656,7 @@ impl DaemonBridge {
                     pane,
                     call_id,
                     questions,
-                    answers,
+                    submission,
                 } => {
                     let Some(client) = self.client.clone() else {
                         continue;
@@ -666,7 +671,9 @@ impl DaemonBridge {
                     tokio::spawn(async move {
                         let req = crate::daemon::protocol::AsyncAskAnswerRequest {
                             questions: questions.clone(),
-                            answers,
+                            answers: submission.answers,
+                            notes: submission.notes,
+                            overall_note: submission.overall_note,
                         };
                         if let Err(err) = client.answer_async_ask(&sid, &call_id, &req).await {
                             tracing::warn!(%err, session = %sid, call_id = %call_id, "daemon answer_async_ask failed");

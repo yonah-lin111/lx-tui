@@ -367,7 +367,7 @@ pub struct AiSettings {
     /// 是否启用自动 recap（`recapEnabled`，缺省 true）。
     #[serde(default = "default_true", rename = "recapEnabled")]
     pub recap_enabled: bool,
-    /// 是否向模型暴露 Build 模式 `update_plan` 任务清单工具（`updatePlanEnabled`，缺省 true）。
+    /// 是否向模型暴露 Build 模式 `update_todo` 任务清单工具（`updatePlanEnabled`，缺省 true）。
     #[serde(default = "default_true", rename = "updatePlanEnabled")]
     pub update_plan_enabled: bool,
     /// Recap 生成模型选择（`recapSummary`；None 表示回退默认模型/当前会话模型）。

@@ -55,6 +55,12 @@ const ROW_PREFIX_OPTION: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
 const ROW_PREFIX_OTHER: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
 /// `Submit` 汇总页题干与答案行的左缩进列数（与行前缀常量同源）。
 const REVIEW_INDENT: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
+/// `Submit` 汇总页备注前缀 `Note: ` 的显示列宽。
+const NOTE_PREFIX_COLS: u16 = 6;
+/// `Submit` 汇总页备注正文左缩进（`REVIEW_INDENT` + `Note: ` 前缀）。
+const NOTE_CONTENT_INDENT: u16 = REVIEW_INDENT + NOTE_PREFIX_COLS;
+/// `Submit` 汇总页区块标题左缩进：对齐题目头 `✓ <header>` 的标题文字列。
+const REVIEW_TITLE_INDENT: u16 = QUESTION_INDENT + 2;
 /// Tab 短标签最大显示列数（超出截断并补 `…`）。
 const MAX_TAB_HEADER_COLS: usize = 18;
 /// 面板最小可用行数：顶线 + 一行可选行 + 底栏（题目 tab 另算）。
@@ -88,6 +94,14 @@ enum RowKind {
     ReviewQuestion { index: usize },
     /// `Submit` 汇总页：答案折行。
     ReviewAnswer { index: usize, line: usize },
+    /// `Submit` 汇总页：第 `index` 题下方的备注输入框第 `line` 行。
+    ReviewNote { index: usize, line: usize },
+    /// `Submit` 汇总页：总备注标题行。
+    OverallNoteHeader,
+    /// `Submit` 汇总页：总备注输入框第 `line` 行。
+    OverallNote { line: usize },
+    /// `Submit` 汇总页：最底部提交按钮行。
+    SubmitButton,
     /// `Submit` 汇总页：相邻题之间的 1 行呼吸留白。
     ReviewGap,
 }
@@ -426,11 +440,15 @@ pub(crate) fn ask_editor_cell_at(
     let rect = rect(area, lx)?;
     let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
     let point = (column, row).into();
-    let target = lay
-        .rows
-        .iter()
-        .find(|line| matches!(line.kind, RowKind::Other { .. }) && line.rect.contains(point))?;
-    let content_x = target.rect.x.saturating_add(ROW_PREFIX_OTHER);
+    let target = lay.rows.iter().find(|line| {
+        active_editor_row_matches(ask, line.kind)
+            && editor_row_line(line.kind).is_some()
+            && line.rect.contains(point)
+    })?;
+    let content_x = target
+        .rect
+        .x
+        .saturating_add(active_editor_content_offset(ask));
     if column < content_x {
         return None;
     }
@@ -438,7 +456,7 @@ pub(crate) fn ask_editor_cell_at(
     Some((visual_row, u16::try_from(col).unwrap_or(u16::MAX)))
 }
 
-/// 拖拽选区时把鼠标坐标钳制到可见 `Other` 行与正文列范围 `[rect.x + ROW_PREFIX_OTHER, rect.right()]`，
+/// 拖拽选区时把鼠标坐标钳制到可见活动编辑器行与正文列范围，
 /// 返回 `(visual_row, content_col)`。
 pub fn ask_editor_drag_cell_at(
     area: Rect,
@@ -455,21 +473,22 @@ pub fn ask_editor_drag_cell_at(
     let first = lay
         .rows
         .iter()
-        .find(|line| matches!(line.kind, RowKind::Other { .. }))?;
+        .find(|line| active_editor_row_matches(ask, line.kind))?;
     let last = lay
         .rows
         .iter()
         .rev()
-        .find(|line| matches!(line.kind, RowKind::Other { .. }))?;
+        .find(|line| active_editor_row_matches(ask, line.kind))?;
     let clamped_row = row.clamp(first.rect.y, last.rect.y);
     let target = lay
         .rows
         .iter()
-        .find(|line| matches!(line.kind, RowKind::Other { .. }) && line.rect.y == clamped_row)?;
-    let RowKind::Other { line } = target.kind else {
-        return None;
-    };
-    let content_x = target.rect.x.saturating_add(ROW_PREFIX_OTHER);
+        .find(|line| active_editor_row_matches(ask, line.kind) && line.rect.y == clamped_row)?;
+    let line = editor_row_line(target.kind)?;
+    let content_x = target
+        .rect
+        .x
+        .saturating_add(active_editor_content_offset(ask));
     if target.rect.right() <= content_x {
         return None;
     }
@@ -481,13 +500,17 @@ pub fn ask_editor_drag_cell_at(
     ))
 }
 
-/// 行内 `Other` 输入框的精确正文列宽（已扣减 `ROW_PREFIX_OTHER` 与右侧滚动条列）。
+/// 活动输入框的精确正文列宽（已扣减前缀与右侧滚动条列）。
 #[cfg(test)]
 pub fn editor_content_width(area: Rect, lx: &Lx) -> Option<u16> {
     let ask = lx.ask.as_ref()?;
     let rect = rect(area, lx)?;
     let lay = AskLayout::compute(rect, ask, AskChrome::of(lx));
-    Some(lay.row_width.saturating_sub(ROW_PREFIX_OTHER).max(1))
+    Some(
+        lay.row_width
+            .saturating_sub(active_editor_content_offset(ask))
+            .max(1),
+    )
 }
 
 /// 选项列表的 `(窗口起点, 总行数, 可视行数)`；面板未激活或无列表区返回 None。
@@ -530,7 +553,10 @@ pub(super) fn windows_and_editor_width(area: Rect, lx: &Lx) -> Option<AskWindows
             usize::from(lay.options.height),
         ),
         preview: preview_window_from_layout(&lay),
-        editor_width: lay.row_width.saturating_sub(ROW_PREFIX_OTHER).max(1),
+        editor_width: lay
+            .row_width
+            .saturating_sub(active_editor_content_offset(ask))
+            .max(1),
     })
 }
 
@@ -770,6 +796,7 @@ fn rows_model(ask: &AskState, width: u16) -> Vec<RowKind> {
     if ask.is_confirm() {
         let mut out = Vec::new();
         let ans_w = usize::from(width.saturating_sub(REVIEW_INDENT)).max(1);
+        let note_w = usize::from(width.saturating_sub(NOTE_CONTENT_INDENT)).max(1);
         for index in 0..ask.questions.len() {
             if index > 0 {
                 out.push(RowKind::ReviewGap);
@@ -785,7 +812,17 @@ fn rows_model(ask: &AskState, width: u16) -> Vec<RowKind> {
             for line in 0..review_answer_lines(ask, index, ans_w).len() {
                 out.push(RowKind::ReviewAnswer { index, line });
             }
+            for line in 0..review_note_line_count(ask, index, note_w) {
+                out.push(RowKind::ReviewNote { index, line });
+            }
         }
+        out.push(RowKind::ReviewGap);
+        out.push(RowKind::OverallNoteHeader);
+        for line in 0..overall_note_line_count(ask, note_w) {
+            out.push(RowKind::OverallNote { line });
+        }
+        out.push(RowKind::ReviewGap);
+        out.push(RowKind::SubmitButton);
         return out;
     }
     let Some(question) = ask.question() else {
@@ -828,6 +865,75 @@ fn review_answer_lines(ask: &AskState, index: usize, width: usize) -> Vec<String
         format!("→ {}", answers.join(", "))
     };
     wrap(&text, width)
+}
+
+/// `Submit` 汇总里某题备注输入框的视觉行数。
+fn review_note_line_count(ask: &AskState, index: usize, width: usize) -> usize {
+    let editing_this =
+        ask.editing && ask.confirm_focus == crate::app::state::ConfirmFocus::QuestionNote(index);
+    if editing_this {
+        return other_window(ask).1;
+    }
+    note_editor_line_count(ask.question_notes.get(index), width)
+}
+
+/// `Submit` 汇总里总备注输入框的视觉行数。
+fn overall_note_line_count(ask: &AskState, width: usize) -> usize {
+    let editing_this =
+        ask.editing && ask.confirm_focus == crate::app::state::ConfirmFocus::OverallNote;
+    if editing_this {
+        return other_window(ask).1;
+    }
+    note_editor_line_count(Some(ask.overall_note.as_ref()), width)
+}
+
+/// 备注编辑器非编辑态下的折行行数（空态 1 行，上限 `MAX_OTHER_EDIT_ROWS`）。
+fn note_editor_line_count(editor: Option<&crate::app::state::AskEditor>, width: usize) -> usize {
+    editor
+        .map(|editor| editor.text())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .map(|text| {
+            wrap(&text, width)
+                .len()
+                .clamp(1, AskState::MAX_OTHER_EDIT_ROWS)
+        })
+        .unwrap_or(1)
+}
+
+/// 当前活动编辑器对应的可见行种类是否匹配（点击/拖拽/光标定位共用）。
+fn active_editor_row_matches(ask: &AskState, kind: RowKind) -> bool {
+    if !ask.is_confirm() {
+        return matches!(kind, RowKind::Other { .. });
+    }
+    match ask.confirm_focus {
+        crate::app::state::ConfirmFocus::QuestionNote(index) => {
+            matches!(kind, RowKind::ReviewNote { index: row_index, .. } if row_index == index)
+        }
+        crate::app::state::ConfirmFocus::OverallNote => {
+            matches!(kind, RowKind::OverallNote { .. })
+        }
+        crate::app::state::ConfirmFocus::SubmitButton => false,
+    }
+}
+
+/// 当前活动编辑器正文相对行左缘的列偏移。
+fn active_editor_content_offset(ask: &AskState) -> u16 {
+    if ask.is_confirm() {
+        NOTE_CONTENT_INDENT
+    } else {
+        ROW_PREFIX_OTHER
+    }
+}
+
+/// 可见行对应的编辑器内视觉行号。
+fn editor_row_line(kind: RowKind) -> Option<usize> {
+    match kind {
+        RowKind::Other { line }
+        | RowKind::ReviewNote { line, .. }
+        | RowKind::OverallNote { line } => Some(line),
+        _ => None,
+    }
 }
 
 /// 预设选项正文的可用宽度（缩进 `ROW_PREFIX_OPTION` 列后占满剩余宽度）。
@@ -893,6 +999,10 @@ fn item_index(ask: &AskState, kind: RowKind) -> Option<usize> {
         | RowKind::ReviewHeader { .. }
         | RowKind::ReviewQuestion { .. }
         | RowKind::ReviewAnswer { .. }
+        | RowKind::ReviewNote { .. }
+        | RowKind::OverallNoteHeader
+        | RowKind::OverallNote { .. }
+        | RowKind::SubmitButton
         | RowKind::ReviewGap => None,
     }
 }
@@ -938,6 +1048,9 @@ fn place_rows(lay: &mut AskLayout, ask: &AskState) {
                 Some(AskHit::Option(*i))
             }
             RowKind::Other { .. } => Some(AskHit::Other),
+            RowKind::ReviewNote { index, .. } => Some(AskHit::ReviewNote(*index)),
+            RowKind::OverallNoteHeader | RowKind::OverallNote { .. } => Some(AskHit::OverallNote),
+            RowKind::SubmitButton => Some(AskHit::SubmitButton),
             RowKind::OptionGap
             | RowKind::ReviewHeader { .. }
             | RowKind::ReviewQuestion { .. }
@@ -958,7 +1071,23 @@ fn follow_scroll(ask: &AskState, model: &[RowKind], visible: usize) -> usize {
     let mut start_row = None;
     let mut end_row = 0usize;
     for (index, kind) in model.iter().enumerate() {
-        if item_index(ask, *kind) == Some(highlight) {
+        let focused = if ask.is_confirm() {
+            match (ask.confirm_focus, *kind) {
+                (
+                    crate::app::state::ConfirmFocus::QuestionNote(focus),
+                    RowKind::ReviewNote { index, .. },
+                ) => focus == index,
+                (
+                    crate::app::state::ConfirmFocus::OverallNote,
+                    RowKind::OverallNoteHeader | RowKind::OverallNote { .. },
+                ) => true,
+                (crate::app::state::ConfirmFocus::SubmitButton, RowKind::SubmitButton) => true,
+                _ => false,
+            }
+        } else {
+            item_index(ask, *kind) == Some(highlight)
+        };
+        if focused {
             start_row.get_or_insert(index);
             end_row = index + 1;
         }

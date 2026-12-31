@@ -445,7 +445,7 @@ fn executor_coordinator_surface_contains_control_tools() {
     ] {
         assert!(names.contains(&expected), "missing {expected}");
     }
-    for absent in ["ask", "ask_async", "update_plan", "curr_time"] {
+    for absent in ["ask", "ask_async", "update_todo", "curr_time"] {
         assert!(!names.contains(&absent), "unexpected {absent}");
     }
     let declarations = builtin_tools(ToolSurface::ExecutorCoordinator);
@@ -537,7 +537,7 @@ fn parallel_safe_tools_are_exactly_the_read_only_builtins() {
         "write",
         "exec_command",
         "write_stdin",
-        "update_plan",
+        "update_todo",
         "ask",
         "ask_async",
         "change_directory",

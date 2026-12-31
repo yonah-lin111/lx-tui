@@ -15,7 +15,7 @@ fn tool_order_and_names_are_fixed() {
             "write",
             "exec_command",
             "write_stdin",
-            "update_plan",
+            "update_todo",
             "ask",
             "ask_async",
             "curr_time",
@@ -52,7 +52,7 @@ fn tools_for_filters_by_surface() {
         "write",
         "exec_command",
         "write_stdin",
-        "update_plan",
+        "update_todo",
         "ask",
         "ask_async",
         "curr_time",
@@ -108,7 +108,7 @@ fn tools_for_filters_by_surface() {
     for absent in [
         "ask",
         "ask_async",
-        "update_plan",
+        "update_todo",
         "spawn_agent",
         "change_directory",
     ] {
@@ -207,8 +207,8 @@ fn write_stdin_and_update_plan_schemas_are_strict() {
     );
     let plan = available_tools()
         .iter()
-        .find(|spec| spec.name == "update_plan")
-        .expect("update_plan");
+        .find(|spec| spec.name == "update_todo")
+        .expect("update_todo");
     let parameters = plan.parameters();
     assert_eq!(parameters["required"], serde_json::json!(["plan"]));
     assert_eq!(
@@ -218,6 +218,17 @@ fn write_stdin_and_update_plan_schemas_are_strict() {
     assert_eq!(
         parameters["properties"]["plan"]["items"]["properties"]["status"]["enum"],
         serde_json::json!(["pending", "in_progress", "completed"])
+    );
+    assert!(
+        plan.description.contains("short verb phrase"),
+        "update_todo 描述需约束简洁步骤：{}",
+        plan.description
+    );
+    assert!(
+        parameters["properties"]["plan"]["items"]["properties"]["step"]["description"]
+            .as_str()
+            .is_some_and(|desc| desc.contains("Short action phrase")),
+        "step 字段描述需约束简短动作短语"
     );
 }
 
@@ -515,7 +526,7 @@ fn btw_tool_surface_is_read_only() {
         "write",
         "exec_command",
         "write_stdin",
-        "update_plan",
+        "update_todo",
         "ask",
         "ask_async",
         "spawn_agent",
