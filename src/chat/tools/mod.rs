@@ -50,8 +50,8 @@ mod test_support;
 mod tests;
 
 pub use ask::{
-    ASK_ASYNC_TOOL, ASK_TOOL, AnsweredQuestion, AskAnswers, AskOption, AskQuestion,
-    answered_result, async_accepted_result, parse_arguments as parse_ask_arguments,
+    ASK_ASYNC_TOOL, ASK_TOOL, AnsweredQuestion, AskAnswers, AskOption, AskQuestion, AskResult,
+    AskSubmission, answered_result, async_accepted_result, parse_arguments as parse_ask_arguments,
     parse_async_arguments,
 };
 pub use diff::{

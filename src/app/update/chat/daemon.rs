@@ -1102,14 +1102,21 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             session_id,
             call_id,
             answers,
+            notes,
+            overall_note,
         } => {
+            let submission = answers.map(|answers| crate::chat::tools::AskSubmission {
+                answers,
+                notes,
+                overall_note,
+            });
             let mut changed = false;
             for pane in panes_bound_to_session(state, &session_id) {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     changed |= crate::event::chat::ask_async::apply_resolved_to_pane(
                         target,
                         &call_id,
-                        answers.as_ref(),
+                        submission.as_ref(),
                     );
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);

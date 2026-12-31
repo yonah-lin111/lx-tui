@@ -26,7 +26,7 @@ fn request(
     streams: &mut ChatStreams,
     key: RequestKey,
     call_id: &str,
-) -> oneshot::Receiver<Result<crate::chat::tools::AskAnswers, HostError>> {
+) -> oneshot::Receiver<Result<crate::chat::tools::AskSubmission, HostError>> {
     let (reply, receiver) = oneshot::channel();
     handle_agent_host_event(
         state,
@@ -62,10 +62,10 @@ fn streaming_state() -> (AppState, RequestKey) {
     (state, key)
 }
 
-fn answers() -> crate::chat::tools::AskAnswers {
+fn answers() -> crate::chat::tools::AskSubmission {
     let mut answers = crate::chat::tools::AskAnswers::new();
     answers.insert("layout".into(), vec!["A".into()]);
-    answers
+    crate::chat::tools::AskSubmission::from_answers(answers)
 }
 
 #[test]
@@ -401,7 +401,7 @@ fn empty_answer_is_rejected_instead_of_reporting_no_selection() {
         &mut streams,
         &key,
         "call-1",
-        empty
+        crate::chat::tools::AskSubmission::from_answers(empty)
     ));
     match reply.try_recv() {
         Ok(Err(HostError::Failed { code })) => {

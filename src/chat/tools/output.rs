@@ -90,7 +90,7 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
         }
         ToolExecutionResult::Process(result) => format_process(result),
         ToolExecutionResult::Plan(snapshot) => format_plan(snapshot),
-        ToolExecutionResult::Ask { questions } => format_ask(questions),
+        ToolExecutionResult::Ask(result) => format_ask(result),
         // 异步提问立即返回 approved 形状；答案随后以结构化用户消息注入。
         ToolExecutionResult::AskAsyncAccepted { .. } => "{\"accepted\":true}".to_string(),
         ToolExecutionResult::Subagent(outcome) => format_subagent(outcome),
@@ -570,15 +570,39 @@ fn format_plan(snapshot: &crate::chat::plan::PlanSnapshot) -> String {
     text
 }
 
-/// `ask` 的文本表示：与 codex 同构的 `{"answers":{"<id>":{"answers":[...]}}}`。
+/// `ask` 的文本表示：与 codex 同构的 `{"answers":{"<id>":{"answers":[...]}}}`，
+/// 有备注时附加可选 `note` 与 `overall_note` 字段。
 ///
 /// 只回答案、不回题干：题干在模型的调用参数里，答案才是这次调用的新鲜信息。
-fn format_ask(questions: &[crate::chat::tools::AnsweredQuestion]) -> String {
-    let answers = questions
+fn format_ask(result: &crate::chat::tools::AskResult) -> String {
+    let answers = result
+        .questions
         .iter()
-        .map(|question| (question.id.clone(), json!({ "answers": question.answers })))
+        .map(|question| {
+            let mut entry = serde_json::Map::new();
+            entry.insert("answers".to_string(), json!(question.answers));
+            if let Some(note) = question
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                entry.insert("note".to_string(), json!(note));
+            }
+            (question.id.clone(), Value::Object(entry))
+        })
         .collect::<serde_json::Map<_, _>>();
-    json!({ "answers": answers }).to_string()
+    let mut root = serde_json::Map::new();
+    root.insert("answers".to_string(), Value::Object(answers));
+    if let Some(overall) = result
+        .overall_note
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        root.insert("overall_note".to_string(), json!(overall));
+    }
+    Value::Object(root).to_string()
 }
 
 /// `format_read` 的只读输入：把 `read` 结果拆成文本渲染所需字段。
@@ -970,7 +994,7 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
         // 不塞进文件摘要里：摘要只描述“哪个文件、多少行”，进程/计划没有这个形状。
         ToolExecutionResult::Process(_)
         | ToolExecutionResult::Plan(_)
-        | ToolExecutionResult::Ask { .. }
+        | ToolExecutionResult::Ask(_)
         | ToolExecutionResult::AskAsyncAccepted { .. }
         | ToolExecutionResult::WorkMode { .. }
         | ToolExecutionResult::Subagent(_) => ToolSummary::default(),
@@ -1228,18 +1252,40 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             })).collect::<Vec<_>>(),
             "images_omitted": result.images_omitted,
         }),
-        ToolExecutionResult::Ask { questions } => json!({
-            "tool": "ask",
-            "questions": questions
+        ToolExecutionResult::Ask(result) => {
+            let questions = result
+                .questions
                 .iter()
-                .map(|question| json!({
-                    "id": question.id,
-                    "header": question.header,
-                    "question": question.question,
-                    "answers": question.answers,
-                }))
-                .collect::<Vec<_>>(),
-        }),
+                .map(|question| {
+                    let mut entry = serde_json::Map::new();
+                    entry.insert("id".to_string(), json!(question.id));
+                    entry.insert("header".to_string(), json!(question.header));
+                    entry.insert("question".to_string(), json!(question.question));
+                    entry.insert("answers".to_string(), json!(question.answers));
+                    if let Some(note) = question
+                        .note
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        entry.insert("note".to_string(), json!(note));
+                    }
+                    Value::Object(entry)
+                })
+                .collect::<Vec<_>>();
+            let mut root = serde_json::Map::new();
+            root.insert("tool".to_string(), json!("ask"));
+            root.insert("questions".to_string(), Value::Array(questions));
+            if let Some(overall) = result
+                .overall_note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                root.insert("overall_note".to_string(), json!(overall));
+            }
+            Value::Object(root)
+        }
         ToolExecutionResult::AskAsyncAccepted { call_id, questions } => json!({
             "tool": "ask_async",
             "accepted": true,

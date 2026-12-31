@@ -31,8 +31,8 @@ pub struct PendingAsyncAnswer {
     pub call_id: String,
     /// 结构化用户答案注入文本（`<user_answer ...>`）。
     pub text: String,
-    /// 用户答案（用于回填历史卡片 `Qn/An`）。
-    pub answers: crate::chat::tools::AskAnswers,
+    /// 用户作答载荷（答案与可选备注，用于回填历史卡片）。
+    pub submission: crate::chat::tools::AskSubmission,
     /// 提交时冻结的模型快照。
     pub model: ModelSnapshot,
 }

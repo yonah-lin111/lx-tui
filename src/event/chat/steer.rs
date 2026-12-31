@@ -404,7 +404,7 @@ fn deliver_async_answer_steer(
         assistant_id: committed.assistant_message_id,
     };
     for item in &pending {
-        super::ask_async::apply_resolved_to_pane(target, &item.call_id, Some(&item.answers));
+        super::ask_async::apply_resolved_to_pane(target, &item.call_id, Some(&item.submission));
     }
     crate::app::update::mark_pane_layout_dirty(state, pane);
     crate::app::update::refresh_lx_status(state, pane);

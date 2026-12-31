@@ -514,8 +514,8 @@ pub(crate) fn detail_of(
                 files_scanned: *files_scanned,
             },
         )),
-        ToolExecutionResult::Ask { questions } => Some(crate::app::state::ToolDetailView::Ask(
-            crate::app::state::AskDetailView::from_answered(questions),
+        ToolExecutionResult::Ask(result) => Some(crate::app::state::ToolDetailView::Ask(
+            crate::app::state::AskDetailView::from_result(result),
         )),
         ToolExecutionResult::AskAsyncAccepted { questions, .. } => {
             Some(crate::app::state::ToolDetailView::Ask(

@@ -700,7 +700,15 @@ pub const ASK_FOOTER_KEYS_MULTI: &str = "⇆ tab · ↑↓ select · ↵ toggle"
 pub const ASK_FOOTER_KEYS_SINGLE: &str = "↑↓ select · ↵ submit";
 /// 0 选项纯自由文本题：直接键入，回车提交。
 pub const ASK_FOOTER_KEYS_FREE_TEXT: &str = "type answer · ↵ submit";
-pub const ASK_FOOTER_KEYS_CONFIRM: &str = "⇆ tab · ↑↓ scroll · ↵ submit";
+pub const ASK_FOOTER_KEYS_CONFIRM: &str = "⇆ tab · ↑↓ move · ↵ edit/submit";
+/// Submit 汇总页：单题备注前缀与占位符。
+pub const ASK_NOTE_PREFIX: &str = "Note: ";
+pub const ASK_NOTE_PLACEHOLDER: &str = "Add note…";
+/// Submit 汇总页：整轮总备注标题与占位符。
+pub const ASK_OVERALL_NOTE_HEADER: &str = "Overall note";
+pub const ASK_OVERALL_NOTE_PLACEHOLDER: &str = "Add overall note…";
+/// Submit 汇总页：最底部提交按钮文案。
+pub const ASK_SUBMIT_BUTTON: &str = "Submit answers";
 /// 按当前题预设选项数量动态生成带数字快捷键提示的底栏文案（无预设选项时回退默认文案）。
 pub fn ask_footer_keys_for_options(
     option_count: usize,

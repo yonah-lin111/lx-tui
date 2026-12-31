@@ -144,6 +144,8 @@ async fn begin_run_rejects_duplicate_and_delete_rejects_busy() {
         AttentionReply::AskUser {
             answers: Default::default(),
             answer: None,
+            notes: Default::default(),
+            overall_note: None,
             cancelled: true,
         }
     );
@@ -260,6 +262,7 @@ async fn async_ask_broadcasts_and_hydrates_snapshot() {
             ref session_id,
             ref call_id,
             answers: None,
+            ..
         } if session_id == "sess-a" && call_id == "call-1"
     ));
     assert!(
@@ -292,6 +295,7 @@ async fn async_ask_broadcasts_and_hydrates_snapshot() {
             ref session_id,
             ref call_id,
             answers: None,
+            ..
         } if session_id == "sess-a" && call_id == "call-2"
     ));
     assert!(!coord.has_pending_async_asks("sess-a"));

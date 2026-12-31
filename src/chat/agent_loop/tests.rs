@@ -13,6 +13,7 @@ use tokio::sync::watch;
 use super::*;
 use crate::chat::client::StreamOutcome;
 use crate::chat::events::{PartDelta, PartKind};
+use crate::chat::tools::AskAnswers;
 use crate::chat::tools::{self, ToolContext, ToolErrorCode};
 
 mod ask_turn;
@@ -81,7 +82,7 @@ struct RecordingHost {
     /// 每次 `FinishTool` 收到的结局快照（验证跳过执行器后直接结算为 `InvalidArguments`）。
     finished_outcomes: Arc<Mutex<Vec<(String, ToolOutcome)>>>,
     /// 提问回执脚本（默认空答案）。`HostError` 可 Clone，可重复消费。
-    ask_result: Arc<Mutex<Result<AskAnswers, HostError>>>,
+    ask_result: Arc<Mutex<Result<AskSubmission, HostError>>>,
     /// 异步提问登记回执脚本（默认成功）。
     ask_async_result: Arc<Mutex<Result<(), HostError>>>,
     /// 子 agent 控制操作回执（默认取消：模拟无事件层）。
@@ -122,7 +123,7 @@ impl Default for RecordingHost {
             issued: Arc::new(Mutex::new(Vec::new())),
             begun_calls: Arc::new(Mutex::new(Vec::new())),
             finished_outcomes: Arc::new(Mutex::new(Vec::new())),
-            ask_result: Arc::new(Mutex::new(Ok(AskAnswers::new()))),
+            ask_result: Arc::new(Mutex::new(Ok(AskSubmission::default()))),
             ask_async_result: Arc::new(Mutex::new(Ok(()))),
             subagent_result: Arc::new(Mutex::new(Err(HostError::Cancelled))),
             subagent_queue: Arc::new(Mutex::new(VecDeque::new())),
@@ -159,7 +160,7 @@ impl RecordingHost {
     /// 提问时回这些答案（按题目 id 映射）。
     fn answering(answers: AskAnswers) -> Self {
         let host = Self::new();
-        *host.ask_result.lock().expect("lock") = Ok(answers);
+        *host.ask_result.lock().expect("lock") = Ok(AskSubmission::from_answers(answers));
         host
     }
 

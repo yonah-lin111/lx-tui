@@ -504,9 +504,11 @@ fn answered_result_follows_question_order() {
     let mut answers = AskAnswers::new();
     answers.insert("b".into(), vec!["B".into()]);
     answers.insert("a".into(), vec!["A".into()]);
-    let ToolExecutionResult::Ask { questions } = answered_result(&questions, &answers) else {
+    let submission = AskSubmission::from_answers(answers);
+    let ToolExecutionResult::Ask(result) = answered_result(&questions, &submission) else {
         panic!("expected ask result");
     };
+    let questions = result.questions;
     assert_eq!(
         questions.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
         vec!["a", "b"]
@@ -515,6 +517,7 @@ fn answered_result_follows_question_order() {
     assert_eq!(questions[1].answers, vec!["B"]);
     assert_eq!(questions[0].header, "一");
     assert_eq!(questions[0].question, "一的问题？");
+    assert!(result.overall_note.is_none());
 }
 
 #[test]
@@ -522,10 +525,11 @@ fn answered_result_dedupes_keeping_first_occurrence() {
     let questions = vec![question("a", "一")];
     let mut answers = AskAnswers::new();
     answers.insert("a".into(), vec!["A".into(), "B".into(), "A".into()]);
-    let ToolExecutionResult::Ask { questions } = answered_result(&questions, &answers) else {
+    let submission = AskSubmission::from_answers(answers);
+    let ToolExecutionResult::Ask(result) = answered_result(&questions, &submission) else {
         panic!("expected ask result");
     };
-    assert_eq!(questions[0].answers, vec!["A", "B"]);
+    assert_eq!(result.questions[0].answers, vec!["A", "B"]);
 }
 
 #[test]
@@ -537,12 +541,16 @@ fn answered_result_keeps_custom_text_last() {
         "a".into(),
         vec!["A".into(), "自己写一版".into(), "B".into()],
     );
-    let ToolExecutionResult::Ask { questions } = answered_result(&questions, &answers) else {
+    let submission = AskSubmission::from_answers(answers);
+    let ToolExecutionResult::Ask(result) = answered_result(&questions, &submission) else {
         panic!("expected ask result");
     };
-    assert_eq!(questions[0].answers.last().map(String::as_str), Some("B"));
     assert_eq!(
-        questions[0].answers.len(),
+        result.questions[0].answers.last().map(String::as_str),
+        Some("B")
+    );
+    assert_eq!(
+        result.questions[0].answers.len(),
         3,
         "手写文本原样保留，不参与重排"
     );
@@ -551,11 +559,36 @@ fn answered_result_keeps_custom_text_last() {
 #[test]
 fn answered_result_missing_id_is_empty_not_fabricated() {
     let questions = vec![question("a", "一")];
-    let ToolExecutionResult::Ask { questions } = answered_result(&questions, &AskAnswers::new())
-    else {
+    let submission = AskSubmission::default();
+    let ToolExecutionResult::Ask(result) = answered_result(&questions, &submission) else {
         panic!("expected ask result");
     };
-    assert!(questions[0].answers.is_empty());
+    assert!(result.questions[0].answers.is_empty());
+}
+
+#[test]
+fn answered_result_carries_trimmed_notes_and_overall_note() {
+    let questions = vec![question("a", "一"), question("b", "二")];
+    let mut answers = AskAnswers::new();
+    answers.insert("a".into(), vec!["A".into()]);
+    answers.insert("b".into(), vec!["B".into()]);
+    let mut notes = std::collections::BTreeMap::new();
+    notes.insert("a".to_string(), "  keep API  ".to_string());
+    notes.insert("b".to_string(), "   ".to_string());
+    let submission = AskSubmission {
+        answers,
+        notes,
+        overall_note: Some("  prioritize minimal diff  ".into()),
+    };
+    let ToolExecutionResult::Ask(result) = answered_result(&questions, &submission) else {
+        panic!("expected ask result");
+    };
+    assert_eq!(result.questions[0].note.as_deref(), Some("keep API"));
+    assert!(result.questions[1].note.is_none());
+    assert_eq!(
+        result.overall_note.as_deref(),
+        Some("prioritize minimal diff")
+    );
 }
 
 // ===== ask_async =====

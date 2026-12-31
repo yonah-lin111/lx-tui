@@ -11,7 +11,7 @@
 
 use crate::app::state::{AppState, RequestKey, RequestState};
 use crate::app::update::mark_pane_layout_dirty;
-use crate::chat::tools::ask::{AskAnswers, AskQuestion, answered_result};
+use crate::chat::tools::ask::{AskQuestion, AskSubmission, answered_result};
 use crate::chat::tools::{ToolExecutionResult, format_for_model, to_result_json};
 use crate::db::service::Persistence;
 use crate::tiling::PaneId;
@@ -23,9 +23,9 @@ use super::ChatStreams;
 pub(crate) fn format_answer_injection(
     call_id: &str,
     questions: &[AskQuestion],
-    answers: &AskAnswers,
+    submission: &AskSubmission,
 ) -> String {
-    let result: ToolExecutionResult = answered_result(questions, answers);
+    let result: ToolExecutionResult = answered_result(questions, submission);
     let payload = to_result_json(&result).unwrap_or_else(|| format_for_model(&result));
     format!("<user_answer call_id=\"{call_id}\">{payload}</user_answer>")
 }
@@ -46,7 +46,7 @@ fn session_idle(state: &AppState, pane: PaneId) -> bool {
 pub(crate) fn apply_resolved_to_pane(
     target: &mut crate::app::state::Pane,
     call_id: &str,
-    answers: Option<&AskAnswers>,
+    submission: Option<&AskSubmission>,
 ) -> bool {
     let mut changed = target.lx.remove_async_ask(call_id);
     for message in &mut target.lx.chat.messages {
@@ -57,8 +57,8 @@ pub(crate) fn apply_resolved_to_pane(
                 && let Some(detail) = call.detail.as_deref_mut()
                 && let crate::app::state::ToolDetailView::Ask(view) = detail
             {
-                match answers {
-                    Some(ans) => changed |= view.apply_answers(ans),
+                match submission {
+                    Some(submission) => changed |= view.apply_submission(submission),
                     None => {
                         if view.pending {
                             view.pending = false;
@@ -185,12 +185,12 @@ fn resolve_answered_ask(
     state: &mut AppState,
     pane: PaneId,
     call_id: &str,
-    answers: &AskAnswers,
+    submission: &AskSubmission,
 ) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    apply_resolved_to_pane(target, call_id, Some(answers))
+    apply_resolved_to_pane(target, call_id, Some(submission))
 }
 
 /// 本地投递失败兜底：把已弹出的异步题放回队首并在窗格内提示，避免静默丢题。
@@ -245,9 +245,9 @@ pub(crate) fn answer(
     pane: PaneId,
     call_id: &str,
     questions: &[AskQuestion],
-    answers: &AskAnswers,
+    submission: &AskSubmission,
 ) -> bool {
-    if answers.values().any(Vec::is_empty) {
+    if submission.answers.values().any(Vec::is_empty) {
         tracing::warn!(target: "lx::chat", pane = pane.raw(), call_id, "empty async ask answer dropped");
         return false;
     }
@@ -268,7 +268,7 @@ pub(crate) fn answer(
         );
         return false;
     };
-    let text = format_answer_injection(call_id, questions, answers);
+    let text = format_answer_injection(call_id, questions, submission);
     let Some(selection) = target
         .lx
         .chat
@@ -313,7 +313,7 @@ pub(crate) fn answer(
         };
         let changed = crate::app::update::on_async_answer_committed(state, pane, &committed, text);
         if changed {
-            resolve_answered_ask(state, pane, call_id, answers);
+            resolve_answered_ask(state, pane, call_id, submission);
             mark_pane_layout_dirty(state, pane);
         }
         return changed;
@@ -324,7 +324,7 @@ pub(crate) fn answer(
             crate::app::state::lx::chat::PendingAsyncAnswer {
                 call_id: call_id.to_string(),
                 text,
-                answers: answers.clone(),
+                submission: submission.clone(),
                 model,
             },
         );
@@ -349,15 +349,15 @@ pub(crate) fn take_pending_for_loop(
     let mut resolved = Vec::new();
     let mut inputs = Vec::new();
     for item in pending {
-        resolved.push((item.call_id, item.answers));
+        resolved.push((item.call_id, item.submission));
         inputs.push(crate::chat::agent_loop::SteerInput {
             text: item.text,
             images: Vec::new(),
             skill_blocks: Vec::new(),
         });
     }
-    for (call_id, answers) in resolved {
-        resolve_answered_ask(state, pane, call_id.as_str(), &answers);
+    for (call_id, submission) in resolved {
+        resolve_answered_ask(state, pane, call_id.as_str(), &submission);
     }
     inputs
 }
@@ -450,7 +450,7 @@ pub(crate) fn drain_if_idle(state: &mut AppState, persistence: &Persistence, pan
     let changed = crate::app::update::on_async_answer_committed(state, pane, &committed, combined);
     if changed {
         for item in &pending {
-            resolve_answered_ask(state, pane, &item.call_id, &item.answers);
+            resolve_answered_ask(state, pane, &item.call_id, &item.submission);
         }
         mark_pane_layout_dirty(state, pane);
     }

@@ -228,6 +228,8 @@ fn background_attention_updates_status_without_toast_or_overwrite() {
             session_id: "sess-fg".into(),
             call_id: "async-1".into(),
             answers: None,
+            notes: std::collections::BTreeMap::new(),
+            overall_note: None,
         },
     };
     on_daemon_client_event(
@@ -1316,6 +1318,8 @@ fn daemon_async_ask_survives_turn_settle_and_resolves_across_events_and_snapshot
                 session_id: "sess-async".into(),
                 call_id: "call-a1".into(),
                 answers: None,
+                notes: std::collections::BTreeMap::new(),
+                overall_note: None,
             },
         }]),
     ));

@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 
 use crate::app::state::{AppState, AskState, RequestKey};
 use crate::chat::agent_loop::HostError;
-use crate::chat::tools::ask::{AskAnswers, AskQuestion};
+use crate::chat::tools::ask::{AskQuestion, AskSubmission};
 
 use super::{ChatStreams, PendingAsk, active_assistant_id};
 
@@ -35,7 +35,7 @@ pub(crate) fn request(
     key: RequestKey,
     call_id: String,
     questions: Vec<AskQuestion>,
-    reply: oneshot::Sender<Result<AskAnswers, HostError>>,
+    reply: oneshot::Sender<Result<AskSubmission, HostError>>,
 ) -> bool {
     // 取消可能先于本事件到达：`CancelChatStream` 只置位取消信号并清面板，请求态
     // 仍是 `Streaming`。这里不补判就会重新装上面板，而 loop 已经收不到唤醒信号了。
@@ -167,7 +167,7 @@ pub(crate) fn answer(
     streams: &mut ChatStreams,
     key: &RequestKey,
     call_id: &str,
-    answers: AskAnswers,
+    submission: AskSubmission,
 ) -> bool {
     let matched = streams
         .asks
@@ -182,7 +182,7 @@ pub(crate) fn answer(
         );
         return false;
     }
-    if answers.values().any(Vec::is_empty) {
+    if submission.answers.values().any(Vec::is_empty) {
         let Some(pending) = streams.asks.remove(key) else {
             return false;
         };
@@ -195,7 +195,7 @@ pub(crate) fn answer(
     let Some(pending) = streams.asks.remove(key) else {
         return false;
     };
-    if pending.reply.send(Ok(answers)).is_err() {
+    if pending.reply.send(Ok(submission)).is_err() {
         // loop 已不在（本轮被上游取消）：答案无处可去，但不是错误路径。
         tracing::debug!(target: "lx::chat", pane = key.pane.raw(), "ask answer receiver gone");
     }

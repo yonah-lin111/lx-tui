@@ -20,15 +20,18 @@ fn ask() -> ToolCallView {
                     header: "布局".into(),
                     question: "你要哪种布局？".into(),
                     answers: vec!["双栏".into()],
+                    note: None,
                 },
                 AskAnsweredView {
                     id: "theme".into(),
                     header: "主题".into(),
                     question: "深色还是浅色？".into(),
                     answers: vec!["深色".into(), "用青色".into()],
+                    note: None,
                 },
             ],
             pending: false,
+            overall_note: None,
         }))),
         model_output: None,
     }
@@ -142,8 +145,10 @@ fn empty_answers_and_zero_width_do_not_panic() {
             header: "布局".into(),
             question: "布局？".into(),
             answers: Vec::new(),
+            note: None,
         }],
         pending: false,
+        overall_note: None,
     })));
     let text = flat(&call, 40, false);
     assert!(text.contains(text_agent::ASK_NO_ANSWER), "{text}");
@@ -151,6 +156,7 @@ fn empty_answers_and_zero_width_do_not_panic() {
     call.detail = Some(Box::new(ToolDetailView::Ask(AskDetailView {
         questions: Vec::new(),
         pending: false,
+        overall_note: None,
     })));
     assert_eq!(rows(&call, 40, false), 1);
 }
@@ -167,15 +173,18 @@ fn qa_colors_use_wheat_gold_question_and_slate_answer_hierarchy() {
                 header: "Layout".into(),
                 question: "Which layout?".into(),
                 answers: vec!["Split".into()],
+                note: None,
             },
             AskAnsweredView {
                 id: "extra".into(),
                 header: "Optional".into(),
                 question: "Extra note?".into(),
                 answers: Vec::new(),
+                note: None,
             },
         ],
         pending: false,
+        overall_note: None,
     })));
     let rect = Rect::new(0, 0, 60, rows(&call, 60, false).max(1) as u16);
     let mut grid = Grid::new(rect);
@@ -206,4 +215,46 @@ fn qa_colors_use_wheat_gold_question_and_slate_answer_hierarchy() {
     assert_eq!(grid.cell(5, 4).style, style::chat_ask_answer_prefix());
     assert_eq!(grid.cell(9, 4).ch, '(');
     assert_eq!(grid.cell(9, 4).style, style::chat_ask_no_answer());
+}
+
+#[test]
+fn ask_card_renders_per_question_and_overall_notes() {
+    let call = ToolCallView {
+        call_id: "call-ask-notes".into(),
+        name: "ask".into(),
+        position: 0,
+        arguments_json: "{}".into(),
+        status: ToolStatus::Completed,
+        summary: None,
+        error: None,
+        result_json: None,
+        detail: Some(Box::new(ToolDetailView::Ask(AskDetailView {
+            questions: vec![
+                AskAnsweredView {
+                    id: "layout".into(),
+                    header: "Layout".into(),
+                    question: "Which layout?".into(),
+                    answers: vec!["Split".into()],
+                    note: Some("keep sidebar".into()),
+                },
+                AskAnsweredView {
+                    id: "theme".into(),
+                    header: "Theme".into(),
+                    question: "Light or dark?".into(),
+                    answers: vec!["Dark".into()],
+                    note: None,
+                },
+            ],
+            pending: false,
+            overall_note: Some("prioritize minimal diff".into()),
+        }))),
+        model_output: None,
+    };
+    let text = flat(&call, 80, false);
+    assert!(text.contains("Note: keep sidebar"), "{text}");
+    assert!(
+        text.contains("Overall note: prioritize minimal diff"),
+        "{text}"
+    );
+    assert_eq!(rows(&call, 80, false), text.lines().count());
 }

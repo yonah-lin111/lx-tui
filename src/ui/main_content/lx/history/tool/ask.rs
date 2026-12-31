@@ -28,7 +28,8 @@ const SAMPLE_CHARS: usize = 512;
 
 /// 每题一块：`Qn: 题干` + `An: 答案`（不显示弹窗 tab 标签，仅在题干为空时回退 `header`）。
 fn nodes(view: &AskDetailView) -> Vec<Node> {
-    view.questions
+    let mut nodes: Vec<Node> = view
+        .questions
         .iter()
         .enumerate()
         .map(|(index, question)| {
@@ -50,7 +51,7 @@ fn nodes(view: &AskDetailView) -> Vec<Node> {
                     style::chat_ask_answer_text(),
                 )
             };
-            Node::block(vec![
+            let mut lines = vec![
                 vec![
                     Segment::new(
                         a::ask_question_prefix(index),
@@ -65,9 +66,36 @@ fn nodes(view: &AskDetailView) -> Vec<Node> {
                     Segment::new(a::ask_answer_prefix(index), style::chat_ask_answer_prefix()),
                     Segment::new(answers, answer_style),
                 ],
-            ])
+            ];
+            if let Some(note) = question
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|note| !note.is_empty())
+            {
+                lines.push(vec![
+                    Segment::new(a::ASK_NOTE_PREFIX, style::muted()),
+                    Segment::new(single_line(note, SAMPLE_CHARS), style::agent_step_detail()),
+                ]);
+            }
+            Node::block(lines)
         })
-        .collect()
+        .collect();
+    if let Some(overall) = view
+        .overall_note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+    {
+        nodes.push(Node::block(vec![vec![
+            Segment::new(format!("{}: ", a::ASK_OVERALL_NOTE_HEADER), style::muted()),
+            Segment::new(
+                single_line(overall, SAMPLE_CHARS),
+                style::agent_step_detail(),
+            ),
+        ]]));
+    }
+    nodes
 }
 
 /// 未结算但已失败/中断时的单行错误节点（绝不暴露裸 JSON）。

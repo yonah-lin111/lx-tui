@@ -398,14 +398,11 @@ pub enum ToolExecutionResult {
     Process(Box<super::super::process::ProcessResult>),
     /// 计划更新成功；携带完整规范化快照（已分配修订号）。
     Plan(super::super::plan::PlanSnapshot),
-    /// 提问已作答；`questions` 按提问顺序携带题目与答案（`header`/`question` 自包含）。
+    /// 提问已作答；按提问顺序携带题目、答案与可选备注（`header`/`question` 自包含）。
     ///
     /// 没有用户作答就没有这个变体：取消 / 失败走 [`Self::Failed`] 或直接不执行，
     /// 绝不用空答案冒充「用户全不选」。
-    Ask {
-        /// 按题目顺序的作答记录。
-        questions: Vec<super::ask::AnsweredQuestion>,
-    },
+    Ask(super::ask::AskResult),
     /// 异步提问已登记；模型立即拿到 `{"accepted":true}`，答案稍后以结构化消息回投。
     ///
     /// 落库 JSON 自包含待答题目与 `call_id`，供历史卡片与事件层后续匹配。

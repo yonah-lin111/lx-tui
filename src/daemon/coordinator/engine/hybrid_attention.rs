@@ -249,6 +249,7 @@ fn handle_daemon_elicitation(
                                 answers,
                                 answer,
                                 cancelled: false,
+                                ..
                             }) => {
                                 let map = if !answers.is_empty() {
                                     answers

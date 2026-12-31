@@ -166,6 +166,12 @@ pub enum AttentionReply {
         /// 兼容旧单题答案字段。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<String>,
+        /// 每题可选备注（按题目 id）。
+        #[serde(default)]
+        notes: BTreeMap<String, String>,
+        /// 本轮可选总备注。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overall_note: Option<String>,
         #[serde(default)]
         cancelled: bool,
     },
@@ -275,6 +281,10 @@ pub struct PendingAsyncAskSnapshot {
 pub struct AsyncAskAnswerRequest {
     pub questions: Vec<crate::chat::tools::ask::AskQuestion>,
     pub answers: crate::chat::tools::ask::AskAnswers,
+    #[serde(default)]
+    pub notes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overall_note: Option<String>,
 }
 
 /// `POST /api/sessions/:id/ask-async/:call_id/requeue` 请求体（`/rewind` 撤销回答注入后恢复待答）。
@@ -538,6 +548,12 @@ pub enum DaemonEvent {
         /// `Some(answers)` 表示已作答，`None` 表示已显式取消（dismissed）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answers: Option<crate::chat::tools::ask::AskAnswers>,
+        /// 每题可选备注（按题目 id）。
+        #[serde(default)]
+        notes: BTreeMap<String, String>,
+        /// 本轮可选总备注。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overall_note: Option<String>,
     },
     /// 自动压缩 / 轻量工具清理产生新的时间线卡片（跨终端实时同步卡片、revision 与上下文占用重置）。
     CompactNoticeUpdated {

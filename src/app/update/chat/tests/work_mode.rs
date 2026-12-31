@@ -526,7 +526,7 @@ fn daemon_multi_question_ask_projects_all_questions_and_collects_both_answers() 
     ));
 
     let answered = state.effects.iter().find_map(|eff| match eff {
-        Effect::AnswerAsk { answers, .. } => Some(answers.clone()),
+        Effect::AnswerAsk { submission, .. } => Some(submission.answers.clone()),
         _ => None,
     });
     let answers = answered.expect("AnswerAsk effect");

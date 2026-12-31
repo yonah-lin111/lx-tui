@@ -514,8 +514,8 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
             snapshot.completed(),
             snapshot.steps.len()
         ),
-        ToolExecutionResult::Ask { questions } => {
-            format!("Answered {} questions", questions.len())
+        ToolExecutionResult::Ask(result) => {
+            format!("Answered {} questions", result.questions.len())
         }
         ToolExecutionResult::Subagent(outcome) => collab_summary(outcome),
         ToolExecutionResult::Hybrid(outcome) => outcome.summary(),
