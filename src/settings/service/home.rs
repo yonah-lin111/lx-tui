@@ -1,6 +1,6 @@
 //! Web 控制台首页聚合 API（`GET /api/home`）。
 //!
-//! 单次请求汇总 52 周使用热力图、7d/30d 用量摘要、Todo 状态与焦点清单、以及
+//! 单次请求汇总 52 周使用热力图、today/7d/30d 用量与待办摘要、焦点清单、以及
 //! Settings 脱敏环境概览。所有板块独立容错，严禁输出任何 API Key、Bearer Token 或密码。
 
 use std::collections::{HashMap, HashSet};
@@ -36,12 +36,12 @@ enum HomeRange {
 }
 
 impl HomeRange {
-    /// 解析首页统一时间范围：优先读取 `range`，兼容旧参数 `usageRange`，缺省为 `today`。
+    /// 解析首页统一时间范围：优先读取 `range`，兼容旧参数 `usageRange`（各自 trim 去空后再回退），缺省为 `today`。
     fn parse(range: Option<&str>, legacy_usage_range: Option<&str>) -> Result<Self, String> {
-        let raw = range
-            .or(legacy_usage_range)
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
+        fn normalize(raw: Option<&str>) -> Option<&str> {
+            raw.map(str::trim).filter(|value| !value.is_empty())
+        }
+        let raw = normalize(range).or_else(|| normalize(legacy_usage_range));
         match raw {
             None | Some("today") => Ok(Self::Today),
             Some("7d") => Ok(Self::Days7),
@@ -551,13 +551,18 @@ fn build_todo(db: &Database, today: &str, range: HomeRange) -> HomeTodoSection {
         }
     };
 
+    let in_progress = match range {
+        HomeRange::Today => home.in_progress,
+        HomeRange::Days7 | HomeRange::Days30 => overview_summary.in_progress,
+    };
+
     HomeTodoSection {
         date: today.to_string(),
         range: range.as_str(),
         range_days: days,
         summary: HomeTodoSummary {
             today_open: home.today_open,
-            in_progress: overview_summary.in_progress,
+            in_progress,
             overdue: home.overdue,
             total: overview_summary.total,
             open: overview_summary.open,

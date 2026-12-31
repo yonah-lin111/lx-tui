@@ -497,6 +497,7 @@ function initHomeView() {
       if (homeState.range === next) { return; }
       homeState.range = next;
       homeToggleSegment('#view-home [data-home-range]', btn);
+      homeRefreshStaticLabels();
       loadHomeDashboard();
     });
   }

@@ -613,7 +613,7 @@ function renderTodoTableSection() {
 
 // ===== 初始化与事件绑定 =====
 
-// Home 摘要卡：按条目文本搜索，并放宽到 All 范围，避免历史逾期条目被默认 7d 过滤。
+// Home 摘要卡：按条目文本搜索，并放宽到 All 范围，避免历史逾期条目被默认 today 过滤。
 function todoFocusFromHome(text) {
   if (todoSearchTimer) {
     clearTimeout(todoSearchTimer);

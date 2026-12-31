@@ -120,7 +120,8 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 10px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .home-updated {
