@@ -14,11 +14,13 @@ pub const SUMMARY_SLOT_PREFIX: &str = "summary:";
 /// 排除直接面向用户交互、计划控制或子 agent 编排的步骤；
 /// 探索、文件读写/编辑（`edit` / `apply_patch` / `write`）、命令执行、MCP 及未知工具一律纳入。
 pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
+    if crate::chat::plan::is_todo_tool_name(name) {
+        return false;
+    }
     !matches!(
         name,
         "ask"
             | "ask_async"
-            | "update_plan"
             | "enter_plan"
             | "request_build"
             | "spawn_agent"

@@ -133,10 +133,10 @@ async fn update_plan_assigns_monotonic_revisions() {
     let tools = executor(&dir);
     let arguments = r#"{"plan":[{"step":"a","status":"in_progress"}]}"#;
     let first = tools
-        .execute(&dir.path, &call("update_plan", arguments))
+        .execute(&dir.path, &call("update_todo", arguments))
         .await;
     let second = tools
-        .execute(&dir.path, &call("update_plan", arguments))
+        .execute(&dir.path, &call("update_todo", arguments))
         .await;
     let revision = |result: &ToolExecutionResult| match result {
         ToolExecutionResult::Plan(snapshot) => snapshot.revision,
@@ -151,7 +151,7 @@ async fn invalid_plan_arguments_are_a_validation_failure() {
     let dir = TempDir::new("badplan");
     let tools = executor(&dir);
     let result = tools
-        .execute(&dir.path, &call("update_plan", r#"{"plan":"nope"}"#))
+        .execute(&dir.path, &call("update_todo", r#"{"plan":"nope"}"#))
         .await;
     assert!(result.is_failure());
     assert_eq!(result.error_code(), Some(ToolErrorCode::PlanInvalid));

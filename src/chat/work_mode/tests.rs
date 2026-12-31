@@ -331,7 +331,7 @@ fn render_plan_review_superseded_context_wraps_system_tag() {
     assert!(ctx.contains("request_build"));
 
     let plan_ctx = render_plan_mode_context(&[]);
-    assert!(plan_ctx.contains("update_plan"));
+    assert!(plan_ctx.contains("update_todo"));
     assert!(plan_ctx.contains("disabled in Plan mode"));
     assert!(plan_ctx.contains("Q&A discussion converges"));
     assert!(plan_ctx.contains("proactively call `request_build`"));

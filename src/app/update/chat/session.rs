@@ -717,7 +717,7 @@ pub fn on_session_loaded_with_intent(
         target.lx.chat.report_expand_steps.clear();
     }
     target.lx.chat.plan = None;
-    // 计划：从本会话最后一条**成功**的 update_plan 结果恢复（失败/中断不覆盖）。
+    // 计划：从本会话最后一条**成功**的 update_todo 结果恢复（失败/中断不覆盖）。
     // 先克隆视图，避免在可变借用期间再借 `state`。
     let restored_messages = target.lx.chat.messages.clone();
     if session_changed {

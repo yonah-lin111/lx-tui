@@ -412,8 +412,8 @@ pub const VERB_EXEC_COMMAND: &str = "Run command";
 pub const VERB_READ_OUTPUT: &str = "Read command output";
 pub const VERB_SEND_INPUT: &str = "Send input";
 pub const VERB_STOP_COMMAND: &str = "Stop command";
-/// `update_plan` 卡片动词。
-pub const VERB_UPDATE_PLAN: &str = "Plan";
+/// `update_todo` 卡片动词。
+pub const VERB_UPDATE_TODO: &str = "Todo";
 /// `change_directory` 工具卡片动词与详情标签。
 pub const VERB_CHANGE_DIR: &str = "Change directory";
 pub const CWD_TOOL_FROM_LABEL: &str = "from:";
@@ -503,8 +503,8 @@ pub const CWD_PREFIX: &str = "cwd:";
 pub const INPUT_PREFIX: &str = "stdin:";
 /// 计划完成计数后缀。
 pub const PLAN_COMPLETED_SUFFIX: &str = "completed";
-/// 空计划文案。
-pub const PLAN_EMPTY: &str = "Plan cleared";
+/// 空 Todo 清单文案。
+pub const TODO_CLEARED: &str = "Todo cleared";
 
 // ===== 文件工具差异卡片 =====
 
@@ -596,27 +596,20 @@ pub fn plan_progress(completed: usize, total: usize) -> String {
     format!("{completed}/{total} {PLAN_COMPLETED_SUFFIX}")
 }
 
+/// 常驻 Todo 清单的展开/收起动作提示。
+pub const TODO_TOGGLE_SHOW: &str = "show";
+pub const TODO_TOGGLE_HIDE: &str = "hide";
+/// 收起态下一项前缀。
+pub const TODO_NEXT_PREFIX: &str = "Next: ";
+/// 快照合并组内折叠态展开提示。
+pub const TODO_SHOW_STEPS: &str = "Show steps";
+
 /// 计划步骤标记（与 Todo 条目三态标记 `[ ]` / `[~]` / `[x]` 统一）。
 pub fn plan_marker(status: crate::app::state::PlanStepView) -> &'static str {
     match status {
         crate::app::state::PlanStepView::Pending => super::todo::TODO_STATUS_TODO,
         crate::app::state::PlanStepView::InProgress => super::todo::TODO_STATUS_IN_PROGRESS,
         crate::app::state::PlanStepView::Completed => super::todo::TODO_STATUS_DONE,
-    }
-}
-
-/// 计划卡片紧凑态：全部完成时折叠为单行提示（点击展开全量步骤）。
-pub fn plan_all_completed(total: usize) -> String {
-    format!("All {total} steps completed · click to expand")
-}
-
-/// 计划卡片紧凑态：隐藏条目摘要（无隐藏返回 None）。
-pub fn plan_hidden_summary(completed_hidden: usize, more_hidden: usize) -> Option<String> {
-    match (completed_hidden, more_hidden) {
-        (0, 0) => None,
-        (completed, 0) => Some(format!("… {completed} completed hidden")),
-        (0, more) => Some(format!("… +{more} more")),
-        (completed, more) => Some(format!("… {completed} completed · +{more} more")),
     }
 }
 

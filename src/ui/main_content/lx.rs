@@ -61,6 +61,7 @@ pub(crate) mod status;
 pub(crate) mod steer_strip;
 pub(crate) mod task;
 pub(crate) mod toast;
+mod todo;
 
 #[allow(unused_imports)]
 pub use brand::InventoryHit;
@@ -92,6 +93,7 @@ pub(crate) use history_hit::{
     task_external_card_target_at, user_action_at, visible_user_message_rects,
 };
 pub(crate) use slash::{item_at as slash_item_at, layout as slash_layout};
+pub(crate) use todo::hit as todo_hit;
 
 /// 底部状态栏运行指标（`process / subagent / external / blocked`）点击命中检测。
 pub(crate) fn status_activity_hit(
@@ -612,6 +614,7 @@ fn build_with_context(
     if let Some(rect) = lay.async_notice {
         draw_async_notice(&mut grid, rect, lx);
     }
+    todo::draw(&mut grid, lay.todo, lx);
     chat_bar::draw(&mut grid, lay.chat_bar, lx);
     let mut cursor = None;
     let mut sticky = None;
@@ -749,6 +752,7 @@ fn build_chat(
     if let Some(rect) = lay.async_notice {
         draw_async_notice(&mut grid, rect, lx);
     }
+    todo::draw(&mut grid, lay.todo, lx);
     chat_bar::draw(&mut grid, lay.chat_bar, lx);
     let mut cursor = None;
     // 后台任务面板：输出容器占原消息列表位置，item 列表仍在原输入框位置。

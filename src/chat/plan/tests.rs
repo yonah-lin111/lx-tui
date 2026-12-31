@@ -139,7 +139,7 @@ fn json_round_trip_preserves_snapshot() {
         revision: 7,
     };
     let json = snapshot.to_json();
-    assert_eq!(json["tool"], "update_plan");
+    assert_eq!(json["tool"], "update_todo");
     let restored = PlanSnapshot::from_json(&json).expect("round trip");
     assert_eq!(restored, snapshot);
     assert_eq!(restored.completed(), 1, "只认 completed");
@@ -148,5 +148,22 @@ fn json_round_trip_preserves_snapshot() {
 #[test]
 fn foreign_json_is_not_mistaken_for_a_plan() {
     assert!(PlanSnapshot::from_json(&json!({ "tool": "read", "plan": [] })).is_none());
-    assert!(PlanSnapshot::from_json(&json!({ "tool": "update_plan" })).is_none());
+    assert!(PlanSnapshot::from_json(&json!({ "tool": "update_todo" })).is_none());
+}
+
+#[test]
+fn legacy_update_plan_result_json_still_parses() {
+    let legacy = json!({
+        "tool": "update_todo",
+        "explanation": "old record",
+        "revision": 3,
+        "plan": [
+            { "step": "legacy done", "status": "completed" },
+            { "step": "legacy pending", "status": "pending" }
+        ]
+    });
+    let restored = PlanSnapshot::from_json(&legacy).expect("legacy record");
+    assert_eq!(restored.revision, 3);
+    assert_eq!(restored.completed(), 1);
+    assert_eq!(restored.steps[0].step, "legacy done");
 }

@@ -89,7 +89,7 @@ pub(in crate::ui::main_content::lx::history) fn verb_label(call: &ToolCallView) 
             "curr_time" => a::VERB_TOOL_CURR_TIME.to_string(),
             "exec_command" => a::VERB_EXEC_COMMAND.to_string(),
             "write_stdin" => write_stdin_fallback_verb(&call.arguments_json).to_string(),
-            "update_plan" => a::VERB_UPDATE_PLAN.to_string(),
+            name if crate::chat::plan::is_todo_tool_name(name) => a::VERB_UPDATE_TODO.to_string(),
             "ask" => a::VERB_TOOL_ASK.to_string(),
             "ask_async" => a::VERB_TOOL_ASK.to_string(),
             "preview" => a::VERB_TOOL_PREVIEW.to_string(),

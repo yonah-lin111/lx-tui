@@ -544,7 +544,7 @@ pub fn toggle_tool_detail(
     true
 }
 
-/// `update_plan` 落库成功后的计划提交：**只有这一步成功**才更新当前计划。
+/// `update_todo` 落库成功后的计划提交：**只有这一步成功**才更新当前计划。
 ///
 /// 失败、中断或落库失败的更新都不覆盖最后成功的快照；历史计划卡片各自保留
 /// 自己那次提交的视图（倒改历史会让用户以为旧步骤也被改了）。
@@ -560,16 +560,21 @@ pub fn commit_plan(
     if target.lx.chat.plan.as_ref() == Some(&next) {
         return false;
     }
+    if snapshot.steps.is_empty() {
+        target.lx.reset_todo_expanded();
+    }
     target.lx.chat.plan = Some(next);
     true
 }
 
-/// 历史重载时恢复「当前计划」：取最后一条成功的 `update_plan`。
+/// 历史重载时恢复「当前计划」：取最后一条成功的 `update_todo`。
 pub fn restore_plan(state: &mut AppState, pane: PaneId, messages: &[ChatMessageView]) -> bool {
     let mut latest: Option<crate::app::state::PlanSnapshotView> = None;
     for message in messages {
         for call in message.tools() {
-            if call.name != "update_plan" || call.status != ToolStatus::Completed {
+            if !crate::chat::plan::is_todo_tool_name(&call.name)
+                || call.status != ToolStatus::Completed
+            {
                 continue;
             }
             let Some(snapshot) = call
@@ -580,7 +585,7 @@ pub fn restore_plan(state: &mut AppState, pane: PaneId, messages: &[ChatMessageV
             else {
                 continue;
             };
-            // 按**消息时间线**取最后一条成功的 `update_plan`。
+            // 按**消息时间线**取最后一条成功的 `update_todo`。
             //
             // 不能按 `revision` 取最大：`revision` 由每轮新建的 `AgentTools` 分配，
             // 是「本轮内单调」而非「跨轮单调」。第 1 轮可能已用到 revision 3、
@@ -598,6 +603,9 @@ pub fn restore_plan(state: &mut AppState, pane: PaneId, messages: &[ChatMessageV
     };
     if target.lx.chat.plan.as_ref() == Some(&next) {
         return false;
+    }
+    if next.is_empty() {
+        target.lx.reset_todo_expanded();
     }
     target.lx.chat.plan = Some(next);
     true

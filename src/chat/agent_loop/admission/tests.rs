@@ -155,7 +155,7 @@ fn plan_mode_blocks_source_edits_mixed_patches_deletes_and_writable_spawns() {
         )
         .is_some()
     );
-    // Plan 下伪造调用 exec_command / update_plan 必须拒绝。
+    // Plan 下伪造调用 exec_command / update_todo 必须拒绝。
     assert!(
         check_tool_admission(
             &ctx,
@@ -164,7 +164,7 @@ fn plan_mode_blocks_source_edits_mixed_patches_deletes_and_writable_spawns() {
         )
         .is_some()
     );
-    assert!(check_tool_admission(&ctx, &call("update_plan", json!({"plan": []})), None).is_some());
+    assert!(check_tool_admission(&ctx, &call("update_todo", json!({"plan": []})), None).is_some());
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -379,7 +379,7 @@ fn plan_mode_blocks_unfiltered_write_and_exec_tools() {
             "edit",
             json!({"path": "src/main.rs", "old_string": "a", "new_string": "b"}),
         ),
-        call("update_plan", json!({"plan": []})),
+        call("update_todo", json!({"plan": []})),
     ] {
         assert!(
             check_tool_admission(&ctx, &forbidden, Some(&mcp)).is_some(),

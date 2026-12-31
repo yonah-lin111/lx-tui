@@ -71,7 +71,7 @@ fn tool_surfaces_are_exact() {
             "write",
             "exec_command",
             "write_stdin",
-            "update_plan",
+            "update_todo",
             "ask",
             "ask_async",
             "curr_time",

@@ -22,7 +22,7 @@ fn facts() -> EnvironmentFacts {
 #[test]
 fn agent_name_is_wired_into_the_prompt() {
     assert_eq!(AGENT_NAME, "lx");
-    assert_eq!(PROMPT_VERSION, "lx-35");
+    assert_eq!(PROMPT_VERSION, "lx-37");
     assert!(
         LX_SYSTEM_PROMPT.starts_with(&format!("You are {AGENT_NAME},")),
         "提示首行必须由 AGENT_NAME 生成：{:.60}",
@@ -343,8 +343,8 @@ fn prompt_mirrors_the_codex_section_structure() {
         );
     }
     assert!(
-        LX_SYSTEM_PROMPT.contains("short single-line steps ~5-10 words"),
-        "Planning 章节必须引导 update_plan 保持步骤简洁"
+        LX_SYSTEM_PROMPT.contains("concise items ~5-10 words"),
+        "Planning 章节必须引导 update_todo 保持步骤简洁"
     );
 }
 

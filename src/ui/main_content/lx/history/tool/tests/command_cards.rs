@@ -81,7 +81,7 @@ fn interaction(output: &str, input: Option<&str>) -> ToolCallView {
 fn plan(steps: Vec<(&str, PlanStepView)>) -> ToolCallView {
     ToolCallView {
         call_id: "call-3".into(),
-        name: "update_plan".into(),
+        name: "update_todo".into(),
         position: 0,
         arguments_json: "{}".into(),
         status: ToolStatus::Completed,
@@ -252,7 +252,7 @@ fn plan_card_renders_three_markers_and_count() {
 #[test]
 fn empty_plan_card_says_cleared() {
     let (text, _) = render(&plan(Vec::new()), 50, false);
-    assert!(text.contains("Plan cleared"), "{text}");
+    assert!(text.contains("Todo cleared"), "{text}");
     assert!(!text.contains("completed"), "清空不显示计数：{text}");
 }
 
@@ -263,11 +263,11 @@ fn wide_characters_and_long_steps_wrap_without_breaking_geometry() {
         PlanStepView::InProgress,
     )]);
     for width in [10u16, 20, 30] {
-        let (text, advanced) = render(&call, width, false);
+        let (text, advanced) = render(&call, width, true);
         assert_eq!(
             advanced,
-            rows(&call, width, folds(false)),
-            "中文换行后几何仍一致"
+            rows(&call, width, folds(true)),
+            "中文换行后几何一致"
         );
         assert!(!text.contains('\u{fffd}'), "不得按字节切断宽字符：{text}");
     }
@@ -877,7 +877,7 @@ fn empty_plan_with_an_explanation_keeps_rows_and_draw_in_step() {
     // 清空计划时很常见）就会触发。
     let call = ToolCallView {
         call_id: "call-empty-plan".into(),
-        name: "update_plan".into(),
+        name: "update_todo".into(),
         position: 0,
         arguments_json: "{}".into(),
         status: ToolStatus::Completed,
@@ -911,12 +911,12 @@ fn plan_row_indices_advance_even_when_rows_scroll_out_of_view() {
         ("two", PlanStepView::InProgress),
     ]);
     let width = 40u16;
-    let expected = rows(&call, width, folds(false));
+    let expected = rows(&call, width, folds(true));
     for scroll in [0usize, 1, 2, 5, 50] {
         let area = Rect::new(0, 0, width, 1);
         let mut grid = Grid::new(area);
         let mut row = 0usize;
-        draw(&mut grid, area, scroll, &mut row, &call, 0, folds(false));
+        draw(&mut grid, area, scroll, &mut row, &call, 0, folds(true));
         assert_eq!(
             row, expected,
             "scroll={scroll} 时推进行数必须与 rows 相等（命中靠它）"

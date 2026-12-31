@@ -94,7 +94,8 @@ fn tool_category(name: &str) -> &'static str {
     match name {
         "read" | "search" | "edit" | "write" => "files",
         "exec_command" | "write_stdin" => "shell",
-        "change_directory" | "update_plan" | "ask" | "curr_time" => "workspace",
+        "change_directory" | "update_todo" | "update_plan" | "ask" | "curr_time" => "workspace",
+
         "web_search" => "web",
         "hybrid_agent" => "hybrid",
         _ if crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&name) => "subagent",

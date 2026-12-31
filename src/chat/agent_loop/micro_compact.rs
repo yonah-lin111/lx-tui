@@ -69,7 +69,7 @@ pub fn idle_cache_ttl_ms_for_provider(provider: &str, prompt_cache_ttl_1h: bool)
 pub fn is_micro_compact_exempt(tool_name: &str) -> bool {
     matches!(
         tool_name,
-        "update_plan"
+        "update_todo"
             | "enter_plan"
             | "request_build"
             | "ask"

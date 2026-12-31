@@ -10,7 +10,7 @@
 
 本文覆盖 lx 聊天历史区（消息列表）里的全部非正文块：
 
-- 全部工具调用：`read` / `search` / `web_search` / `edit` / `write` / `exec_command` / `write_stdin` / `update_plan` / `ask` / `curr_time` / `change_directory`；
+- 全部工具调用：`read` / `search` / `web_search` / `edit` / `write` / `exec_command` / `write_stdin` / `update_todo` / `ask` / `curr_time` / `change_directory`；
 - 八个子 agent 控制工具：`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`；
 - MCP 工具与 MCP resources 桥接工具；
 - 未知工具名的兜底卡片；
@@ -124,7 +124,7 @@
 | --- | --- | --- |
 | 纳入折叠 | `read` / `search` / `web_search` / `curr_time` / `exec_command` / `write_stdin` / MCP（含 resources 桥接）/ 未知工具 | 计入摘要组 |
 | 条件纳入 | 未手动展开的 `Thought`（`PartKind::Reasoning`），且与至少 1 个可折叠工具相邻；**夹在可折叠工具之间的短非结构化过程独白**（`PartKind::Text`，非流式末尾、非空行数 `<= 2`、字符数 `<= 220`、无标题/列表/代码块/表格/引用/流程图干线） | 思考计入摘要头（`Thought for 900ms`）；短独白折叠态不污染摘要头计数，展开态按 `style::muted()` 压暗渲染并共享 `chat_summary_expanded_bg()` 浅灰底 |
-| 保持展开（打断分组） | 首句方向说明、多行/结构化关键发现与末尾/非折叠工具前的助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
+| 保持展开（打断分组） | 首句方向说明、多行/结构化关键发现与末尾/非折叠工具前的助手正文 `Text`、`edit`、`write`、`ask`、`update_todo`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
 
 - 门槛：组内 **>= 1** 个可折叠工具即折叠（`» Ran 1 shell command`），不需要满 2 个调用。
 - 尾部 `Thought` 吸收：未手动展开且前序无挂起短独白时，紧随可折叠工具之后的 `Thought`（流式中或已完成）立即并入组尾，避免先在折叠行下方跳出再被下一工具吸回导致滚动条抖动；手动展开的思考块或紧跟挂起短独白后的思考块保持独立。
@@ -169,7 +169,7 @@
 | `write` | `■ Write` | 列表合并；组头汇总增删 | `write` | 同上 |
 | `exec_command` | `■ Run command · Exited 0 · 241ms` | 列表合并；每调用保留退出状态 | `exec_command` | `tool/command.rs` |
 | `write_stdin` | `■ Send input` / `■ Read command output` / `■ Stop command` | 列表合并；按显示动词分组 | `(write_stdin, 动词)` | `tool/command.rs` |
-| `update_plan` | `■ Plan · 1/3 completed` | **快照合并**：只显示最新计划，组头 `· N updates` | `update_plan` | `tool/plan.rs` |
+| `update_todo` | `■ Todo · 1/3 completed` | **默认折叠**（点击展开完整快照）；**快照合并**：只显示最新一次，组头 `· N updates` | `update_todo` | `tool/plan.rs` |
 | `ask` | `■ Ask · N questions` | **不合并**；每次阻塞问答独立 | — | `tool/ask.rs` |
 | `curr_time` | `■ Current time` | 列表合并 | `curr_time` | `tool/file_summary.rs` |
 | `change_directory` | `■ Change directory`（可选 `· already in directory` / `· running` / `· failed`） | **不合并**；每次路径切换独立成卡，直接展开、不进入摘要组 | — | `tool/cwd.rs` |
@@ -371,34 +371,38 @@
 - 合并键包含显示动词；不同动词不合并，避免组头只能写一个动词。
 - 输入预览与输出区各自折叠；`Read command output` 只显示命令快照，不跟随后台输出。
 
-### 5.7 `update_plan`
+### 5.7 `update_todo`
 
-单体：
+默认折叠的单体：
 
 ```text
-■ Plan · 1/3 completed
+■ Todo · 1/3 completed
+```
+
+点击展开完整快照：
+
+```text
+■ Todo · 1/3 completed
   └─ [x] Implement command tools
      [>] Verify process cleanup
      [ ] Review terminal display
 ```
 
-快照合并：
+快照合并默认折叠：
 
 ```text
-■ Plan · 3 updates · 2/3 completed
-  └─ [x] Implement command tools
-     [x] Verify process cleanup
-     [ ] Review terminal display
+■ Todo · 3 updates · 2/3 completed
+  └─ Show steps
 ```
 
 规则：
 
-- 连续 `update_plan` 是**同一计划的状态快照**，不逐条铺开历史计划。
-- 接收参数/等待/运行中（`InputStreaming` / `Pending` / `Running`）且尚未结算时，标题显示 `■ Plan · receiving input` / `pending` / `running`，绝不回落展示裸参数 JSON。
-- 组头 `· N updates`；正文只显示最后一次快照。
-- 组头完成计数取最后一次快照。
-- 单条步骤超宽折行时（内容宽 `>= 8`），续行额外缩进 4 列与 `[x] ` / `[>] ` / `[ ] ` 后方正文首列对齐（总前缀 `TREE_PAD` 5 列 + 4 列 = 9 列），并按中英文词边界软折行避免英文词被硬劈；极窄屏（内容宽 `< 8`）退回无额外缩进；待办步骤正文同步采用阅读正文色 `style::md_read_body()`（`#dce2ec`），进行中维持柔暖橙 `#de8f54`、已完成维持 `DIM`。
-- 这样既保留“更新过 N 次”的事实，又不让旧计划占满消息列表。
+- 连续 `update_todo` 是**同一清单的状态快照**，不逐条铺开历史快照；组内折叠态保留一行 `Show steps` 点击入口。
+- 接收参数/等待/运行中（`InputStreaming` / `Pending` / `Running`）且尚未结算时，标题显示 `■ Todo · receiving input` / `pending` / `running`，绝不回落展示裸参数 JSON。
+- 组头 `· N updates`；正文只显示最后一次快照，组头完成计数取最后一次快照。
+- 空清单固定显示 `Todo cleared`，不登记点击面。
+- 展开后的步骤按原顺序完整折行：单条超宽步骤按中英文词边界软折行（内容宽 `< 8` 退回无额外缩进），续行额外缩进 4 列与标记后方正文首列对齐（总前缀 9 列）；`[x]` 已完成 dim、`[>]` 进行中柔暖橙、`[ ]` 待办默认正文色。
+- 当前会话最新非空快照还会显示在输入框上方的常驻 Todo 清单（`ui/main_content/lx/todo.rs`）：收起态一行 `■ Todo · X/Y completed · Next: <当前/下一项>` + 右侧 `show`；展开态最多 5 条以当前进行中/首个待办为中心的连续窗口，每条最多折行 2 行，超出窗口用 `… N above` / `… N below` 摘要；整块鼠标点击切换展开/收起（无快捷键），展开状态按会话记忆；无清单或清空时不占位。
 
 ### 5.8 `ask`
 
@@ -793,7 +797,7 @@ for step in message.steps:
 ```
 
 - 组大小 >= 2 才渲染组头；否则按单体。
-- 快照合并工具（`update_plan` / `list_agents`）在组内只保留最后一次调用的正文，组头计数为调用次数。
+- 快照合并工具（`update_todo` / `list_agents`）在组内只保留最后一次调用的正文，组头计数为调用次数。
 - 不合并工具（`ask` / `wait_agent` / `change_directory`）遇到同种调用也各自成块。
 - 非工具块不参与工具分组。
 - 组合并键在 `write_stdin` 上为 `(name, display verb)`；MCP 工具与 resources 桥接工具统一为常量 `mcp`。

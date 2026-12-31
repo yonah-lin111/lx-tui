@@ -79,7 +79,7 @@ fn interaction_call(state: ProcessStateView, status: ToolStatus) -> ToolCallView
 fn plan_call(steps: Vec<(String, PlanStepView)>) -> ToolCallView {
     ToolCallView {
         call_id: "call-plan".into(),
-        name: "update_plan".into(),
+        name: "update_todo".into(),
         position: 0,
         arguments_json: r#"{"steps":[]}"#.into(),
         status: ToolStatus::Running,
@@ -99,11 +99,15 @@ fn plan_call(steps: Vec<(String, PlanStepView)>) -> ToolCallView {
 
 /// 渲染并返回网格（用于取颜色）。
 fn render_grid(call: &ToolCallView, width: u16) -> Grid {
-    let height = tool::rows(call, width, folds(false)).max(1) as u16;
+    render_grid_with(call, width, false)
+}
+
+fn render_grid_with(call: &ToolCallView, width: u16, expanded: bool) -> Grid {
+    let height = tool::rows(call, width, folds(expanded)).max(1) as u16;
     let area = Rect::new(0, 0, width, height);
     let mut grid = Grid::new(area);
     let mut row = 0usize;
-    tool::draw(&mut grid, area, 0, &mut row, call, 0, folds(false));
+    tool::draw(&mut grid, area, 0, &mut row, call, 0, folds(expanded));
     grid
 }
 
@@ -466,7 +470,7 @@ fn plan_in_progress_step_uses_the_running_amber() {
         ("build the thing".to_string(), PlanStepView::InProgress),
         ("then ship it".to_string(), PlanStepView::Pending),
     ]);
-    let grid = render_grid(&call, 70);
+    let grid = render_grid_with(&call, 70, true);
     let mut found_amber = false;
     for x in 0..70 {
         for y in 0..6 {

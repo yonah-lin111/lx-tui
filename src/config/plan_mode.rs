@@ -60,7 +60,7 @@ pub const PLAN_LOCKED_FORBIDDEN_TOOLS: &[(&str, &str)] = &[
         "External writable agent delegation is always blocked in Plan mode",
     ),
     (
-        "update_plan",
+        "update_todo",
         "Build execution checklist is disabled in Plan mode",
     ),
     (
@@ -73,7 +73,7 @@ pub const PLAN_LOCKED_FORBIDDEN_TOOLS: &[(&str, &str)] = &[
 const FORBIDDEN_BUILTIN_NAMES: &[&str] = &[
     "exec_command",
     "write_stdin",
-    "update_plan",
+    "update_todo",
     "hybrid_agent",
     "send_input",
     "resume_agent",

@@ -12,7 +12,7 @@ use super::super::paint::GroupSlot;
 use super::super::{Grid, StepMark, visible_row};
 use super::{Folds, Segment, header_with_tint, put_segments};
 
-/// 合并形态：普通列表合并，或 `update_plan` / `list_agents` 只显示最新快照。
+/// 合并形态：普通列表合并，或 `update_todo` / `list_agents` 只显示最新快照。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GroupMode {
     List,
@@ -48,7 +48,9 @@ pub(crate) fn group_key(call: &ToolCallView) -> String {
 /// 分组形态。`ask` / `wait_agent` 由 `is_groupable` 排除，不会走到这里。
 pub(crate) fn group_mode(call: &ToolCallView) -> GroupMode {
     match call.name.as_str() {
-        "update_plan" | "list_agents" => GroupMode::Snapshot,
+        name if crate::chat::plan::is_todo_tool_name(name) || name == "list_agents" => {
+            GroupMode::Snapshot
+        }
         crate::chat::hybrid::HYBRID_TOOL_NAME
             if super::hybrid::action_of(call).as_deref() == Some("list") =>
         {
@@ -89,7 +91,7 @@ pub(crate) fn display_verb(call: &ToolCallView) -> String {
         Some(ToolDetailView::Interaction(view)) => {
             text::agent::interaction_verb(view.action).to_string()
         }
-        Some(ToolDetailView::Plan(_)) => text::agent::VERB_UPDATE_PLAN.to_string(),
+        Some(ToolDetailView::Plan(_)) => text::agent::VERB_UPDATE_TODO.to_string(),
         Some(ToolDetailView::Ask(_)) => text::agent::VERB_TOOL_ASK.to_string(),
         Some(ToolDetailView::Search(_)) => {
             if call.name == "glob" {
@@ -416,7 +418,7 @@ pub(crate) fn draw_body_animated(
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
             super::file_diff::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
-        None if call.name == "update_plan" => {
+        None if crate::chat::plan::is_todo_tool_name(&call.name) => {
             super::plan::draw_body(
                 grid,
                 rect,
@@ -546,7 +548,10 @@ fn aggregate_metric(calls: &[&ToolCallView]) -> Option<String> {
     {
         return search_metric(calls);
     }
-    if calls.iter().all(|call| call.name == "update_plan") {
+    if calls
+        .iter()
+        .all(|call| crate::chat::plan::is_todo_tool_name(&call.name))
+    {
         return calls
             .iter()
             .rev()

@@ -204,7 +204,7 @@ impl From<PlanStepStatus> for PlanStepView {
     }
 }
 
-/// `update_plan` 的展示视图：该次提交的快照（历史卡片不倒改成最新计划）。
+/// `update_todo` 的展示视图：该次提交的快照（历史卡片不倒改成最新计划）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanSnapshotView {
     /// 本次提交的修订号。
@@ -710,6 +710,10 @@ impl ToolDetailView {
             return McpDetailView::from_parts(Some(result_json?), "").map(Self::Mcp);
         }
         match value.get("tool").and_then(Value::as_str)? {
+            tool if crate::chat::plan::is_todo_tool_name(tool) => {
+                let snapshot = PlanSnapshot::from_json(&value)?;
+                Some(Self::Plan(PlanSnapshotView::from_snapshot(&snapshot)))
+            }
             "exec_command" => Some(Self::Command(CommandView {
                 process_session_id: value.get("session_id").and_then(Value::as_u64),
                 command: value.get("command")?.as_str()?.to_string(),
@@ -786,10 +790,6 @@ impl ToolDetailView {
                         .and_then(Value::as_u64)
                         .unwrap_or(0),
                 }))
-            }
-            "update_plan" => {
-                let snapshot = PlanSnapshot::from_json(&value)?;
-                Some(Self::Plan(PlanSnapshotView::from_snapshot(&snapshot)))
             }
             "ask" | "ask_async" => Some(Self::Ask(AskDetailView::from_value(&value)?)),
             "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "wait_agent"

@@ -219,7 +219,7 @@ fn work_mode_tool_surface_filters_plan_and_build_tools_strictly() {
         crate::chat::tools::filter_tools_for_work_mode(all.clone(), WorkMode::Build, false, &mcp);
     let build_names: Vec<&str> = build_tools.iter().map(|d| d.name.as_str()).collect();
     assert!(build_names.contains(&"enter_plan"));
-    assert!(build_names.contains(&"update_plan"));
+    assert!(build_names.contains(&"update_todo"));
     assert!(!build_names.contains(&"request_build"));
 
     let plan_ro =
@@ -234,7 +234,7 @@ fn work_mode_tool_surface_filters_plan_and_build_tools_strictly() {
     assert!(!plan_ro_names.contains(&"write"));
     assert!(!plan_ro_names.contains(&"exec_command"));
     assert!(!plan_ro_names.contains(&"write_stdin"));
-    assert!(!plan_ro_names.contains(&"update_plan"));
+    assert!(!plan_ro_names.contains(&"update_todo"));
     assert!(!plan_ro_names.contains(&"change_directory"));
     assert!(
         plan_ro_names.contains(&"enter_plan"),
@@ -260,7 +260,7 @@ fn work_mode_tool_surface_filters_plan_and_build_tools_strictly() {
     assert!(plan_docs_names.contains(&"edit"));
     assert!(plan_docs_names.contains(&"write"));
     assert!(!plan_docs_names.contains(&"exec_command"));
-    assert!(!plan_docs_names.contains(&"update_plan"));
+    assert!(!plan_docs_names.contains(&"update_todo"));
 
     // 回归 sess-18f285dba644d4b0-23：Build 轮次初始已剔除 request_build，
     // 轮中经 enter_plan 切入 Plan 后，二次过滤必须重新补回 request_build。

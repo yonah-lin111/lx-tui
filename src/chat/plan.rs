@@ -1,4 +1,4 @@
-//! 计划快照：`update_plan` 的全量替换语义与规范化。
+//! Todo 清单快照：`update_todo` 的全量替换语义与规范化。
 //!
 //! 边界：本模块只有**纯数据 + 校验**，不读 DB、不碰 UI。
 //!
@@ -10,6 +10,16 @@
 //! 4. 结果携带完整规范化快照与修订标识，只有落库成功后它才成为当前计划。
 
 use serde_json::Value;
+
+/// 模型可见的 Todo 清单工具名（原 `update_plan`，避免与 Plan 模式混淆）。
+pub const UPDATE_TODO_TOOL: &str = "update_todo";
+/// 历史兼容：旧版本落库/协议中的 Todo 工具名。
+pub const LEGACY_UPDATE_PLAN_TOOL: &str = "update_plan";
+
+/// 是否属于 Todo 清单工具（新工具名或旧历史记录）。
+pub fn is_todo_tool_name(name: &str) -> bool {
+    matches!(name, UPDATE_TODO_TOOL | LEGACY_UPDATE_PLAN_TOOL)
+}
 
 /// 单次计划最多步骤数。
 pub const MAX_PLAN_STEPS: usize = 32;
@@ -66,7 +76,7 @@ pub struct PlanSnapshot {
     pub explanation: Option<String>,
     /// 步骤（顺序即模型给出的顺序）。
     pub steps: Vec<PlanStep>,
-    /// 修订标识：由运行实例在每次成功 update_plan 时单调递增分配。
+    /// 修订标识：由运行实例在每次成功 update_todo 时单调递增分配。
     pub revision: u64,
 }
 
@@ -87,7 +97,7 @@ impl PlanSnapshot {
     /// 转成结果/落库共用的 JSON（唯一形状，避免多处拼装）。
     pub fn to_json(&self) -> Value {
         serde_json::json!({
-            "tool": "update_plan",
+            "tool": UPDATE_TODO_TOOL,
             "explanation": self.explanation,
             "revision": self.revision,
             "plan": self
@@ -103,7 +113,11 @@ impl PlanSnapshot {
 
     /// 从结果 JSON 还原快照（历史重载用）；形状不符返回 None。
     pub fn from_json(value: &Value) -> Option<Self> {
-        if value.get("tool").and_then(Value::as_str) != Some("update_plan") {
+        if !value
+            .get("tool")
+            .and_then(Value::as_str)
+            .is_some_and(is_todo_tool_name)
+        {
             return None;
         }
         let steps = value.get("plan")?.as_array()?;
@@ -143,7 +157,7 @@ impl PlanError {
     }
 }
 
-/// 校验并规范化 `update_plan` 的参数对象。
+/// 校验并规范化 `update_todo` 的参数对象。
 ///
 /// 只接受 `explanation` / `plan`（顶层）与 `step` / `status`（步骤）四个字段；
 /// 任何未知字段、类型错误、超限或非法状态都返回错误，且不产生部分结果。

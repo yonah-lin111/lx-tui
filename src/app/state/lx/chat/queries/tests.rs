@@ -575,7 +575,7 @@ fn b1_auxiliary_tools_are_included_in_summary_collapsible_tools() {
     for standalone in [
         "ask",
         "ask_async",
-        "update_plan",
+        "update_todo",
         "enter_plan",
         "request_build",
         "spawn_agent",

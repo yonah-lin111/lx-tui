@@ -2,7 +2,7 @@
 //!
 //! 纯数据与纯校验逻辑，无 `app`/`ui`/`event` 依赖：
 //! - [`WorkMode`] 独立于 `entry_mode`（Native/Hybrid）、`SandboxMode`（权限上限）与
-//!   `PlanSnapshot`（`update_plan` 进度清单）；
+//!   `PlanSnapshot`（`update_todo` 进度清单）；
 //! - 未知模式字符串一律返回 `None`（由调用方拒绝放行），绝不静默回退 `Build`；
 //! - Plan 下仅允许写入显式绑定的计划文档路径，且在真正写入与提审前做规范化路径与内容指纹核验；
 //! - 模型工具（`enter_plan` / `request_build`）只允许申请进入 Plan 或提交待审提案，
@@ -605,7 +605,7 @@ pub fn render_plan_mode_context_with_tools(
     format!(
         "<plan_mode>\n\
          Plan mode is active. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents. Plan mode disables `exec_command` and `write_stdin`, even for read-only commands.\n\
-         Note: `update_plan` is a Build-mode task execution checklist and is disabled in Plan mode; author plans in bound `.md`/`.txt` documents or pass a proposal to `request_build`.\n\
+         Note: `update_todo` is a Build-mode task execution checklist and is disabled in Plan mode; author plans in bound `.md`/`.txt` documents or pass a proposal to `request_build`.\n\
          Allowed actions: read-only inspection (`read`, `search`, `glob`{inspect_note}, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`, read-only `explorer` subagents), clarifying user questions (`ask`){cwd_note}, binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
          {inspect_summary}\n\
          {mcp_summary}\n\

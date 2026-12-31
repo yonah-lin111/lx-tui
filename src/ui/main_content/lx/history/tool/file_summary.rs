@@ -442,7 +442,7 @@ fn curr_time_value(call: &ToolCallView) -> Option<String> {
 
 /// 富卡片工具在 `detail` 尚未就绪（如 `InputStreaming`）时屏蔽裸 JSON 参数兜底。
 fn suppresses_raw_json_fallback(name: &str) -> bool {
-    name == "update_plan"
+    crate::chat::plan::is_todo_tool_name(name)
         || name == crate::chat::tools::ask::ASK_TOOL
         || name == crate::chat::tools::ask::ASK_ASYNC_TOOL
         || name == crate::chat::tools::WEB_SEARCH_TOOL

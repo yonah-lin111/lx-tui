@@ -161,7 +161,7 @@ fn web_search_and_plan_are_mapped_to_their_own_shapes() {
     }
 
     let plan = call(
-        "update_plan",
+        "update_todo",
         r#"{"plan":[{"step":"inspect","status":"completed"}]}"#,
     );
     match item_details_for_start(&plan) {

@@ -716,7 +716,7 @@ fn live_tool_projection_derives_rich_detail_for_ask_and_plan() {
                     assistant_message_id: "a-1".into(),
                     tool: crate::daemon::protocol::LiveToolSnapshot {
                         call_id: "c-plan".into(),
-                        name: "update_plan".into(),
+                        name: "update_todo".into(),
                         position: 1,
                         arguments_json:
                             r#"{"plan":[{"step":"Create demo","status":"in_progress"}]}"#.into(),
@@ -724,7 +724,7 @@ fn live_tool_projection_derives_rich_detail_for_ask_and_plan() {
                         summary_json: None,
                         error: None,
                         result_json: Some(
-                            r#"{"tool":"update_plan","plan":[{"step":"Create demo","status":"in_progress"}]}"#
+                            r#"{"tool":"update_todo","plan":[{"step":"Create demo","status":"in_progress"}]}"#
                                 .into(),
                         ),
                     },

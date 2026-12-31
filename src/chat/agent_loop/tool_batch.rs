@@ -511,10 +511,10 @@ pub(super) fn disallowed_tool_result(context: &ModelContext, name: &str) -> Tool
         };
         return ToolFailure::new(ToolErrorCode::PermissionDenied, message).into_result(Vec::new());
     }
-    if name == "update_plan" {
+    if name == "update_todo" {
         return ToolFailure::new(
             ToolErrorCode::PermissionDenied,
-            "Tool 'update_plan' is disabled in settings.",
+            "Tool 'update_todo' is disabled in settings.",
         )
         .into_result(Vec::new());
     }

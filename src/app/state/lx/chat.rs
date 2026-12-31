@@ -405,7 +405,7 @@ pub struct LxChat {
     /// 子 agent 汇报块已追加的展开批次：每批固定行数，点 `… N more lines` 递增。
     /// 键与汇报块展开状态同口径 `(message_id, "report:<agent_id>")`。
     pub report_expand_steps: Vec<(String, String, usize)>,
-    /// 当前计划快照（最近一次**成功提交**的 update_plan）；失败/中断不覆盖。
+    /// 当前计划快照（最近一次**成功提交**的 update_todo）；失败/中断不覆盖。
     pub plan: Option<PlanSnapshotView>,
     /// 已提交、尚未收到 spawn 回执的本地命令（按提交顺序）。
     pub pending_shells: Vec<PendingShell>,

@@ -417,17 +417,17 @@ fn plan_snapshot_group_shows_only_the_latest_update_and_header_progress() {
     let text = rendered_text(&lx, area);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
-        text.matches(text::agent::VERB_UPDATE_PLAN).count(),
+        text.matches(text::agent::VERB_UPDATE_TODO).count(),
         1,
-        "组头只出现一次 Plan：{text}"
+        "组头只出现一次 Todo：{text}"
     );
     assert!(lines[0].contains("2 updates"), "{text}");
     assert!(lines[0].contains("1/1 completed"), "进度显示在组头：{text}");
-    assert!(lines[1].contains("new step"), "{text}");
     assert!(
-        !lines[1].contains("completed"),
-        "步骤行不再拼接完成进度：{text}"
+        lines[1].contains(text::agent::TODO_SHOW_STEPS),
+        "折叠态保留 Show steps 点击入口：{text}"
     );
+    assert!(!text.contains("new step"), "折叠态不铺步骤：{text}");
     assert!(!text.contains("old step"), "旧快照不铺列表：{text}");
     assert!(
         !lines
@@ -450,7 +450,7 @@ fn plan_snapshot_group_also_applies_hanging_indent_and_matches_rows() {
         position: 2,
         call: ToolCallView {
             call_id: "call-plan-2".into(),
-            name: "update_plan".into(),
+            name: "update_todo".into(),
             position: 2,
             arguments_json: String::new(),
             status: ToolStatus::Completed,
@@ -1251,7 +1251,7 @@ fn plan_step(position: i64, step: &str) -> AssistantStepView {
         position,
         call: ToolCallView {
             call_id: format!("call-plan-{position}"),
-            name: "update_plan".into(),
+            name: "update_todo".into(),
             position,
             arguments_json: String::new(),
             status: ToolStatus::Completed,

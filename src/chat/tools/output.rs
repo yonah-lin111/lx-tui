@@ -542,16 +542,16 @@ pub(crate) fn summarize_shell_verification(
     Some(format!("command failed with exit code {code}."))
 }
 
-/// 计划结果：已提交的完整快照（模型据此确认替换生效）。
+/// Todo 清单结果：已提交的完整快照（模型据此确认替换生效）。
 fn format_plan(snapshot: &crate::chat::plan::PlanSnapshot) -> String {
     if snapshot.is_empty() {
         return format!(
-            "Plan updated (revision {}): the plan is now empty\n",
+            "Todo updated (revision {}): the checklist is now empty\n",
             snapshot.revision
         );
     }
     let mut text = format!(
-        "Plan updated (revision {}): {}/{} completed\n",
+        "Todo updated (revision {}): {}/{} completed\n",
         snapshot.revision,
         snapshot.completed(),
         snapshot.steps.len()

@@ -385,7 +385,7 @@ pub(crate) fn finish_tool(
                     process.session_id,
                 );
             }
-            // ②c 计划提交：只有 update_plan 结果落库成功后才更新“当前计划”。
+            // ②c 计划提交：只有 update_todo 结果落库成功后才更新“当前计划”。
             if let ToolOutcome::Executed(ToolExecutionResult::Plan(snapshot)) = &outcome {
                 changed |= update::commit_plan(state, key.pane, snapshot);
             }

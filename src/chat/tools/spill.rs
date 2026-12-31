@@ -21,7 +21,7 @@ pub fn is_spill_exempt(tool_name: &str) -> bool {
             | "edit"
             | "write"
             | "apply_patch"
-            | "update_plan"
+            | "update_todo"
             | "ask"
             | "ask_async"
             | "enter_plan"

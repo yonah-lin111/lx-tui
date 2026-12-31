@@ -5,7 +5,7 @@ use crate::app::state::{PlanSnapshotView, PlanStepView, ToolCallView, ToolDetail
 fn plan(steps: Vec<(&str, PlanStepView)>, explanation: Option<&str>) -> ToolCallView {
     ToolCallView {
         call_id: "call-plan".into(),
-        name: "update_plan".into(),
+        name: "update_todo".into(),
         position: 0,
         arguments_json: "{}".into(),
         status: crate::app::state::ToolStatus::Completed,
@@ -79,7 +79,7 @@ fn title_has_progress_and_steps_form_one_block() {
 fn empty_plan_closes_with_cleared_node() {
     let call = plan(Vec::new(), Some("wrapped up"));
     let text = flat(&call, 50, false);
-    assert!(text.contains(text::agent::PLAN_EMPTY), "{text}");
+    assert!(text.contains(text::agent::TODO_CLEARED), "{text}");
     assert!(!text.contains("completed"), "{text}");
     assert!(!text.contains("wrapped up"), "空计划不画解释：{text}");
 }
@@ -410,7 +410,7 @@ fn streaming_and_running_plan_shows_waiting_status_without_raw_json() {
     ] {
         let call = ToolCallView {
             call_id: "call-plan-live".into(),
-            name: "update_plan".into(),
+            name: "update_todo".into(),
             position: 0,
             arguments_json: r#"{"plan":[{"step":"Inspect code","status":"in_progress""#.into(),
             status,
@@ -442,7 +442,7 @@ fn streaming_and_running_plan_shows_waiting_status_without_raw_json() {
             .collect::<String>()
             .trim_end()
             .to_string();
-        assert!(line.contains("Plan"), "标题需含 Plan: {line}");
+        assert!(line.contains("Todo"), "标题需含 Todo: {line}");
         assert!(
             line.contains(expected_label),
             "标题需含等待状态 {expected_label}: {line}"
@@ -536,15 +536,15 @@ fn ask_and_rich_tools_suppress_raw_json_while_streaming_without_detail() {
 }
 
 #[test]
-fn compact_all_completed_collapses_to_hint_and_expands() {
+fn collapsed_card_shows_title_only_and_expands_full_snapshot() {
     let call = plan(
         vec![
             ("done one", PlanStepView::Completed),
-            ("done two", PlanStepView::Completed),
-            ("done three", PlanStepView::Completed),
-            ("done four", PlanStepView::Completed),
-            ("done five", PlanStepView::Completed),
-            ("done six", PlanStepView::Completed),
+            ("done two", PlanStepView::InProgress),
+            ("todo three", PlanStepView::Pending),
+            ("todo four", PlanStepView::Pending),
+            ("todo five", PlanStepView::Pending),
+            ("todo six", PlanStepView::Pending),
         ],
         None,
     );
@@ -552,106 +552,59 @@ fn compact_all_completed_collapses_to_hint_and_expands() {
         Some(ToolDetailView::Plan(view)) => view,
         _ => panic!("expected plan view"),
     };
-    assert!(has_more(view, 60), "全完成计划必须可点击展开");
-    assert_eq!(rows(&call, 60, false), 2, "标题 + 折叠提示");
-    let compact = flat(&call, 60, false);
+    assert!(has_more(view, 60));
+    assert!(super::super::has_expandable_content(&call, 60));
+    assert_eq!(rows(&call, 60, false), 1, "默认折叠只留标题一行");
+    let collapsed = flat(&call, 60, false);
+    assert!(collapsed.contains("Todo · 1/6 completed"), "{collapsed}");
     assert!(
-        compact.contains("All 6 steps completed"),
-        "全完成必须折叠为提示：{compact}"
+        !collapsed.contains("done one"),
+        "折叠态不铺步骤：{collapsed}"
     );
-    assert!(
-        !compact.contains("done one"),
-        "紧凑态不铺已完成清单：{compact}"
+    assert_eq!(
+        super::super::card_regions(&call, 60, super::super::Folds::default(), 1).len(),
+        1,
+        "折叠卡片标题可点击展开"
     );
     let expanded = flat(&call, 60, true);
     assert!(expanded.contains("[x] done one"), "{expanded}");
-    assert!(rows(&call, 60, true) > rows(&call, 60, false));
+    assert!(expanded.contains("[~] done two"), "{expanded}");
+    assert!(expanded.contains("[ ] todo six"), "{expanded}");
+    assert!(rows(&call, 60, true) > 1);
 }
 
 #[test]
-fn compact_hides_completed_prioritizes_in_progress_and_caps_five() {
+fn group_collapsed_card_reserves_a_show_steps_body_row() {
     let call = plan(
         vec![
-            ("done a", PlanStepView::Completed),
-            ("done b", PlanStepView::Completed),
-            ("done c", PlanStepView::Completed),
-            ("active work", PlanStepView::InProgress),
-            ("todo 1", PlanStepView::Pending),
-            ("todo 2", PlanStepView::Pending),
-            ("todo 3", PlanStepView::Pending),
-            ("todo 4", PlanStepView::Pending),
-            ("todo 5", PlanStepView::Pending),
+            ("one", PlanStepView::Completed),
+            ("two", PlanStepView::Pending),
         ],
         None,
     );
-    let compact = flat(&call, 70, false);
-    assert!(compact.contains("[~] active work"), "{compact}");
-    for item in ["todo 1", "todo 2", "todo 3", "todo 4"] {
-        assert!(compact.contains(&format!("[ ] {item}")), "{compact}");
-    }
-    assert!(!compact.contains("done a"), "紧凑态隐藏已完成：{compact}");
-    assert!(!compact.contains("todo 5"), "最多展示 5 条待办：{compact}");
-    assert!(
-        compact.contains("… 3 completed · +1 more"),
-        "摘要行必须说明隐藏数量：{compact}"
-    );
+    assert_eq!(rows_with_group(&call, 60, false, true), 2);
+    assert!(rows_with_group(&call, 60, true, true) > 2);
     assert_eq!(
-        rows(&call, 70, false) as usize,
-        compact.lines().count(),
-        "rows 与 draw 同源"
+        rows_with_group(&call, 60, false, false),
+        1,
+        "独立卡片折叠态没有组内 Show steps 行"
     );
-    let expanded = flat(&call, 70, true);
-    assert!(expanded.contains("[x] done a"), "{expanded}");
-    assert!(expanded.contains("[ ] todo 5"), "{expanded}");
 }
 
 #[test]
-fn compact_truncates_long_step_single_line_and_is_expandable() {
-    let long = "step with a deliberately long description that must be truncated on a single line";
-    let call = plan(vec![(long, PlanStepView::Pending)], None);
+fn empty_todo_card_shows_cleared_and_is_not_expandable() {
+    let call = plan(Vec::new(), None);
     let view = match call.detail.as_deref() {
         Some(ToolDetailView::Plan(view)) => view,
         _ => panic!("expected plan view"),
     };
-    assert!(has_more(view, 30), "单行被截断时必须可展开");
-    assert_eq!(rows(&call, 30, false), 2, "紧凑态单行截断，不折行");
-    let compact = flat(&call, 30, false);
-    assert!(compact.contains('…'), "超宽步骤必须单行省略：{compact}");
+    assert!(!has_more(view, 60));
+    assert!(!super::super::has_expandable_content(&call, 60));
+    assert_eq!(rows(&call, 60, false), 2, "标题 + Todo cleared");
+    let text = flat(&call, 60, false);
+    assert!(text.contains(text::agent::TODO_CLEARED), "{text}");
     assert!(
-        rows(&call, 30, true) > 2,
-        "展开态恢复完整折行：{}",
-        flat(&call, 30, true)
-    );
-}
-
-#[test]
-fn short_incomplete_plan_is_not_expandable_but_completed_is() {
-    let short = plan(
-        vec![
-            ("one", PlanStepView::Pending),
-            ("two", PlanStepView::InProgress),
-        ],
-        None,
-    );
-    let view = match short.detail.as_deref() {
-        Some(ToolDetailView::Plan(view)) => view,
-        _ => panic!("expected plan view"),
-    };
-    assert!(!has_more(view, 60), "短未完成计划无需展开");
-    assert!(!super::super::has_expandable_content(&short, 60));
-    let step_rows = rows(&short, 60, false);
-    assert!(
-        super::super::card_regions(&short, 60, super::super::Folds::default(), step_rows)
-            .is_empty(),
-        "不可展开时不得登记点击面"
-    );
-
-    let done = plan(vec![("one", PlanStepView::Completed)], None);
-    assert!(super::super::has_expandable_content(&done, 60));
-    let step_rows = rows(&done, 60, false);
-    assert_eq!(
-        super::super::card_regions(&done, 60, super::super::Folds::default(), step_rows).len(),
-        1,
-        "全完成折叠后点击可展开"
+        super::super::card_regions(&call, 60, super::super::Folds::default(), 2).is_empty(),
+        "清空态不得登记点击面"
     );
 }

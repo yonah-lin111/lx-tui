@@ -157,6 +157,18 @@ fn foreign_or_broken_result_json_yields_no_view() {
 }
 
 #[test]
+fn legacy_update_plan_result_json_still_builds_plan_view() {
+    let legacy = r#"{"tool":"update_todo","explanation":null,"revision":2,"plan":[{"step":"old","status":"in_progress"}]}"#;
+    let view = ToolDetailView::from_result_json(Some(legacy)).expect("legacy plan view");
+    let ToolDetailView::Plan(plan) = view else {
+        panic!("expected plan view");
+    };
+    assert_eq!(plan.revision, 2);
+    assert_eq!(plan.steps[0].0, "old");
+    assert_eq!(plan.steps[0].1, PlanStepView::InProgress);
+}
+
+#[test]
 fn preview_shows_the_last_lines_only() {
     let output: String = (1..=20).map(|index| format!("line {index}\n")).collect();
     let preview = preview_lines(&output);

@@ -180,7 +180,7 @@ pub fn item_details_for_start(call: &ReadyToolCall) -> ThreadItemDetails {
             query: web_queries(&arguments).join(", "),
             status: ItemStatus::InProgress,
         },
-        "update_plan" => ThreadItemDetails::TodoList {
+        name if crate::chat::plan::is_todo_tool_name(name) => ThreadItemDetails::TodoList {
             items: plan_items(&arguments),
         },
         name if is_collab_tool(name) => {
@@ -271,7 +271,7 @@ pub fn item_details_for_finish(call: &ReadyToolCall, outcome: &ToolOutcome) -> T
                 status,
             }
         }
-        "update_plan" => ThreadItemDetails::TodoList {
+        name if crate::chat::plan::is_todo_tool_name(name) => ThreadItemDetails::TodoList {
             items: result
                 .and_then(|result| match result {
                     ToolExecutionResult::Plan(snapshot) => Some(
@@ -384,7 +384,9 @@ pub fn format_tool_header(call: &ReadyToolCall) -> String {
             None => "write_stdin".to_string(),
         },
         "web_search" => format!("web_search \"{}\"", web_queries(&arguments).join(", ")),
-        "update_plan" => format!("update_plan ({} steps)", plan_items(&arguments).len()),
+        name if crate::chat::plan::is_todo_tool_name(name) => {
+            format!("{name} ({} steps)", plan_items(&arguments).len())
+        }
         name if is_collab_tool(name) => {
             let identity = collab_start_identity(name, &arguments);
             if identity.role.is_some() || identity.title.is_some() {
