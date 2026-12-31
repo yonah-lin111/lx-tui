@@ -44,8 +44,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// 当前 Schema 版本；v59 为 `agent_tool_call` 新增 `context_trim_anchor_json`、为 `agent_message` 新增 `context_input_estimate_json`。
-pub const SCHEMA_VERSION: i64 = 59;
+/// 当前 Schema 版本；v60 为 `agent_session` 新增 `plan_doc_review_started` 显式持久化本段 Plan 文档审批状态。
+pub const SCHEMA_VERSION: i64 = 60;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]

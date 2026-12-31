@@ -237,7 +237,13 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 return false;
             };
             target.lx.chat.committing_spans.clear();
+            let was_unbound = target.lx.chat.session_id.is_none();
             target.lx.chat.session_id = Some(session_id.clone());
+            if was_unbound {
+                // 首次绑定新建会话时对齐 DB 初始 epoch=0，防止发首轮前的本地模式切换
+                // 令本地 epoch 超过 Daemon 权威 epoch 从而误丢 `WorkModeUpdated`。
+                target.lx.work_mode_epoch = 0;
+            }
             target.lx.chat.pending_lazy_load = false;
             if let Some(candidate) = target.lx.chat.direct_turn_candidate.as_mut()
                 && candidate.local_generation == local_generation
@@ -1517,6 +1523,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             bound_docs,
             pending_build_review,
             open_review_panel,
+            authoritative,
         } => {
             let mut changed = false;
             let bound_panes = panes_bound_to_session(state, &session_id);
@@ -1527,34 +1534,81 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 bound_panes.first().copied()
             };
             let mut toasted = false;
+            let mut needs_sync = false;
             for pane in bound_panes {
-                let (stale, prev_epoch, loading) = state
+                let (stale, prev_epoch, prev_mode, loading) = state
                     .pane_anywhere(pane)
                     .map(|t| {
                         (
                             work_mode_epoch < t.lx.work_mode_epoch,
                             t.lx.work_mode_epoch,
+                            t.lx.work_mode,
                             t.lx.chat.loading_session,
                         )
                     })
-                    .unwrap_or((true, 0, true));
+                    .unwrap_or((true, 0, crate::chat::work_mode::WorkMode::Build, true));
                 if stale {
                     continue;
                 }
+                // 同 epoch 但模式冲突时，非权威广播不按到达顺序盲目覆盖：触发权威 DB 重读；
+                // 收到 Daemon 经 SQLite 读取回发的 `authoritative = true` 回执时直接收敛，避免无限回环。
+                if work_mode_epoch == prev_epoch
+                    && prev_mode != work_mode
+                    && !loading
+                    && !authoritative
+                {
+                    needs_sync = true;
+                    continue;
+                }
                 let mut mode_changed = false;
+                let mut should_open_panel = false;
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     mode_changed = target.lx.work_mode != work_mode;
                     target.lx.work_mode = work_mode;
                     target.lx.work_mode_epoch = work_mode_epoch;
                     target.lx.plan_bound_docs = bound_docs.clone();
                     target.lx.pending_build_review = pending_build_review.clone();
-                    if pending_build_review.is_none()
-                        && matches!(
-                            target.lx.slash,
-                            Some(crate::app::state::SlashPanel::BuildReview(_))
-                        )
+                    if work_mode == crate::chat::work_mode::WorkMode::Build {
+                        target.lx.plan_doc_review_started = false;
+                        target.lx.pending_build_panel_open_id = None;
+                        if let Some(pending) = target.lx.pending_build_after_compact.take() {
+                            pending.restore_draft_if_unchanged(&mut target.lx);
+                        }
+                        target.lx.superseded_build_review_title = None;
+                    } else if pending_build_review.as_ref().is_some_and(|r| {
+                        matches!(r.body, crate::chat::work_mode::ReviewBody::Documents { .. })
+                    }) {
+                        target.lx.plan_doc_review_started = true;
+                    } else if mode_changed && work_mode_epoch > prev_epoch {
+                        target.lx.plan_doc_review_started = false;
+                    }
+                    if let Some(crate::app::state::SlashPanel::BuildReview(panel)) =
+                        target.lx.slash.as_ref()
                     {
-                        target.lx.slash = None;
+                        let close_panel = work_mode != crate::chat::work_mode::WorkMode::Plan
+                            || (pending_build_review.is_none()
+                                && (panel.request.is_some() || work_mode_epoch > prev_epoch))
+                            || matches!(
+                                (panel.request.as_ref(), pending_build_review.as_ref()),
+                                (Some(old), Some(new)) if old.request_id != new.request_id
+                            );
+                        if close_panel {
+                            target.lx.slash = None;
+                        }
+                    }
+                    let already_open_same_req = matches!(
+                        target.lx.slash.as_ref(),
+                        Some(crate::app::state::SlashPanel::BuildReview(panel))
+                            if panel.request.as_ref().map(|r| r.request_id.as_str())
+                                == pending_build_review.as_ref().map(|r| r.request_id.as_str())
+                    );
+                    if open_review_panel
+                        && !already_open_same_req
+                        && let Some(req) = pending_build_review.as_ref()
+                        && target.lx.dismissed_build_review_id.as_deref()
+                            != Some(req.request_id.as_str())
+                    {
+                        should_open_panel = true;
                     }
                 }
                 // 仅在 epoch 严格递增、窗格已水合且模式真实变化时，对单一目标窗格提示一次。
@@ -1579,10 +1633,16 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     );
                     toasted = true;
                 }
-                if open_review_panel && let Some(req) = pending_build_review.as_ref() {
+                if should_open_panel && let Some(req) = pending_build_review.as_ref() {
                     super::work_mode::open_build_review_panel(state, pane, req.clone());
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
+                changed = true;
+            }
+            if needs_sync {
+                state
+                    .effects
+                    .push(Effect::NotifyDaemonWorkModeSync { session_id });
                 changed = true;
             }
             changed

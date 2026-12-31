@@ -439,7 +439,8 @@ impl WorkModeToolDetailView {
                 .map(str::to_string)
         };
         match tool {
-            crate::chat::work_mode::ENTER_PLAN_TOOL => {
+            crate::chat::work_mode::ENTER_PLAN_TOOL
+            | crate::chat::work_mode::BIND_PLAN_DOCS_TOOL => {
                 // 仅当结果 JSON 包含结构化字段时解码；旧历史仅有 `summary` 时返回 None，
                 // 让渲染器从 `arguments_json` 抽取 `bound_docs`/`reason` 兜底。
                 if value.get("bound_docs").is_none() && value.get("reason").is_none() {
@@ -776,6 +777,7 @@ impl ToolDetailView {
             )?)),
             "change_directory" => Some(Self::Cwd(CwdToolDetailView::from_value(&value)?)),
             crate::chat::work_mode::ENTER_PLAN_TOOL
+            | crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
             | crate::chat::work_mode::REQUEST_BUILD_TOOL => {
                 Some(Self::WorkMode(WorkModeToolDetailView::from_value(&value)?))
             }

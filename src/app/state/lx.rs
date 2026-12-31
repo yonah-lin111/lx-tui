@@ -321,6 +321,12 @@ pub struct Lx {
     pub plan_bound_docs: Vec<String>,
     /// 当前会话尚未消费的待审实施提案（关闭面板时保留，`/build` 可重开）。
     pub pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+    /// 本段 Plan 是否已正式提交过文档审批（与 DB `agent_session.plan_doc_review_started` 同步的展示缓存，权威裁决仍在 DB）。
+    pub plan_doc_review_started: bool,
+    /// 打开 Build 面板请求的单调序号（用于使取消/换会话前的旧 DB 回执失效）。
+    pub build_panel_open_seq: u64,
+    /// 当前仍在等待权威 DB 回执的 Build 面板打开标识。
+    pub pending_build_panel_open_id: Option<u64>,
     /// 用户通过 `Esc` / `Stay in plan` 主动关闭过的提案 ID，防止 SSE 重连重复弹出同一面板。
     pub dismissed_build_review_id: Option<String>,
     /// 待审提案因用户在 Plan 模式继续发消息而自动作废时暂存的标题（单次消费，注入 `<turn_context>`）。
@@ -507,6 +513,9 @@ impl Lx {
             work_mode_epoch: 0,
             plan_bound_docs: Vec::new(),
             pending_build_review: None,
+            plan_doc_review_started: false,
+            build_panel_open_seq: 0,
+            pending_build_panel_open_id: None,
             dismissed_build_review_id: None,
             superseded_build_review_title: None,
             pending_build_after_compact: None,

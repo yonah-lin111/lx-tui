@@ -30,11 +30,13 @@ pub enum ChangeDirectoryTrigger {
 pub enum ChangeDirectoryHostOutcome {
     /// 目标与当前目录相同（无操作）。
     Unchanged { directory: PathBuf },
-    /// 已校验/批准并落库，携带本轮新 `SandboxPlan` 供立即热替换。
+    /// 已校验/批准并落库，携带本轮新 `SandboxPlan` 与可选的 Plan 模式刷新快照供立即热替换。
     Moved {
         from: PathBuf,
         to: PathBuf,
         sandbox_plan: crate::chat::sandbox::SandboxPlan,
+        /// 目录切换若同事务更新了 Plan 模式 epoch / 绑定文档，供同轮 `ModelContext` 立即同步。
+        work_mode_sync: Option<(crate::chat::work_mode::ModeSnapshot, Vec<String>)>,
     },
     /// 工具业务级失败（路径不存在、非目录、用户拒绝审批、非交互拒绝等）。
     Rejected(ToolFailure),
@@ -89,9 +91,13 @@ where
             from,
             to,
             sandbox_plan,
+            work_mode_sync,
         }) => {
             context.set_cwd(to.clone());
             executor.update_sandbox_plan(sandbox_plan);
+            if let Some((snap, bound_docs)) = work_mode_sync {
+                context.sync_work_mode(snap.mode, snap.epoch, bound_docs);
+            }
             ChangeDirectoryStep::Completed(ToolExecutionResult::ChangeDirectory {
                 from,
                 to,
@@ -264,6 +270,7 @@ where
             from,
             to,
             sandbox_plan,
+            work_mode_sync,
         }) => {
             let cd_result = ToolExecutionResult::ChangeDirectory {
                 from: from.clone(),
@@ -285,6 +292,9 @@ where
             }
             context.set_cwd(to.clone());
             executor.update_sandbox_plan(sandbox_plan);
+            if let Some((snap, bound_docs)) = work_mode_sync {
+                context.sync_work_mode(snap.mode, snap.epoch, bound_docs);
+            }
             let Some(relocated) =
                 relocate_write_or_edit_arguments(&call.name, &call.arguments_json, &old_cwd, &to)
             else {

@@ -172,27 +172,39 @@ impl Database {
             .workspace_external_id(workspace)?
             .ok_or(DbError::WorkspaceMissing)?;
         let transaction = self.write_transaction()?;
-        let owned: Option<i64> = transaction
+        let owned: Option<(i64, String, Option<String>)> = transaction
             .query_row(
-                "SELECT id FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                "SELECT id, work_mode, cwd FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
                 params![commit.session_id, workspace_external],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        if owned.is_none() {
+        let Some((_id, work_mode, current_db_cwd)) = owned else {
             return Err(DbError::SessionMissing);
-        }
+        };
         transaction.execute(
             "UPDATE agent_session SET cwd = ?1 WHERE external_id = ?2 AND workspace_id = ?3",
             params![commit.to_cwd, commit.session_id, workspace_external],
         )?;
         let changed = commit.from_cwd != commit.to_cwd;
-        if changed {
-            // 切换会话工作目录后，旧目录下绑定的待审提案失效（design §4.2）。
+        // 仅当会话实际活动工作目录（DB `cwd`）真实变化时，才触发 Plan 待审失效与绑定清空；
+        // 用户手动 `/cd` 对齐 mention root 但活动 cwd 本已等于目标路径时不误伤绑定文档。
+        let active_cwd_changed = current_db_cwd
+            .as_deref()
+            .map_or(changed, |cur| cur != commit.to_cwd);
+        if active_cwd_changed && work_mode == "plan" {
+            // Plan 模式下切换真实工作目录：同事务失效旧待审提案、清空旧根相对路径绑定、
+            // 推进一次 epoch，并保留原 `plan_doc_review_started`（design §4.6）。
             transaction.execute(
                 "UPDATE agent_build_review SET status = 'stale', resolved_at_ms = ?1 \
                  WHERE session_id = ?2 AND status = 'pending'",
                 params![now_ms(), commit.session_id],
+            )?;
+            transaction.execute(
+                "UPDATE agent_session \
+                 SET work_mode_epoch = work_mode_epoch + 1, plan_bound_docs_json = NULL \
+                 WHERE external_id = ?1 AND workspace_id = ?2",
+                params![commit.session_id, workspace_external],
             )?;
         }
         let message_count: i64 = transaction.query_row(

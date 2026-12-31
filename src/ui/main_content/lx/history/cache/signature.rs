@@ -239,6 +239,17 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
                     .detail_is_expanded(&message.id, "context_injection"),
             ));
         }
+        // Build approved 卡片折叠/展开位（防同一 PaneCache 命中旧列表快照导致折叠切换不重排）。
+        if message.is_build_approved() {
+            hash.write_u8(1);
+            hash.write_u8(u8::from(
+                source
+                    .chat
+                    .detail_is_expanded(&message.id, "build_approved"),
+            ));
+        } else {
+            hash.write_u8(0);
+        }
     }
     for notice in source.notices {
         hash.write_str(&notice.id);

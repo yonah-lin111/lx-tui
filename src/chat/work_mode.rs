@@ -16,6 +16,8 @@ use sha2::{Digest, Sha256};
 
 /// 模型工具名：主动进入 Plan 模式。
 pub const ENTER_PLAN_TOOL: &str = "enter_plan";
+/// 模型工具名：在 Plan 模式下绑定/追加可写计划文档。
+pub const BIND_PLAN_DOCS_TOOL: &str = "bind_plan_docs";
 /// 模型工具名：在 Plan 模式下提交提案/计划文档以申请用户批准进入 Build。
 pub const REQUEST_BUILD_TOOL: &str = "request_build";
 
@@ -280,6 +282,31 @@ pub fn parse_enter_plan_args(raw: &str) -> Result<EnterPlanArgs, String> {
     Ok(EnterPlanArgs { reason, bound_docs })
 }
 
+/// 解析 `bind_plan_docs` 参数（严格白名单：仅接受非空 `files`）。
+pub fn parse_bind_plan_docs_args(raw: &str) -> Result<EnterPlanArgs, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid bind_plan_docs arguments: {e}"))?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "bind_plan_docs arguments must be a JSON object".to_string())?;
+    for key in obj.keys() {
+        if key != "files" {
+            return Err(format!("unknown bind_plan_docs field: {key}"));
+        }
+    }
+    let bound_docs = parse_doc_list(obj.get("files"), "files")?;
+    if bound_docs.is_empty() {
+        return Err(
+            "bind_plan_docs requires at least one workspace-relative .md/.txt file path."
+                .to_string(),
+        );
+    }
+    Ok(EnterPlanArgs {
+        reason: None,
+        bound_docs,
+    })
+}
+
 /// 解析 `request_build` 参数（严格白名单，绝不接受 `approved` 字段）。
 pub fn parse_request_build_args(raw: &str) -> Result<RequestBuildArgs, String> {
     let val: serde_json::Value =
@@ -460,36 +487,99 @@ pub fn is_path_allowed_in_plan(root: &Path, target: &Path, bound_docs: &[String]
     bound_docs.iter().any(|allowed| allowed == &rel_str)
 }
 
-/// 核验绑定文档列表均存在于工作区根内、非软链接、且正文非空；返回带 SHA-256 的只读快照。
-pub fn verify_bound_documents(
+/// 绑定计划文档核验错误分类：区分“已确认文件失效”与“暂时性环境/权限读取故障”。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifyBoundDocsError {
+    /// 已确认的文件变更/缺失/空白/软链/越界/非法 UTF-8/路径非法：可据此将匹配旧单标为 stale。
+    DocumentInvalid(String),
+    /// 工作区暂不可用、权限不足或其他暂时性 IO 错误：阻止执行并允许重试，绝不误清待审单。
+    Unavailable(String),
+}
+
+impl VerifyBoundDocsError {
+    pub fn into_message(self) -> String {
+        match self {
+            Self::DocumentInvalid(msg) | Self::Unavailable(msg) => msg,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::DocumentInvalid(msg) | Self::Unavailable(msg) => msg.as_str(),
+        }
+    }
+}
+
+/// 核验绑定文档列表均存在于工作区根内、非软链接、且正文非空；区分已确认失效与暂时性读取故障。
+pub fn verify_bound_documents_detailed(
     root: &Path,
     relative_paths: &[String],
-) -> Result<Vec<ReviewedFile>, String> {
+) -> Result<Vec<ReviewedFile>, VerifyBoundDocsError> {
     if relative_paths.is_empty() {
-        return Err("no bound plan documents to verify".to_string());
+        return Err(VerifyBoundDocsError::DocumentInvalid(
+            "no bound plan documents to verify".to_string(),
+        ));
     }
-    let canon_root =
-        std::fs::canonicalize(root).map_err(|e| format!("workspace root unavailable: {e}"))?;
+    let canon_root = std::fs::canonicalize(root).map_err(|e| {
+        VerifyBoundDocsError::Unavailable(format!("workspace root unavailable: {e}"))
+    })?;
     let mut out = Vec::with_capacity(relative_paths.len());
     for raw in relative_paths {
-        let norm = normalize_plan_doc_relative(raw)?;
+        let norm =
+            normalize_plan_doc_relative(raw).map_err(VerifyBoundDocsError::DocumentInvalid)?;
         let full = root.join(&norm);
-        let meta = std::fs::symlink_metadata(&full)
-            .map_err(|_| format!("required plan document is missing: {norm}"))?;
+        let meta = std::fs::symlink_metadata(&full).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                VerifyBoundDocsError::DocumentInvalid(format!(
+                    "required plan document is missing: {norm}"
+                ))
+            } else {
+                VerifyBoundDocsError::Unavailable(format!(
+                    "failed to stat plan document '{norm}': {e}"
+                ))
+            }
+        })?;
         if meta.file_type().is_symlink() || !meta.is_file() {
-            return Err(format!("plan document must be a regular file: {norm}"));
+            return Err(VerifyBoundDocsError::DocumentInvalid(format!(
+                "plan document must be a regular file: {norm}"
+            )));
         }
-        let canon = std::fs::canonicalize(&full)
-            .map_err(|e| format!("failed to resolve plan document '{norm}': {e}"))?;
+        let canon = std::fs::canonicalize(&full).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                VerifyBoundDocsError::DocumentInvalid(format!(
+                    "required plan document is missing: {norm}"
+                ))
+            } else {
+                VerifyBoundDocsError::Unavailable(format!(
+                    "failed to resolve plan document '{norm}': {e}"
+                ))
+            }
+        })?;
         if !canon.starts_with(&canon_root) {
-            return Err(format!("plan document escapes workspace root: {norm}"));
+            return Err(VerifyBoundDocsError::DocumentInvalid(format!(
+                "plan document escapes workspace root: {norm}"
+            )));
         }
-        let bytes = std::fs::read(&canon)
-            .map_err(|e| format!("failed to read plan document '{norm}': {e}"))?;
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| format!("plan document is not valid UTF-8: {norm}"))?;
+        let bytes = std::fs::read(&canon).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                VerifyBoundDocsError::DocumentInvalid(format!(
+                    "required plan document is missing: {norm}"
+                ))
+            } else {
+                VerifyBoundDocsError::Unavailable(format!(
+                    "failed to read plan document '{norm}': {e}"
+                ))
+            }
+        })?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            VerifyBoundDocsError::DocumentInvalid(format!(
+                "plan document is not valid UTF-8: {norm}"
+            ))
+        })?;
         if text.trim().is_empty() {
-            return Err(format!("plan document is empty: {norm}"));
+            return Err(VerifyBoundDocsError::DocumentInvalid(format!(
+                "plan document is empty: {norm}"
+            )));
         }
         let sha256 = sha256_hex(&bytes);
         out.push(ReviewedFile {
@@ -499,6 +589,15 @@ pub fn verify_bound_documents(
         });
     }
     Ok(out)
+}
+
+/// 核验绑定文档列表均存在于工作区根内、非软链接、且正文非空；返回带 SHA-256 的只读快照。
+pub fn verify_bound_documents(
+    root: &Path,
+    relative_paths: &[String],
+) -> Result<Vec<ReviewedFile>, String> {
+    verify_bound_documents_detailed(root, relative_paths)
+        .map_err(VerifyBoundDocsError::into_message)
 }
 
 /// 合并已有与新增的 Plan 绑定文档列表（去重保序并校验数量上限）。
@@ -534,7 +633,7 @@ pub fn render_plan_mode_context_with_tools(
     let docs_block = if bound_docs.is_empty() {
         "Bound writable plan documents: none.\n\
          - File write tools (`write`/`edit`/`apply_patch`) are blocked at runtime while no plan documents are bound.\n\
-         - If you need to write a plan to workspace `.md`/`.txt` file(s) (for example `docs/feature/<topic>/design.md`), call `enter_plan` with `bound_docs` alone in its own step to bind them and unlock write access to those exact files.\n\
+         - If you need to write a plan to workspace `.md`/`.txt` file(s) (for example `docs/feature/<topic>/design.md`), call `bind_plan_docs(files=[...])` alone in its own step to bind them and unlock write access to those exact files.\n\
          - If no plan file is needed, submit your complete plan directly via `request_build(title, proposal)`."
             .to_string()
     } else {
@@ -546,7 +645,7 @@ pub fn render_plan_mode_context_with_tools(
         format!(
             "Bound writable plan documents (the ONLY files you may write or edit in Plan mode):\n\
              {list}\n\
-             - To bind additional workspace-relative `.md`/`.txt` plan files, call `enter_plan` with `bound_docs` alone in its own step."
+             - To bind additional workspace-relative `.md`/`.txt` plan files, call `bind_plan_docs(files=[...])` alone in its own step."
         )
     };
     let inspect_summary = if plan_config.is_builtin_enabled("inspect_command")
@@ -602,18 +701,99 @@ pub fn render_plan_mode_context_with_tools(
     } else {
         ""
     };
+    let spawn_allowed = plan_config.is_builtin_enabled("spawn_agent");
+    let subagent_allowed_note = if spawn_allowed {
+        ", read-only `explorer` subagents"
+    } else {
+        ""
+    };
+    let subagent_spawn_line = if spawn_allowed {
+        "\nFor new research, spawn only a read-only explorer."
+    } else {
+        ""
+    };
     format!(
         "<plan_mode>\n\
          Plan mode is active. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents. Plan mode disables `exec_command` and `write_stdin`, even for read-only commands.\n\
+         User messages do not authorize Build. Plan the work even when asked to execute it.\n\
+         Only the host can switch modes after an explicit selection in the Build panel.\n\
+         Discuss submitted documents without resubmitting an unchanged version.\n\
+         After revising the documents, request a new review when the plan is ready.\n\
+         Do not resume or send input to existing subagents in Plan mode.\n\
+         Use available reports to answer questions about earlier work.{subagent_spawn_line}\n\
          Note: `update_plan` is a Build-mode task execution checklist and is disabled in Plan mode; author plans in bound `.md`/`.txt` documents or pass a proposal to `request_build`.\n\
-         Allowed actions: read-only inspection (`read`, `search`, `glob`{inspect_note}, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`, read-only `explorer` subagents), clarifying user questions (`ask`){cwd_note}, binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
+         Allowed actions: read-only inspection (`read`, `search`, `glob`{inspect_note}, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`{subagent_allowed_note}), clarifying user questions (`ask`){cwd_note}, binding plan documents (`bind_plan_docs`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
          {inspect_summary}\n\
          {mcp_summary}\n\
          {docs_block}\n\
          Workflow:\n\
          1. Explore the codebase inside Plan mode before designing; use `ask` only when genuine requirements or approach choices need user input.\n\
-         2. Bind plan documents via `enter_plan(bound_docs=[...])` if writing `.md`/`.txt` files, then write/update them (or prepare a concise proposal).\n\
-         3. Once your Q&A discussion converges on an actionable implementation plan (or bound plan docs are ready), proactively call `request_build` and end your turn to open the host approval/build options panel. Never ask in plain text \"ready to implement?\" or use `ask` for plan approval — use `ask` only while genuine ambiguities remain, and `request_build` once ready for Build sign-off.\n\
+         2. Bind plan documents via `bind_plan_docs(files=[...])` if writing `.md`/`.txt` files, then write/update them (or prepare a concise proposal).\n\
+         3. First submission: when the plan is ready for sign-off, call `request_build` and end your turn (never ask in plain text \"ready to implement?\" or use `ask` for approval).\n\
+         4. Discussing already-submitted documents: answer questions directly in Plan mode without calling `request_build` again if the documents have not changed.\n\
+         5. After revising documents: once edits are complete and ready, call `request_build` to submit the updated version.\n\
+         </plan_mode>"
+    )
+}
+
+/// 生成注入无头 `exec` 模式 `<runtime_context>` 的裁剪版 Plan 英文规则：
+/// 保留权限、文档、子代理禁续用与只读调查边界，不引导调用无头 `ExecMain` 缺失的交互工具（`ask` / `enter_plan` / `request_build`）。
+pub fn render_exec_plan_mode_context_with_tools(
+    bound_docs: &[String],
+    plan_config: &crate::config::plan_mode::PlanModeConfig,
+    mcp_snapshot: &crate::mcp::McpToolSnapshot,
+) -> String {
+    let docs_block = if bound_docs.is_empty() {
+        "Bound writable plan documents: none. File write tools (`write`/`edit`/`apply_patch`) are blocked at runtime."
+            .to_string()
+    } else {
+        let list = bound_docs
+            .iter()
+            .map(|doc| format!("  - `{doc}`"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Bound writable plan documents (the ONLY files you may write or edit in Plan mode):\n{list}"
+        )
+    };
+    let inspect_allowed = plan_config.is_builtin_enabled("inspect_command")
+        && !plan_config.inspect_programs.is_empty();
+    let inspect_note = if inspect_allowed {
+        ", `inspect_command`"
+    } else {
+        ""
+    };
+    let spawn_allowed = plan_config.is_builtin_enabled("spawn_agent");
+    let subagent_spawn_line = if spawn_allowed {
+        "\nFor new research, spawn only a read-only explorer."
+    } else {
+        ""
+    };
+    let allowed_mcp: Vec<&str> = mcp_snapshot
+        .tools()
+        .iter()
+        .filter(|tool| crate::chat::tools::is_mcp_tool_allowed_in_plan(tool, plan_config))
+        .map(|tool| tool.qualified.as_str())
+        .collect();
+    let mcp_summary = if allowed_mcp.is_empty() {
+        "Available Plan-mode MCP tools: none currently connected.".to_string()
+    } else {
+        let shown: Vec<&str> = allowed_mcp.iter().copied().take(24).collect();
+        format!(
+            "Available Plan-mode MCP tools ({}): {}.",
+            allowed_mcp.len(),
+            shown.join(", ")
+        )
+    };
+    format!(
+        "<plan_mode>\n\
+         Plan mode is active in headless exec. Do NOT modify source code, run non-readonly shell commands, or spawn writable subagents. `exec_command`, `write_stdin`, and `update_plan` are disabled in Plan mode.\n\
+         User messages do not authorize Build. Headless exec cannot switch modes or open an interactive approval panel; if Build approval is needed, explain in plain text that the user should approve in an interactive session.\n\
+         Do not resume or send input to existing subagents in Plan mode.\n\
+         Use available reports to answer questions about earlier work.{subagent_spawn_line}\n\
+         Allowed read-only tools: `read`, `search`, `glob`{inspect_note}, `web_search`.\n\
+         {mcp_summary}\n\
+         {docs_block}\n\
          </plan_mode>"
     )
 }
@@ -671,10 +851,105 @@ pub struct BuildApprovedPromptInfo {
     pub prompt_body: String,
 }
 
-/// 判断一段消息正文是否为系统生成的 Build 批准执行注入块。
+/// 面向 UI / 复制 / 置顶 / 撤销回填的单点 Build 交接展示投影（不修改原始模型交接与 DB 文本）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildApprovedDisplay {
+    pub info: BuildApprovedPromptInfo,
+    /// 真实用户附言（保留粘贴芯片原标记与换行）；无附言或存在不可判定分隔符歧义时为 `None`。
+    pub user_note: Option<String>,
+    /// 去掉已独立展示附言段后的卡片正文（歧义降级时保留去外层标签的完整正文）。
+    pub card_body: String,
+}
+
+impl BuildApprovedDisplay {
+    /// 返回上方用户正文块/复制/置顶使用的展示文本：有真实附言取原文，否则回退调用方传入的默认短句。
+    pub fn display_note_or_default<'a>(&'a self, default_note: &'a str) -> &'a str {
+        self.user_note.as_deref().unwrap_or(default_note)
+    }
+}
+
+const ADDITIONAL_USER_INSTRUCTIONS_SEP: &str = "\n\nAdditional user instructions:\n";
+
+fn has_valid_build_approved_open_tag(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix(BUILD_APPROVED_OPEN_TAG) else {
+        return false;
+    };
+    matches!(
+        rest.as_bytes().first(),
+        Some(b'>' | b' ' | b'\t' | b'\n' | b'\r')
+    )
+}
+
+fn has_known_build_approved_lead_in(inner: &str) -> bool {
+    inner.starts_with("Approved after compacting context.")
+        || inner.starts_with("Approved. Proceed with implementing")
+        || inner.starts_with("Switched to Build mode after compacting")
+        || inner.starts_with("Switched to Build mode from the Plan discussion.")
+}
+
+/// 判断一段消息正文是否为系统生成的 Build 批准执行注入块（校验合法标签边界与已知开场语）。
 pub fn is_build_approved_prompt(raw: &str) -> bool {
     let trimmed = raw.trim();
-    trimmed.starts_with(BUILD_APPROVED_OPEN_TAG) && trimmed.ends_with(BUILD_APPROVED_CLOSE_TAG)
+    if !has_valid_build_approved_open_tag(trimmed) || !trimmed.ends_with(BUILD_APPROVED_CLOSE_TAG) {
+        return false;
+    }
+    let Some(open_end) = trimmed.find('>') else {
+        return false;
+    };
+    let Some(inner_end) = trimmed.len().checked_sub(BUILD_APPROVED_CLOSE_TAG.len()) else {
+        return false;
+    };
+    if open_end + 1 > inner_end {
+        return false;
+    }
+    let inner = trimmed[open_end + 1..inner_end].trim();
+    has_known_build_approved_lead_in(inner)
+}
+
+/// 单点拆出 Build 交接消息的展示结构：区分真实附言（`Option`）与去附言后的卡片正文。
+///
+/// 歧义降级规则（design §6.4）：
+/// - 文档与上下文交接结构固定，首处分隔符之后均归属真实附言（允许附言内再含同名小标题）；
+/// - 内联 `Reviewed plan proposal:` 若出现多处候选分隔符无法可靠归属，保留完整正文在卡片内、
+///   `user_note = None`（气泡显示默认动作，撤销不回填方案正文）。
+pub fn project_build_approved_display(raw: &str) -> Option<BuildApprovedDisplay> {
+    let mut info = parse_build_approved_prompt(raw)?;
+    let inner = info.prompt_body.as_str();
+    let matches: Vec<usize> = inner
+        .match_indices(ADDITIONAL_USER_INSTRUCTIONS_SEP)
+        .map(|(idx, _)| idx)
+        .collect();
+    // 仅检查首处分隔符之前的交接正文，避免文档交接的用户附言中包含同名文本被误判为内联提案歧义。
+    let body_before_first_sep = matches.first().map_or(inner, |&first| &inner[..first]);
+    let is_inline_proposal = body_before_first_sep.contains("\nReviewed plan proposal:\n");
+    let (user_note, card_body) = match matches.as_slice() {
+        [] => (None, inner.to_string()),
+        [idx] => {
+            let note = inner[*idx + ADDITIONAL_USER_INSTRUCTIONS_SEP.len()..].trim();
+            let body = inner[..*idx].trim_end().to_string();
+            if note.is_empty() {
+                (None, body)
+            } else {
+                (Some(note.to_string()), body)
+            }
+        }
+        [first, ..] if !is_inline_proposal => {
+            let note = inner[*first + ADDITIONAL_USER_INSTRUCTIONS_SEP.len()..].trim();
+            let body = inner[..*first].trim_end().to_string();
+            if note.is_empty() {
+                (None, body)
+            } else {
+                (Some(note.to_string()), body)
+            }
+        }
+        _ => (None, inner.to_string()),
+    };
+    info.user_note = user_note.clone();
+    Some(BuildApprovedDisplay {
+        info,
+        user_note,
+        card_body,
+    })
 }
 
 /// 解析 `<build_approved ...>...</build_approved>` 块的结构化元信息与纯指令正文。

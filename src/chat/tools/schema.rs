@@ -23,7 +23,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 24] = [
+static TOOLS: [ToolSpec; 25] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file (`{line}: {text}` + `file_version`), view an image, or list a directory. \
@@ -109,18 +109,23 @@ static TOOLS: [ToolSpec; 24] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
     ToolSpec::new(
         crate::chat::work_mode::ENTER_PLAN_TOOL,
-        "Enter read-only Plan mode as your VERY FIRST tool call when asked to design, write design/task docs, or review/approve an implementation plan before coding (NOT `update_plan`). \
-         `bound_docs` may be omitted initially and updated later. Call alone in its own step.",
+        "Build mode only: enter read-only Plan mode as your VERY FIRST tool call when asked to design, write design/task docs, or review/approve an implementation plan before coding (NOT `update_plan`). \
+         Optionally pass `bound_docs` to bind `.md`/`.txt` plan files immediately.",
         enter_plan_parameters,
     ),
     ToolSpec::new(
+        crate::chat::work_mode::BIND_PLAN_DOCS_TOOL,
+        "Plan mode only: bind additional workspace-relative `.md`/`.txt` plan files to unlock write access to those exact files during planning. Call alone in its own step before writing.",
+        bind_plan_docs_parameters,
+    ),
+    ToolSpec::new(
         crate::chat::work_mode::REQUEST_BUILD_TOOL,
-        "Plan mode only: submit the completed plan or bound plan docs for explicit user approval to switch to Build mode, then end your turn.",
+        "Plan mode only: submit a ready plan or bound plan docs for explicit user approval in the Build panel, then end your turn. Do not resubmit unchanged documents during follow-up discussion; call again only after revising documents.",
         request_build_parameters,
     ),
 ];
 
-/// 全部可用工具规格（固定二十四项：22 项原生工具 + `hybrid_agent` + `ask_async`）。
+/// 全部可用工具规格（固定二十五项：23 项原生工具 + `hybrid_agent` + `ask_async`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
@@ -503,7 +508,10 @@ pub fn filter_tools_for_work_mode_with_config(
 ) -> Vec<super::types::ToolDecl> {
     match mode {
         crate::chat::work_mode::WorkMode::Build => {
-            decls.retain(|d| d.name != crate::chat::work_mode::REQUEST_BUILD_TOOL);
+            decls.retain(|d| {
+                d.name != crate::chat::work_mode::REQUEST_BUILD_TOOL
+                    && d.name != crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
+            });
             decls
         }
         crate::chat::work_mode::WorkMode::Plan => {
@@ -514,7 +522,7 @@ pub fn filter_tools_for_work_mode_with_config(
             decls.retain(|d| {
                 let name = d.name.as_str();
                 if matches!(name, "read" | "search" | "glob")
-                    || name == crate::chat::work_mode::ENTER_PLAN_TOOL
+                    || name == crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
                     || name == crate::chat::work_mode::REQUEST_BUILD_TOOL
                 {
                     return true;
@@ -563,16 +571,17 @@ pub fn filter_tools_for_work_mode_with_config(
                     decl.parameters = inspect_command_parameters_for(&plan_config.inspect_programs);
                 }
             }
-            // 从 Build 轮中通过 `enter_plan` 切入 Plan 时，`request_build` 此前在 Build 装配阶段已被裁剪，
-            // 这里必须补回 `request_build` 声明，确保模型在同一轮内可以正常提交审批提案。
-            if !decls
-                .iter()
-                .any(|d| d.name == crate::chat::work_mode::REQUEST_BUILD_TOOL)
-                && let Some(spec) = available_tools()
-                    .iter()
-                    .find(|s| s.name == crate::chat::work_mode::REQUEST_BUILD_TOOL)
-            {
-                decls.push(super::types::ToolDecl::from(spec));
+            // 从 Build 轮中通过 `enter_plan` 切入 Plan 时，`bind_plan_docs` 与 `request_build`
+            // 此前在 Build 装配阶段已被裁剪，这里必须补回，确保模型在同一轮内可绑文档与提审。
+            for tool_name in [
+                crate::chat::work_mode::BIND_PLAN_DOCS_TOOL,
+                crate::chat::work_mode::REQUEST_BUILD_TOOL,
+            ] {
+                if !decls.iter().any(|d| d.name == tool_name)
+                    && let Some(spec) = available_tools().iter().find(|s| s.name == tool_name)
+                {
+                    decls.push(super::types::ToolDecl::from(spec));
+                }
             }
             decls
         }
@@ -665,6 +674,26 @@ fn enter_plan_parameters() -> Value {
             }
         },
         "required": [],
+        "additionalProperties": false
+    })
+}
+
+fn bind_plan_docs_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "files": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": crate::chat::work_mode::MAX_BOUND_PLAN_DOCS,
+                "items": {
+                    "type": "string",
+                    "maxLength": crate::chat::work_mode::MAX_BOUND_DOC_PATH_CHARS
+                },
+                "description": "Workspace-relative .md/.txt plan document paths to bind for writing in Plan mode (e.g. 'docs/feature/<slug>/design.md'); absolute paths and '..' are not allowed — call `change_directory` first if targeting an external directory."
+            }
+        },
+        "required": ["files"],
         "additionalProperties": false
     })
 }

@@ -528,7 +528,8 @@ fn system_event_selected(history: HistorySource<'_>, source: BlockSource) -> boo
             .messages
             .get(message_index)
             .is_some_and(|item| item.id == selected_id),
-        (RewindTargetKind::Turn, BlockSource::AsyncAnswer { message_index }) => history
+        (RewindTargetKind::Turn, BlockSource::AsyncAnswer { message_index })
+        | (RewindTargetKind::Turn, BlockSource::BuildApproved { message_index }) => history
             .messages
             .get(message_index)
             .is_some_and(|item| item.id == selected_id),

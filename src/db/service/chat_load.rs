@@ -266,11 +266,15 @@ impl Persistence {
                 target.lx.work_mode_epoch = work_mode_state.epoch;
                 target.lx.plan_bound_docs = work_mode_state.bound_docs;
                 target.lx.pending_build_review = work_mode_state.pending_review;
+                target.lx.plan_doc_review_started = work_mode_state.plan_doc_review_started;
+                target.lx.pending_build_panel_open_id = None;
                 target.lx.superseded_build_review_title = None;
             }
         } else if !is_reconcile && let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.work_mode = crate::chat::work_mode::WorkMode::Plan;
             target.lx.pending_build_review = None;
+            target.lx.plan_doc_review_started = false;
+            target.lx.pending_build_panel_open_id = None;
             target.lx.superseded_build_review_title = None;
         }
         // 恢复会话的沙箱覆盖（NULL = 跟随全局默认）。

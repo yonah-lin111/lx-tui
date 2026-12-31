@@ -187,6 +187,8 @@ pub enum Effect {
     StartChatStream {
         key: crate::app::state::lx::RequestKey,
         assistant_id: String,
+        /// 本轮是否新建了会话行：仅 `true` 时允许把默认 `build` 初始行持久化为窗格选中的 `Plan`。
+        is_new_session: bool,
     },
     /// 启动 AI Web 网页对话流（通过本机 ego-browser 驱动网页端并以行协议回投）。
     StartAiWebStream {
@@ -300,6 +302,29 @@ pub enum Effect {
         content_version: String,
         operation_id: String,
         decision: crate::chat::work_mode::BuildReviewDecision,
+    },
+    /// 已有会话手动打开 Build 面板时由事件层读取权威 DB 资格并按 `open_id` 校验后回填。
+    OpenBuildReviewPanel {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        expected_epoch: u64,
+        open_id: u64,
+    },
+    /// 受条件保护的“按当前讨论上下文直接切 Build 并实施”事务（与压缩后路径共享最终 DB 检查）。
+    BuildFromPlanContext {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        epoch: u64,
+        bound_docs: Vec<String>,
+        custom_message: Option<String>,
+        post_consume_revision: Option<u64>,
+    },
+    /// 受条件保护的“仅切回 Build（不发新轮、保留草稿）”事务。
+    SwitchToBuildOnly {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        epoch: u64,
+        expected_pending_request_id: Option<String>,
     },
     /// 无正式 `request_build` 提案时（多轮 Plan Q&A），先在 Plan 模式下跑 `/compact`，
     /// 压缩完成后由事件层自动切回 Build 并派发实施轮次。

@@ -153,6 +153,12 @@ pub enum RequestBuildOutcome {
         request_id: String,
         content_version: String,
         summary: String,
+        /// 实际落库/复用的审批标题。
+        title: String,
+        /// 实际经主机核验的文档路径列表（纯文本提案为空）。
+        files: Vec<String>,
+        /// 实际提交的纯文本提案正文（文档型审批为 `None`，避免工具卡显示被忽略的提案）。
+        proposal: Option<String>,
     },
     Rejected {
         reason: String,
@@ -1419,8 +1425,16 @@ where
                             }
                         }
                     }
-                } else if call.name == crate::chat::work_mode::ENTER_PLAN_TOOL {
-                    match crate::chat::work_mode::parse_enter_plan_args(&call.arguments_json) {
+                } else if call.name == crate::chat::work_mode::ENTER_PLAN_TOOL
+                    || call.name == crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
+                {
+                    let is_bind_only = call.name == crate::chat::work_mode::BIND_PLAN_DOCS_TOOL;
+                    let parsed = if is_bind_only {
+                        crate::chat::work_mode::parse_bind_plan_docs_args(&call.arguments_json)
+                    } else {
+                        crate::chat::work_mode::parse_enter_plan_args(&call.arguments_json)
+                    };
+                    match parsed {
                         Err(msg) => ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
                             .into_result(Vec::new()),
                         Ok(args) => {
@@ -1439,25 +1453,32 @@ where
                                     // 改动工具前缀导致 Prompt Cache 失效；模式与路径限制由 `admission` 硬拦截。
                                     work_mode_cancel_rest = true;
                                     let summary = if bound_docs.is_empty() {
-                                        "Plan mode active (no bound documents). Write tools are disabled until you bind plan documents via enter_plan(bound_docs=[...]) or the user approves your proposal via request_build.".to_string()
+                                        "Plan mode active (no bound documents). Write tools are disabled until you bind plan documents via bind_plan_docs(files=[...]) or the user approves your proposal via request_build.".to_string()
                                     } else {
                                         format!(
                                             "Plan mode active (bound documents: {}). Write tools are unlocked ONLY for those bound documents until the user approves your plan via request_build.",
                                             bound_docs.join(", ")
                                         )
                                     };
-                                    // 轮中切入 Plan 或追加绑定文档后向模型注入最新 Plan 规则边界与实际开放的工具/MCP 清单。
-                                    context.push_user_context(format!(
-                                    "<turn_context><runtime_context>\nWork mode epoch: {}.\n{}\n</runtime_context></turn_context>",
-                                    snapshot.epoch,
-                                    crate::chat::work_mode::render_plan_mode_context_with_tools(
-                                        &bound_docs,
-                                        context.plan_mode_config(),
-                                        live_mcp,
-                                    )
-                                ));
+                                    // 仅确认进入/处于 Plan 模式时注入最新 Plan 规则边界与实际开放的工具/MCP 清单。
+                                    if snapshot.mode == crate::chat::work_mode::WorkMode::Plan {
+                                        context.push_user_context(format!(
+                                            "<turn_context><runtime_context>\nWork mode epoch: {}.\n{}\n</runtime_context></turn_context>",
+                                            snapshot.epoch,
+                                            crate::chat::work_mode::render_plan_mode_context_with_tools(
+                                                &bound_docs,
+                                                context.plan_mode_config(),
+                                                live_mcp,
+                                            )
+                                        ));
+                                    }
+                                    let action = if is_bind_only {
+                                        crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
+                                    } else {
+                                        crate::chat::work_mode::ENTER_PLAN_TOOL
+                                    };
                                     ToolExecutionResult::WorkMode {
-                                        action: crate::chat::work_mode::ENTER_PLAN_TOOL,
+                                        action,
                                         summary,
                                         detail:
                                             crate::chat::work_mode::WorkModeToolDetail::EnterPlan {
@@ -1491,51 +1512,42 @@ where
                     match crate::chat::work_mode::parse_request_build_args(&call.arguments_json) {
                         Err(msg) => ToolFailure::new(ToolErrorCode::InvalidArguments, msg)
                             .into_result(Vec::new()),
-                        Ok(args) => {
-                            let req_title = args.title.clone();
-                            let req_files = if !args.files.is_empty() {
-                                args.files.clone()
-                            } else {
-                                context.plan_bound_docs.clone()
-                            };
-                            let req_proposal = args.proposal.clone();
-                            match host.request_build(call.call_id.clone(), args).await {
-                                Ok(RequestBuildOutcome::Submitted {
-                                    content_version,
-                                    summary,
-                                    ..
-                                }) => {
-                                    work_mode_end_turn = true;
-                                    ToolExecutionResult::WorkMode {
+                        Ok(args) => match host.request_build(call.call_id.clone(), args).await {
+                            Ok(RequestBuildOutcome::Submitted {
+                                content_version,
+                                summary,
+                                title,
+                                files,
+                                proposal,
+                                ..
+                            }) => {
+                                work_mode_end_turn = true;
+                                ToolExecutionResult::WorkMode {
                                     action: crate::chat::work_mode::REQUEST_BUILD_TOOL,
                                     summary,
                                     detail:
                                         crate::chat::work_mode::WorkModeToolDetail::RequestBuild {
-                                            title: req_title,
-                                            files: req_files,
-                                            proposal: req_proposal,
+                                            title,
+                                            files,
+                                            proposal,
                                             content_version: Some(content_version),
                                         },
                                 }
-                                }
-                                Ok(RequestBuildOutcome::Rejected { reason }) => {
-                                    ToolFailure::new(ToolErrorCode::InvalidArguments, reason)
-                                        .into_result(Vec::new())
-                                }
-                                Err(HostError::Cancelled) => {
-                                    let _ = host
-                                        .finish_tool(ticket, ToolOutcome::Cancelled, None)
-                                        .await;
-                                    cancel_unstarted(&mut host, remaining.map(|item| item.call))
-                                        .await;
-                                    return interrupted_turn(usage, billing, throughput);
-                                }
-                                Err(HostError::Failed { code }) => {
-                                    ToolFailure::new(ToolErrorCode::Io, code)
-                                        .into_result(Vec::new())
-                                }
                             }
-                        }
+                            Ok(RequestBuildOutcome::Rejected { reason }) => {
+                                ToolFailure::new(ToolErrorCode::InvalidArguments, reason)
+                                    .into_result(Vec::new())
+                            }
+                            Err(HostError::Cancelled) => {
+                                let _ =
+                                    host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                                cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                                return interrupted_turn(usage, billing, throughput);
+                            }
+                            Err(HostError::Failed { code }) => {
+                                ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
+                            }
+                        },
                     }
                 } else if call.name == "change_directory" {
                     match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {

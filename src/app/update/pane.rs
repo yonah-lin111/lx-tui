@@ -414,11 +414,12 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                             lx.slash = None;
                         }
                     }
-                    // Build 审批面板 Esc：关闭面板、保留输入框草稿并记住已关闭的提案 ID（防 SSE 重连重弹）。
+                    // Build 审批面板 Esc：关闭面板、取消在途打开请求、保留输入框草稿并记住已关闭的提案 ID。
                     super::super::state::SlashPanel::BuildReview(panel) => {
                         if let Some(req) = panel.request.as_ref() {
                             lx.dismissed_build_review_id = Some(req.request_id.clone());
                         }
+                        lx.pending_build_panel_open_id = None;
                         lx.slash = None;
                     }
                     // Automation `/resume` 第二级会话列表 Esc：退回第一级 OpenClaw 主机选择面板（同 `/model`）。
@@ -460,11 +461,16 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 }
                 return;
             }
-            // Build 选择面板打开时，再按 `Shift+Tab` 直接确认当前高亮项（类似 Claude Code 审批交互）。
+            // Build 选择面板打开时，再按 `Shift+Tab` 仅收起面板（与 Esc 共用收起逻辑，绝不确认执行）。
             LxInput::PrevStep
                 if matches!(slash, super::super::state::SlashPanel::BuildReview(_)) =>
             {
-                super::chat::work_mode::apply_build_review_enter(state, pane_id);
+                if let Some(super::super::state::SlashPanel::BuildReview(panel)) = lx.slash.take()
+                    && let Some(req) = panel.request.as_ref()
+                {
+                    lx.dismissed_build_review_id = Some(req.request_id.clone());
+                }
+                lx.pending_build_panel_open_id = None;
                 return;
             }
             // `/cd` 与 `/move` 面板严格单行：拦截 Shift+Enter / Ctrl+Enter，避免向过滤框插入换行。
@@ -767,6 +773,12 @@ fn home_nav_ready(lx: &super::super::state::Lx, panel_open: bool) -> bool {
 ///
 /// 纯导航（`Left`/`Right`/`Home`/`End`/词移动）与换行都不触发——现行为如此。
 fn after_editor_edit(state: &mut AppState, pane_id: PaneId, command: LxInput) {
+    if edits_text(command)
+        && let Some(target) = state.pane_mut_anywhere(pane_id)
+        && let Some(crate::app::state::SlashPanel::BuildReview(panel)) = target.lx.slash.as_mut()
+    {
+        panel.reset_to_stay();
+    }
     let rewrote =
         edits_text(command) && !matches!(command, LxInput::Newline | LxInput::EnterFolder);
     if rewrote {

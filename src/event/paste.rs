@@ -151,14 +151,23 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
         pane.lx.with_active_editor(|lx| {
             lx.end_history_browse();
             lx.insert_str(&text);
+            if let Some(crate::app::state::SlashPanel::BuildReview(panel)) = lx.slash.as_mut() {
+                panel.reset_to_stay();
+            }
         });
         return true;
     }
-    // `/cd` 与 `/move` 二级面板打开期间粘贴路径只插入字面量文本，不弹出 `@[refer-folder]` 参照面板。
-    let skip_path_paste = matches!(
+    // `/cd`、`/move` 与 `BuildReview` 面板打开期间粘贴路径/长文本按字面量插入，不顶掉面板；
+    // 并在改稿后把 `BuildReview` 的执行选项重置回 `StayInPlan`（design §4.1.1 / K6）。
+    let in_build_review = matches!(
         active.slash,
-        Some(crate::app::state::SlashPanel::Cd(_) | crate::app::state::SlashPanel::Move(_))
+        Some(crate::app::state::SlashPanel::BuildReview(_))
     );
+    let skip_path_paste = in_build_review
+        || matches!(
+            active.slash,
+            Some(crate::app::state::SlashPanel::Cd(_) | crate::app::state::SlashPanel::Move(_))
+        );
     let path_like = (!skip_path_paste)
         .then(|| crate::platform::parse_path_like_text(&text))
         .flatten();
@@ -200,7 +209,8 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
     {
         return true;
     }
-    if let Some(candidate) = crate::app::paste::text_paste_candidate(&text, min_lines)
+    if !in_build_review
+        && let Some(candidate) = crate::app::paste::text_paste_candidate(&text, min_lines)
         && pane.lx.with_active_editor(|lx| {
             let opened = lx.begin_text_paste_with_custom(
                 candidate.content,
@@ -223,6 +233,9 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
         let indent = crate::app::prompt::wrap::paste_continuation_indent(&lx.input, insert_at);
         let aligned = crate::app::prompt::wrap::indent_pasted_lines(&text, indent);
         lx.insert_str(&aligned);
+        if let Some(crate::app::state::SlashPanel::BuildReview(panel)) = lx.slash.as_mut() {
+            panel.reset_to_stay();
+        }
     });
     true
 }

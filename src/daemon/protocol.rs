@@ -607,5 +607,9 @@ pub enum DaemonEvent {
         /// 是否由 `request_build` 刚刚提交提案，需要客户端立即弹出 `Build Approval` 面板。
         #[serde(default)]
         open_review_panel: bool,
+        /// 是否来自 SQLite 权威重读（`sync_work_mode_from_db` 或 DB 对账）：
+        /// 为 `true` 时客户端允许覆盖同 epoch 的模式冲突，避免无限同步回环。
+        #[serde(default)]
+        authoritative: bool,
     },
 }

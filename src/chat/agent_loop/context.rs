@@ -282,6 +282,18 @@ impl ModelContext {
         self
     }
 
+    /// 轮内热刷新工作模式、版本号与 Plan 绑定文档（例如 `change_directory` 切目录后清空旧根相对绑定）。
+    pub fn sync_work_mode(
+        &mut self,
+        mode: crate::chat::work_mode::WorkMode,
+        epoch: u64,
+        bound_docs: Vec<String>,
+    ) {
+        self.work_mode = mode;
+        self.work_mode_epoch = epoch;
+        self.plan_bound_docs = bound_docs;
+    }
+
     /// 注入本轮生效的 Plan 模式工具与 MCP 策略配置。
     pub fn with_plan_mode_config(
         mut self,

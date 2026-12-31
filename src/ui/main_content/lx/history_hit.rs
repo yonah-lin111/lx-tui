@@ -518,7 +518,7 @@ pub(crate) fn user_copy_at_source(
                 .messages
                 .iter()
                 .find(|m| entry.id.as_deref() == Some(m.id.as_str()) && m.role == "user")?;
-            let decoded = crate::app::paste::expand_pasted_text(&message.text());
+            let decoded = crate::app::paste::expand_pasted_text(&message.user_visible_text());
             return (!decoded.is_empty()).then_some(decoded);
         }
     }

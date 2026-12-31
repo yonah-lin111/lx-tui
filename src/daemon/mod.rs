@@ -27,7 +27,7 @@ pub use discovery::{
     read_service_info, remove_service_info, request_drain, request_shutdown, stop_all_daemons,
     stop_daemon, write_service_info_atomic,
 };
-pub use live_state::LiveTurnBuffer;
+pub use live_state::{LiveTurnBuffer, LiveWorkModeSnapshot};
 pub use protocol::{
     ActiveSessionsResponse, AttentionPrompt, AttentionReply, ClientTurnEnv,
     DAEMON_IDLE_TIMEOUT_SECS, DAEMON_PROTOCOL_VERSION, DaemonEvent, EventEnvelope, FavoriteRequest,

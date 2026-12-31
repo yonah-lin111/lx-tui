@@ -737,8 +737,21 @@ impl Database {
         } else {
             None
         };
-        let deleted_first_work_mode: Option<String> = if commit.delete_conversation {
-            transaction
+        let (
+            pre_rewind_work_mode,
+            pre_rewind_epoch,
+            pre_rewind_doc_review_started,
+            deleted_first_work_mode,
+            target_plan_lower_epoch,
+            target_plan_upper_epoch_excl,
+        ) = if commit.delete_conversation {
+            let (wm, ep, doc_started): (String, i64, i64) = transaction.query_row(
+                "SELECT work_mode, work_mode_epoch, plan_doc_review_started \
+                 FROM agent_session WHERE external_id = ?1",
+                params![commit.session_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            let deleted_first: Option<String> = transaction
                 .query_row(
                     r#"SELECT from_mode
                        FROM agent_work_mode_switch
@@ -748,9 +761,28 @@ impl Database {
                     params![commit.session_id, target_sequence],
                     |row| row.get(0),
                 )
+                .optional()?;
+            // 跨模式边界撤销前先取目标 Plan 段的进入 epoch 下界与首次离开该段的排他上界（design §4.6）。
+            let lower: i64 = transaction.query_row(
+                r#"SELECT COALESCE(MAX(epoch), 0)
+                       FROM agent_work_mode_switch
+                       WHERE session_id = ?1 AND sequence < ?2 AND to_mode = 'plan'"#,
+                params![commit.session_id, target_sequence],
+                |row| row.get(0),
+            )?;
+            let upper_excl: Option<i64> = transaction
+                .query_row(
+                    r#"SELECT MIN(epoch)
+                       FROM agent_work_mode_switch
+                       WHERE session_id = ?1 AND sequence >= ?2 AND from_mode = 'plan'"#,
+                    params![commit.session_id, target_sequence],
+                    |row| row.get(0),
+                )
                 .optional()?
+                .flatten();
+            (wm, ep, doc_started, deleted_first, lower, upper_excl)
         } else {
-            None
+            (String::new(), 0, 0, None, 0, None)
         };
         let mut invalidated_reviews = 0usize;
         if commit.delete_conversation {
@@ -868,7 +900,8 @@ impl Database {
                     params![commit.session_id],
                 )?;
             }
-            // 会话存活但历史被截断：同步回滚 `work_mode`、递增 `work_mode_epoch` 并清空过期绑定文档。
+            // 会话存活但历史被截断：按是否跨模式边界重算 `work_mode` 与 `plan_doc_review_started`，
+            // 递增 `work_mode_epoch` 并清空过期绑定文档（design §4.6）。
             let surviving_work_mode: Option<String> = transaction
                 .query_row(
                     r#"SELECT to_mode
@@ -880,19 +913,41 @@ impl Database {
                     |row| row.get(0),
                 )
                 .optional()?;
-            if let Some(mode) = surviving_work_mode.or(deleted_first_work_mode) {
+            let crossed_mode_boundary = deleted_first_work_mode.is_some();
+            if crossed_mode_boundary {
+                let target_mode = surviving_work_mode
+                    .or(deleted_first_work_mode)
+                    .unwrap_or(pre_rewind_work_mode.clone());
+                let next_doc_review_started: i64 = if target_mode == "plan" {
+                    let upper = target_plan_upper_epoch_excl
+                        .unwrap_or_else(|| pre_rewind_epoch.saturating_add(1));
+                    transaction.query_row(
+                        "SELECT EXISTS( \
+                             SELECT 1 FROM agent_build_review \
+                             WHERE session_id = ?1 AND body_kind = 'documents' \
+                               AND epoch >= ?2 AND epoch < ?3 \
+                         )",
+                        params![commit.session_id, target_plan_lower_epoch, upper],
+                        |row| row.get(0),
+                    )?
+                } else {
+                    0
+                };
                 transaction.execute(
                     "UPDATE agent_session \
-                     SET work_mode = ?1, work_mode_epoch = work_mode_epoch + 1, plan_bound_docs_json = NULL \
-                     WHERE external_id = ?2",
-                    params![mode, commit.session_id],
+                     SET work_mode = ?1, work_mode_epoch = work_mode_epoch + 1, \
+                         plan_bound_docs_json = NULL, plan_doc_review_started = ?2 \
+                     WHERE external_id = ?3",
+                    params![target_mode, next_doc_review_started, commit.session_id],
                 )?;
-            } else if invalidated_reviews > 0 {
+            } else if invalidated_reviews > 0 || pre_rewind_work_mode == "plan" {
+                // 同段截断：保持原 `plan_doc_review_started`，清过期绑定并推进 epoch。
                 transaction.execute(
                     "UPDATE agent_session \
-                     SET work_mode_epoch = work_mode_epoch + 1, plan_bound_docs_json = NULL \
-                     WHERE external_id = ?1",
-                    params![commit.session_id],
+                     SET work_mode_epoch = work_mode_epoch + 1, plan_bound_docs_json = NULL, \
+                         plan_doc_review_started = ?1 \
+                     WHERE external_id = ?2",
+                    params![pre_rewind_doc_review_started, commit.session_id],
                 )?;
             }
             crate::db::cwd_switch::rollback_cwd_switch_in_tx(

@@ -289,6 +289,12 @@ pub(super) fn mirror_background_started_runs(
                 .effective_selection(&state.models)
                 .or_else(|| p.lx.chat.selection.clone())
                 .or_else(|| state.models.default_selection());
+        let initial_work_mode = crate::daemon::LiveWorkModeSnapshot {
+            work_mode: p.lx.work_mode,
+            work_mode_epoch: p.lx.work_mode_epoch,
+            plan_bound_docs: p.lx.plan_bound_docs.clone(),
+            pending_build_review: p.lx.pending_build_review.clone(),
+        };
         if let Ok((_, _cancel_rx, steer_rx)) = coordinator.begin_run_with_reports(
             sid.clone(),
             workspace.to_string_lossy().into_owned(),
@@ -305,15 +311,9 @@ pub(super) fn mirror_background_started_runs(
                 .turn_started_at_ms
                 .unwrap_or_else(crate::db::now_ms),
             env,
+            initial_work_mode,
             false,
         ) {
-            coordinator.sync_live_work_mode(
-                sid,
-                p.lx.work_mode,
-                p.lx.work_mode_epoch,
-                p.lx.plan_bound_docs.clone(),
-                p.lx.pending_build_review.clone(),
-            );
             steer_rxs.insert(sid.clone(), steer_rx);
         }
     }

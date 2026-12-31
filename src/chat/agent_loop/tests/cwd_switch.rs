@@ -170,6 +170,7 @@ async fn change_directory_moved_swaps_cwd_and_sandbox_plan_within_same_turn() {
         from: dir_a.clone(),
         to: dir_b.clone(),
         sandbox_plan: plan_b.clone(),
+        work_mode_sync: None,
     }));
 
     let summary = run_agent_turn(
@@ -519,6 +520,7 @@ async fn danger_full_access_requires_change_directory_before_writing_other_direc
             from: dir_a.clone(),
             to: dir_b.clone(),
             sandbox_plan: plan_b.clone(),
+            work_mode_sync: None,
         }))
         .with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Rejected(ToolFailure::new(
             ToolErrorCode::SandboxDenied,
@@ -640,6 +642,7 @@ async fn auto_switch_before_write_into_nested_worktree_writes_without_reoutput()
         from: main_repo.clone(),
         to: wt_feat.clone(),
         sandbox_plan: plan_wt,
+        work_mode_sync: None,
     }));
 
     let summary = run_agent_turn(
@@ -762,6 +765,7 @@ async fn auto_switch_before_edit_relocates_patch_and_read_versions() {
         from: main_repo.clone(),
         to: wt_feat.clone(),
         sandbox_plan: plan_wt,
+        work_mode_sync: None,
     }));
 
     let summary = run_agent_turn(
@@ -1126,6 +1130,7 @@ async fn pre_tool_use_block_skips_auto_switch_and_updated_input_guides_switch() 
                         from: self.main_dir.clone(),
                         to: self.wt_dir.clone(),
                         sandbox_plan: isolated_workspace_plan(&self.wt_dir),
+                        work_mode_sync: None,
                     }));
                 }
                 AgentHostRequest::UserShellUpdates { reply }
@@ -1321,6 +1326,7 @@ async fn auto_switch_rejects_when_relocation_fails_after_moved() {
         from: main_repo.clone(),
         to: wt_feat.clone(),
         sandbox_plan: plan_wt,
+        work_mode_sync: None,
     }));
 
     let summary = run_agent_turn(

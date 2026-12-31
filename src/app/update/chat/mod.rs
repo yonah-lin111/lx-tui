@@ -460,77 +460,53 @@ fn try_send_internal(
     ) else {
         return true;
     };
-    // 真实主输入框直接提交 + Plan 待审提案有效 + 无附件 + 命中受限明确执行句：
-    // 宿主忙时保留草稿与待审提案不作废；空闲时直接复用正式审批事务（ApproveAndBuildWithMessage）。
-    if origin == SendOrigin::DirectComposer
-        && attachments.is_empty()
+
+    // 发送已通过全部校验：若 Plan 模式存在同会话同 epoch 的未决 Build Approval 提案，
+    // 按提案正文类型分流（design §4.2）：
+    // - `ReviewBody::Documents`：继续讨论，保留 pending 与收起态，不撤单、不注入 superseded；
+    // - `ReviewBody::Proposal`：自动作废旧纯文本提案，并通过 `<turn_context>` 告知模型。
+    if record_history
+        && !has_prebuilt_attachments
         && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
             let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
             let req = target.lx.pending_build_review.as_ref()?;
             let same_session =
                 target.lx.chat.session_id.as_deref() == Some(req.session_id.as_str());
             let same_epoch = req.epoch == target.lx.work_mode_epoch;
-            let local_entry = matches!(
-                target.lx.entry,
-                crate::app::state::LxEntry::Native | crate::app::state::LxEntry::Hybrid
-            );
-            (in_plan && same_session && same_epoch && local_entry && !draft.is_empty())
-                .then(|| req.clone())
-        })
-        && work_mode::is_explicit_build_execution_command(&draft, &req.body)
-    {
-        if work_mode::is_session_busy_for_build(state, pane) {
-            crate::app::update::show_lx_toast(
-                state,
-                pane,
-                crate::app::toast::Toast::new(
-                    crate::app::toast::ToastKind::Warning,
-                    text::work_mode::LX_WORK_MODE_BUSY_BUILD,
-                    Some(pane),
-                    Instant::now(),
-                ),
-            );
-            return true;
-        }
-        return work_mode::submit_direct_build_approval(state, pane, req, draft);
-    }
-
-    // 发送已通过全部校验：若 Plan 模式存在未决 Build Approval 提案，在此自动作废（保留
-    // `plan_bound_docs`），并通过 `<turn_context><runtime_context>` 系统注入告知模型，
-    // 避免无效斜杠命令/缺模型/附件错误提前销毁提案。
-    if record_history
-        && !has_prebuilt_attachments
-        && let Some(req) = state.pane_anywhere(pane).and_then(|target| {
-            let in_plan = target.lx.work_mode == crate::chat::work_mode::WorkMode::Plan;
-            (in_plan && !draft.is_empty())
-                .then(|| target.lx.pending_build_review.clone())
-                .flatten()
+            (in_plan && !draft.is_empty() && same_session && same_epoch).then(|| req.clone())
         })
     {
-        for pane_id in state.all_pane_ids() {
-            if let Some(target) = state.pane_mut_anywhere(pane_id)
-                && target.lx.chat.session_id.as_deref() == Some(req.session_id.as_str())
-            {
-                target.lx.pending_build_review = None;
-                target.lx.dismissed_build_review_id = None;
+        match &req.body {
+            crate::chat::work_mode::ReviewBody::Documents { .. } => {
+                // 文档型待审提案：普通讨论保留审批资格，不作废也不重弹。
+            }
+            crate::chat::work_mode::ReviewBody::Proposal { .. } => {
+                for pane_id in state.all_pane_ids() {
+                    if let Some(target) = state.pane_mut_anywhere(pane_id)
+                        && target.lx.chat.session_id.as_deref() == Some(req.session_id.as_str())
+                    {
+                        target.lx.pending_build_review = None;
+                        target.lx.dismissed_build_review_id = None;
+                    }
+                }
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.superseded_build_review_title = Some(req.title.clone());
+                }
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::ResolveBuildReview {
+                        pane,
+                        session_id: req.session_id,
+                        request_id: req.request_id,
+                        epoch: req.epoch,
+                        content_version: req.content_version,
+                        operation_id: crate::db::new_external_id("supersede-build-review"),
+                        decision: crate::chat::work_mode::BuildReviewDecision::RequestChanges {
+                            feedback: String::new(),
+                        },
+                    });
             }
         }
-        if let Some(target) = state.pane_mut_anywhere(pane) {
-            target.lx.superseded_build_review_title = Some(req.title.clone());
-        }
-        state
-            .effects
-            .push(crate::app::effects::Effect::ResolveBuildReview {
-                pane,
-                session_id: req.session_id,
-                request_id: req.request_id,
-                epoch: req.epoch,
-                content_version: req.content_version,
-                operation_id: crate::db::new_external_id("supersede-build-review"),
-                decision: crate::chat::work_mode::BuildReviewDecision::RequestChanges {
-                    feedback: String::new(),
-                },
-            });
     }
     // 发送已通过全部校验：取消同会话在途 recap，避免旧回顾挂到推进后的时间线上。
     let _ = recap::cancel_pending_recap(state, pane);
@@ -813,6 +789,7 @@ pub fn on_turn_committed(
         .push(crate::app::effects::Effect::StartChatStream {
             key,
             assistant_id: committed.assistant_message_id.clone(),
+            is_new_session: is_first_turn,
         });
     if is_first_turn {
         title::maybe_schedule_session_title(state, pane, committed, &draft_for_title);

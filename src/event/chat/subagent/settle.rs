@@ -228,12 +228,26 @@ pub(crate) fn finish_subagent_with_billing(
                 .collect()
         })
         .unwrap_or_default();
-    // 只有正常完成才自动起新一轮；停止/中断/预算/失败后重启会绕过暂停语义。
+    // 只有正常完成且父会话不在 Plan 模式才自动起新一轮；
+    // 停止/中断/预算/失败或父会话已切入 Plan 时走草稿还原，禁止借未送达 steer 续开新轮（design §5.2 / A3）。
+    let parent_in_plan = state
+        .pane_anywhere(handle.parent.pane)
+        .filter(|t| t.lx.chat.session_id.as_deref() == Some(handle.parent.session.as_str()))
+        .is_some_and(|t| t.lx.work_mode == crate::chat::work_mode::WorkMode::Plan)
+        || match persistence.database() {
+            Some(db) => match db.session_work_mode(&handle.parent.session) {
+                Ok(wm) => wm.mode == crate::chat::work_mode::WorkMode::Plan,
+                // 读库失败按 fail-closed 不续开新轮，走草稿还原。
+                Err(_) => true,
+            },
+            None => false,
+        };
     let safe_to_restart = matches!(&reason, StopReason::Complete)
         && !was_closed
         && !was_stopped_by_user
         && !was_paused_by_interrupt
-        && !budget_hit;
+        && !budget_hit
+        && !parent_in_plan;
     if safe_to_restart {
         let mut parent_steers_left = handle.pending_parent_steers;
         for text in undelivered {
@@ -254,7 +268,13 @@ pub(crate) fn finish_subagent_with_billing(
                 });
         }
     } else if !undelivered.is_empty() {
-        restore_steer_draft(state, handle.parent.pane, &handle.agent_id, &undelivered);
+        restore_steer_draft(
+            state,
+            handle.parent.pane,
+            &handle.parent.session,
+            &handle.agent_id,
+            &undelivered,
+        );
     }
     let cancel_key = RequestKey {
         pane: handle.parent.pane,
@@ -926,25 +946,32 @@ fn single_line_plain(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// 轮次异常结束时把未投递的 steer 退回 composer，避免自动重跑或丢文本。
+/// 轮次异常结束或父会话已切入 Plan 时把未投递的 steer 退回原实例空 composer，
+/// 严格校验父会话归属且绝不覆盖用户已输入的新稿。
 fn restore_steer_draft(
     state: &mut AppState,
     pane: PaneId,
+    parent_session: &str,
     agent_id: &str,
     texts: &[String],
 ) -> bool {
-    let restored = if let Some(target) = state.pane_mut_anywhere(pane) {
+    let restored = if let Some(target) = state.pane_mut_anywhere(pane)
+        && target.lx.chat.session_id.as_deref() == Some(parent_session)
+        && target.lx.agents.by_agent(agent_id).is_some()
+    {
         let composer = target.lx.agents.ensure_composer(agent_id);
-        if !composer.is_empty() {
-            composer.editor_mut().insert_str("\n");
+        if composer.is_empty() {
+            composer.editor_mut().insert_str(&texts.join("\n"));
+            true
+        } else {
+            false
         }
-        composer.editor_mut().insert_str(&texts.join("\n"));
-        true
     } else {
         tracing::warn!(
             pane = pane.raw(),
+            parent_session,
             agent_id,
-            "steer draft lost: pane unavailable"
+            "steer draft skipped: pane unbound or session changed"
         );
         false
     };

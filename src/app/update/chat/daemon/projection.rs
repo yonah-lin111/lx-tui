@@ -573,7 +573,12 @@ pub fn attach_live_turn_snapshot(
         );
     }
     // 同步运行中轮次的实时工作模式、绑定文档与待审提案（防止中途挂载终端显示陈旧的 build/plan 标签）。
-    if live.work_mode_epoch >= target.lx.work_mode_epoch {
+    // 同 epoch 下若模式冲突，不按到达顺序盲目覆盖，转为请求权威同步。
+    let mut needs_mode_sync = false;
+    if live.work_mode_epoch > target.lx.work_mode_epoch
+        || (live.work_mode_epoch == target.lx.work_mode_epoch
+            && live.work_mode == target.lx.work_mode)
+    {
         target.lx.work_mode = live.work_mode;
         target.lx.work_mode_epoch = live.work_mode_epoch;
         target.lx.plan_bound_docs = live.plan_bound_docs.clone();
@@ -590,6 +595,17 @@ pub fn attach_live_turn_snapshot(
                 ),
             )));
         }
+    } else if live.work_mode_epoch == target.lx.work_mode_epoch
+        && live.work_mode != target.lx.work_mode
+    {
+        needs_mode_sync = true;
+    }
+    if needs_mode_sync {
+        state
+            .effects
+            .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                session_id: live.session_id.clone(),
+            });
     }
     crate::app::update::mark_pane_layout_dirty(state, pane);
     super::super::refresh_lx_status(state, pane);

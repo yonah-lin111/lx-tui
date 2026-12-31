@@ -631,12 +631,7 @@ pub fn handle_compact_finished(
             if running && pending.session_id == session_id {
                 Some(pending)
             } else {
-                if target.lx.chat.session_id.as_deref() == Some(pending.session_id.as_str())
-                    && target.lx.input.trim().is_empty()
-                    && let Some(draft) = pending.custom_message
-                {
-                    target.lx.import_full_text(&draft);
-                }
+                pending.restore_draft_if_unchanged(&mut target.lx);
                 None
             }
         } else {
@@ -718,11 +713,8 @@ pub fn handle_compact_finished(
     if let Some(pending) = pending_build {
         match outcome_for_build {
             CompactOutcome::Committed if !committed_readback_ok => {
-                if let Some(draft) = pending.custom_message
-                    && let Some(target) = state.pane_mut_anywhere(pane)
-                    && target.lx.input.trim().is_empty()
-                {
-                    target.lx.import_full_text(&draft);
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    pending.restore_draft_if_unchanged(&mut target.lx);
                 }
                 crate::app::update::show_lx_toast(
                     state,
@@ -740,11 +732,8 @@ pub fn handle_compact_finished(
                 let compacted = matches!(outcome_for_build, CompactOutcome::Committed);
                 if !persist_queued_session_writes_before_build(state, persistence, pane, session_id)
                 {
-                    if let Some(draft) = pending.custom_message
-                        && let Some(target) = state.pane_mut_anywhere(pane)
-                        && target.lx.input.trim().is_empty()
-                    {
-                        target.lx.import_full_text(&draft);
+                    if let Some(target) = state.pane_mut_anywhere(pane) {
+                        pending.restore_draft_if_unchanged(&mut target.lx);
                     }
                     changed = true;
                 } else if state
@@ -759,12 +748,9 @@ pub fn handle_compact_finished(
                 }
             }
             CompactOutcome::Failed { .. } => {
-                // 压缩失败：保持 Plan 模式与待审单不丢；若输入框仍空则还原冻结草稿并弹窗格内警告。
-                if let Some(draft) = pending.custom_message
-                    && let Some(target) = state.pane_mut_anywhere(pane)
-                    && target.lx.input.trim().is_empty()
-                {
-                    target.lx.import_full_text(&draft);
+                // 压缩失败：保持 Plan 模式与待审单不丢；仅当编辑器未被后续修改时还原冻结草稿。
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    pending.restore_draft_if_unchanged(&mut target.lx);
                 }
                 crate::app::update::show_lx_toast(
                     state,
@@ -817,11 +803,8 @@ pub(crate) fn resume_pending_build_after_shell(
         return false;
     };
     if !persist_queued_session_writes_before_build(state, persistence, pane, &session_id) {
-        if let Some(draft) = pending.custom_message
-            && let Some(target) = state.pane_mut_anywhere(pane)
-            && target.lx.input.trim().is_empty()
-        {
-            target.lx.import_full_text(&draft);
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            pending.restore_draft_if_unchanged(&mut target.lx);
         }
         return true;
     }
@@ -967,6 +950,7 @@ fn finalize_pending_build(
             &approval_operation_id,
             Some((review_title, review_body)),
             pending.custom_message,
+            pending.post_consume_revision,
             from_compact,
         ),
         crate::app::state::lx::work_mode::PendingBuildSource::DirectPlanContext { bound_docs } => {
@@ -978,6 +962,7 @@ fn finalize_pending_build(
                 pending.epoch,
                 &bound_docs,
                 pending.custom_message,
+                pending.post_consume_revision,
                 from_compact,
             )
         }

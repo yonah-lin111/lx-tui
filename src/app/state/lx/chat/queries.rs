@@ -20,6 +20,7 @@ pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
             | "ask_async"
             | "update_plan"
             | "enter_plan"
+            | "bind_plan_docs"
             | "request_build"
             | "spawn_agent"
             | "send_input"

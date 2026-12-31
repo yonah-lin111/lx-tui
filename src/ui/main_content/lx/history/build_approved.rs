@@ -17,7 +17,7 @@
 use std::hash::{Hash, Hasher};
 
 use crate::app::state::ChatMessageView;
-use crate::chat::work_mode::{BuildApprovedPromptInfo, parse_build_approved_prompt};
+use crate::chat::work_mode::{BuildApprovedPromptInfo, project_build_approved_display};
 use crate::ui::main_content::lx::history::tool::Segment;
 use crate::ui::main_content::lx::history::tool::tree::Node;
 use crate::ui::main_content::lx::history::{StepKind, StepMark};
@@ -48,14 +48,15 @@ pub(super) fn build(
     expanded: bool,
 ) -> SystemCard {
     let raw = message.text();
-    let parsed = parse_build_approved_prompt(&raw);
+    let display = project_build_approved_display(&raw);
+    let parsed = display.as_ref().map(|d| &d.info);
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
 
     let mut header = vec![Segment::new(
         format!("{mark}{}", text::work_mode::LX_BUILD_APPROVED_NOTICE_TITLE),
         style::chat_system_event(),
     )];
-    if let Some(ref info) = parsed {
+    if let Some(info) = parsed {
         if info.compacted {
             header.push(Segment::new(" · compacted", style::muted()));
         }
@@ -73,13 +74,13 @@ pub(super) fn build(
     }
 
     let meta = parsed
-        .as_ref()
         .map(build_meta_nodes)
         .unwrap_or_else(|| vec![transition_node(None)]);
 
-    let prompt_text = parsed
+    // 卡片只展示去附言后的交接正文，避免与上方独立用户正文块重复（design §6.1–6.4）。
+    let prompt_text = display
         .as_ref()
-        .map(|info| info.prompt_body.as_str())
+        .map(|d| d.card_body.as_str())
         .unwrap_or_else(|| raw.trim());
     let prompt_lines = super::tool::muted_markdown_lines(prompt_text, body_width(width));
 
@@ -108,18 +109,6 @@ fn build_meta_nodes(info: &BuildApprovedPromptInfo) -> Vec<Node> {
                 style::muted(),
             ),
             Segment::new(info.docs.join(", "), style::chat_tool_param()),
-        ]));
-    }
-    if let Some(note) = info
-        .user_note
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let single_line = note.lines().next().unwrap_or(note).trim();
-        nodes.push(Node::new(vec![
-            Segment::new("note: ", style::muted()),
-            Segment::new(single_line, style::text()),
         ]));
     }
     nodes

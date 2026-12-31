@@ -120,7 +120,18 @@ fn plan_mode_blocks_source_edits_mixed_patches_deletes_and_writable_spawns() {
         )
         .is_some()
     );
-    // Plan 模式下允许调用 enter_plan 以补充绑定计划文档。
+    // Plan 模式下使用 bind_plan_docs 补充绑定计划文档，不再开放 enter_plan。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "bind_plan_docs",
+                json!({"files": ["docs/feature/demo/extra.md"]})
+            ),
+            None,
+        )
+        .is_none()
+    );
     assert!(
         check_tool_admission(
             &ctx,
@@ -130,7 +141,7 @@ fn plan_mode_blocks_source_edits_mixed_patches_deletes_and_writable_spawns() {
             ),
             None,
         )
-        .is_none()
+        .is_some()
     );
     // Plan 下 spawn_agent 仅允许 explorer，拒绝 executor。
     assert!(
@@ -523,6 +534,94 @@ fn plan_mode_inspect_command_distinguishes_shape_errors_from_policy_denials() {
     );
     assert!(matches!(
         denied_disabled,
+        Some(ToolExecutionResult::Failed {
+            code: ToolErrorCode::PermissionDenied,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn plan_mode_admission_blocks_resume_agent_and_send_input_and_limits_spawn_to_explorer() {
+    use crate::chat::tools::{ToolErrorCode, ToolExecutionResult};
+    use crate::config::plan_mode::PlanModeConfig;
+
+    let root = std::env::temp_dir();
+    let mcp = crate::mcp::McpToolSnapshot::default();
+    let all = crate::chat::tools::turn_tools_with_subagents_for_model(
+        crate::chat::agent::ToolSurface::Main,
+        &mcp,
+        Some(&crate::config::subagents::SubagentsSection::default()),
+        None,
+    );
+    let mut req = bare_request();
+    req.tools = Arc::new(all);
+    let ctx_plan =
+        ModelContext::new(req.clone(), &root).with_work_mode(WorkMode::Plan, 1, Vec::new());
+
+    // 1. resume_agent / send_input 在 Plan 下必须被运行时准入硬拒（无论目标角色）。
+    for (tool_name, args) in [
+        ("resume_agent", json!({"target": "agent-explorer-done"})),
+        (
+            "send_input",
+            json!({"target": "agent-executor-old", "message": "continue"}),
+        ),
+    ] {
+        let denied = check_tool_admission(&ctx_plan, &call(tool_name, args), Some(&mcp));
+        assert!(
+            matches!(
+                denied,
+                Some(ToolExecutionResult::Failed {
+                    code: ToolErrorCode::PermissionDenied,
+                    ..
+                })
+            ),
+            "Plan mode must block {tool_name}: {denied:?}"
+        );
+    }
+
+    // 2. spawn_agent 开启时仅放行 explorer，拦截 executor。
+    assert!(
+        check_tool_admission(
+            &ctx_plan,
+            &call(
+                "spawn_agent",
+                json!({"role": "explorer", "message": "audit"})
+            ),
+            Some(&mcp)
+        )
+        .is_none()
+    );
+    assert!(matches!(
+        check_tool_admission(
+            &ctx_plan,
+            &call(
+                "spawn_agent",
+                json!({"role": "executor", "message": "edit"})
+            ),
+            Some(&mcp)
+        ),
+        Some(ToolExecutionResult::Failed {
+            code: ToolErrorCode::PermissionDenied,
+            ..
+        })
+    ));
+
+    // 3. 关闭 spawn_agent 后连 explorer 派发也禁止。
+    let mut disabled_cfg = PlanModeConfig::default();
+    disabled_cfg.enabled_builtin_tools.remove("spawn_agent");
+    let ctx_no_spawn = ModelContext::new(req, &root)
+        .with_work_mode(WorkMode::Plan, 1, Vec::new())
+        .with_plan_mode_config(Arc::new(disabled_cfg));
+    assert!(matches!(
+        check_tool_admission(
+            &ctx_no_spawn,
+            &call(
+                "spawn_agent",
+                json!({"role": "explorer", "message": "audit"})
+            ),
+            Some(&mcp)
+        ),
         Some(ToolExecutionResult::Failed {
             code: ToolErrorCode::PermissionDenied,
             ..

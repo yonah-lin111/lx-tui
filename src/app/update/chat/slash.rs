@@ -144,7 +144,12 @@ fn apply_slash_confirm(state: &mut AppState, pane: PaneId, from_tab: bool) -> bo
             clear_lx_input(state, pane);
             super::permission_switch::apply_permission_selection(state, pane, mode)
         }
-        SlashPanel::BuildReview(_) => super::work_mode::apply_build_review_enter(state, pane),
+        SlashPanel::BuildReview(_) => {
+            if from_tab {
+                return true;
+            }
+            super::work_mode::apply_build_review_enter(state, pane)
+        }
         SlashPanel::Review(_) => super::review::apply_review_panel_enter(state, pane),
         SlashPanel::Model(picker) => match &picker.stage {
             ModelPickerStage::Models => {

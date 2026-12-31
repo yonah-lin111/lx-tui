@@ -117,6 +117,8 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.work_mode_epoch = 0;
     target.lx.plan_bound_docs.clear();
     target.lx.pending_build_review = None;
+    target.lx.plan_doc_review_started = false;
+    target.lx.pending_build_panel_open_id = None;
     target.lx.pending_build_after_compact = None;
     target.lx.superseded_build_review_title = None;
     target.lx.btw.clear();
@@ -577,10 +579,8 @@ pub fn on_session_loaded_with_intent(
     if !target.lx.compact.is_running()
         && let Some(pending) = target.lx.pending_build_after_compact.take()
         && !session_changed
-        && target.lx.input.trim().is_empty()
-        && let Some(draft) = pending.custom_message
     {
-        target.lx.import_full_text(&draft);
+        pending.restore_draft_if_unchanged(&mut target.lx);
     }
     if !is_reconcile {
         target.lx.pending_actions.clear();

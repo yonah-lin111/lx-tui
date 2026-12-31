@@ -182,3 +182,118 @@ fn fork_from_message_dispatches_effect_when_idle_and_warns_when_busy() {
         "忙碌时应在当前 lx 窗格内弹出提示"
     );
 }
+
+/// U5 + U7 + U14：Build 交接消息菜单 Copy 只复制附言或默认短句（展开芯片、不含 XML）；
+/// 保持 Edit in input / Fork 限制；撤销回填区分无附言 vs 用户手写 `Implement the plan.`。
+#[test]
+fn u5_u7_u14_build_approved_copy_edit_restrictions_and_rewind_fill() {
+    use crate::app::state::RewindAction;
+    use crate::chat::work_mode::{ReviewBody, ReviewedFile, build_approved_execution_prompt};
+
+    let body = ReviewBody::Documents {
+        files: vec![ReviewedFile {
+            path: "docs/design.md".into(),
+            sha256: "aaa".into(),
+            bytes: 40,
+        }],
+    };
+    let chip = encode_pasted_kind(FoldedKind::Text, "pasted detail");
+    let with_note = build_approved_execution_prompt(
+        "Plan A",
+        &body,
+        "12345678",
+        Some(&format!("Focus tests {chip}")),
+        false,
+    );
+    let without_note = build_approved_execution_prompt("Plan B", &body, "12345678", None, false);
+    let manual_default = build_approved_execution_prompt(
+        "Plan C",
+        &body,
+        "12345678",
+        Some("Implement the plan."),
+        false,
+    );
+
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.chat.session_id = Some("ses_build_copy".into());
+        lx.chat.messages.push(user_msg("b1", &with_note));
+        lx.chat.messages.push(user_msg("b2", &without_note));
+    }
+
+    // Copy 有附言：展开芯片且不含 XML。
+    state.effects.clear();
+    assert!(copy_user_message(
+        &mut state,
+        pane,
+        StickyTargetSurface::MainChat,
+        "b1"
+    ));
+    assert_eq!(
+        state.effects.pop(),
+        Some(Effect::CopyToClipboard {
+            text: "Focus tests pasted detail".into(),
+            anchor: Some(pane),
+        })
+    );
+
+    // Copy 无附言：返回英文默认短句 `Implement the plan.`。
+    state.effects.clear();
+    assert!(copy_user_message(
+        &mut state,
+        pane,
+        StickyTargetSurface::MainChat,
+        "b2"
+    ));
+    assert_eq!(
+        state.effects.pop(),
+        Some(Effect::CopyToClipboard {
+            text: "Implement the plan.".into(),
+            anchor: Some(pane),
+        })
+    );
+
+    // Edit in input 对合成 Build 交接保持禁用。
+    assert!(!edit_user_message_in_input(
+        &mut state,
+        pane,
+        StickyTargetSurface::MainChat,
+        "b1"
+    ));
+
+    // U7 + U14: 撤销回填——无附言不填任何字；有手写 `Implement the plan.` 则回填真实附言。
+    for (raw, expected_input) in [
+        (&without_note, ""),
+        (&manual_default, "Implement the plan."),
+    ] {
+        let mut s = AppState::demo_lx();
+        let p = s.active_tab().layout.focus();
+        {
+            let lx = &mut s.pane_mut_anywhere(p).expect("pane").lx;
+            lx.chat.session_id = Some("ses_rw".into());
+            lx.clear();
+            lx.rewind.executing = Some(crate::app::state::RewindExecution {
+                operation_id: "op-rw".into(),
+                action: RewindAction::DeleteOnly,
+                target: crate::app::state::RewindTarget {
+                    session_id: "ses_rw".into(),
+                    user_message_id: "b-rw".into(),
+                    expected_revision: 1,
+                    pane: p,
+                    input_at_open: String::new(),
+                    user_text: raw.clone(),
+                    kind: crate::app::state::RewindTargetKind::Turn,
+                },
+            });
+        }
+        assert!(crate::app::update::on_rewind_succeeded(
+            &mut s,
+            p,
+            RewindAction::DeleteOnly,
+            raw,
+        ));
+        assert_eq!(s.pane_anywhere(p).unwrap().lx.input, expected_input);
+    }
+}

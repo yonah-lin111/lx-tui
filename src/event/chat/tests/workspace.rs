@@ -38,6 +38,7 @@ async fn stale_start_after_session_switch_is_dropped() {
             &Persistence::without_database(),
             key,
             assistant_id,
+            false,
         ),
         "session 已切走，旧 StartChatStream 必须丢弃"
     );
@@ -82,7 +83,8 @@ async fn tool_pending_uses_session_workspace_not_execution_cwd() {
         &sender,
         &Persistence::without_database(),
         key.clone(),
-        assistant_id
+        assistant_id,
+        false,
     ));
     assert_eq!(
         streams.db_workspaces.get(&key),

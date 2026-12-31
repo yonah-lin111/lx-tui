@@ -68,6 +68,7 @@ pub(crate) fn is_groupable(call: &ToolCallView) -> bool {
             | "wait_agent"
             | "change_directory"
             | crate::chat::work_mode::ENTER_PLAN_TOOL
+            | crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
             | crate::chat::work_mode::REQUEST_BUILD_TOOL
     ) || matches!(
         call.detail.as_deref(),

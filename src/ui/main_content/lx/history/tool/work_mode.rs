@@ -1,4 +1,4 @@
-//! `enter_plan` / `request_build` 系统工具卡片：
+//! `enter_plan` / `bind_plan_docs` / `request_build` 系统工具卡片：
 //!
 //! ```text
 //! ◆ Enter plan
@@ -21,7 +21,7 @@ use ratatui::layout::Rect;
 use serde_json::Value;
 
 use crate::app::state::{ToolCallView, ToolDetailView, ToolStatus, WorkModeToolDetailView};
-use crate::chat::work_mode::{ENTER_PLAN_TOOL, REQUEST_BUILD_TOOL};
+use crate::chat::work_mode::{BIND_PLAN_DOCS_TOOL, ENTER_PLAN_TOOL, REQUEST_BUILD_TOOL};
 use crate::ui::main_content::lx::history::{StepKind, StepMark, truncate_with_ellipsis};
 use crate::ui::{style, text};
 
@@ -36,13 +36,19 @@ use super::{
 /// 提案正文折叠态最多展示的物理行数（与普通工具输出默认 3 行一致）。
 const COLLAPSED_PROPOSAL_LINES: usize = 3;
 
-/// 判断工具名是否为模式切换 / 实施提审系统工具。
+/// 判断工具名是否为模式切换 / 绑文档 / 实施提审系统工具。
 pub(super) fn is_work_mode_tool_name(name: &str) -> bool {
-    matches!(name, ENTER_PLAN_TOOL | REQUEST_BUILD_TOOL)
+    matches!(
+        name,
+        ENTER_PLAN_TOOL | BIND_PLAN_DOCS_TOOL | REQUEST_BUILD_TOOL
+    )
 }
 
 /// 模式工具卡片的标题动词。
 pub(super) fn verb_for(call: &ToolCallView) -> &'static str {
+    if call.name == BIND_PLAN_DOCS_TOOL {
+        return text::agent::VERB_BIND_PLAN_DOCS;
+    }
     match call.detail.as_deref() {
         Some(ToolDetailView::WorkMode(WorkModeToolDetailView::EnterPlan { .. })) => {
             text::agent::VERB_ENTER_PLAN
@@ -210,6 +216,22 @@ fn effective_detail(call: &ToolCallView) -> WorkModeToolDetailView {
             proposal,
             content_version: None,
         }
+    } else if call.name == BIND_PLAN_DOCS_TOOL {
+        let bound_docs = map
+            .as_ref()
+            .map(|m| {
+                let files = str_list(m, "files");
+                if files.is_empty() {
+                    str_list(m, "bound_docs")
+                } else {
+                    files
+                }
+            })
+            .unwrap_or_default();
+        WorkModeToolDetailView::EnterPlan {
+            bound_docs,
+            reason: None,
+        }
     } else {
         let bound_docs = map
             .as_ref()
@@ -280,7 +302,7 @@ fn build_sections(call: &ToolCallView, width: u16, expanded: bool) -> Vec<Sectio
                         Segment::new(docs, style::chat_tool_param()),
                     ]));
                 }
-            } else {
+            } else if call.name != BIND_PLAN_DOCS_TOOL {
                 nodes.push(Node::text(
                     text::agent::WORK_MODE_READ_ONLY,
                     style::agent_step_detail(),
