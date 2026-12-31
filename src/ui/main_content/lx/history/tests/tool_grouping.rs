@@ -441,6 +441,87 @@ fn plan_snapshot_group_shows_only_the_latest_update_and_header_progress() {
     );
 }
 
+/// 点击窗口摘要行（`… 1 completed above` / `… 2 more below`）可展开完整清单。
+#[test]
+fn todo_overflow_summary_rows_are_clickable_and_expand_all_items() {
+    let mut message = message("assistant", "complete", Vec::new());
+    let mut steps = vec![
+        ("done 0", PlanStepView::Completed),
+        ("done 1", PlanStepView::Completed),
+        ("done 2", PlanStepView::Completed),
+        ("active 3", PlanStepView::InProgress),
+        ("todo 4", PlanStepView::Pending),
+        ("todo 5", PlanStepView::Pending),
+        ("todo 6", PlanStepView::Pending),
+        ("todo 7", PlanStepView::Pending),
+    ];
+    message.steps.push(AssistantStepView::Tool {
+        position: 1,
+        call: ToolCallView {
+            call_id: "call-todo".into(),
+            name: "update_todo".into(),
+            position: 1,
+            arguments_json: String::new(),
+            status: ToolStatus::Completed,
+            summary: None,
+            error: None,
+            result_json: None,
+            detail: Some(Box::new(ToolDetailView::Plan(PlanSnapshotView {
+                revision: 1,
+                explanation: None,
+                steps: steps
+                    .drain(..)
+                    .map(|(step, status)| (step.to_string(), status))
+                    .collect(),
+            }))),
+            model_output: None,
+        },
+    });
+    let message_id = message.id.clone();
+    let mut lx = lx_with(vec![message]);
+    let area = Rect::new(0, 0, 80, 20);
+    let before = rendered_text(&lx, area);
+    let lines: Vec<&str> = before.lines().collect();
+    let above_row = lines
+        .iter()
+        .position(|line| line.contains("… 1 completed above"))
+        .expect("above summary row");
+    let below_row = lines
+        .iter()
+        .position(|line| line.contains("… 2 more below"))
+        .expect("below summary row");
+    let body = crate::ui::main_content::lx::history_rect(area, &lx).expect("history rect");
+    let col = body.x + 5;
+    for row in [above_row, below_row] {
+        let target = crate::ui::main_content::lx::card_target_at(
+            area,
+            &lx,
+            col,
+            u16::try_from(row).expect("row"),
+            &mut cache(),
+        );
+        assert!(
+            matches!(
+                target,
+                Some(crate::app::state::CardTarget::Tool { ref call_id, section: crate::app::state::CardSection::Body, .. })
+                    if call_id == "call-todo"
+            ),
+            "摘要行 {row} 必须可点击（col={col}）：{target:?}\n{before}"
+        );
+    }
+    // 点击摘要行等价于切换该卡片的 Body 展开态。
+    assert!(lx.chat.toggle_section(
+        &message_id,
+        "call-todo",
+        crate::app::state::CardSection::Body
+    ));
+    let after = rendered_text(&lx, area);
+    assert!(after.contains("[x] done 0"), "{after}");
+    assert!(after.contains("[ ] todo 7"), "{after}");
+    assert!(!after.contains("completed above"), "{after}");
+    assert!(!after.contains("more below"), "{after}");
+}
+
 /// 快照合并（`GroupMode::Snapshot`）在最新计划折行时同样应用 4 列悬挂缩进、词边界不断词且几何一致。
 #[test]
 fn plan_snapshot_group_also_applies_hanging_indent_and_matches_rows() {

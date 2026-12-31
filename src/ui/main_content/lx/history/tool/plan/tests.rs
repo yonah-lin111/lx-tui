@@ -536,7 +536,7 @@ fn ask_and_rich_tools_suppress_raw_json_while_streaming_without_detail() {
 }
 
 #[test]
-fn always_expanded_window_keeps_order_and_overflow_summaries() {
+fn windowed_card_keeps_order_and_overflow_summaries_expand_all() {
     let call = plan(
         vec![
             ("done 0", PlanStepView::Completed),
@@ -558,15 +558,48 @@ fn always_expanded_window_keeps_order_and_overflow_summaries() {
     assert!(text.contains("[ ] todo 5"), "{text}");
     assert!(!text.contains("[x] done 0"), "窗口外条目不展开：{text}");
     assert!(!text.contains("[ ] todo 6"), "窗口外条目不展开：{text}");
-    let expanded = flat(&call, 80, true);
-    assert_eq!(text, expanded, "Todo 卡片始终展开，不响应折叠状态");
-    assert_eq!(rows(&call, 80, false), rows(&call, 80, true));
-    assert!(!super::super::has_expandable_content(&call, 80));
+    assert!(super::super::has_expandable_content(&call, 80));
     let step_rows = rows(&call, 80, false);
-    assert!(
-        super::super::card_regions(&call, 80, super::super::Folds::default(), step_rows).is_empty(),
-        "始终展开的 Todo 卡片不登记点击面"
+    let regions = super::super::card_regions(&call, 80, super::super::Folds::default(), step_rows);
+    assert_eq!(regions.len(), 1, "摘要行构成一整块点击面");
+    assert_eq!(regions[0].section, crate::app::state::CardSection::Body);
+
+    let expanded = flat(&call, 80, true);
+    assert!(expanded.contains("[x] done 0"), "{expanded}");
+    assert!(expanded.contains("[ ] todo 7"), "{expanded}");
+    assert!(!expanded.contains("completed above"), "{expanded}");
+    assert!(!expanded.contains("more below"), "{expanded}");
+    assert!(rows(&call, 80, true) > rows(&call, 80, false));
+}
+
+#[test]
+fn toggle_cols_clickable_rows_match_summary_rows() {
+    let call = plan(
+        vec![
+            ("done 0", PlanStepView::Completed),
+            ("done 1", PlanStepView::Completed),
+            ("done 2", PlanStepView::Completed),
+            ("active 3", PlanStepView::InProgress),
+            ("todo 4", PlanStepView::Pending),
+            ("todo 5", PlanStepView::Pending),
+            ("todo 6", PlanStepView::Pending),
+            ("todo 7", PlanStepView::Pending),
+        ],
+        None,
     );
+    let view = match call.detail.as_deref() {
+        Some(ToolDetailView::Plan(view)) => view,
+        _ => panic!("expected plan view"),
+    };
+    let width = 79u16;
+    let step_rows = rows(&call, width, false);
+    let cols = toggle_cols(view, width, false, step_rows).expect("summary rows clickable");
+    let clickable: Vec<usize> = cols
+        .iter()
+        .enumerate()
+        .filter_map(|(index, col)| col.map(|_| index))
+        .collect();
+    assert_eq!(clickable, vec![1, step_rows - 1], "仅首尾摘要行可点击");
 }
 
 #[test]
@@ -578,6 +611,7 @@ fn item_wraps_at_most_two_lines_with_ellipsis() {
     assert_eq!(rows(&call, width, false), 3, "标题 + 最多两行正文");
     assert!(text.contains('…'), "超过两行必须截断提示：{text}");
     assert_eq!(text.lines().count(), 3);
+    assert!(!super::super::has_expandable_content(&call, width));
 }
 
 #[test]

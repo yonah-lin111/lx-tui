@@ -731,7 +731,7 @@ pub(super) fn has_expandable_content_with_group(
             command::params_expandable(call, width)
                 || command::output_expandable_with_group(call, width, in_group)
         }
-        Some(crate::app::state::ToolDetailView::Plan(_)) => false,
+        Some(crate::app::state::ToolDetailView::Plan(view)) => plan::has_more(view, width, false),
 
         Some(crate::app::state::ToolDetailView::Ask(_))
         | Some(crate::app::state::ToolDetailView::Skill(_)) => false,
@@ -985,7 +985,20 @@ pub(super) fn card_regions_with_group(
             command::blocks_with_group(call, width, folds, in_group, last),
             in_group,
         ),
-        Some(crate::app::state::ToolDetailView::Plan(_)) => Vec::new(),
+        Some(crate::app::state::ToolDetailView::Plan(view)) => {
+            let Some(cols) = plan::toggle_cols(view, width, folds.body, step_rows) else {
+                return Vec::new();
+            };
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                CardCols::Text(cols),
+                true,
+            )]
+        }
         Some(crate::app::state::ToolDetailView::Ask(_)) => Vec::new(),
         None if crate::chat::plan::is_todo_tool_name(&call.name)
             || call.name == crate::chat::tools::ask::ASK_TOOL

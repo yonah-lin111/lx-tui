@@ -401,7 +401,7 @@
 
 规则：
 
-- 不折叠、不登记点击面；连续 `update_todo` 是同一清单的状态快照，组内只显示最后一次快照，组头写 `· N updates` 与完成计数。
+- 连续 `update_todo` 是同一清单的状态快照，组内只显示最后一次快照，组头写 `· N updates` 与完成计数；默认窗口化展示，点击 `… N completed above` / `… N more below` 摘要行展开全部条目（全展开后摘要行消失）。
 - 最多显示以 `in_progress`（否则首个 `pending`，否则开头）为中心的连续 5 条窗口，保持原顺序并保留已完成项；窗口外显示 `… N completed above` / `… N more below`。
 - 单条步骤最多折行 2 行，超出在第二行用 `…` 截断；保持中英文词边界、中文避头点与零宽组合符保护；续行额外缩进 4 列与标记正文对齐（总前缀 9 列）；极窄屏退回无悬挂缩进。
 - 接收参数/等待/运行中（`InputStreaming` / `Pending` / `Running`）且尚未结算时，标题显示 `■ Todo · receiving input` / `pending` / `running`，绝不回落展示裸参数 JSON。

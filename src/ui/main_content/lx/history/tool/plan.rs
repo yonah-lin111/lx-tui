@@ -11,7 +11,8 @@
 //!      … 2 more below
 //! ```
 //!
-//! - 始终展开：不做点击折叠；空清单只显示 `Todo cleared`；
+//! - 默认展示窗口化清单；点击摘要行（`… N completed above` / `… N more below`）
+//!   展开全部条目；空清单只显示 `Todo cleared`；
 //! - 保持模型原始顺序；最多显示以当前 `in_progress`（否则首个 `pending`）为中心的
 //!   连续 5 条窗口，窗口外条目用 `… N above` / `… N below` 摘要说明；
 //! - 每条最多折行 2 行，超出在第二行用 `…` 截断；长步骤按中英文词边界软折行并 4 列悬挂缩进；
@@ -71,6 +72,52 @@ fn visible_window(view: &PlanSnapshotView) -> (usize, usize) {
     (start, start + MAX_VISIBLE_ITEMS)
 }
 
+/// 当前渲染状态下的可见条目区间：全展开态显示全部；窗口态围绕当前项取 5 条。
+fn window_bounds(view: &PlanSnapshotView, expanded: bool) -> (usize, usize) {
+    if expanded {
+        (0, view.steps.len())
+    } else {
+        visible_window(view)
+    }
+}
+
+/// 窗口态存在被折叠的条目时可点击摘要行展开完整清单。
+pub(super) fn has_more(view: &PlanSnapshotView, width: u16, expanded: bool) -> bool {
+    if width == 0 || expanded || view.is_empty() {
+        return false;
+    }
+    let (start, end) = visible_window(view);
+    start > 0 || end < view.steps.len()
+}
+
+/// 摘要行（above/below）的逐行可点列区间；只在窗口态且确实有条目被折叠时返回。
+pub(super) fn toggle_cols(
+    view: &PlanSnapshotView,
+    width: u16,
+    expanded: bool,
+    step_rows: usize,
+) -> Option<Vec<Option<(u16, u16)>>> {
+    if !has_more(view, width, expanded) {
+        return None;
+    }
+    let layout = tree::layout(&[Section::fixed(nodes(view, width, expanded))], width);
+    let row_cols = layout.row_cols();
+    if row_cols.is_empty() {
+        return None;
+    }
+    let (start, end) = visible_window(view);
+    let above = start > 0;
+    let below = end < view.steps.len();
+    let last = row_cols.len().saturating_sub(1);
+    let mut cols = vec![None];
+    for (index, row) in row_cols.iter().enumerate() {
+        let clickable = (above && index == 0) || (below && index == last);
+        cols.push(if clickable { *row } else { None });
+    }
+    cols.resize(step_rows, None);
+    cols.iter().any(Option::is_some).then_some(cols)
+}
+
 /// 窗口外条目摘要。
 fn hidden_summary(direction: &str, steps: &[(String, PlanStepView)]) -> String {
     let count = steps.len();
@@ -109,8 +156,8 @@ fn cleared_nodes() -> Vec<Node> {
     )]
 }
 
-/// Todo 卡片正文节点：窗口化、每条最多 2 行。
-fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
+/// Todo 卡片正文节点：窗口化（或全展开）、每条最多 2 行。
+fn nodes(view: &PlanSnapshotView, width: u16, expanded: bool) -> Vec<Node> {
     if view.is_empty() {
         return cleared_nodes();
     }
@@ -118,14 +165,13 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     let can_hang = body_width >= MARKER_COLS + MIN_HANG_BODY_WIDTH;
     let text_width = body_width.saturating_sub(MARKER_COLS).max(1);
     let hang_pad = " ".repeat(MARKER_COLS);
-    let (start, end) = visible_window(view);
+    let (start, end) = window_bounds(view, expanded);
 
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     if start > 0 {
-        lines.push(vec![Segment::new(
-            hidden_summary("above", &view.steps[..start]),
-            style::agent_step_detail(),
-        )]);
+        let label =
+            truncate_with_ellipsis(&hidden_summary("above", &view.steps[..start]), body_width);
+        lines.push(vec![Segment::new(label, style::agent_step_detail())]);
     }
     for (step, status) in &view.steps[start..end] {
         let marker = text::agent::plan_marker(*status);
@@ -147,10 +193,9 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
         }
     }
     if end < view.steps.len() {
-        lines.push(vec![Segment::new(
-            hidden_summary("below", &view.steps[end..]),
-            style::agent_step_detail(),
-        )]);
+        let label =
+            truncate_with_ellipsis(&hidden_summary("below", &view.steps[end..]), body_width);
+        lines.push(vec![Segment::new(label, style::agent_step_detail())]);
     }
     vec![Node::block(lines)]
 }
@@ -195,13 +240,13 @@ fn fallback_error_nodes(call: &ToolCallView) -> Option<Vec<Node>> {
 }
 
 /// Todo 卡片占用的渲染行数。
-pub(super) fn rows(call: &ToolCallView, width: u16, _expanded: bool) -> usize {
+pub(super) fn rows(call: &ToolCallView, width: u16, expanded: bool) -> usize {
     if width == 0 {
         return 0;
     }
     if let Some(crate::app::state::ToolDetailView::Plan(view)) = call.detail.as_deref() {
         return title_rows()
-            + tree::layout(&[Section::fixed(nodes(view, width))], width)
+            + tree::layout(&[Section::fixed(nodes(view, width, expanded))], width)
                 .rows
                 .len();
     }
@@ -221,7 +266,7 @@ pub(super) fn draw(
     call: &ToolCallView,
     loading_frame: usize,
     animating: bool,
-    _expanded: bool,
+    expanded: bool,
 ) {
     let width = rect.width;
     if width == 0 {
@@ -240,7 +285,7 @@ pub(super) fn draw(
     }
     *row_index += 1;
     let body_nodes = match call.detail.as_deref() {
-        Some(crate::app::state::ToolDetailView::Plan(view)) => nodes(view, width),
+        Some(crate::app::state::ToolDetailView::Plan(view)) => nodes(view, width, expanded),
         _ => match fallback_error_nodes(call) {
             Some(err_nodes) => err_nodes,
             None => return,
@@ -265,14 +310,14 @@ pub(super) fn draw_body(
     call: &ToolCallView,
     _loading_frame: usize,
     _animating: bool,
-    _expanded: bool,
+    expanded: bool,
     _last: bool,
 ) {
     if rect.width == 0 {
         return;
     }
     let body_nodes = match call.detail.as_deref() {
-        Some(crate::app::state::ToolDetailView::Plan(view)) => nodes(view, rect.width),
+        Some(crate::app::state::ToolDetailView::Plan(view)) => nodes(view, rect.width, expanded),
         _ => fallback_error_nodes(call).unwrap_or_else(|| {
             vec![Node::text(
                 text::tool_status_label(call.status),
