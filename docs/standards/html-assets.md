@@ -21,7 +21,7 @@ assets/
   theme.css               可选主题样式（`html[data-theme="glass"]` 下的 iOS 液态玻璃覆盖；Default 主题不受影响）
   home.css                Home 仪表盘样式（非当前视图时以 media="not all" 挂起；Default 主题 Editorial 叙事布局：无框 Hero、4 格 KPI 遥测条、全宽 52 周热力图、7:5 焦点区与自包含 tooltip，不含 Glass 规则）
   home_charts.js          Home 52 周使用热力图渲染（分位数 5 级色阶、悬停明细与点击下钻 Usage 单日）
-  home.js                 Home 聚合仪表盘控制器（读取 `/api/home`，驱动 Editorial Hero / 4 格 KPI / 52 周热力图 / Focus Todos / Runtime & Settings，处理 `Tokens/Requests` 与 `7d/30d` 切换、下钻 Usage 单日与 Todo 搜索）
+  home.js                 Home 聚合仪表盘控制器（读取 `/api/home`，驱动 Editorial Hero / 4 格 KPI / 52 周热力图 / Focus Todos / Runtime & Settings，处理 `Tokens/Requests` 与顶部统一 `Today/7d/30d` 切换、下钻 Usage 单日与 Todo 搜索）
   settings.css            Settings 视图样式（非当前视图时以 media="not all" 挂起）
   settings_paste.js       General 页粘贴菜单自定义项编辑组件
   settings_md_lex.js      Settings 长文本 Markdown + `&&&`/`+++` 词法扫描、块触发与缩进/列表纯函数引擎
