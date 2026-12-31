@@ -71,6 +71,7 @@ pub fn is_micro_compact_exempt(tool_name: &str) -> bool {
         tool_name,
         "update_plan"
             | "enter_plan"
+            | "bind_plan_docs"
             | "request_build"
             | "ask"
             | "ask_async"

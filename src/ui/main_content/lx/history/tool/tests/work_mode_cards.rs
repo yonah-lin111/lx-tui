@@ -30,12 +30,26 @@ fn render_lines(call: &ToolCallView, width: u16, expanded: bool) -> Vec<String> 
 #[test]
 fn enter_plan_and_request_build_are_first_class_unfolded_ungrouped_system_tools() {
     assert!(!crate::app::state::lx::chat::is_summary_collapsible_tool_name("enter_plan"));
+    assert!(!crate::app::state::lx::chat::is_summary_collapsible_tool_name("bind_plan_docs"));
     assert!(!crate::app::state::lx::chat::is_summary_collapsible_tool_name("request_build"));
 
     let ep = ToolCallView::new("c1", "enter_plan", 0);
-    let rb = ToolCallView::new("c2", "request_build", 1);
+    let bp = ToolCallView::new("c1b", "bind_plan_docs", 1);
+    let rb = ToolCallView::new("c2", "request_build", 2);
     assert!(!is_groupable(&ep));
+    assert!(!is_groupable(&bp));
     assert!(!is_groupable(&rb));
+
+    // bind_plan_docs 渲染为 `◆ Bind plan docs`，并展示绑定文档路径而非原始 JSON。
+    let mut bind_call = ToolCallView::new("c-bp", "bind_plan_docs", 0);
+    bind_call.status = ToolStatus::Completed;
+    bind_call.arguments_json = r#"{"files":["docs/plan.md"]}"#.into();
+    let lines = render_lines(&bind_call, 80, false);
+    let joined = lines.join("\n");
+    assert!(lines[0].starts_with(crate::ui::text::agent::STEP_MARK_DIAMOND_FILLED));
+    assert!(joined.contains("Bind plan docs"), "{joined}");
+    assert!(joined.contains("docs: docs/plan.md"), "{joined}");
+    assert!(!joined.contains("\"files\""), "{joined}");
 }
 
 #[test]

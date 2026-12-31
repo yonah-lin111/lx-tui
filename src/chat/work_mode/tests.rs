@@ -104,8 +104,17 @@ fn render_plan_mode_context_and_merge_bound_docs_cover_empty_and_bound_states() 
     let empty_ctx = render_plan_mode_context(&[]);
     assert!(empty_ctx.contains("<plan_mode>"));
     assert!(empty_ctx.contains("Bound writable plan documents: none."));
-    assert!(empty_ctx.contains("enter_plan"));
+    assert!(empty_ctx.contains("bind_plan_docs"));
     assert!(empty_ctx.contains("request_build"));
+
+    // parse_bind_plan_docs_args 校验：必须提供非空合法相对 .md/.txt 路径，拒绝未知字段与空数组。
+    let parsed = parse_bind_plan_docs_args(r#"{"files":["docs/design.md","docs/task.md"]}"#)
+        .expect("valid bind_plan_docs");
+    assert_eq!(parsed.reason, None);
+    assert_eq!(parsed.bound_docs, vec!["docs/design.md", "docs/task.md"]);
+    assert!(parse_bind_plan_docs_args(r#"{"files":[]}"#).is_err());
+    assert!(parse_bind_plan_docs_args(r#"{"bound_docs":["docs/design.md"]}"#).is_err());
+    assert!(parse_bind_plan_docs_args(r#"{"files":["src/main.rs"]}"#).is_err());
 
     let bound = vec![
         "docs/feature/smoke-plan/design.md".to_string(),

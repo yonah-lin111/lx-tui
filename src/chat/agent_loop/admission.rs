@@ -137,6 +137,7 @@ pub(super) fn check_tool_admission(
                 | "change_directory"
                 | "hybrid_agent"
                 | "enter_plan"
+                | "bind_plan_docs"
                 | "request_build"
         )
     {
@@ -147,11 +148,13 @@ pub(super) fn check_tool_admission(
     }
 
     if context.work_mode == WorkMode::Build
-        && call.name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+        && (call.name == crate::chat::work_mode::REQUEST_BUILD_TOOL
+            || call.name == crate::chat::work_mode::BIND_PLAN_DOCS_TOOL)
     {
-        return Some(deny(
-            "Tool 'request_build' is only available in Plan mode; call enter_plan first.",
-        ));
+        return Some(deny(format!(
+            "Tool '{}' is only available in Plan mode; call enter_plan first.",
+            call.name
+        )));
     }
 
     if context.work_mode == WorkMode::Plan {
@@ -215,7 +218,7 @@ fn check_plan_mode_admission(
             if !is_path_allowed_in_plan(context.cwd(), Path::new(&path), context.plan_bound_docs())
             {
                 let hint = if context.plan_bound_docs().is_empty() {
-                    " Call enter_plan(bound_docs=[...]) to bind .md/.txt plan documents first."
+                    " Call bind_plan_docs(files=[...]) to bind .md/.txt plan documents first."
                 } else {
                     ""
                 };

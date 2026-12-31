@@ -96,6 +96,7 @@ pub(in crate::ui::main_content::lx::history) fn verb_label(call: &ToolCallView) 
             "web_search" => a::VERB_TOOL_WEB_SEARCH.to_string(),
             "change_directory" => a::VERB_CHANGE_DIR.to_string(),
             crate::chat::work_mode::ENTER_PLAN_TOOL => a::VERB_ENTER_PLAN.to_string(),
+            crate::chat::work_mode::BIND_PLAN_DOCS_TOOL => a::VERB_BIND_PLAN_DOCS.to_string(),
             crate::chat::work_mode::REQUEST_BUILD_TOOL => a::VERB_REQUEST_BUILD.to_string(),
             "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "wait_agent"
             | "close_agent" | "list_agents" | "cancel_agent_input" => {

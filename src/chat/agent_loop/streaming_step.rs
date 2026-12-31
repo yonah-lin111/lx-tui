@@ -1000,8 +1000,16 @@ where
                 }
             },
         }
-    } else if call.name == crate::chat::work_mode::ENTER_PLAN_TOOL {
-        match crate::chat::work_mode::parse_enter_plan_args(&call.arguments_json) {
+    } else if call.name == crate::chat::work_mode::ENTER_PLAN_TOOL
+        || call.name == crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
+    {
+        let is_bind_only = call.name == crate::chat::work_mode::BIND_PLAN_DOCS_TOOL;
+        let parsed = if is_bind_only {
+            crate::chat::work_mode::parse_bind_plan_docs_args(&call.arguments_json)
+        } else {
+            crate::chat::work_mode::parse_enter_plan_args(&call.arguments_json)
+        };
+        match parsed {
             Err(msg) => {
                 ToolFailure::new(ToolErrorCode::InvalidArguments, msg).into_result(Vec::new())
             }
@@ -1033,7 +1041,7 @@ where
                         let live_mcp = executor.mcp_snapshot().unwrap_or(&empty_mcp);
                         *work_mode_cancel_rest = true;
                         let summary = if bound_docs.is_empty() {
-                            "Plan mode active (no bound documents). Write tools are disabled until you bind plan documents via enter_plan(bound_docs=[...]) or the user approves your proposal via request_build.".to_string()
+                            "Plan mode active (no bound documents). Write tools are disabled until you bind plan documents via bind_plan_docs(files=[...]) or the user approves your proposal via request_build.".to_string()
                         } else {
                             format!(
                                 "Plan mode active (bound documents: {}). Write tools are unlocked ONLY for those bound documents until the user approves your plan via request_build.",
@@ -1049,8 +1057,13 @@ where
                                 live_mcp,
                             )
                         ));
+                        let action = if is_bind_only {
+                            crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
+                        } else {
+                            crate::chat::work_mode::ENTER_PLAN_TOOL
+                        };
                         ToolExecutionResult::WorkMode {
-                            action: crate::chat::work_mode::ENTER_PLAN_TOOL,
+                            action,
                             summary,
                             detail: crate::chat::work_mode::WorkModeToolDetail::EnterPlan {
                                 reason,

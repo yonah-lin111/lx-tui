@@ -16,7 +16,7 @@ use super::{ConfigError, user_data_root};
 
 /// Plan 模式必需内置工具（不可关闭，保证 Plan 基本运转与审批闭环）。
 pub const PLAN_REQUIRED_BUILTIN_TOOLS: &[&str] =
-    &["read", "search", "glob", "enter_plan", "request_build"];
+    &["read", "search", "glob", "bind_plan_docs", "request_build"];
 
 /// Plan 模式可由用户开关的非写类内置工具：`(&str 名称, 默认启用, 英文说明)`。
 pub const PLAN_CONFIGURABLE_BUILTIN_TOOLS: &[(&str, bool, &str)] = &[

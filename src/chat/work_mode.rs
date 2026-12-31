@@ -16,6 +16,8 @@ use sha2::{Digest, Sha256};
 
 /// 模型工具名：主动进入 Plan 模式。
 pub const ENTER_PLAN_TOOL: &str = "enter_plan";
+/// 模型工具名：在 Plan 模式下绑定/追加可写计划文档。
+pub const BIND_PLAN_DOCS_TOOL: &str = "bind_plan_docs";
 /// 模型工具名：在 Plan 模式下提交提案/计划文档以申请用户批准进入 Build。
 pub const REQUEST_BUILD_TOOL: &str = "request_build";
 
@@ -278,6 +280,31 @@ pub fn parse_enter_plan_args(raw: &str) -> Result<EnterPlanArgs, String> {
     };
     let bound_docs = parse_doc_list(obj.get("bound_docs"), "bound_docs")?;
     Ok(EnterPlanArgs { reason, bound_docs })
+}
+
+/// 解析 `bind_plan_docs` 参数（严格白名单：仅接受非空 `files`）。
+pub fn parse_bind_plan_docs_args(raw: &str) -> Result<EnterPlanArgs, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid bind_plan_docs arguments: {e}"))?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "bind_plan_docs arguments must be a JSON object".to_string())?;
+    for key in obj.keys() {
+        if key != "files" {
+            return Err(format!("unknown bind_plan_docs field: {key}"));
+        }
+    }
+    let bound_docs = parse_doc_list(obj.get("files"), "files")?;
+    if bound_docs.is_empty() {
+        return Err(
+            "bind_plan_docs requires at least one workspace-relative .md/.txt file path."
+                .to_string(),
+        );
+    }
+    Ok(EnterPlanArgs {
+        reason: None,
+        bound_docs,
+    })
 }
 
 /// 解析 `request_build` 参数（严格白名单，绝不接受 `approved` 字段）。
@@ -606,7 +633,7 @@ pub fn render_plan_mode_context_with_tools(
     let docs_block = if bound_docs.is_empty() {
         "Bound writable plan documents: none.\n\
          - File write tools (`write`/`edit`/`apply_patch`) are blocked at runtime while no plan documents are bound.\n\
-         - If you need to write a plan to workspace `.md`/`.txt` file(s) (for example `docs/feature/<topic>/design.md`), call `enter_plan` with `bound_docs` alone in its own step to bind them and unlock write access to those exact files.\n\
+         - If you need to write a plan to workspace `.md`/`.txt` file(s) (for example `docs/feature/<topic>/design.md`), call `bind_plan_docs(files=[...])` alone in its own step to bind them and unlock write access to those exact files.\n\
          - If no plan file is needed, submit your complete plan directly via `request_build(title, proposal)`."
             .to_string()
     } else {
@@ -618,7 +645,7 @@ pub fn render_plan_mode_context_with_tools(
         format!(
             "Bound writable plan documents (the ONLY files you may write or edit in Plan mode):\n\
              {list}\n\
-             - To bind additional workspace-relative `.md`/`.txt` plan files, call `enter_plan` with `bound_docs` alone in its own step."
+             - To bind additional workspace-relative `.md`/`.txt` plan files, call `bind_plan_docs(files=[...])` alone in its own step."
         )
     };
     let inspect_summary = if plan_config.is_builtin_enabled("inspect_command")

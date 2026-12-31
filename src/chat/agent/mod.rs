@@ -78,7 +78,7 @@ pub enum ToolSurface {
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 23] = [
+const MAIN_TOOLS: [&str; 24] = [
     "read",
     "search",
     "glob",
@@ -101,11 +101,12 @@ const MAIN_TOOLS: [&str; 23] = [
     "list_agents",
     "cancel_agent_input",
     crate::chat::work_mode::ENTER_PLAN_TOOL,
+    crate::chat::work_mode::BIND_PLAN_DOCS_TOOL,
     crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 23 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 24] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 24 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 25] = [
     "read",
     "search",
     "glob",
@@ -129,6 +130,7 @@ const HYBRID_MAIN_TOOLS: [&str; 24] = [
     "cancel_agent_input",
     crate::chat::hybrid::HYBRID_TOOL_NAME,
     crate::chat::work_mode::ENTER_PLAN_TOOL,
+    crate::chat::work_mode::BIND_PLAN_DOCS_TOOL,
     crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 

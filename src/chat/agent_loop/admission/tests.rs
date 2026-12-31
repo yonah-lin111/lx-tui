@@ -120,7 +120,18 @@ fn plan_mode_blocks_source_edits_mixed_patches_deletes_and_writable_spawns() {
         )
         .is_some()
     );
-    // Plan 模式下允许调用 enter_plan 以补充绑定计划文档。
+    // Plan 模式下使用 bind_plan_docs 补充绑定计划文档，不再开放 enter_plan。
+    assert!(
+        check_tool_admission(
+            &ctx,
+            &call(
+                "bind_plan_docs",
+                json!({"files": ["docs/feature/demo/extra.md"]})
+            ),
+            None,
+        )
+        .is_none()
+    );
     assert!(
         check_tool_admission(
             &ctx,
@@ -130,7 +141,7 @@ fn plan_mode_blocks_source_edits_mixed_patches_deletes_and_writable_spawns() {
             ),
             None,
         )
-        .is_none()
+        .is_some()
     );
     // Plan 下 spawn_agent 仅允许 explorer，拒绝 executor。
     assert!(

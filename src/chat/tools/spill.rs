@@ -25,6 +25,7 @@ pub fn is_spill_exempt(tool_name: &str) -> bool {
             | "ask"
             | "ask_async"
             | "enter_plan"
+            | "bind_plan_docs"
             | "request_build"
             | "change_directory"
             | "mcp_search"

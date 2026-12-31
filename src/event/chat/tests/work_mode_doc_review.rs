@@ -106,7 +106,7 @@ async fn d1_d2_d3_a8_document_review_reuse_conflict_and_discussion_preservation(
     );
     assert!(matches!(
         rx.await.unwrap().unwrap(),
-        RequestBuildOutcome::Rejected { reason } if reason.contains("enter_plan")
+        RequestBuildOutcome::Rejected { reason } if reason.contains("bind_plan_docs")
     ));
 
     // 首次提交文档型待审（同时传了冗余 proposal 文本：实际审批对象必须是文档，工具卡不带 proposal）。

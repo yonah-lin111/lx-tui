@@ -1371,7 +1371,7 @@ pub(super) fn handle_request_build(
                 norm_args.sort();
                 if norm_bound != norm_args {
                     let _ = reply.send(Ok(RequestBuildOutcome::Rejected {
-                        reason: "Submitted files do not match the session's bound plan documents. Update bindings with enter_plan before requesting review.".into(),
+                        reason: "Submitted files do not match the session's bound plan documents. Update bindings with bind_plan_docs before requesting review.".into(),
                     }));
                     return false;
                 }
