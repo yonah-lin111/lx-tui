@@ -536,7 +536,7 @@ fn ask_and_rich_tools_suppress_raw_json_while_streaming_without_detail() {
 }
 
 #[test]
-fn windowed_card_keeps_order_and_overflow_summaries_expand_all() {
+fn leading_completed_collapses_and_toggles_in_place_without_hiding_unfinished() {
     let call = plan(
         vec![
             ("done 0", PlanStepView::Completed),
@@ -550,30 +550,119 @@ fn windowed_card_keeps_order_and_overflow_summaries_expand_all() {
         ],
         None,
     );
-    let text = flat(&call, 80, false);
-    assert!(text.contains("3/8 completed"), "{text}");
-    assert!(text.contains("… 1 completed above"), "{text}");
-    assert!(text.contains("… 2 more below"), "{text}");
-    assert!(text.contains("[~] active 3"), "{text}");
-    assert!(text.contains("[ ] todo 5"), "{text}");
-    assert!(!text.contains("[x] done 0"), "窗口外条目不展开：{text}");
-    assert!(!text.contains("[ ] todo 6"), "窗口外条目不展开：{text}");
+    let collapsed = flat(&call, 80, false);
+    assert!(collapsed.contains("3/8 completed"), "{collapsed}");
+    assert!(collapsed.contains("… 3 completed"), "{collapsed}");
+    assert!(!collapsed.contains("above"), "{collapsed}");
+    assert!(!collapsed.contains("below"), "{collapsed}");
+    assert!(!collapsed.contains("[x] done 0"), "{collapsed}");
+    assert!(!collapsed.contains("[x] done 2"), "{collapsed}");
+    assert!(collapsed.contains("[~] active 3"), "{collapsed}");
+    assert!(
+        collapsed.contains("[ ] todo 7"),
+        "底部未完成项全部保留：{collapsed}"
+    );
     assert!(super::super::has_expandable_content(&call, 80));
-    let step_rows = rows(&call, 80, false);
-    let regions = super::super::card_regions(&call, 80, super::super::Folds::default(), step_rows);
-    assert_eq!(regions.len(), 1, "摘要行构成一整块点击面");
-    assert_eq!(regions[0].section, crate::app::state::CardSection::Body);
 
     let expanded = flat(&call, 80, true);
+    let lines: Vec<&str> = expanded.lines().collect();
+    assert!(
+        lines[1].contains(text::agent::FILE_DIFF_COLLAPSE),
+        "展开态首行原位显示 collapse：{expanded}"
+    );
     assert!(expanded.contains("[x] done 0"), "{expanded}");
+    assert!(expanded.contains("[x] done 2"), "{expanded}");
     assert!(expanded.contains("[ ] todo 7"), "{expanded}");
-    assert!(!expanded.contains("completed above"), "{expanded}");
-    assert!(!expanded.contains("more below"), "{expanded}");
-    assert!(rows(&call, 80, true) > rows(&call, 80, false));
+    assert!(!expanded.contains("… 3 completed"), "{expanded}");
+    assert_eq!(rows(&call, 80, true), rows(&call, 80, false) + 3);
 }
 
 #[test]
-fn toggle_cols_clickable_rows_match_summary_rows() {
+fn all_completed_collapses_to_summary_and_expands_on_toggle() {
+    let call = plan(
+        vec![
+            ("done 0", PlanStepView::Completed),
+            ("done 1", PlanStepView::Completed),
+            ("done 2", PlanStepView::Completed),
+        ],
+        None,
+    );
+    let collapsed = flat(&call, 60, false);
+    assert_eq!(rows(&call, 60, false), 2, "全部完成折叠后仅标题 + 摘要行");
+    assert!(collapsed.contains("3/3 completed"), "{collapsed}");
+    assert!(collapsed.contains("… 3 completed"), "{collapsed}");
+    assert!(!collapsed.contains("[x] done 0"), "{collapsed}");
+
+    let expanded = flat(&call, 60, true);
+    assert_eq!(rows(&call, 60, true), 5, "标题 + collapse + 3 条已完成");
+    assert!(
+        expanded.contains(text::agent::FILE_DIFF_COLLAPSE),
+        "{expanded}"
+    );
+    assert!(expanded.contains("[x] done 0"), "{expanded}");
+    assert!(expanded.contains("[x] done 2"), "{expanded}");
+}
+
+#[test]
+fn interspersed_completed_only_collapses_leading_items() {
+    let call = plan(
+        vec![
+            ("done 0", PlanStepView::Completed),
+            ("done 1", PlanStepView::Completed),
+            ("done 2", PlanStepView::Completed),
+            ("todo 3", PlanStepView::Pending),
+            ("done 4", PlanStepView::Completed),
+            ("active 5", PlanStepView::InProgress),
+        ],
+        None,
+    );
+    let collapsed = flat(&call, 60, false);
+    assert!(collapsed.contains("… 3 completed"), "{collapsed}");
+    assert!(!collapsed.contains("[x] done 0"), "{collapsed}");
+    assert!(!collapsed.contains("[x] done 2"), "{collapsed}");
+    assert!(collapsed.contains("[ ] todo 3"), "{collapsed}");
+    assert!(
+        collapsed.contains("[x] done 4"),
+        "中间穿插已完成项保留原位：{collapsed}"
+    );
+    assert!(collapsed.contains("[~] active 5"), "{collapsed}");
+}
+
+#[test]
+fn fewer_than_three_leading_completed_stays_expanded_without_toggle() {
+    for steps in [
+        vec![
+            ("active 0", PlanStepView::InProgress),
+            ("done 1", PlanStepView::Completed),
+            ("todo 2", PlanStepView::Pending),
+        ],
+        vec![
+            ("done 0", PlanStepView::Completed),
+            ("done 1", PlanStepView::Completed),
+            ("active 2", PlanStepView::InProgress),
+        ],
+        vec![
+            ("done 0", PlanStepView::Completed),
+            ("done 1", PlanStepView::Completed),
+        ],
+    ] {
+        let count = steps.len();
+        let call = plan(steps, None);
+        assert!(!super::super::has_expandable_content(&call, 60));
+        let step_rows = rows(&call, 60, false);
+        assert_eq!(step_rows, 1 + count, "不足 3 条连续已完成不折叠");
+        let rendered = flat(&call, 60, false);
+        assert!(!rendered.contains("… "), "{rendered}");
+        assert!(
+            super::super::card_regions(&call, 60, super::super::Folds::default(), step_rows)
+                .is_empty(),
+            "不足 3 条连续已完成不得登记点击面"
+        );
+    }
+}
+
+#[test]
+fn toggle_cols_only_marks_first_body_row_in_both_states() {
     let call = plan(
         vec![
             ("done 0", PlanStepView::Completed),
@@ -581,9 +670,6 @@ fn toggle_cols_clickable_rows_match_summary_rows() {
             ("done 2", PlanStepView::Completed),
             ("active 3", PlanStepView::InProgress),
             ("todo 4", PlanStepView::Pending),
-            ("todo 5", PlanStepView::Pending),
-            ("todo 6", PlanStepView::Pending),
-            ("todo 7", PlanStepView::Pending),
         ],
         None,
     );
@@ -592,14 +678,20 @@ fn toggle_cols_clickable_rows_match_summary_rows() {
         _ => panic!("expected plan view"),
     };
     let width = 79u16;
-    let step_rows = rows(&call, width, false);
-    let cols = toggle_cols(view, width, false, step_rows).expect("summary rows clickable");
-    let clickable: Vec<usize> = cols
-        .iter()
-        .enumerate()
-        .filter_map(|(index, col)| col.map(|_| index))
-        .collect();
-    assert_eq!(clickable, vec![1, step_rows - 1], "仅首尾摘要行可点击");
+    for expanded in [false, true] {
+        let step_rows = rows(&call, width, expanded);
+        let cols = toggle_cols(view, width, expanded, step_rows).expect("first body row clickable");
+        let clickable: Vec<usize> = cols
+            .iter()
+            .enumerate()
+            .filter_map(|(index, col)| col.map(|_| index))
+            .collect();
+        assert_eq!(
+            clickable,
+            vec![1],
+            "expanded={expanded} 仅首行切换控件可点击"
+        );
+    }
 }
 
 #[test]
@@ -612,6 +704,32 @@ fn item_wraps_at_most_two_lines_with_ellipsis() {
     assert!(text.contains('…'), "超过两行必须截断提示：{text}");
     assert_eq!(text.lines().count(), 3);
     assert!(!super::super::has_expandable_content(&call, width));
+}
+
+#[test]
+fn narrow_widths_keep_each_item_within_two_lines_and_match_rows() {
+    let call = plan(
+        vec![
+            (
+                "Implement protocol updates and verify narrow terminal wrapping cleanly",
+                PlanStepView::InProgress,
+            ),
+            (
+                "Add regression tests for extreme narrow pane widths",
+                PlanStepView::Pending,
+            ),
+        ],
+        None,
+    );
+    for width in 1u16..=12 {
+        let total = rows(&call, width, false);
+        let rendered = flat(&call, width, false);
+        assert_eq!(total, rendered.lines().count(), "width={width}\n{rendered}");
+        assert!(
+            total <= title_rows() + 2 * MAX_ITEM_LINES,
+            "width={width} 每条最多 2 行，实际总行数={total}\n{rendered}"
+        );
+    }
 }
 
 #[test]

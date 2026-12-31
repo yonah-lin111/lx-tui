@@ -511,10 +511,10 @@ pub(super) fn disallowed_tool_result(context: &ModelContext, name: &str) -> Tool
         };
         return ToolFailure::new(ToolErrorCode::PermissionDenied, message).into_result(Vec::new());
     }
-    if name == "update_todo" {
+    if crate::chat::plan::is_todo_tool_name(name) {
         return ToolFailure::new(
             ToolErrorCode::PermissionDenied,
-            "Tool 'update_todo' is disabled in settings.",
+            format!("Tool '{name}' is disabled in settings."),
         )
         .into_result(Vec::new());
     }

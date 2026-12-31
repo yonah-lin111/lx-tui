@@ -1,7 +1,7 @@
 # 任务拆解（Task List）
 
 > 对应设计文档：`docs/feature/lx-ask-notes-plan-compact-and-no-live-timer/design.md`  
-> 状态：**待用户审核确认后执行**
+> 状态：**已完成并合入 `dev`**（Phase 2 紧凑卡片方案已由 `docs/feature/lx-todo-tool-and-persistent-checklist/design.md` 的 `update_todo` 更名与顶部连续已完成折叠方案取代）
 
 ---
 

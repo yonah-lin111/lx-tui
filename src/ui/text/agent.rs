@@ -545,11 +545,6 @@ pub fn file_diff_unavailable(reason: &str) -> &'static str {
     }
 }
 
-/// 计划三态标记（ASCII，与模型结果同一口径）。
-pub const PLAN_PENDING: &str = "[ ]";
-pub const PLAN_IN_PROGRESS: &str = "[>]";
-pub const PLAN_COMPLETED: &str = "[x]";
-
 /// 进程状态 → 固定文案。
 pub fn proc_state_label(state: ProcessStateView) -> &'static str {
     match state {

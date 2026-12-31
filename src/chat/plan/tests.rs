@@ -154,7 +154,7 @@ fn foreign_json_is_not_mistaken_for_a_plan() {
 #[test]
 fn legacy_update_plan_result_json_still_parses() {
     let legacy = json!({
-        "tool": "update_todo",
+        "tool": LEGACY_UPDATE_PLAN_TOOL,
         "explanation": "old record",
         "revision": 3,
         "plan": [

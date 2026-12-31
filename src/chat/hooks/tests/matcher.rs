@@ -160,3 +160,16 @@ fn permission_mode_and_scope_mappings() {
         HookScope::Turn
     );
 }
+
+#[test]
+fn todo_tool_matcher_accepts_new_legacy_and_claude_aliases() {
+    let from_new = tool_matcher_candidates(crate::chat::plan::UPDATE_TODO_TOOL);
+    assert!(from_new.contains(&"update_todo"));
+    assert!(from_new.contains(&"update_plan"));
+    assert!(from_new.contains(&"TodoWrite"));
+
+    let from_legacy = tool_matcher_candidates(crate::chat::plan::LEGACY_UPDATE_PLAN_TOOL);
+    assert!(from_legacy.contains(&"update_todo"));
+    assert!(from_legacy.contains(&"update_plan"));
+    assert!(from_legacy.contains(&"TodoWrite"));
+}

@@ -208,7 +208,8 @@ pub fn execute_with(
         // 本入口不执行，返回明确的错误而不是静默成功。
         "exec_command"
         | "write_stdin"
-        | "update_todo"
+        | crate::chat::plan::UPDATE_TODO_TOOL
+        | crate::chat::plan::LEGACY_UPDATE_PLAN_TOOL
         | ASK_TOOL
         | ask::ASK_ASYNC_TOOL
         | web_search::WEB_SEARCH_TOOL

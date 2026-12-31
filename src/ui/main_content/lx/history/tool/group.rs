@@ -555,7 +555,7 @@ fn aggregate_metric(calls: &[&ToolCallView]) -> Option<String> {
         return calls
             .iter()
             .rev()
-            .find_map(|call| super::plan::status_of(call));
+            .find_map(|call| super::plan::progress_of(call));
     }
     None
 }

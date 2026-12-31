@@ -15,20 +15,20 @@ const SPILL_TAIL_BYTES: usize = 2 * 1024;
 
 /// 豁免落盘的工具名单：已有显式分页（`read`）或属于写/交互/控制/元数据检索工具。
 pub fn is_spill_exempt(tool_name: &str) -> bool {
-    matches!(
-        tool_name,
-        "read"
-            | "edit"
-            | "write"
-            | "apply_patch"
-            | "update_todo"
-            | "ask"
-            | "ask_async"
-            | "enter_plan"
-            | "request_build"
-            | "change_directory"
-            | "mcp_search"
-    )
+    crate::chat::plan::is_todo_tool_name(tool_name)
+        || matches!(
+            tool_name,
+            "read"
+                | "edit"
+                | "write"
+                | "apply_patch"
+                | "ask"
+                | "ask_async"
+                | "enter_plan"
+                | "request_build"
+                | "change_directory"
+                | "mcp_search"
+        )
 }
 
 /// 统一落盘路径提示标记（供 `spill.rs`、`executor.rs` 与 `micro_compact.rs` 共享唯一真相源）。

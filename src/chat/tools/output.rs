@@ -559,7 +559,7 @@ fn format_plan(snapshot: &crate::chat::plan::PlanSnapshot) -> String {
     for step in &snapshot.steps {
         let marker = match step.status {
             crate::chat::plan::PlanStepStatus::Completed => "[x]",
-            crate::chat::plan::PlanStepStatus::InProgress => "[>]",
+            crate::chat::plan::PlanStepStatus::InProgress => "[~]",
             crate::chat::plan::PlanStepStatus::Pending => "[ ]",
         };
         text.push_str(&format!("{marker} {}\n", step.step));

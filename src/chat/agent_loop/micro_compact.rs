@@ -67,17 +67,17 @@ pub fn idle_cache_ttl_ms_for_provider(provider: &str, prompt_cache_ttl_1h: bool)
 
 /// 豁免 Micro-Compact 的工具名单：计划、提问、子代理调度与 MCP schema 检索结果需保留。
 pub fn is_micro_compact_exempt(tool_name: &str) -> bool {
-    matches!(
-        tool_name,
-        "update_todo"
-            | "enter_plan"
-            | "request_build"
-            | "ask"
-            | "ask_async"
-            | "spawn_agent"
-            | "wait_agent"
-            | "mcp_search"
-    )
+    crate::chat::plan::is_todo_tool_name(tool_name)
+        || matches!(
+            tool_name,
+            "enter_plan"
+                | "request_build"
+                | "ask"
+                | "ask_async"
+                | "spawn_agent"
+                | "wait_agent"
+                | "mcp_search"
+        )
 }
 
 /// 从第 1 层落盘预览或进程输出尾部提示中提取完整落盘文件路径（若存在）。

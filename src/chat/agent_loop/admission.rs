@@ -126,19 +126,19 @@ pub(super) fn check_tool_admission(
     }
 
     if is_explorer
-        && matches!(
-            call.name.as_str(),
-            "write"
-                | "edit"
-                | "apply_patch"
-                | "exec_command"
-                | "write_stdin"
-                | "update_todo"
-                | "change_directory"
-                | "hybrid_agent"
-                | "enter_plan"
-                | "request_build"
-        )
+        && (crate::chat::plan::is_todo_tool_name(&call.name)
+            || matches!(
+                call.name.as_str(),
+                "write"
+                    | "edit"
+                    | "apply_patch"
+                    | "exec_command"
+                    | "write_stdin"
+                    | "change_directory"
+                    | "hybrid_agent"
+                    | "enter_plan"
+                    | "request_build"
+            ))
     {
         return Some(deny(format!(
             "Explorer subagents are strictly read-only and cannot call '{}'.",
@@ -166,12 +166,19 @@ fn check_plan_mode_admission(
     call: &ReadyToolCall,
 ) -> Option<ToolExecutionResult> {
     let plan_cfg = context.plan_mode_config();
-    match call.name.as_str() {
-        "exec_command" | "write_stdin" | "update_todo" | "hybrid_agent" | "send_input"
-        | "resume_agent" => Some(deny(format!(
+    if crate::chat::plan::is_todo_tool_name(&call.name) {
+        return Some(deny(format!(
             "Tool '{}' is disabled in Plan mode; submit a proposal via request_build and wait for user approval to enter Build mode.",
             call.name
-        ))),
+        )));
+    }
+    match call.name.as_str() {
+        "exec_command" | "write_stdin" | "hybrid_agent" | "send_input" | "resume_agent" => {
+            Some(deny(format!(
+                "Tool '{}' is disabled in Plan mode; submit a proposal via request_build and wait for user approval to enter Build mode.",
+                call.name
+            )))
+        }
         "change_directory" => {
             if plan_cfg.is_builtin_enabled("change_directory") {
                 None

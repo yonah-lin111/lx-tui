@@ -68,7 +68,7 @@ pub(super) fn runtime_context_summary(
     if let Some(plan) = plan
         && !plan.is_empty()
     {
-        lines.push("[local runtime] current plan:".to_string());
+        lines.push("[local runtime] current todo:".to_string());
         for (step, status) in plan.steps.iter().take(MAX_CONTEXT_PLAN_STEPS) {
             let marker = text::agent::plan_marker(*status);
             lines.push(format!("- {marker} {step}"));

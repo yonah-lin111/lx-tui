@@ -406,13 +406,36 @@ fn ask_calls_are_never_grouped() {
     assert!(!text.contains("2 calls"), "{text}");
 }
 
-/// 计划快照只显示最新一次，组头写 updates + 完成进度，步骤行不拼 `·`。
+/// 计划快照只显示最新一次，组头写 updates + 完成进度，顶部连续 3 条及以上已完成时默认折叠并可点击展开。
 #[test]
 fn plan_snapshot_group_shows_only_the_latest_update_and_header_progress() {
     let mut message = message("assistant", "complete", Vec::new());
     message.steps.push(plan_step(1, "old step"));
-    message.steps.push(plan_step(2, "new step"));
-    let lx = lx_with(vec![message]);
+    message.steps.push(AssistantStepView::Tool {
+        position: 2,
+        call: ToolCallView {
+            call_id: "call-plan-2".into(),
+            name: "update_todo".into(),
+            position: 2,
+            arguments_json: String::new(),
+            status: ToolStatus::Completed,
+            summary: None,
+            error: None,
+            result_json: None,
+            detail: Some(Box::new(ToolDetailView::Plan(PlanSnapshotView {
+                revision: 2,
+                explanation: None,
+                steps: vec![
+                    ("done 1".into(), PlanStepView::Completed),
+                    ("done 2".into(), PlanStepView::Completed),
+                    ("new step".into(), PlanStepView::Completed),
+                ],
+            }))),
+            model_output: None,
+        },
+    });
+    let message_id = message.id.clone();
+    let mut lx = lx_with(vec![message]);
     let area = Rect::new(0, 0, 60, 10);
     let text = rendered_text(&lx, area);
     let lines: Vec<&str> = text.lines().collect();
@@ -422,11 +445,10 @@ fn plan_snapshot_group_shows_only_the_latest_update_and_header_progress() {
         "组头只出现一次 Todo：{text}"
     );
     assert!(lines[0].contains("2 updates"), "{text}");
-    assert!(lines[0].contains("1/1 completed"), "进度显示在组头：{text}");
-    assert!(lines[1].contains("[x] new step"), "{text}");
+    assert!(lines[0].contains("3/3 completed"), "进度显示在组头：{text}");
     assert!(
-        !lines[1].contains("completed"),
-        "步骤行不再拼接完成进度：{text}"
+        lines[1].contains("… 3 completed"),
+        "连续 3 条已完成默认折叠为摘要行：{text}"
     );
     assert!(!text.contains("old step"), "旧快照不铺列表：{text}");
     assert!(
@@ -439,11 +461,40 @@ fn plan_snapshot_group_shows_only_the_latest_update_and_header_progress() {
         render_rows(area, &lx, 0),
         layout(area, &lx, &mut cache()).total_rows
     );
+
+    // 快照组内点击 `… 3 completed` 展开后显示 `collapse` 与最新快照条目。
+    let body = crate::ui::main_content::lx::history_rect(area, &lx).expect("history rect");
+    let target =
+        crate::ui::main_content::lx::card_target_at(area, &lx, body.x + 5, 1, &mut cache());
+    assert!(
+        matches!(
+            target,
+            Some(crate::app::state::CardTarget::Tool { ref call_id, section: crate::app::state::CardSection::Body, .. })
+                if call_id == "call-plan-2"
+        ),
+        "快照组摘要行必须命中最新快照：{target:?}\n{text}"
+    );
+    assert!(lx.chat.toggle_section(
+        &message_id,
+        "call-plan-2",
+        crate::app::state::CardSection::Body
+    ));
+    let expanded = rendered_text(&lx, area);
+    let exp_lines: Vec<&str> = expanded.lines().collect();
+    assert!(
+        exp_lines[1].contains(text::agent::FILE_DIFF_COLLAPSE),
+        "{expanded}"
+    );
+    assert!(expanded.contains("[x] new step"), "{expanded}");
+    assert!(
+        !expanded.contains("old step"),
+        "展开后仍只显示最新快照：{expanded}"
+    );
 }
 
-/// 点击窗口摘要行（`… 1 completed above` / `… 2 more below`）可展开完整清单。
+/// 点击顶部已完成摘要行（`… 3 completed` ↔ `collapse`）可原位展开/折叠顶部已完成项，普通条目不可点击。
 #[test]
-fn todo_overflow_summary_rows_are_clickable_and_expand_all_items() {
+fn todo_leading_completed_summary_toggles_expand_and_collapse_in_place() {
     let mut message = message("assistant", "complete", Vec::new());
     let mut steps = vec![
         ("done 0", PlanStepView::Completed),
@@ -482,44 +533,159 @@ fn todo_overflow_summary_rows_are_clickable_and_expand_all_items() {
     let area = Rect::new(0, 0, 80, 20);
     let before = rendered_text(&lx, area);
     let lines: Vec<&str> = before.lines().collect();
-    let above_row = lines
+    let summary_row = lines
         .iter()
-        .position(|line| line.contains("… 1 completed above"))
-        .expect("above summary row");
-    let below_row = lines
+        .position(|line| line.contains("… 3 completed"))
+        .expect("leading completed summary row");
+    let active_row = lines
         .iter()
-        .position(|line| line.contains("… 2 more below"))
-        .expect("below summary row");
+        .position(|line| line.contains("[~] active 3"))
+        .expect("active row");
+    assert!(
+        before.contains("[ ] todo 7"),
+        "底部未完成项不隐藏：{before}"
+    );
+    assert!(!before.contains("[x] done 0"), "{before}");
+
     let body = crate::ui::main_content::lx::history_rect(area, &lx).expect("history rect");
     let col = body.x + 5;
-    for row in [above_row, below_row] {
-        let target = crate::ui::main_content::lx::card_target_at(
+    let target = crate::ui::main_content::lx::card_target_at(
+        area,
+        &lx,
+        col,
+        u16::try_from(summary_row).expect("row"),
+        &mut cache(),
+    );
+    assert!(
+        matches!(
+            target,
+            Some(crate::app::state::CardTarget::Tool { ref call_id, section: crate::app::state::CardSection::Body, .. })
+                if call_id == "call-todo"
+        ),
+        "摘要行 {summary_row} 必须可点击（col={col}）：{target:?}\n{before}"
+    );
+    assert!(
+        crate::ui::main_content::lx::card_target_at(
             area,
             &lx,
             col,
-            u16::try_from(row).expect("row"),
+            u16::try_from(active_row).expect("row"),
             &mut cache(),
-        );
-        assert!(
-            matches!(
-                target,
-                Some(crate::app::state::CardTarget::Tool { ref call_id, section: crate::app::state::CardSection::Body, .. })
-                    if call_id == "call-todo"
-            ),
-            "摘要行 {row} 必须可点击（col={col}）：{target:?}\n{before}"
-        );
-    }
-    // 点击摘要行等价于切换该卡片的 Body 展开态。
+        )
+        .is_none(),
+        "普通条目行不得触发点击"
+    );
+
+    // 点击摘要行展开顶部已完成项，首行变为 collapse。
     assert!(lx.chat.toggle_section(
         &message_id,
         "call-todo",
         crate::app::state::CardSection::Body
     ));
-    let after = rendered_text(&lx, area);
-    assert!(after.contains("[x] done 0"), "{after}");
-    assert!(after.contains("[ ] todo 7"), "{after}");
-    assert!(!after.contains("completed above"), "{after}");
-    assert!(!after.contains("more below"), "{after}");
+    let expanded = rendered_text(&lx, area);
+    let exp_lines: Vec<&str> = expanded.lines().collect();
+    let collapse_row = exp_lines
+        .iter()
+        .position(|line| line.contains(crate::ui::text::agent::FILE_DIFF_COLLAPSE))
+        .expect("collapse row");
+    let done0_row = exp_lines
+        .iter()
+        .position(|line| line.contains("[x] done 0"))
+        .expect("done 0 row");
+    assert_eq!(collapse_row, summary_row, "collapse 必须原位替换摘要行");
+    assert!(expanded.contains("[ ] todo 7"), "{expanded}");
+    assert!(
+        matches!(
+            crate::ui::main_content::lx::card_target_at(
+                area,
+                &lx,
+                col,
+                u16::try_from(collapse_row).expect("row"),
+                &mut cache(),
+            ),
+            Some(crate::app::state::CardTarget::Tool { ref call_id, section: crate::app::state::CardSection::Body, .. })
+                if call_id == "call-todo"
+        ),
+        "collapse 行必须可点击收起：{expanded}"
+    );
+    assert!(
+        crate::ui::main_content::lx::card_target_at(
+            area,
+            &lx,
+            col,
+            u16::try_from(done0_row).expect("row"),
+            &mut cache(),
+        )
+        .is_none(),
+        "已展开的已完成条目本身不得触发收起"
+    );
+
+    // 再次点击 collapse 收回顶部已完成项。
+    assert!(!lx.chat.toggle_section(
+        &message_id,
+        "call-todo",
+        crate::app::state::CardSection::Body
+    ));
+    let recollapsed = rendered_text(&lx, area);
+    assert!(recollapsed.contains("… 3 completed"), "{recollapsed}");
+    assert!(!recollapsed.contains("[x] done 0"), "{recollapsed}");
+}
+
+/// 快照合并组在最新调用无 Plan 详情（运行中或无错误文案失败）时，极窄宽度几何一致且不重复拼接状态词。
+#[test]
+fn plan_snapshot_group_without_detail_stays_single_row_and_avoids_duplicate_status() {
+    for status in [ToolStatus::Running, ToolStatus::Failed] {
+        let mut message = message("assistant", "streaming", Vec::new());
+        message.steps.push(AssistantStepView::Tool {
+            position: 1,
+            call: ToolCallView {
+                call_id: "call-plan-1".into(),
+                name: "update_todo".into(),
+                position: 1,
+                arguments_json: String::new(),
+                status,
+                summary: None,
+                error: None,
+                result_json: None,
+                detail: None,
+                model_output: None,
+            },
+        });
+        message.steps.push(AssistantStepView::Tool {
+            position: 2,
+            call: ToolCallView {
+                call_id: "call-plan-2".into(),
+                name: "update_todo".into(),
+                position: 2,
+                arguments_json: String::new(),
+                status,
+                summary: None,
+                error: None,
+                result_json: None,
+                detail: None,
+                model_output: None,
+            },
+        });
+        let lx = lx_with(vec![message]);
+        for width in 2u16..=16 {
+            let area = Rect::new(0, 0, width, 12);
+            let expected = layout(area, &lx, &mut cache()).total_rows;
+            let actual = render_rows(area, &lx, 0);
+            assert_eq!(
+                actual, expected,
+                "status={status:?} width={width} 绘制行数必须与快照总行数严格一致"
+            );
+        }
+        let wide = rendered_text(&lx, Rect::new(0, 0, 80, 10));
+        assert!(
+            !wide.contains("running · running"),
+            "组头不得重复 running：{wide}"
+        );
+        assert!(
+            !wide.contains("failed · failed"),
+            "fallback 行不得重复 failed：{wide}"
+        );
+    }
 }
 
 /// 快照合并（`GroupMode::Snapshot`）在最新计划折行时同样应用 4 列悬挂缩进、词边界不断词且几何一致。

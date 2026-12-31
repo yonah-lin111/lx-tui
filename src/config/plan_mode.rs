@@ -74,6 +74,7 @@ const FORBIDDEN_BUILTIN_NAMES: &[&str] = &[
     "exec_command",
     "write_stdin",
     "update_todo",
+    "update_plan",
     "hybrid_agent",
     "send_input",
     "resume_agent",

@@ -1,20 +1,16 @@
-//! `update_todo` 卡片：保持展开的窗口化 Todo 清单。
+//! `update_todo` 卡片：展示 Todo 清单并折叠顶部连续已完成项。
 //!
 //! ```text
-//! ■ Todo · 3/8 completed
-//!   └─ … 1 completed above
-//!      [x] Update protocol docs
-//!      [x] Add request schema
+//! ■ Todo · 3/5 completed
+//!   └─ … 3 completed
 //!      [~] Verify process cleanup
 //!      [ ] Review terminal display
-//!      [ ] Add regression tests
-//!      … 2 more below
 //! ```
 //!
-//! - 默认展示窗口化清单；点击摘要行（`… N completed above` / `… N more below`）
-//!   展开全部条目；空清单只显示 `Todo cleared`；
-//! - 保持模型原始顺序；最多显示以当前 `in_progress`（否则首个 `pending`）为中心的
-//!   连续 5 条窗口，窗口外条目用 `… N above` / `… N below` 摘要说明；
+//! - 顶部连续已完成项（第一个未完成项之前的 `[x]`，含全部完成场景）达到 3 条及以上时
+//!   默认折叠为 `… N completed`；不足 3 条以及底部、中间条目全部直接展示，保持模型原始顺序；
+//! - 点击 `… N completed` 展开顶部已完成项，首行原位变为 `collapse`；仅点击 `collapse`
+//!   收起，所有 Todo 条目本身不响应点击；顶部连续已完成项不足 3 条或空清单（`Todo cleared`）不登记点击面；
 //! - 每条最多折行 2 行，超出在第二行用 `…` 截断；长步骤按中英文词边界软折行并 4 列悬挂缩进；
 //! - 三态 ASCII 标记 `[ ]` / `[~]` / `[x]`，不提供用户点击改状态；
 //! - 连续调用按快照组合并只显示最新一条，组头显示完成计数。
@@ -36,10 +32,10 @@ const TEXT_SAMPLE_CHARS: usize = 512;
 const MARKER_COLS: usize = 4;
 /// 启用悬挂缩进时正文至少保留的列数（与 `markdown_render::wrap` 对齐）。
 const MIN_HANG_BODY_WIDTH: usize = 4;
-/// 窗口最多展示的条目数（对齐 Claude Code 的 5 条上限）。
-const MAX_VISIBLE_ITEMS: usize = 5;
 /// 单条步骤最多展示的行数。
 const MAX_ITEM_LINES: usize = 2;
+/// 顶部连续已完成项达到该数量时才折叠为 `… N completed`。
+const MIN_COLLAPSE_LEADING_COMPLETED: usize = 3;
 
 /// 三态标记对应的（标记样式，正文样式）。
 fn step_styles(status: PlanStepView) -> (Style, Style) {
@@ -50,86 +46,42 @@ fn step_styles(status: PlanStepView) -> (Style, Style) {
     }
 }
 
-/// 以当前 `in_progress`（否则首个 `pending`，否则开头）为中心的连续窗口。
-fn visible_window(view: &PlanSnapshotView) -> (usize, usize) {
-    let total = view.steps.len();
-    if total <= MAX_VISIBLE_ITEMS {
-        return (0, total);
-    }
-    let target = view
+/// 列表开头可折叠的连续已完成条目数：达到 [`MIN_COLLAPSE_LEADING_COMPLETED`] 才返回该数量，否则返回 0。
+fn collapsible_leading_completed(view: &PlanSnapshotView) -> usize {
+    let count = view
         .steps
         .iter()
-        .position(|(_, status)| *status == PlanStepView::InProgress)
-        .or_else(|| {
-            view.steps
-                .iter()
-                .position(|(_, status)| *status == PlanStepView::Pending)
-        })
-        .unwrap_or(0);
-    let start = target
-        .saturating_sub(MAX_VISIBLE_ITEMS / 2)
-        .min(total - MAX_VISIBLE_ITEMS);
-    (start, start + MAX_VISIBLE_ITEMS)
-}
-
-/// 当前渲染状态下的可见条目区间：全展开态显示全部；窗口态围绕当前项取 5 条。
-fn window_bounds(view: &PlanSnapshotView, expanded: bool) -> (usize, usize) {
-    if expanded {
-        (0, view.steps.len())
+        .take_while(|(_, status)| *status == PlanStepView::Completed)
+        .count();
+    if count >= MIN_COLLAPSE_LEADING_COMPLETED {
+        count
     } else {
-        visible_window(view)
+        0
     }
 }
 
-/// 窗口态存在被折叠的条目时可点击摘要行展开完整清单。
-pub(super) fn has_more(view: &PlanSnapshotView, width: u16, expanded: bool) -> bool {
-    if width == 0 || expanded || view.is_empty() {
-        return false;
-    }
-    let (start, end) = visible_window(view);
-    start > 0 || end < view.steps.len()
+/// 顶部连续已完成项达到折叠阈值时可点击首行摘要展开或收起。
+pub(super) fn has_more(view: &PlanSnapshotView, width: u16) -> bool {
+    width > 0 && collapsible_leading_completed(view) > 0
 }
 
-/// 摘要行（above/below）的逐行可点列区间；只在窗口态且确实有条目被折叠时返回。
+/// 首行切换控件（`… N completed` / `collapse`）的可点列区间；无顶部已完成项时返回 `None`。
 pub(super) fn toggle_cols(
     view: &PlanSnapshotView,
     width: u16,
     expanded: bool,
     step_rows: usize,
 ) -> Option<Vec<Option<(u16, u16)>>> {
-    if !has_more(view, width, expanded) {
+    if !has_more(view, width) {
         return None;
     }
     let layout = tree::layout(&[Section::fixed(nodes(view, width, expanded))], width);
-    let row_cols = layout.row_cols();
-    if row_cols.is_empty() {
-        return None;
+    let first_row = layout.row_cols().into_iter().next().flatten()?;
+    let mut cols = vec![None; step_rows];
+    if cols.len() > 1 {
+        cols[1] = Some(first_row);
     }
-    let (start, end) = visible_window(view);
-    let above = start > 0;
-    let below = end < view.steps.len();
-    let last = row_cols.len().saturating_sub(1);
-    let mut cols = vec![None];
-    for (index, row) in row_cols.iter().enumerate() {
-        let clickable = (above && index == 0) || (below && index == last);
-        cols.push(if clickable { *row } else { None });
-    }
-    cols.resize(step_rows, None);
     cols.iter().any(Option::is_some).then_some(cols)
-}
-
-/// 窗口外条目摘要。
-fn hidden_summary(direction: &str, steps: &[(String, PlanStepView)]) -> String {
-    let count = steps.len();
-    let all_completed = steps
-        .iter()
-        .all(|(_, status)| *status == PlanStepView::Completed);
-    match (direction, all_completed) {
-        ("above", true) => format!("… {count} completed above"),
-        ("above", false) => format!("… {count} above"),
-        (_, true) => format!("… {count} completed below"),
-        _ => format!("… {count} more below"),
-    }
 }
 
 /// 步骤文本折行（最多 2 行；超出在末行用 `…` 收尾）。
@@ -156,7 +108,7 @@ fn cleared_nodes() -> Vec<Node> {
     )]
 }
 
-/// Todo 卡片正文节点：窗口化（或全展开）、每条最多 2 行。
+/// Todo 卡片正文节点：顶部连续已完成项默认折叠为 `… N completed`，点击后展开并在首行显示 `collapse`。
 fn nodes(view: &PlanSnapshotView, width: u16, expanded: bool) -> Vec<Node> {
     if view.is_empty() {
         return cleared_nodes();
@@ -165,17 +117,30 @@ fn nodes(view: &PlanSnapshotView, width: u16, expanded: bool) -> Vec<Node> {
     let can_hang = body_width >= MARKER_COLS + MIN_HANG_BODY_WIDTH;
     let text_width = body_width.saturating_sub(MARKER_COLS).max(1);
     let hang_pad = " ".repeat(MARKER_COLS);
-    let (start, end) = window_bounds(view, expanded);
+    let leading = collapsible_leading_completed(view);
 
     let mut lines: Vec<Vec<Segment>> = Vec::new();
-    if start > 0 {
-        let label =
-            truncate_with_ellipsis(&hidden_summary("above", &view.steps[..start]), body_width);
+    if leading > 0 {
+        let raw = if expanded {
+            text::agent::FILE_DIFF_COLLAPSE.to_string()
+        } else {
+            format!("… {leading} completed")
+        };
+        let label = truncate_with_ellipsis(&raw, body_width);
         lines.push(vec![Segment::new(label, style::agent_step_detail())]);
     }
-    for (step, status) in &view.steps[start..end] {
+    let start = if expanded { 0 } else { leading };
+    for (step, status) in &view.steps[start..] {
         let marker = text::agent::plan_marker(*status);
         let (marker_style, step_style) = step_styles(*status);
+        if body_width <= MARKER_COLS {
+            let line = truncate_with_ellipsis(
+                &format!("{marker} {}", single_line(step, TEXT_SAMPLE_CHARS)),
+                body_width,
+            );
+            lines.push(vec![Segment::new(line, step_style)]);
+            continue;
+        }
         let wrapped = step_lines(step, text_width);
         for (idx, chunk) in wrapped.into_iter().enumerate() {
             if idx == 0 {
@@ -192,12 +157,24 @@ fn nodes(view: &PlanSnapshotView, width: u16, expanded: bool) -> Vec<Node> {
             }
         }
     }
-    if end < view.steps.len() {
-        let label =
-            truncate_with_ellipsis(&hidden_summary("below", &view.steps[end..]), body_width);
-        lines.push(vec![Segment::new(label, style::agent_step_detail())]);
-    }
     vec![Node::block(lines)]
+}
+
+/// 已结算非空快照的完成计数（供快照合并组头复用，避免运行态重复拼接状态词）。
+pub(super) fn progress_of(call: &ToolCallView) -> Option<String> {
+    if matches!(
+        call.status,
+        crate::app::state::ToolStatus::InputStreaming
+            | crate::app::state::ToolStatus::Pending
+            | crate::app::state::ToolStatus::Running
+    ) {
+        return None;
+    }
+    let view = match call.detail.as_deref() {
+        Some(crate::app::state::ToolDetailView::Plan(view)) => view,
+        _ => return None,
+    };
+    (!view.is_empty()).then(|| text::agent::plan_progress(view.completed(), view.steps.len()))
 }
 
 /// 标题状态：运行/流式期显示等待状态；结算后显示 `1/3 completed`（空清单不写）。
@@ -210,11 +187,7 @@ pub(super) fn status_of(call: &ToolCallView) -> Option<String> {
     ) {
         return Some(text::tool_status_label(call.status).to_string());
     }
-    let view = match call.detail.as_deref() {
-        Some(crate::app::state::ToolDetailView::Plan(view)) => view,
-        _ => return None,
-    };
-    (!view.is_empty()).then(|| text::agent::plan_progress(view.completed(), view.steps.len()))
+    progress_of(call)
 }
 
 /// 未结算但已失败/中断时的单行错误节点（绝不暴露裸 JSON）。
@@ -316,17 +289,28 @@ pub(super) fn draw_body(
     if rect.width == 0 {
         return;
     }
-    let body_nodes = match call.detail.as_deref() {
-        Some(crate::app::state::ToolDetailView::Plan(view)) => nodes(view, rect.width, expanded),
-        _ => fallback_error_nodes(call).unwrap_or_else(|| {
-            vec![Node::text(
-                text::tool_status_label(call.status),
-                style::agent_step_detail(),
-            )]
-        }),
+    let (body_nodes, decorate) = match call.detail.as_deref() {
+        Some(crate::app::state::ToolDetailView::Plan(view)) => {
+            (nodes(view, rect.width, expanded), true)
+        }
+        _ => match fallback_error_nodes(call) {
+            Some(err_nodes) => (err_nodes, true),
+            None => (
+                vec![Node::text(
+                    truncate_with_ellipsis(
+                        text::tool_status_label(call.status),
+                        tree::content_width(rect.width),
+                    ),
+                    style::agent_step_detail(),
+                )],
+                false,
+            ),
+        },
     };
     let mut layout = tree::layout(&[Section::fixed(body_nodes)], rect.width);
-    tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
+    if decorate {
+        tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
+    }
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
 }
 

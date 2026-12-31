@@ -39,7 +39,7 @@
 ### 2.2 颜色
 
 - 采用 **H1-Soft（Crisp Slate 阅读 + 柔化步骤色，`sysBold = true`）** 清晰三层层级 TrueColor 色板（12 枚阅读 RGB 与 8 枚步骤/状态 RGB 100% 不相交）：
-  - 工具运行中 / `Plan [>]` / `◇` 运行中：柔暖橙 `#de8f54`（方块加粗呼吸，动词不加粗）；工具完成 / `▲ Subagent report`：柔玉绿 `#56b88e`（去加粗）。
+  - 工具运行中 / `◇` 运行中：柔暖橙 `#de8f54`（方块加粗呼吸，动词不加粗）；工具完成 / `▲ Subagent report`：柔玉绿 `#56b88e`（去加粗）；`Todo [~]` 进行中条目复用 `style::todo_status_active()`（黄色）。
   - 思考 `●`/`○`：展开态柔烟玫瑰粉 `#d48aa8`，折叠态暗烟粉 `#a6748a`。
   - 失败：柔珊瑚红 `#d96b6b + BOLD`（`style::agent_fail`）；中断：柔琥珀金 `#deb052 + BOLD`（`style::agent_warn`）；取消在工具行用 `muted()`，其余角色沿用完成色实心。
   - 工具参数（路径、搜索模式、命令）用柔沙金 `#dfc17a`（`chat_tool_param()`）；只读元信息（计数、行号、状态词）用 `muted()`。
@@ -169,7 +169,7 @@
 | `write` | `■ Write` | 列表合并；组头汇总增删 | `write` | 同上 |
 | `exec_command` | `■ Run command · Exited 0 · 241ms` | 列表合并；每调用保留退出状态 | `exec_command` | `tool/command.rs` |
 | `write_stdin` | `■ Send input` / `■ Read command output` / `■ Stop command` | 列表合并；按显示动词分组 | `(write_stdin, 动词)` | `tool/command.rs` |
-| `update_todo` | `■ Todo · 1/3 completed` | **默认折叠**（点击展开完整快照）；**快照合并**：只显示最新一次，组头 `· N updates` | `update_todo` | `tool/plan.rs` |
+| `update_todo` | `■ Todo · 1/3 completed` | 顶部连续已完成 ≥ 3 条折叠（首行 `… N completed` ↔ `collapse`），其余条目原序常展；**快照合并**：只显示最新一次，组头 `· N updates` | `update_todo` | `tool/plan.rs` |
 | `ask` | `■ Ask · N questions` | **不合并**；每次阻塞问答独立 | — | `tool/ask.rs` |
 | `curr_time` | `■ Current time` | 列表合并 | `curr_time` | `tool/file_summary.rs` |
 | `change_directory` | `■ Change directory`（可选 `· already in directory` / `· running` / `· failed`） | **不合并**；每次路径切换独立成卡，直接展开、不进入摘要组 | — | `tool/cwd.rs` |
@@ -373,36 +373,31 @@
 
 ### 5.7 `update_todo`
 
-始终展开的窗口化卡片：
+默认折叠顶部连续已完成段（≥ 3 条），其余所有条目（含穿插的已完成项）按原始顺序直接展示：
 
 ```text
-■ Todo · 3/8 completed
-  └─ … 1 completed above
-     [x] Update protocol docs
-     [x] Add request schema
+■ Todo · 3/6 completed
+  └─ … 3 completed
      [~] Verify process cleanup
      [ ] Review terminal display
      [ ] Add regression tests
-     … 2 more below
 ```
 
 快照合并：
 
 ```text
-■ Todo · 3 updates · 3/8 completed
-  └─ … 1 completed above
-     [x] Update protocol docs
-     [x] Add request schema
+■ Todo · 3 updates · 3/6 completed
+  └─ … 3 completed
      [~] Verify process cleanup
      [ ] Review terminal display
      [ ] Add regression tests
-     … 2 more below
 ```
 
 规则：
 
-- 连续 `update_todo` 是同一清单的状态快照，组内只显示最后一次快照，组头写 `· N updates` 与完成计数；默认窗口化展示，点击 `… N completed above` / `… N more below` 摘要行展开全部条目（全展开后摘要行消失）。
-- 最多显示以 `in_progress`（否则首个 `pending`，否则开头）为中心的连续 5 条窗口，保持原顺序并保留已完成项；窗口外显示 `… N completed above` / `… N more below`。
+- 连续 `update_todo` 是同一清单的状态快照，组内只显示最后一次快照，组头写 `· N updates`；仅在存在已结算非空快照时附加完成计数（`X/Y completed`），运行态不重复拼接状态词。
+- 顶部连续已完成项（第一个未完成项之前的 `[x]`，含全部完成场景）达到 3 条及以上时默认折叠为首行 `… N completed`；不足 3 条以及其后的所有条目（含穿插已完成项、进行中与待办）全部按模型原始顺序直接展示。
+- 点击首行 `… N completed` 原位展开顶部已完成项并把首行切换为 `collapse`；仅点击 `collapse` 行收起，Todo 条目本身不响应点击；顶部连续已完成项不足 3 条（含 0 条）时不显示摘要行也不登记点击面。
 - 单条步骤最多折行 2 行，超出在第二行用 `…` 截断；保持中英文词边界、中文避头点与零宽组合符保护；续行额外缩进 4 列与标记正文对齐（总前缀 9 列）；极窄屏退回无悬挂缩进。
 - 接收参数/等待/运行中（`InputStreaming` / `Pending` / `Running`）且尚未结算时，标题显示 `■ Todo · receiving input` / `pending` / `running`，绝不回落展示裸参数 JSON。
 - 空清单固定显示 `Todo cleared`，不显示完成计数。

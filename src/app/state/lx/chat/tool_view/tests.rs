@@ -158,7 +158,7 @@ fn foreign_or_broken_result_json_yields_no_view() {
 
 #[test]
 fn legacy_update_plan_result_json_still_builds_plan_view() {
-    let legacy = r#"{"tool":"update_todo","explanation":null,"revision":2,"plan":[{"step":"old","status":"in_progress"}]}"#;
+    let legacy = r#"{"tool":"update_plan","explanation":null,"revision":2,"plan":[{"step":"old","status":"in_progress"}]}"#;
     let view = ToolDetailView::from_result_json(Some(legacy)).expect("legacy plan view");
     let ToolDetailView::Plan(plan) = view else {
         panic!("expected plan view");

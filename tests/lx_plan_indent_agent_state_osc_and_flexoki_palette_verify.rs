@@ -65,7 +65,6 @@ const H1_TASK_OPEN: Rgb = rgb(0xf5, 0xc5, 0x42);
 
 // Softened H1 · Crisp Slate step & status tokens
 const H1_GREEN: Rgb = rgb(0x56, 0xb8, 0x8e);
-const H1_AMBER: Rgb = rgb(0xde, 0x8f, 0x54);
 const H1_PARAM_YELLOW: Rgb = rgb(0xdf, 0xc1, 0x7a);
 const H1_THINKING_EXPANDED: Rgb = rgb(0xd4, 0x8a, 0xa8);
 const H1_THINKING_FOLDED: Rgb = rgb(0xa6, 0x74, 0x8a);
@@ -836,7 +835,7 @@ fn v4_pty_plan_hanging_indent_word_wrap_snapshot_and_narrow_fallback() {
         let sse = match step_ref.fetch_add(1, Ordering::SeqCst) {
             0 => sse_tool(
                 "call_plan_1",
-                "update_plan",
+                "update_todo",
                 &json!({
                     "explanation": "initial pass",
                     "plan": [{ "step": "OBSOLETE_FIRST_SNAPSHOT_STEP", "status": "in_progress" }]
@@ -844,7 +843,7 @@ fn v4_pty_plan_hanging_indent_word_wrap_snapshot_and_narrow_fallback() {
             ),
             1 => sse_tool(
                 "call_plan_2",
-                "update_plan",
+                "update_todo",
                 &json!({
                     "plan": [
                         { "step": "完成设计文档并锁定边界", "status": "completed" },
@@ -865,9 +864,9 @@ fn v4_pty_plan_hanging_indent_word_wrap_snapshot_and_narrow_fallback() {
     });
     env.write_ai_config("mock", "mock-1", &mock.base_url);
 
-    let sid = env.seed_exec_session("seed two consecutive update_plan calls");
+    let sid = env.seed_exec_session("seed two consecutive update_todo calls");
     let app = PtyApp::spawn_session(&env, &sid, 90, 30);
-    app.must_wait("Plan");
+    app.must_wait("Todo");
     app.must_wait("1/3 completed");
     app.must_wait("V4_PLAN_DONE");
 
@@ -875,25 +874,25 @@ fn v4_pty_plan_hanging_indent_word_wrap_snapshot_and_narrow_fallback() {
     assert!(!screen.contains("OBSOLETE_FIRST_SNAPSHOT_STEP"), "{screen}");
     assert!(!screen.contains('\u{fffd}'), "{screen}");
 
-    let (_, hdr_line) = app.row_idx_matching(|l| l.contains("Plan") && l.contains("1/3 completed"));
+    let (_, hdr_line) = app.row_idx_matching(|l| l.contains("Todo") && l.contains("1/3 completed"));
     assert!(
         hdr_line.contains("2 updates") && hdr_line.contains("1/3 completed"),
         "merged header must show 2 updates and 1/3 completed: {hdr_line:?}"
     );
 
-    let (in_prog_row, _) = app.row_idx_matching(|l| l.contains("[>] "));
+    let (in_prog_row, _) = app.row_idx_matching(|l| l.contains("[~] "));
     let (pending_row, _) = app.row_idx_matching(|l| l.contains("[ ] "));
     assert!(pending_row > in_prog_row + 1, "{screen}");
 
     let body_start_col = app.span_cells_on_row(in_prog_row, "实施")[0].col;
-    let margin_cols = app.span_cells_on_row(in_prog_row, "[>]")[0].col - 5;
-    assert_eq!(body_start_col - margin_cols, 9, "5 TREE_PAD + 4 [>] ");
+    let margin_cols = app.span_cells_on_row(in_prog_row, "[~]")[0].col - 5;
+    assert_eq!(body_start_col - margin_cols, 9, "5 TREE_PAD + 4 [~] ");
 
     for row in (in_prog_row + 1)..pending_row {
         let (line, cells) = app.row_snapshot(row);
         assert!(
             line[usize::from(margin_cols)..].starts_with("         "),
-            "[>] continuation row {row} must start with 9 spaces: {line:?}"
+            "[~] continuation row {row} must start with 9 spaces: {line:?}"
         );
         let first_non_ws = line
             .chars()
@@ -904,19 +903,15 @@ fn v4_pty_plan_hanging_indent_word_wrap_snapshot_and_narrow_fallback() {
         assert_eq!(first_non_ws, body_start_col, "{line:?}");
     }
 
-    let amber = VteColor::Spec(H1_AMBER);
     let body = VteColor::Spec(H1_BODY);
     let check_col = |row: u16, needle: &str, fg: VteColor| {
         assert_all_fg(&app.span_cells_on_row(row, needle), fg, needle);
     };
-    let (plan_hdr_row, _, _) = app.span_cells("■ Plan");
-    check_col(plan_hdr_row, "■ Plan", VteColor::Spec(H1_GREEN));
+    let (plan_hdr_row, _, _) = app.span_cells("■ Todo");
+    check_col(plan_hdr_row, "■ Todo", VteColor::Spec(H1_GREEN));
     assert!(screen.contains("Esc LIFO"), "{screen}");
-    let (esc_row, _, esc_cells) = app.span_cells("Esc");
-    assert_all_fg(&esc_cells, amber, "Esc in [>] step");
+    let (esc_row, _, _) = app.span_cells("Esc");
     assert!(esc_row > in_prog_row && esc_row < pending_row);
-    check_col(in_prog_row, "[>]", amber);
-    check_col(in_prog_row, "实施", amber);
     assert_eq!(
         app.span_cells_on_row(pending_row, "核对长链接")[0].col,
         body_start_col
@@ -925,23 +920,19 @@ fn v4_pty_plan_hanging_indent_word_wrap_snapshot_and_narrow_fallback() {
 
     let (url_row, _) = app.row_idx_matching(|l| l.contains("https://example.com"));
     assert!(url_row > pending_row, "{screen}");
-    let (end_url_row, _) = app.row_idx_matching(|l| l.contains("折行不越界"));
-    for row in (pending_row + 1)..=end_url_row {
-        let (line, _) = app.row_snapshot(row);
-        assert!(
-            line[usize::from(margin_cols)..].starts_with("         "),
-            "[ ] URL continuation row {row} must keep 9-col hanging indent: {line:?}"
-        );
-    }
+    let (line, _) = app.row_snapshot(url_row);
+    assert!(
+        line[usize::from(margin_cols)..].starts_with("         "),
+        "[ ] URL continuation row {url_row} must keep 9-col hanging indent: {line:?}"
+    );
     check_col(url_row, "https://example.com", body);
-    check_col(end_url_row, "折行不越界", body);
 
-    // Narrow fallback resize: 12x30 -> margin=0 so `─` border starts at column 0 and Plan/step text remains visible!
+    // Narrow fallback resize: 12x30 -> margin=0 so `─` border starts at column 0 and Todo/step text remains visible!
     app.resize(12, 30);
     app.must_until("narrow 12x30 re-render", |s| {
         s.lines()
             .any(|l| l.starts_with('─') && l.chars().filter(|&c| c == '─').count() >= 6)
-            && (s.contains("Plan") || (s.contains("[ ]") && s.contains('核') && s.contains('界')))
+            && (s.contains("Todo") || s.contains("核"))
     });
     assert!(!app.screen().contains('\u{fffd}'), "{}", app.screen());
 

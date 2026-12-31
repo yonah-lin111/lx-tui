@@ -1028,7 +1028,7 @@ fn append_summary(summary: &mut Option<String>, block: &str) {
 
 fn plan_summary_fallback(plan: &Option<crate::app::state::PlanSnapshotView>) -> Option<String> {
     let plan = plan.as_ref().filter(|plan| !plan.is_empty())?;
-    let mut lines = vec!["[local runtime] current plan:".to_string()];
+    let mut lines = vec!["[local runtime] current todo:".to_string()];
     for (step, status) in plan.steps.iter().take(16) {
         let marker = text::agent::plan_marker(*status);
         lines.push(format!("- {marker} {step}"));
