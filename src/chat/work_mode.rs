@@ -722,13 +722,13 @@ pub fn render_plan_mode_context_with_tools(
          Do not resume or send input to existing subagents in Plan mode.\n\
          Use available reports to answer questions about earlier work.{subagent_spawn_line}\n\
          Note: `update_plan` is a Build-mode task execution checklist and is disabled in Plan mode; author plans in bound `.md`/`.txt` documents or pass a proposal to `request_build`.\n\
-         Allowed actions: read-only inspection (`read`, `search`, `glob`{inspect_note}, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`{subagent_allowed_note}), clarifying user questions (`ask`){cwd_note}, binding plan documents (`enter_plan`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
+         Allowed actions: read-only inspection (`read`, `search`, `glob`{inspect_note}, `web_search`, allowed MCP tools including `codebase-memory-mcp:index_repository` without `persistence: true`{subagent_allowed_note}), clarifying user questions (`ask`){cwd_note}, binding plan documents (`bind_plan_docs`), writing only bound plan documents, and submitting for approval (`request_build`).\n\
          {inspect_summary}\n\
          {mcp_summary}\n\
          {docs_block}\n\
          Workflow:\n\
          1. Explore the codebase inside Plan mode before designing; use `ask` only when genuine requirements or approach choices need user input.\n\
-         2. Bind plan documents via `enter_plan(bound_docs=[...])` if writing `.md`/`.txt` files, then write/update them (or prepare a concise proposal).\n\
+         2. Bind plan documents via `bind_plan_docs(files=[...])` if writing `.md`/`.txt` files, then write/update them (or prepare a concise proposal).\n\
          3. First submission: when the plan is ready for sign-off, call `request_build` and end your turn (never ask in plain text \"ready to implement?\" or use `ask` for approval).\n\
          4. Discussing already-submitted documents: answer questions directly in Plan mode without calling `request_build` again if the documents have not changed.\n\
          5. After revising documents: once edits are complete and ready, call `request_build` to submit the updated version.\n\
@@ -919,7 +919,9 @@ pub fn project_build_approved_display(raw: &str) -> Option<BuildApprovedDisplay>
         .match_indices(ADDITIONAL_USER_INSTRUCTIONS_SEP)
         .map(|(idx, _)| idx)
         .collect();
-    let is_inline_proposal = inner.contains("\nReviewed plan proposal:\n");
+    // 仅检查首处分隔符之前的交接正文，避免文档交接的用户附言中包含同名文本被误判为内联提案歧义。
+    let body_before_first_sep = matches.first().map_or(inner, |&first| &inner[..first]);
+    let is_inline_proposal = body_before_first_sep.contains("\nReviewed plan proposal:\n");
     let (user_note, card_body) = match matches.as_slice() {
         [] => (None, inner.to_string()),
         [idx] => {

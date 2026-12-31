@@ -26,12 +26,15 @@ fn reject_if_parent_in_plan_or_unbound(
         // 窗格已切换会话：静默丢弃迟到追问，绝不向当前会话编辑器回填文本。
         return true;
     }
-    let db_in_plan = bound_session.as_deref().is_some_and(|sid| {
-        persistence
-            .with_db(|db| db.session_work_mode(sid))
-            .is_some_and(|wm| wm.mode == crate::chat::work_mode::WorkMode::Plan)
-    });
-    if pane_mode != crate::chat::work_mode::WorkMode::Plan && !db_in_plan {
+    let db_blocks_or_plan = match (bound_session.as_deref(), persistence.database()) {
+        (Some(sid), Some(db)) => match db.session_work_mode(sid) {
+            Ok(wm) => wm.mode == crate::chat::work_mode::WorkMode::Plan,
+            // 持久会话读库失败按保守 fail-closed 拦截，绝不放行。
+            Err(_) => true,
+        },
+        _ => false,
+    };
+    if pane_mode != crate::chat::work_mode::WorkMode::Plan && !db_blocks_or_plan {
         return false;
     }
     // 父会话已处于 Plan 模式：拒绝恢复/入队，仅在原实例编辑器为空时回填文本，绝不覆盖新稿。

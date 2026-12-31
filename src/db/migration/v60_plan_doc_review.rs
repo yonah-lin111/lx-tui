@@ -9,19 +9,23 @@ use super::{Database, DbError, Result, column_exists, ensure_no_foreign_key_viol
 /// 校验既有 `agent_session.plan_doc_review_started` 列定义与取值是否与 v60 语义兼容。
 fn validate_existing_plan_doc_review_column(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let mut stmt = tx.prepare("PRAGMA table_info(agent_session)")?;
-    let mut found_type: Option<String> = None;
+    let mut found: Option<(String, i64, Option<String>)> = None;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let name: String = row.get(1)?;
         if name == "plan_doc_review_started" {
-            found_type = Some(row.get::<_, String>(2)?);
+            found = Some((
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ));
             break;
         }
     }
     drop(rows);
     drop(stmt);
 
-    let Some(col_type) = found_type else {
+    let Some((col_type, notnull, dflt_value)) = found else {
         return Err(DbError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "missing plan_doc_review_started column after existence check",
@@ -32,6 +36,37 @@ fn validate_existing_plan_doc_review_column(tx: &rusqlite::Transaction<'_>) -> R
         return Err(DbError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("incompatible plan_doc_review_started column type: {col_type}"),
+        )));
+    }
+    if notnull != 1 {
+        return Err(DbError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "incompatible plan_doc_review_started column: must be NOT NULL",
+        )));
+    }
+    if dflt_value.as_deref().map(str::trim) != Some("0") {
+        return Err(DbError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "incompatible plan_doc_review_started column default: {:?}",
+                dflt_value
+            ),
+        )));
+    }
+    let table_sql: String = tx.query_row(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_session'",
+        [],
+        |row| row.get(0),
+    )?;
+    let normalized_sql: String = table_sql
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if !normalized_sql.contains("check(plan_doc_review_startedin(0,1))") {
+        return Err(DbError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "incompatible plan_doc_review_started column: missing CHECK (plan_doc_review_started IN (0, 1))",
         )));
     }
     let invalid_rows: i64 = tx.query_row(

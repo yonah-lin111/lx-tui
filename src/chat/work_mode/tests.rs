@@ -105,6 +105,10 @@ fn render_plan_mode_context_and_merge_bound_docs_cover_empty_and_bound_states() 
     assert!(empty_ctx.contains("<plan_mode>"));
     assert!(empty_ctx.contains("Bound writable plan documents: none."));
     assert!(empty_ctx.contains("bind_plan_docs"));
+    assert!(
+        !empty_ctx.contains("enter_plan"),
+        "P2-1: Plan 动态提示词不得再引导调用 enter_plan"
+    );
     assert!(empty_ctx.contains("request_build"));
 
     // parse_bind_plan_docs_args 校验：必须提供非空合法相对 .md/.txt 路径，拒绝未知字段与空数组。
@@ -237,8 +241,9 @@ fn u14_u15_project_build_approved_display_handles_notes_default_and_ambiguous_se
     assert_eq!(d1.user_note.as_deref(), Some("Implement the plan."));
     assert!(!d1.card_body.contains("Additional user instructions:"));
 
-    // 3. U15: 文档交接的附言内自带同名小标题 -> 从固定元数据后的首个分隔符拆出完整附言。
-    let nested_note = "Line 1\n\nAdditional user instructions:\nLine 2";
+    // 3. U15 / P3-3: 文档交接的附言内自带同名小标题及 `Reviewed plan proposal:` ->
+    // 仅以首处分隔符前的正文判定内联提案，不误伤文档交接附言。
+    let nested_note = "Line 1\n\nAdditional user instructions:\nLine 2\nReviewed plan proposal:\nX";
     let doc_nested =
         build_approved_execution_prompt("P", &docs_body, "12345678", Some(nested_note), true);
     let d2 = project_build_approved_display(&doc_nested).expect("display");

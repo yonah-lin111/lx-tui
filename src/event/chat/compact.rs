@@ -713,11 +713,8 @@ pub fn handle_compact_finished(
     if let Some(pending) = pending_build {
         match outcome_for_build {
             CompactOutcome::Committed if !committed_readback_ok => {
-                if let Some(draft) = pending.custom_message
-                    && let Some(target) = state.pane_mut_anywhere(pane)
-                    && target.lx.input.trim().is_empty()
-                {
-                    target.lx.import_full_text(&draft);
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    pending.restore_draft_if_unchanged(&mut target.lx);
                 }
                 crate::app::update::show_lx_toast(
                     state,

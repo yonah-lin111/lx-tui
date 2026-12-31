@@ -748,11 +748,33 @@ impl SessionCoordinator {
     pub fn emit_work_mode_updated(
         &self,
         session_id: &str,
+        work_mode: crate::chat::work_mode::WorkMode,
+        work_mode_epoch: u64,
+        bound_docs: Vec<String>,
+        pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
+        open_review_panel: bool,
+    ) {
+        self.emit_work_mode_updated_inner(
+            session_id,
+            work_mode,
+            work_mode_epoch,
+            bound_docs,
+            pending_build_review,
+            open_review_panel,
+            false,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_work_mode_updated_inner(
+        &self,
+        session_id: &str,
         mut work_mode: crate::chat::work_mode::WorkMode,
         mut work_mode_epoch: u64,
         mut bound_docs: Vec<String>,
         mut pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
         mut open_review_panel: bool,
+        mut authoritative: bool,
     ) {
         let needs_db_reconcile = {
             let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -796,6 +818,7 @@ impl SessionCoordinator {
                 work_mode_epoch = wm.epoch;
                 bound_docs = wm.bound_docs;
                 pending_build_review = wm.pending_review;
+                authoritative = true;
                 let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(run) = st.active.get_mut(session_id) {
                     if work_mode_epoch < run.live.work_mode_epoch {
@@ -817,6 +840,7 @@ impl SessionCoordinator {
             bound_docs,
             pending_build_review,
             open_review_panel,
+            authoritative,
         });
     }
 
@@ -827,13 +851,14 @@ impl SessionCoordinator {
         let wm = db
             .session_work_mode(session_id)
             .map_err(|e| CoordinatorError::Internal(format!("load work_mode failed: {e}")))?;
-        self.emit_work_mode_updated(
+        self.emit_work_mode_updated_inner(
             session_id,
             wm.mode,
             wm.epoch,
             wm.bound_docs,
             wm.pending_review,
             false,
+            true,
         );
         Ok(())
     }

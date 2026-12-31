@@ -107,10 +107,15 @@ impl Database {
             }
         };
         let epoch = u64::try_from(raw_epoch.max(0)).unwrap_or(0);
-        let bound_docs: Vec<String> = raw_docs
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
-            .unwrap_or_default();
+        let bound_docs: Vec<String> = match raw_docs.as_deref() {
+            None => Vec::new(),
+            Some(json) => serde_json::from_str::<Vec<String>>(json).map_err(|err| {
+                DbError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("invalid plan_bound_docs_json: {err}"),
+                ))
+            })?,
+        };
         let pending_review = if mode == WorkMode::Plan {
             self.load_pending_build_review(session_id, epoch)?
         } else {
@@ -295,6 +300,9 @@ impl Database {
                 format!("unknown session work_mode: {raw_mode}"),
             ))
         })?;
+        if mode != WorkMode::Plan {
+            return Err(DbError::InvalidToolTransition);
+        }
         let next_epoch = u64::try_from(raw_epoch.max(0))
             .unwrap_or(0)
             .saturating_add(1);
@@ -304,11 +312,14 @@ impl Database {
             Some(serde_json::to_string(docs).unwrap_or_else(|_| "[]".into()))
         };
         let now = now_ms();
-        tx.execute(
+        let updated = tx.execute(
             "UPDATE agent_session SET work_mode_epoch = ?1, plan_bound_docs_json = ?2 \
-             WHERE external_id = ?3",
+             WHERE external_id = ?3 AND work_mode = 'plan'",
             params![next_epoch as i64, docs_json, session_id],
         )?;
+        if updated == 0 {
+            return Err(DbError::InvalidToolTransition);
+        }
         tx.execute(
             "UPDATE agent_build_review SET status = 'stale', resolved_at_ms = ?1 \
              WHERE session_id = ?2 AND status = 'pending'",
@@ -513,10 +524,15 @@ impl Database {
         {
             return Ok(SwitchToBuildOutcome::Stale);
         }
-        let current_docs: Vec<String> = raw_docs
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
-            .unwrap_or_default();
+        let current_docs: Vec<String> = match raw_docs.as_deref() {
+            None => Vec::new(),
+            Some(json) => serde_json::from_str::<Vec<String>>(json).map_err(|err| {
+                DbError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("invalid plan_bound_docs_json: {err}"),
+                ))
+            })?,
+        };
         if current_docs != expected_bound_docs {
             return Ok(SwitchToBuildOutcome::Stale);
         }

@@ -281,6 +281,7 @@ fn work_mode_updated_toasts_only_on_real_mode_change() {
                 bound_docs: vec![],
                 pending_build_review: None,
                 open_review_panel: false,
+                authoritative: false,
             },
         }]),
     );
@@ -320,6 +321,7 @@ fn work_mode_updated_toasts_only_on_real_mode_change() {
                     bound_docs: vec!["docs/plan.md".into()],
                     pending_build_review: None,
                     open_review_panel: false,
+                    authoritative: false,
                 },
             },
             EventEnvelope {
@@ -332,6 +334,7 @@ fn work_mode_updated_toasts_only_on_real_mode_change() {
                     bound_docs: vec!["docs/plan.md".into()],
                     pending_build_review: Some(req),
                     open_review_panel: true,
+                    authoritative: false,
                 },
             },
         ]),
@@ -355,6 +358,7 @@ fn work_mode_updated_toasts_only_on_real_mode_change() {
                 bound_docs: vec![],
                 pending_build_review: None,
                 open_review_panel: false,
+                authoritative: false,
             },
         }]),
     );
@@ -384,6 +388,7 @@ fn work_mode_updated_toasts_only_on_real_mode_change() {
                 bound_docs: vec![],
                 pending_build_review: None,
                 open_review_panel: false,
+                authoritative: false,
             },
         }]),
     );
@@ -1846,6 +1851,7 @@ fn s4_work_mode_sync_guards_conflicts_manual_panels_and_dismissed_reviews() {
                 bound_docs: Vec::new(),
                 pending_build_review: None,
                 open_review_panel: false,
+                authoritative: false,
             },
         }]),
     ));
@@ -1870,6 +1876,7 @@ fn s4_work_mode_sync_guards_conflicts_manual_panels_and_dismissed_reviews() {
                 bound_docs: Vec::new(),
                 pending_build_review: None,
                 open_review_panel: false,
+                authoritative: false,
             },
         }]),
     ));
@@ -1882,6 +1889,39 @@ fn s4_work_mode_sync_guards_conflicts_manual_panels_and_dismissed_reviews() {
         e,
         Effect::NotifyDaemonWorkModeSync { session_id } if session_id == "sess-s4"
     )));
+
+    // 2b. 收到 Daemon 经 SQLite 权威重读返回的 `authoritative: true` 回执时，同 epoch 冲突必须收敛且不再循环。
+    state.effects.clear();
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 3,
+            timestamp_ms: 1_015,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-s4".into(),
+                work_mode: WorkMode::Build,
+                work_mode_epoch: 2,
+                bound_docs: Vec::new(),
+                pending_build_review: None,
+                open_review_panel: false,
+                authoritative: true,
+            },
+        }]),
+    ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.work_mode,
+        WorkMode::Build,
+        "P1-1: authoritative=true 回执必须直接收敛同 epoch 冲突"
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::NotifyDaemonWorkModeSync { .. })),
+        "P1-1: 收敛后不得继续循环派发 NotifyDaemonWorkModeSync"
+    );
+    // 恢复为 Plan 继续后续场景 3 验证。
+    state.pane_mut_anywhere(pane).expect("pane").lx.work_mode = WorkMode::Plan;
 
     // 3. 已收起的同一待审请求在重复 WorkModeUpdated 时不得重弹面板。
     let rev1 = BuildReviewRequest::new(
@@ -1901,7 +1941,7 @@ fn s4_work_mode_sync_guards_conflicts_manual_panels_and_dismissed_reviews() {
     assert!(on_daemon_client_event(
         &mut state,
         DaemonClientEvent::Events(vec![EventEnvelope {
-            seq: 3,
+            seq: 4,
             timestamp_ms: 1_020,
             event: DaemonEvent::WorkModeUpdated {
                 session_id: "sess-s4".into(),
@@ -1910,6 +1950,7 @@ fn s4_work_mode_sync_guards_conflicts_manual_panels_and_dismissed_reviews() {
                 bound_docs: Vec::new(),
                 pending_build_review: Some(rev1),
                 open_review_panel: true,
+                authoritative: false,
             },
         }]),
     ));
@@ -1922,7 +1963,7 @@ fn s4_work_mode_sync_guards_conflicts_manual_panels_and_dismissed_reviews() {
     assert!(on_daemon_client_event(
         &mut state,
         DaemonClientEvent::Events(vec![EventEnvelope {
-            seq: 4,
+            seq: 5,
             timestamp_ms: 1_030,
             event: DaemonEvent::WorkModeUpdated {
                 session_id: "sess-s4".into(),
@@ -1931,6 +1972,7 @@ fn s4_work_mode_sync_guards_conflicts_manual_panels_and_dismissed_reviews() {
                 bound_docs: Vec::new(),
                 pending_build_review: None,
                 open_review_panel: false,
+                authoritative: false,
             },
         }]),
     ));

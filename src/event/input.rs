@@ -763,6 +763,11 @@ fn cut_lx_selection(state: &mut AppState) -> bool {
             let text = target.lx.cut_selected();
             if text.is_some() {
                 target.lx.end_history_browse();
+                if let Some(crate::app::state::SlashPanel::BuildReview(panel)) =
+                    target.lx.slash.as_mut()
+                {
+                    panel.reset_to_stay();
+                }
             }
             (text, false)
         }

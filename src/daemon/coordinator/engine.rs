@@ -653,11 +653,13 @@ async fn handle_start_turn(
             target.lx.work_mode_epoch = wm.epoch;
             target.lx.plan_bound_docs = wm.bound_docs;
             target.lx.pending_build_review = wm.pending_review;
+            target.lx.plan_doc_review_started = wm.plan_doc_review_started;
         } else {
             target.lx.work_mode = req.env.work_mode;
             target.lx.work_mode_epoch = 0;
             target.lx.plan_bound_docs.clear();
             target.lx.pending_build_review = None;
+            target.lx.plan_doc_review_started = false;
         }
         target.lx.superseded_build_review_title = req.superseded_build_review_title.clone();
         if let Some(sid) = session_id.clone() {

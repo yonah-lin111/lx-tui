@@ -1,4 +1,4 @@
-//! `enter_plan` / `request_build` 系统工具卡片：
+//! `enter_plan` / `bind_plan_docs` / `request_build` 系统工具卡片：
 //!
 //! ```text
 //! ◆ Enter plan
@@ -302,7 +302,7 @@ fn build_sections(call: &ToolCallView, width: u16, expanded: bool) -> Vec<Sectio
                         Segment::new(docs, style::chat_tool_param()),
                     ]));
                 }
-            } else {
+            } else if call.name != BIND_PLAN_DOCS_TOOL {
                 nodes.push(Node::text(
                     text::agent::WORK_MODE_READ_ONLY,
                     style::agent_step_detail(),

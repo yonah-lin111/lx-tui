@@ -172,14 +172,14 @@ impl Database {
             .workspace_external_id(workspace)?
             .ok_or(DbError::WorkspaceMissing)?;
         let transaction = self.write_transaction()?;
-        let owned: Option<(i64, String)> = transaction
+        let owned: Option<(i64, String, Option<String>)> = transaction
             .query_row(
-                "SELECT id, work_mode FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                "SELECT id, work_mode, cwd FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
                 params![commit.session_id, workspace_external],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some((_id, work_mode)) = owned else {
+        let Some((_id, work_mode, current_db_cwd)) = owned else {
             return Err(DbError::SessionMissing);
         };
         transaction.execute(
@@ -187,7 +187,12 @@ impl Database {
             params![commit.to_cwd, commit.session_id, workspace_external],
         )?;
         let changed = commit.from_cwd != commit.to_cwd;
-        if changed && work_mode == "plan" {
+        // 仅当会话实际活动工作目录（DB `cwd`）真实变化时，才触发 Plan 待审失效与绑定清空；
+        // 用户手动 `/cd` 对齐 mention root 但活动 cwd 本已等于目标路径时不误伤绑定文档。
+        let active_cwd_changed = current_db_cwd
+            .as_deref()
+            .map_or(changed, |cur| cur != commit.to_cwd);
+        if active_cwd_changed && work_mode == "plan" {
             // Plan 模式下切换真实工作目录：同事务失效旧待审提案、清空旧根相对路径绑定、
             // 推进一次 epoch，并保留原 `plan_doc_review_started`（design §4.6）。
             transaction.execute(

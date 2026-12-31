@@ -361,6 +361,7 @@ fn daemon_work_mode_updated_switches_badge_immediately_and_opens_build_review() 
                 bound_docs: vec!["docs/design.md".into()],
                 pending_build_review: None,
                 open_review_panel: false,
+                authoritative: false,
             },
         }]),
     ));
@@ -396,6 +397,7 @@ fn daemon_work_mode_updated_switches_badge_immediately_and_opens_build_review() 
                 bound_docs: vec!["docs/design.md".into()],
                 pending_build_review: Some(review.clone()),
                 open_review_panel: true,
+                authoritative: false,
             },
         }]),
     ));
@@ -1558,6 +1560,7 @@ fn empty_pane_repeated_plan_toggle_does_not_drop_first_turn_build_review_popup()
                 bound_docs: Vec::new(),
                 pending_build_review: Some(req.clone()),
                 open_review_panel: true,
+                authoritative: false,
             },
         }]),
     );

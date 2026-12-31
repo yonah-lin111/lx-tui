@@ -1,6 +1,11 @@
 # lx：Plan 显式退出、文档版本审批与 Build 消息
 
-**第二版 · 待用户审核，未实施。** 调研时间：2026-12-30 至 12-31。配套：[task.md](./task.md)。下文行号为调研时工作区位置，实施时按符号定位。标为「拟议」的代码只表达设计，不是已存在的接口。
+**第三版 · 已完成实施、自动化验证与 P1–P3 Review 修复（见 [review.md](./review.md)，待用户手测 T6.2 并确认合并）。** 调研时间：2026-12-30 至 12-31。配套：[task.md](./task.md)、[review.md](./review.md)。
+
+**实施补充演进**：
+- 首轮空窗格模式同步（`f3d656c3`）：未落库空窗格（`session_id == None`）本地切换 Plan/Build 保持 `work_mode_epoch = 0`，`TurnSubmitted` 首次绑定新会话时复位 `0`，避免首轮 `request_build` 广播 `epoch = 1` 被误判过期丢弃；
+- Plan 绑文档独立工具（`0e8ebb81`）：Build 模式保留 `enter_plan`，Plan 模式拆出独立 `bind_plan_docs(files=[...])` 与 `◆ Bind plan docs` 系统卡片，避免已在 Plan 下重复展示 `◆ Enter plan`；`PROMPT_VERSION` 递增至 `lx-36`；
+- 权威同步回执：为 `DaemonEvent::WorkModeUpdated` 增加 `authoritative: bool`，打破同 epoch 模式冲突的无限同步回环。
 
 **本次复审改变了什么**：执行时始终带上当前草稿；Plan 内子代理详情页也不能续发；新增一个会话字段表示本段是否已进入文档审批流程。第一版按历史 `stale` 反推资格的 SQL 已撤销。完整冲突对照见 §7；审批状态表、迁移与回退见 §4.3–4.6；用户消息和复制规则见 §6。
 
@@ -311,9 +316,9 @@ Use available reports to answer questions about earlier work.
 
 | 来源 | 改法 | 验收 |
 | --- | --- | --- |
-| `src/chat/prompt.rs:82,138–159` | 将续用规则限定为 Build 且工具可用，计划工作流注明仅面向具备对应交互工具的宿主。当前 `PROMPT_VERSION` 为 `lx-34`，本次语义修改递增至下一个未用值，候选 `lx-35` | 不改身份名；动态模式不进入固定前缀。系统提示 12 KiB、含环境 16 KiB、单段 2000 UTF-16 码元限制继续通过 |
-| `src/chat/work_mode.rs:605–617` | **替换**现有无条件“收敛后立即提审”文字，区分首次就绪、原版讨论、修订后重审，避免一边写不重提一边仍强制重提 | 模型可回答针对旧版的问题，不必为结束每次讨论调用 `request_build` |
-| `src/chat/tools/schema.rs:110–120` | `request_build` 描述说明不重复提交未变化文档；`enter_plan` 首次工具约束与 Plan 中追加绑定分开表述 | 保持工具名、参数形状、顺序稳定，避免因为每轮状态动态改 schema |
+| `src/chat/prompt.rs:82,138–159` | 将续用规则限定为 Build 且工具可用，计划工作流注明仅面向具备对应交互工具的宿主，Plan 内绑文档改用 `bind_plan_docs(files=[...])`。`PROMPT_VERSION` 经 `lx-35` 递增至 `lx-36` | 不改身份名；动态模式不进入固定前缀。系统提示 12 KiB、含环境 16 KiB、单段 2000 UTF-16 码元限制继续通过 |
+| `src/chat/work_mode.rs:628–737` | **替换**现有无条件“收敛后立即提审”文字，区分首次就绪、原版讨论、修订后重审，并统一引导 Plan 内通过 `bind_plan_docs(files=[...])` 绑定文档 | 模型可回答针对旧版的问题，不必为结束每次讨论调用 `request_build` |
+| `src/chat/tools/schema.rs:110–125` | `request_build` 描述说明不重复提交未变化文档；`enter_plan` 限定 Build 模式切入，`bind_plan_docs` 承担 Plan 内追加绑定（卡片标题 `◆ Bind plan docs`） | 生产 `stream_start.rs` 保持会话级 `tools` 数组恒定以保 Prompt Cache，模式与路径限制由运行期 `admission` 硬拦截 |
 | 交互主轮、steer、角色引用 | 模式判断以本轮有效快照为准，`instance_reference_block` 和 `role_reference_block` 都受约束；工具清单可作事实说明，`guidance` 不推荐已禁用动作 | 活动/已结束、Explorer/可写角色、允许/禁用派发分别验证，不能简单断言字符串里绝不出现工具名 |
 | 无头 `ExecMain` | `src/chat/agent/mod.rs:135–157` 未注册 `ask`、`ask_async`、`enter_plan`、`request_build`。`exec/mod.rs:242–259` 的 `runtime_summary` 需合入裁剪后的 Plan 限制，保留既有委派与已知代理信息 | 只复用权限、文档与调查约束，不要求打开审批面板，不虚构可用的交互工具。需要批准时以文字说明应回交互会话处理，不能自行改变模式 |
 

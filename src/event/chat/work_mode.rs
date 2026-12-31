@@ -128,7 +128,25 @@ pub(super) fn handle_open_build_review_panel(
         t.lx.pending_build_panel_open_id = None;
     }
     let Some(db) = persistence.database() else {
-        return false;
+        if let Some(t) = state.pane_mut_anywhere(pane)
+            && matches!(
+                t.lx.slash,
+                Some(crate::app::state::SlashPanel::BuildReview(_))
+            )
+        {
+            t.lx.slash = None;
+        }
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Danger,
+                "Failed to load Build approval state: database unavailable",
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+        return true;
     };
     let has_messages = state
         .pane_anywhere(pane)
@@ -658,6 +676,26 @@ pub(super) fn finalize_direct_build_from_plan(
         );
         return false;
     }
+    if update::work_mode::is_session_busy_for_build(state, pane) {
+        restore_frozen_custom_message_if_empty(
+            state,
+            pane,
+            session_id,
+            custom_message.as_deref(),
+            post_consume_revision,
+        );
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Warning,
+                txt::LX_WORK_MODE_BUSY_BUILD,
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+        return true;
+    }
 
     let Some(db) = persistence.database() else {
         // 持久会话 DB 不可用时禁止内存成功兜底（design §4.3.1 / S5）。
@@ -759,12 +797,16 @@ pub(super) fn finalize_direct_build_from_plan(
 
     let prompt =
         build_plan_context_execution_prompt(bound_docs, custom_message.as_deref(), from_compact);
-    let saved_draft = state.pane_mut_anywhere(pane).and_then(|target| {
-        let draft = (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
-        target.lx.clear();
-        target.lx.import_full_text(&prompt);
-        draft
-    });
+    let (saved_draft, unchanged_since_consume) = state
+        .pane_mut_anywhere(pane)
+        .map(|target| {
+            let unchanged = post_consume_revision.is_none_or(|rev| target.lx.revision() == rev);
+            let draft = (!target.lx.input.is_empty()).then(|| target.lx.serialized_input());
+            target.lx.clear();
+            target.lx.import_full_text(&prompt);
+            (draft, unchanged)
+        })
+        .unwrap_or((None, false));
     let turns_before = state
         .effects
         .iter()
@@ -782,14 +824,10 @@ pub(super) fn finalize_direct_build_from_plan(
             target.lx.clear();
             if let Some(draft) = saved_draft.as_deref().filter(|d| !d.trim().is_empty()) {
                 target.lx.import_full_text(draft);
-            } else {
-                restore_frozen_custom_message_if_empty(
-                    state,
-                    pane,
-                    session_id,
-                    custom_message.as_deref(),
-                    None,
-                );
+            } else if unchanged_since_consume
+                && let Some(msg) = custom_message.as_deref().filter(|m| !m.trim().is_empty())
+            {
+                target.lx.import_full_text(msg);
             }
         } else if let Some(draft) = saved_draft
             && !draft.trim().is_empty()
@@ -1061,6 +1099,26 @@ pub(super) fn finalize_approve_and_build(
         );
         return true;
     };
+    if update::work_mode::is_session_busy_for_build(state, pane) {
+        restore_frozen_custom_message_if_empty(
+            state,
+            pane,
+            session_id,
+            custom_message.as_deref(),
+            post_consume_revision,
+        );
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Warning,
+                txt::LX_WORK_MODE_BUSY_BUILD,
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+        return true;
+    }
     let plan_meta = Some((verified_pending.title, verified_pending.body)).or(review_snapshot);
 
     match db.approve_build_review(session_id, request_id, epoch, content_version, operation_id) {
@@ -1077,20 +1135,6 @@ pub(super) fn finalize_approve_and_build(
                 .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
                     session_id: session_id.to_string(),
                 });
-            update::show_lx_toast(
-                state,
-                pane,
-                Toast::new(
-                    ToastKind::Default,
-                    if compacted {
-                        txt::LX_WORK_MODE_COMPACT_APPROVED_BUILD
-                    } else {
-                        txt::LX_WORK_MODE_APPROVED_BUILD
-                    },
-                    Some(pane),
-                    Instant::now(),
-                ),
-            );
             let mut dispatched = false;
             if let Some(target) = state.pane_mut_anywhere(pane)
                 && target.lx.chat.session_id.as_deref() == Some(session_id)
@@ -1115,6 +1159,8 @@ pub(super) fn finalize_approve_and_build(
                         compacted,
                     ),
                 };
+                let unchanged_since_consume =
+                    post_consume_revision.is_none_or(|rev| target.lx.revision() == rev);
                 // 仅当即时批准并显式带当前输入框草稿（`!from_compact && has_custom`）时消费输入框；
                 // 其余路径（无草稿，或压缩后批准——旧草稿在压缩开始时已清空，输入框中若有内容是用户压缩期间新输入的）
                 // 均先暂存并还原当前输入框，绝不覆写用户在压缩期间的新输入。
@@ -1122,20 +1168,69 @@ pub(super) fn finalize_approve_and_build(
                 let saved_draft = (preserve_current_input && !target.lx.input.is_empty())
                     .then(|| target.lx.serialized_input());
                 target.lx.replace_input(&handoff_prompt);
-                dispatched = update::try_send_synthetic(state, pane);
-                if let Some(draft) = saved_draft
-                    && let Some(target) = state.pane_mut_anywhere(pane)
-                {
-                    target.lx.import_full_text(&draft);
+                let turns_before = state
+                    .effects
+                    .iter()
+                    .filter(|e| matches!(e, crate::app::effects::Effect::BeginChatTurn { .. }))
+                    .count();
+                let sent_ok = update::try_send_synthetic(state, pane);
+                let turns_after = state
+                    .effects
+                    .iter()
+                    .filter(|e| matches!(e, crate::app::effects::Effect::BeginChatTurn { .. }))
+                    .count();
+                dispatched = sent_ok && turns_after > turns_before;
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    if !dispatched {
+                        // 派发失败时必须先清除内部 `<build_approved>` XML，绝不留在用户编辑器里。
+                        target.lx.clear();
+                        if let Some(draft) = saved_draft.as_deref().filter(|d| !d.trim().is_empty())
+                        {
+                            target.lx.import_full_text(draft);
+                        } else if unchanged_since_consume
+                            && let Some(msg) =
+                                custom_message.as_deref().filter(|m| !m.trim().is_empty())
+                        {
+                            target.lx.import_full_text(msg);
+                        }
+                    } else if let Some(draft) = saved_draft.as_deref() {
+                        target.lx.import_full_text(draft);
+                    }
                 }
-            }
-            if !dispatched {
+            } else {
                 restore_frozen_custom_message_if_empty(
                     state,
                     pane,
                     session_id,
                     custom_message.as_deref(),
                     post_consume_revision,
+                );
+            }
+            if dispatched {
+                update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Default,
+                        if compacted {
+                            txt::LX_WORK_MODE_COMPACT_APPROVED_BUILD
+                        } else {
+                            txt::LX_WORK_MODE_APPROVED_BUILD
+                        },
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+            } else {
+                update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        "Switched to Build mode, but could not start turn.",
+                        Some(pane),
+                        Instant::now(),
+                    ),
                 );
             }
             true
@@ -1220,15 +1315,27 @@ pub(super) fn handle_enter_plan(
         }));
         return false;
     }
-    let (already_in_plan, existing_docs) = state
-        .pane_anywhere(key.pane)
-        .map(|p| {
-            (
-                p.lx.work_mode == WorkMode::Plan,
-                p.lx.plan_bound_docs.clone(),
-            )
-        })
-        .unwrap_or((false, Vec::new()));
+    let (already_in_plan, existing_docs) = if let Some(db) = persistence.database() {
+        match db.session_work_mode(&key.session) {
+            Ok(wm) => (wm.mode == WorkMode::Plan, wm.bound_docs),
+            Err(err) => {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: format!("enter_plan_read_failed: {err}"),
+                }));
+                return false;
+            }
+        }
+    } else {
+        state
+            .pane_anywhere(key.pane)
+            .map(|p| {
+                (
+                    p.lx.work_mode == WorkMode::Plan,
+                    p.lx.plan_bound_docs.clone(),
+                )
+            })
+            .unwrap_or((false, Vec::new()))
+    };
     if !already_in_plan && let Some(blocker) = other_writers_blocker(state, &key) {
         let _ = reply.send(Ok(EnterPlanOutcome::Blocked {
             reason: blocker.to_string(),
@@ -1443,6 +1550,15 @@ pub(super) fn handle_request_build(
         }
     } else {
         update::work_mode::open_build_review_panel(state, key.pane, effective_req.clone());
+    }
+    // 本地多窗格同会话下，同步其它挂载窗格的 `pending_build_review`（不抢占其当前面板）。
+    for other_pane in state.all_pane_ids() {
+        if other_pane != key.pane
+            && let Some(t) = state.pane_mut_anywhere(other_pane)
+            && t.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+        {
+            t.lx.pending_build_review = Some(effective_req.clone());
+        }
     }
     let (resolved_files, resolved_proposal) = match &effective_req.body {
         ReviewBody::Documents { files } => (files.iter().map(|f| f.path.clone()).collect(), None),

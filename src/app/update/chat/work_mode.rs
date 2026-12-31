@@ -61,7 +61,7 @@ pub fn busy_plan_entry_blocker(state: &AppState, pane: PaneId) -> Option<&'stati
 }
 
 /// 检查从 Plan 切回/启动 Build 时本窗格或同会话其他窗格是否繁忙（含主轮、压缩、命令、子代理、队列）。
-pub(super) fn is_session_busy_for_build(state: &AppState, pane: PaneId) -> bool {
+pub fn is_session_busy_for_build(state: &AppState, pane: PaneId) -> bool {
     if busy_plan_entry_blocker(state, pane).is_some() {
         return true;
     }
@@ -169,6 +169,9 @@ fn apply_plan_command_inner(
                 t.lx.work_mode_epoch = 0;
             }
             t.lx.pending_build_review = None;
+            t.lx.plan_doc_review_started = false;
+            t.lx.pending_build_panel_open_id = None;
+            t.lx.dismissed_build_review_id = None;
             t.lx.slash = None;
             t.lx.work_mode_epoch
         };
@@ -491,6 +494,21 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             let Some(req) = panel.request else {
                 return true;
             };
+            if session_id.as_deref() != Some(req.session_id.as_str())
+                || req.epoch != work_mode_epoch
+            {
+                crate::app::update::show_lx_toast(
+                    state,
+                    pane,
+                    Toast::new(
+                        ToastKind::Warning,
+                        txt::LX_WORK_MODE_REVIEW_STALE,
+                        Some(pane),
+                        Instant::now(),
+                    ),
+                );
+                return true;
+            }
             if is_session_busy_for_build(state, pane) {
                 crate::app::update::show_lx_toast(
                     state,

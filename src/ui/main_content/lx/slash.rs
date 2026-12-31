@@ -730,8 +730,8 @@ fn build_review_right_title(
         (false, false) => Some(review.header_meta.clone()),
         (false, true) => Some(format!(
             "{} · {}",
+            text::work_mode::LX_BUILD_REVIEW_DRAFT_SHORT,
             review.header_meta,
-            text::work_mode::LX_BUILD_REVIEW_DRAFT_SHORT
         )),
     }
 }

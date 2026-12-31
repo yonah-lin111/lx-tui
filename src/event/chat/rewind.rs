@@ -536,6 +536,9 @@ pub fn handle_rewind_finished(
                         target.lx.work_mode_epoch = 0;
                         target.lx.plan_bound_docs.clear();
                         target.lx.pending_build_review = None;
+                        target.lx.plan_doc_review_started = false;
+                        target.lx.pending_build_panel_open_id = None;
+                        target.lx.dismissed_build_review_id = None;
                         target.lx.pending_build_after_compact = None;
                         target.lx.superseded_build_review_title = None;
                         target.lx.model_switch.reset();

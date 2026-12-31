@@ -42,7 +42,7 @@ pub const LX_BUILD_REVIEW_NEEDS_REVIEW_NOTE: &str =
 pub const LX_BUILD_REVIEW_DOC_SCOPE_NOTE: &str = "Approval covers these documents and your note.";
 pub const LX_BUILD_REVIEW_DRAFT_NOTICE: &str = "Your draft will be sent with the plan.";
 pub const LX_BUILD_REVIEW_DRAFT_SHORT: &str = "Includes draft";
-pub const LX_BUILD_REVIEW_FOOTER: &str = "↑↓ select · ↵ confirm · Esc close";
+pub const LX_BUILD_REVIEW_FOOTER: &str = "↑↓ select · ↵ confirm · esc close";
 pub const LX_BUILD_REVIEW_APPROVE: &str = "Approve and build";
 pub const LX_BUILD_REVIEW_APPROVE_DESC: &str =
     "Keep current context and implement the reviewed plan";

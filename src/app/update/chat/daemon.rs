@@ -1523,6 +1523,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             bound_docs,
             pending_build_review,
             open_review_panel,
+            authoritative,
         } => {
             let mut changed = false;
             let bound_panes = panes_bound_to_session(state, &session_id);
@@ -1549,8 +1550,13 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 if stale {
                     continue;
                 }
-                // 同 epoch 但模式冲突时，不按到达顺序盲目覆盖：触发权威 DB 重读。
-                if work_mode_epoch == prev_epoch && prev_mode != work_mode && !loading {
+                // 同 epoch 但模式冲突时，非权威广播不按到达顺序盲目覆盖：触发权威 DB 重读；
+                // 收到 Daemon 经 SQLite 读取回发的 `authoritative = true` 回执时直接收敛，避免无限回环。
+                if work_mode_epoch == prev_epoch
+                    && prev_mode != work_mode
+                    && !loading
+                    && !authoritative
+                {
                     needs_sync = true;
                     continue;
                 }
@@ -1562,6 +1568,20 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     target.lx.work_mode_epoch = work_mode_epoch;
                     target.lx.plan_bound_docs = bound_docs.clone();
                     target.lx.pending_build_review = pending_build_review.clone();
+                    if work_mode == crate::chat::work_mode::WorkMode::Build {
+                        target.lx.plan_doc_review_started = false;
+                        target.lx.pending_build_panel_open_id = None;
+                        if let Some(pending) = target.lx.pending_build_after_compact.take() {
+                            pending.restore_draft_if_unchanged(&mut target.lx);
+                        }
+                        target.lx.superseded_build_review_title = None;
+                    } else if pending_build_review.as_ref().is_some_and(|r| {
+                        matches!(r.body, crate::chat::work_mode::ReviewBody::Documents { .. })
+                    }) {
+                        target.lx.plan_doc_review_started = true;
+                    } else if mode_changed && work_mode_epoch > prev_epoch {
+                        target.lx.plan_doc_review_started = false;
+                    }
                     if let Some(crate::app::state::SlashPanel::BuildReview(panel)) =
                         target.lx.slash.as_ref()
                     {
@@ -1576,7 +1596,14 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                             target.lx.slash = None;
                         }
                     }
+                    let already_open_same_req = matches!(
+                        target.lx.slash.as_ref(),
+                        Some(crate::app::state::SlashPanel::BuildReview(panel))
+                            if panel.request.as_ref().map(|r| r.request_id.as_str())
+                                == pending_build_review.as_ref().map(|r| r.request_id.as_str())
+                    );
                     if open_review_panel
+                        && !already_open_same_req
                         && let Some(req) = pending_build_review.as_ref()
                         && target.lx.dismissed_build_review_id.as_deref()
                             != Some(req.request_id.as_str())

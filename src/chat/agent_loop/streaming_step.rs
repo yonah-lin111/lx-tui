@@ -1048,15 +1048,17 @@ where
                                 bound_docs.join(", ")
                             )
                         };
-                        context.push_user_context(format!(
-                            "<turn_context><runtime_context>\nWork mode epoch: {}.\n{}\n</runtime_context></turn_context>",
-                            snapshot.epoch,
-                            crate::chat::work_mode::render_plan_mode_context_with_tools(
-                                &bound_docs,
-                                context.plan_mode_config(),
-                                live_mcp,
-                            )
-                        ));
+                        if snapshot.mode == crate::chat::work_mode::WorkMode::Plan {
+                            context.push_user_context(format!(
+                                "<turn_context><runtime_context>\nWork mode epoch: {}.\n{}\n</runtime_context></turn_context>",
+                                snapshot.epoch,
+                                crate::chat::work_mode::render_plan_mode_context_with_tools(
+                                    &bound_docs,
+                                    context.plan_mode_config(),
+                                    live_mcp,
+                                )
+                            ));
+                        }
                         let action = if is_bind_only {
                             crate::chat::work_mode::BIND_PLAN_DOCS_TOOL
                         } else {

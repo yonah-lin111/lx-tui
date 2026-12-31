@@ -462,35 +462,45 @@ fn commit_tool_move(
     );
     // `record_cwd_switch` 已在同一 DB 事务内失效 Plan 旧待审单、清相对绑定并推进一次 epoch；
     // 这里统一重读 DB 权威快照同步所有同会话窗格、Daemon 与本轮 `ModelContext`。
-    let work_mode_sync =
-        if let Some(wm) = persistence.with_db(|db| db.session_work_mode(&key.session)) {
-            let snap = crate::chat::work_mode::ModeSnapshot {
-                mode: wm.mode,
-                epoch: wm.epoch,
-            };
-            update::work_mode::sync_work_mode_across_panes(
-                state,
-                &key.session,
-                snap,
-                Some(wm.bound_docs.clone()),
-                wm.pending_review.clone(),
-            );
-            update::work_mode::sync_plan_doc_review_started_across_panes(
-                state,
-                &key.session,
-                wm.plan_doc_review_started,
-            );
-            if wm.mode == crate::chat::work_mode::WorkMode::Plan {
-                state
-                    .effects
-                    .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
-                        session_id: key.session.clone(),
-                    });
+    // 若持久化 DB 存在但回读失败，必须 fail-closed 终止本轮而不是带着旧根绑定权限继续执行。
+    let work_mode_sync = if let Some(db) = persistence.database() {
+        match db.session_work_mode(&key.session) {
+            Ok(wm) => {
+                let snap = crate::chat::work_mode::ModeSnapshot {
+                    mode: wm.mode,
+                    epoch: wm.epoch,
+                };
+                update::work_mode::sync_work_mode_across_panes(
+                    state,
+                    &key.session,
+                    snap,
+                    Some(wm.bound_docs.clone()),
+                    wm.pending_review.clone(),
+                );
+                update::work_mode::sync_plan_doc_review_started_across_panes(
+                    state,
+                    &key.session,
+                    wm.plan_doc_review_started,
+                );
+                if wm.mode == crate::chat::work_mode::WorkMode::Plan {
+                    state
+                        .effects
+                        .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                            session_id: key.session.clone(),
+                        });
+                }
+                Some((snap, wm.bound_docs))
             }
-            Some((snap, wm.bound_docs))
-        } else {
-            None
-        };
+            Err(err) => {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: format!("cwd_switch_work_mode_readback_failed: {err}"),
+                }));
+                return changed;
+            }
+        }
+    } else {
+        None
+    };
     let rules = persistence
         .with_db(|db| db.sandbox_rules(&workspace, &key.session))
         .unwrap_or_default();
@@ -660,28 +670,45 @@ fn finish_manual_cd(
             true,
         );
         // 手动 `/cd` 与工具切换共用同一 DB 事务语义：回读并同步权威工作模式/绑定/pending 到所有窗格与 Daemon。
-        if let Some(wm) = persistence.with_db(|db| db.session_work_mode(sid)) {
-            update::work_mode::sync_work_mode_across_panes(
-                state,
-                sid,
-                crate::chat::work_mode::ModeSnapshot {
-                    mode: wm.mode,
-                    epoch: wm.epoch,
-                },
-                Some(wm.bound_docs),
-                wm.pending_review,
-            );
-            update::work_mode::sync_plan_doc_review_started_across_panes(
-                state,
-                sid,
-                wm.plan_doc_review_started,
-            );
-            if wm.mode == crate::chat::work_mode::WorkMode::Plan {
-                state
-                    .effects
-                    .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
-                        session_id: sid.to_string(),
-                    });
+        if let Some(db) = persistence.database() {
+            match db.session_work_mode(sid) {
+                Ok(wm) => {
+                    update::work_mode::sync_work_mode_across_panes(
+                        state,
+                        sid,
+                        crate::chat::work_mode::ModeSnapshot {
+                            mode: wm.mode,
+                            epoch: wm.epoch,
+                        },
+                        Some(wm.bound_docs),
+                        wm.pending_review,
+                    );
+                    update::work_mode::sync_plan_doc_review_started_across_panes(
+                        state,
+                        sid,
+                        wm.plan_doc_review_started,
+                    );
+                    if wm.mode == crate::chat::work_mode::WorkMode::Plan {
+                        state
+                            .effects
+                            .push(crate::app::effects::Effect::NotifyDaemonWorkModeSync {
+                                session_id: sid.to_string(),
+                            });
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(%err, session = sid, "manual /cd work_mode readback failed");
+                    update::show_lx_toast(
+                        state,
+                        pane,
+                        Toast::new(
+                            ToastKind::Danger,
+                            "Directory changed, but failed to reload work mode state.",
+                            Some(pane),
+                            Instant::now(),
+                        ),
+                    );
+                }
             }
         }
     } else {

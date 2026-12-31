@@ -718,13 +718,16 @@ pub(crate) fn deliver_with_stats(
         workspace_root.as_deref(),
         workspace_trusted,
     );
+    let auth_work_mode = persistence
+        .with_db(|db| db.session_work_mode(&key.session))
+        .map(|wm| wm.mode);
     if let Some(pane) = state.pane_anywhere(key.pane) {
         skill_blocks.extend(
             super::subagent::snapshot::subagent_reference_blocks_for_mode(
                 &text,
                 &effective_subagents,
                 &pane.lx.agents.runs,
-                pane.lx.work_mode,
+                auth_work_mode.unwrap_or(pane.lx.work_mode),
                 &state.plan_mode_config,
             ),
         );

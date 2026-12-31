@@ -440,7 +440,10 @@ fn role_reference_block(
     let role_name = reference_scalar(&spec.name);
     let guidance = if work_mode == crate::chat::work_mode::WorkMode::Plan {
         let spawn_allowed = plan_config.is_builtin_enabled("spawn_agent");
-        if spec.base_role == BaseRole::Explorer && spawn_allowed {
+        if spec.base_role == BaseRole::Explorer
+            && spec.name.eq_ignore_ascii_case("explorer")
+            && spawn_allowed
+        {
             format!(
                 "The user explicitly referenced the `{role_name}` subagent role in Plan mode. \
                  Its complete specification, tool surface, capabilities, and role system prompt are \

@@ -142,7 +142,13 @@ pub(super) fn start_stream(
         };
         frozen
     };
-    let (pane_work_mode, pane_work_mode_epoch, pane_bound_docs, pane_pending_review) = {
+    let (
+        pane_work_mode,
+        pane_work_mode_epoch,
+        pane_bound_docs,
+        pane_pending_review,
+        pane_doc_review_started,
+    ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
         };
@@ -151,85 +157,94 @@ pub(super) fn start_stream(
             pane.lx.work_mode_epoch,
             pane.lx.plan_bound_docs.clone(),
             pane.lx.pending_build_review.clone(),
+            pane.lx.plan_doc_review_started,
         )
     };
-    let (auth_work_mode, auth_work_mode_epoch, auth_bound_docs, auth_pending_review) =
-        if let Some(db) = persistence.database() {
-            match db.session_work_mode(&key.session) {
-                Ok(db_wm) => {
-                    if is_new_session
-                        && pane_work_mode == crate::chat::work_mode::WorkMode::Plan
-                        && db_wm.mode != crate::chat::work_mode::WorkMode::Plan
-                    {
-                        match db.set_session_work_mode(
-                            &key.session,
-                            crate::chat::work_mode::WorkMode::Plan,
-                            Some(&pane_bound_docs),
-                            false,
-                        ) {
-                            Ok(snap) => {
-                                (snap.mode, snap.epoch, pane_bound_docs, db_wm.pending_review)
-                            }
-                            Err(err) => {
-                                tracing::warn!(
-                                    %err,
-                                    session = %key.session,
-                                    "failed to persist initial Plan mode"
-                                );
-                                fail_turn(
-                                    sender,
-                                    key,
-                                    &format!("failed to persist Plan mode: {err}"),
-                                );
-                                return true;
-                            }
-                        }
-                    } else if !is_new_session && pane_work_mode != db_wm.mode {
-                        if let Some(pane) = state.pane_mut_anywhere(key.pane)
-                            && pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
-                            && matches!(
-                                &pane.lx.chat.request,
-                                RequestState::Streaming { key: active, .. } if active == &key
-                            )
-                        {
-                            pane.lx.work_mode = db_wm.mode;
-                            pane.lx.work_mode_epoch = db_wm.epoch;
-                            pane.lx.plan_bound_docs = db_wm.bound_docs;
-                            pane.lx.pending_build_review = db_wm.pending_review;
-                        }
-                        fail_turn(
-                            sender,
-                            key,
-                            "session work mode changed; review mode and resend",
-                        );
-                        return true;
-                    } else {
-                        (
-                            db_wm.mode,
-                            db_wm.epoch,
-                            db_wm.bound_docs,
+    let (
+        auth_work_mode,
+        auth_work_mode_epoch,
+        auth_bound_docs,
+        auth_pending_review,
+        auth_doc_review_started,
+    ) = if let Some(db) = persistence.database() {
+        match db.session_work_mode(&key.session) {
+            Ok(db_wm) => {
+                if is_new_session
+                    && pane_work_mode == crate::chat::work_mode::WorkMode::Plan
+                    && db_wm.mode != crate::chat::work_mode::WorkMode::Plan
+                {
+                    match db.set_session_work_mode(
+                        &key.session,
+                        crate::chat::work_mode::WorkMode::Plan,
+                        Some(&pane_bound_docs),
+                        false,
+                    ) {
+                        Ok(snap) => (
+                            snap.mode,
+                            snap.epoch,
+                            pane_bound_docs,
                             db_wm.pending_review,
-                        )
+                            false,
+                        ),
+                        Err(err) => {
+                            tracing::warn!(
+                                %err,
+                                session = %key.session,
+                                "failed to persist initial Plan mode"
+                            );
+                            fail_turn(sender, key, &format!("failed to persist Plan mode: {err}"));
+                            return true;
+                        }
                     }
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        %err,
-                        session = %key.session,
-                        "failed to read session work_mode before start"
+                } else if !is_new_session && pane_work_mode != db_wm.mode {
+                    if let Some(pane) = state.pane_mut_anywhere(key.pane)
+                        && pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
+                        && matches!(
+                            &pane.lx.chat.request,
+                            RequestState::Streaming { key: active, .. } if active == &key
+                        )
+                    {
+                        pane.lx.work_mode = db_wm.mode;
+                        pane.lx.work_mode_epoch = db_wm.epoch;
+                        pane.lx.plan_bound_docs = db_wm.bound_docs;
+                        pane.lx.pending_build_review = db_wm.pending_review;
+                        pane.lx.plan_doc_review_started = db_wm.plan_doc_review_started;
+                    }
+                    fail_turn(
+                        sender,
+                        key,
+                        "session work mode changed; review mode and resend",
                     );
-                    fail_turn(sender, key, &format!("failed to verify work mode: {err}"));
                     return true;
+                } else {
+                    (
+                        db_wm.mode,
+                        db_wm.epoch,
+                        db_wm.bound_docs,
+                        db_wm.pending_review,
+                        db_wm.plan_doc_review_started,
+                    )
                 }
             }
-        } else {
-            (
-                pane_work_mode,
-                pane_work_mode_epoch,
-                pane_bound_docs,
-                pane_pending_review,
-            )
-        };
+            Err(err) => {
+                tracing::warn!(
+                    %err,
+                    session = %key.session,
+                    "failed to read session work_mode before start"
+                );
+                fail_turn(sender, key, &format!("failed to verify work mode: {err}"));
+                return true;
+            }
+        }
+    } else {
+        (
+            pane_work_mode,
+            pane_work_mode_epoch,
+            pane_bound_docs,
+            pane_pending_review,
+            pane_doc_review_started,
+        )
+    };
     if let Some(pane) = state.pane_mut_anywhere(key.pane)
         && pane.lx.chat.session_id.as_deref() == Some(key.session.as_str())
         && matches!(
@@ -241,6 +256,7 @@ pub(super) fn start_stream(
         pane.lx.work_mode_epoch = auth_work_mode_epoch;
         pane.lx.plan_bound_docs = auth_bound_docs.clone();
         pane.lx.pending_build_review = auth_pending_review;
+        pane.lx.plan_doc_review_started = auth_doc_review_started;
     }
     let (
         frozen,
