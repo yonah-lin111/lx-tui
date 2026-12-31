@@ -519,6 +519,10 @@ fn multi_question_flow_uses_structured_submit_tab_review() {
             RowKind::ReviewHeader { .. }
                 | RowKind::ReviewQuestion { .. }
                 | RowKind::ReviewAnswer { .. }
+                | RowKind::ReviewNote { .. }
+                | RowKind::OverallNoteHeader
+                | RowKind::OverallNote { .. }
+                | RowKind::SubmitButton
                 | RowKind::ReviewGap
         )),
         "Submit 汇总 tab 仅渲染结构化问答回顾"
@@ -572,6 +576,153 @@ fn multi_question_flow_uses_structured_submit_tab_review() {
         'l',
         "题干行与答案行缩进对齐"
     );
+}
+
+#[test]
+fn submit_tab_renders_note_editors_overall_note_and_submit_button() {
+    use crate::app::state::{AskHit, ConfirmFocus};
+    let mut lx = lx_with(vec![
+        question("layout", false, vec![option("a", "d", None)]),
+        question("theme", true, vec![option("b", "d", None)]),
+    ]);
+    {
+        let ask = lx.ask.as_mut().expect("ask");
+        ask.choose(0);
+        ask.goto_tab(1);
+        ask.choose(0);
+        ask.goto_tab(2);
+        assert_eq!(ask.confirm_focus, ConfirmFocus::SubmitButton);
+    }
+    let area = surface(80, 30);
+    let review = computed(&lx, area);
+    let grid = paint(&lx, area);
+    for index in 0..2 {
+        let note = review
+            .rows
+            .iter()
+            .find(|row| matches!(row.kind, RowKind::ReviewNote { index: i, line: 0 } if i == index))
+            .expect("question note row");
+        let text = row_text(&grid, area, note.rect.y);
+        assert!(text.contains("Note: Add note…"), "{text}");
+        assert_eq!(
+            hit(area, &lx, note.rect.x + NOTE_CONTENT_INDENT, note.rect.y),
+            Some(AskHit::ReviewNote(index))
+        );
+    }
+    let header = review
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::OverallNoteHeader))
+        .expect("overall header");
+    assert!(row_text(&grid, area, header.rect.y).contains("Overall note"));
+    let overall = review
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::OverallNote { line: 0 }))
+        .expect("overall note row");
+    assert!(row_text(&grid, area, overall.rect.y).contains("Add overall note…"));
+    assert_eq!(
+        hit(
+            area,
+            &lx,
+            overall.rect.x + NOTE_CONTENT_INDENT,
+            overall.rect.y
+        ),
+        Some(AskHit::OverallNote)
+    );
+    let submit = review
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::SubmitButton))
+        .expect("submit button");
+    let submit_text = row_text(&grid, area, submit.rect.y);
+    assert!(submit_text.contains("Submit answers"), "{submit_text}");
+    assert_eq!(
+        hit(area, &lx, submit.rect.x + REVIEW_INDENT, submit.rect.y),
+        Some(AskHit::SubmitButton)
+    );
+}
+
+#[test]
+fn submit_note_editor_geometry_cursor_and_click_mapping_stay_aligned() {
+    use crate::app::state::ConfirmFocus;
+    let mut lx = lx_with(vec![
+        question("a", false, vec![option("A", "d", None)]),
+        question("b", true, vec![option("B", "d", None)]),
+    ]);
+    let area = surface(80, 30);
+    let note_w = computed(&lx, area)
+        .row_width
+        .saturating_sub(NOTE_CONTENT_INDENT)
+        .max(1);
+    {
+        let ask = lx.ask.as_mut().expect("ask");
+        ask.choose(0);
+        ask.goto_tab(1);
+        ask.choose(0);
+        ask.goto_tab(2);
+        ask.sync_editor_width(note_w);
+        assert!(ask.begin_confirm_edit(ConfirmFocus::QuestionNote(0)));
+        ask.editor_mut().expect("editor").insert_str("keep api");
+    }
+    let lay = computed(&lx, area);
+    let note = lay
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::ReviewNote { index: 0, line: 0 }))
+        .expect("q0 note row");
+    assert_eq!(
+        ask_editor_cell_at(
+            area,
+            &lx,
+            note.rect.x + NOTE_CONTENT_INDENT + 2,
+            note.rect.y
+        ),
+        Some((0, 2))
+    );
+    assert!(
+        ask_editor_cell_at(
+            area,
+            &lx,
+            note.rect.x + NOTE_CONTENT_INDENT - 1,
+            note.rect.y
+        )
+        .is_none(),
+        "前缀列不属于备注正文"
+    );
+    let grid = paint(&lx, area);
+    assert!(row_text(&grid, area, note.rect.y).contains("Note: keep api"));
+    let (cursor_y, cursor_x) = {
+        let mut grid = Grid::new(area);
+        draw(
+            &mut grid,
+            rect(area, &lx).expect("ask rect"),
+            area.height,
+            &lx,
+            true,
+        )
+        .expect("note cursor")
+    };
+    assert!(note.rect.contains((cursor_x, cursor_y).into()));
+
+    // 退出编辑后仍展示已输入备注；再进入另一备注框文本互不串台。
+    {
+        let ask = lx.ask.as_mut().expect("ask");
+        assert!(ask.cancel_edit());
+        assert!(ask.begin_confirm_edit(ConfirmFocus::OverallNote));
+        ask.editor_mut().expect("editor").insert_str("minimal");
+        assert!(ask.cancel_edit());
+        assert_eq!(ask.question_notes[0].text(), "keep api");
+        assert_eq!(ask.overall_note.text(), "minimal");
+    }
+    let lay = computed(&lx, area);
+    let overall = lay
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::OverallNote { line: 0 }))
+        .expect("overall note row");
+    let grid = paint(&lx, area);
+    assert!(row_text(&grid, area, overall.rect.y).contains("minimal"));
 }
 
 #[test]
