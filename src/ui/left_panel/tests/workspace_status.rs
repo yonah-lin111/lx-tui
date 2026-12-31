@@ -164,3 +164,82 @@ fn remote_workspace_never_emits_agent_badge() {
     assert_eq!(state.workspace_agent_badge(0), None);
     assert!(!state.has_working_workspace_badge());
 }
+
+#[test]
+fn cjk_workspace_name_truncates_by_display_width_keeping_right_aligned_badge() {
+    let mut state = AppState::demo();
+    state.sidebar_width = 18;
+    // 10 个宽字符 = 20 显示列，远超窄侧栏可用宽度，按列宽截断后最右侧仍必须保留 spinner。
+    state.workspaces[0].name = "中文工作区名称很长测试".to_string();
+    let pane_id = state.active_tab().layout.focus();
+    state
+        .active_tab_mut()
+        .pane_mut(pane_id)
+        .expect("pane")
+        .agent = Some(agent_snapshot(AgentKind::Lx, AgentState::Working));
+
+    let (row, (last, fg)) = workspace_row_text_and_last_cell(&state, 0);
+    assert_eq!(last, text::chat::SESSION_RUNNING_FRAMES[0]);
+    assert_eq!(fg, Color::Green);
+    assert!(row.contains('…'), "expected CJK truncation: {row:?}");
+}
+
+#[test]
+fn advance_sidebar_loading_pauses_in_history_mode_and_compact_hidden_sidebar() {
+    let mut state = AppState::demo();
+    let pane_id = state.active_tab().layout.focus();
+    state
+        .active_tab_mut()
+        .pane_mut(pane_id)
+        .expect("pane")
+        .agent = Some(agent_snapshot(AgentKind::Lx, AgentState::Working));
+
+    // History 模式下工作区列表不可见，不得推进帧。
+    state.workspace_history.mode = WorkspaceMode::History;
+    assert!(!state.is_workspace_list_visible());
+    assert!(!update::advance_sidebar_loading(&mut state));
+    assert_eq!(state.sidebar_loading_frame, 0);
+
+    // 切回 Active，但处于紧凑布局的 Chat 视图（非左栏）时同样不得推进帧。
+    state.workspace_history.mode = WorkspaceMode::Active;
+    state.compact_restore = Some(crate::app::state::CompactRestore {
+        sidebar_collapsed: false,
+        prompt_collapsed: false,
+        panes_collapsed: false,
+    });
+    state.set_focus(crate::app::state::FocusedContainer::Panes);
+    assert!(!state.is_workspace_list_visible());
+    assert!(!update::advance_sidebar_loading(&mut state));
+
+    // 紧凑布局打开左栏（focus == Sidebar）时恢复推进帧。
+    state.set_focus(crate::app::state::FocusedContainer::Sidebar);
+    assert!(state.is_workspace_list_visible());
+    assert!(update::advance_sidebar_loading(&mut state));
+    assert_eq!(state.sidebar_loading_frame, 1);
+}
+
+#[test]
+fn hover_preserves_right_aligned_badge_fg_and_paints_continuous_bg() {
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "app".to_string();
+    state.workspace_hover = Some(0);
+    let pane_id = state.active_tab().layout.focus();
+    state
+        .active_tab_mut()
+        .pane_mut(pane_id)
+        .expect("pane")
+        .agent = Some(agent_snapshot(AgentKind::Lx, AgentState::Working));
+
+    let view = view_for(&state);
+    let sections =
+        layout::sidebar_sections(view.left_panel, state.agents_collapsed).expect("sections");
+    let buffer = render_buffer(&state);
+    let y = sections.workspaces.y;
+    let last_x = sections.workspaces.x + sections.workspaces.width - 1;
+    let pad_cell = &buffer[(last_x - 1, y)];
+    let badge_cell = &buffer[(last_x, y)];
+    assert_eq!(badge_cell.symbol(), text::chat::SESSION_RUNNING_FRAMES[0]);
+    assert_eq!(badge_cell.fg, Color::Green);
+    assert_eq!(pad_cell.bg, style::selection().bg.expect("selection bg"));
+    assert_eq!(badge_cell.bg, style::selection().bg.expect("selection bg"));
+}

@@ -1127,3 +1127,82 @@ fn clicking_sidebar_agent_focuses_panes_while_blank_keeps_sidebar() {
     assert!(state.panes_focused());
     assert_eq!(state.active_tab().layout.focus(), pane);
 }
+
+#[test]
+fn compact_workspace_click_returns_to_chat_without_dangling_drag() {
+    let config = desktop_config();
+    let mut state = AppState::demo();
+    state.workspaces[0].name = "ws-a".to_string();
+    update::create_workspace_with_cwd(&mut state, Some(std::path::PathBuf::from("/tmp/ws-b")));
+    state.workspaces[1].name = "ws-b".to_string();
+
+    // 进入紧凑布局并切到左栏。
+    let area = Rect::new(0, 0, 50, 24);
+    update::sync_compact_layout(&mut state, area.width, &config);
+    update::focus_sidebar(&mut state);
+    assert!(state.sidebar_focused());
+
+    let geo = geometry(&state, &config, area);
+    assert!(geo.view.compact, "test area must trigger compact layout");
+    let sections = crate::ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
+        .expect("sections");
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sections.workspaces.x + 2,
+            sections.workspaces.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.active_workspace, 0);
+    assert!(state.panes_focused());
+    assert_eq!(
+        state.workspace_drag, None,
+        "compact workspace click must not leave a dangling workspace_drag"
+    );
+}
+
+#[test]
+fn clicking_already_focused_agent_from_todo_focuses_panes_and_marks_dirty() {
+    use crate::detect::{AgentKind, AgentState};
+
+    let config = desktop_config();
+    let mut state = demo_terminal();
+    let pane = mount_agent(&mut state, AgentKind::Lx, AgentState::Working);
+    let geo = geometry(&state, &config, Rect::new(0, 0, 120, 24));
+    let sections = crate::ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
+        .expect("sections");
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    state.set_focus(crate::app::state::FocusedContainer::Todo);
+    assert!(state.todo_focused());
+    assert_eq!(state.active_tab().layout.focus(), pane);
+
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sections.agents.x + 2,
+            sections.agents.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(dirty);
+    assert!(state.panes_focused());
+    assert_eq!(state.active_tab().layout.focus(), pane);
+}

@@ -11,18 +11,18 @@
 | 编号 | 级别 | 模块 | 位置 | 摘要 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | P0 | P0 | — | — | 无阻断性安全/崩溃/数据损坏问题 | — |
-| P1-1 | **P1** | 模块一 | `src/ui/left_panel/mod.rs:322` | 宽字符（CJK）工作区名称用 `ellipsize`（按字符数）截断，导致最右侧 `?` / `⠋` 被裁出屏幕 | 待修复 |
-| P1-2 | **P1** | 模块二 | `src/event/mouse/hit.rs:95-103` | 紧凑布局点击工作区切回 Chat 后仍调用 `begin_workspace_drag`，导致残留拖拽态与窄屏拖拽异常 | 待修复 |
-| P1-3 | **P1** | 模块三 | `src/settings/service/home.rs:40-51` | `HomeRange::parse` 在 `range=""` 时未回退到 `usageRange`，静默落回 `today` | 待修复 |
-| P2-1 | **P2** | 模块一 | `src/event/mod.rs:588`、`src/app/update/chat/loading.rs:174` | 紧凑布局隐藏侧栏或 `WorkspaceMode::History` 模式下，100ms spinner 仍空转重绘 | 待修复 |
-| P2-2 | **P2** | 模块二 | `src/event/mouse/hit.rs:104-111` | 点击缺失/未信任的未打开 worktree 时无条件 `focus_panes`，失败或取消信任仍抢走侧栏焦点 | 待修复 |
-| P2-3 | **P2** | 模块三 | `src/settings/service/home.rs:544-565` | `Today` 模式下 `summary.in_progress` 仅计当日而 `items` 含逾期进行中条目，二者口径错位 | 待修复 |
-| P2-4 | **P2** | 模块三 | `assets/home.css:117-124` | `.home-hero-right` 为 `flex: 0 0 auto`，在 721–960px 视口无法收缩触发 `flex-wrap` | 待修复 |
-| P2-5 | **P2** | 全部 | `workspace_status.rs` / `focus_and_paste.rs` / `home/tests.rs` | 缺失宽字符截断、`PaneView::Lx`、History/紧凑态停表、紧凑布局点 ws、未打开 worktree、`range=""` 回退及 `7d/30d` 排除窗外逾期 Todo 等回归测试 | 待修复 |
-| P3-1 | **P3** | 模块一 | `src/app/state/compact.rs:180` | `pane.agent.is_some()` 后再调 `retained_terminal_agent()` 冗余，可直接读取 `pane.agent.as_ref().map(|s| s.state)` | 待修复 |
-| P3-2 | **P3** | 模块三 | `assets/home.js:493`、`assets/todo.js:616`、`src/settings/service/home.rs:3` | 切换范围时未立即刷新 KPI 标题文本；两处旧注释仍残留 `7d/30d` / `默认 7d` | 待修复 |
-| P3-3 | **P3** | 模块二 | `src/event/mouse/hit.rs:97` | 紧凑布局切工作区应走 `back_to_compact_chat(state)`，确保同步清理瞬态右侧面板与选区 | 待修复 |
-| P3-4 | **P3** | 文档 | `design.md` / `task.md` | `tab_ask_marker` 色值描述偏差、引用不存在的 `mouse/release.rs`、`design.md` §3.1/3.2 矛盾、`task.md` 状态未更新 | 待修复 |
+| P1-1 | **P1** | 模块一 | `src/ui/left_panel/mod.rs:322` | 宽字符（CJK）工作区名称用 `ellipsize`（按字符数）截断，导致最右侧 `?` / `⠋` 被裁出屏幕 | **已修复** |
+| P1-2 | **P1** | 模块二 | `src/event/mouse/hit.rs:95-103` | 紧凑布局点击工作区切回 Chat 后仍调用 `begin_workspace_drag`，导致残留拖拽态与窄屏拖拽异常 | **已修复** |
+| P1-3 | **P1** | 模块三 | `src/settings/service/home.rs:40-51` | `HomeRange::parse` 在 `range=""` 时未回退到 `usageRange`，静默落回 `today` | **已修复** |
+| P2-1 | **P2** | 模块一 | `src/event/mod.rs:588`、`src/app/update/chat/loading.rs:174` | 紧凑布局隐藏侧栏或 `WorkspaceMode::History` 模式下，100ms spinner 仍空转重绘 | **已修复** |
+| P2-2 | **P2** | 模块二 | `src/event/mouse/hit.rs:104-111` | 点击缺失/未信任的未打开 worktree 时无条件 `focus_panes`，失败或取消信任仍抢走侧栏焦点 | **已修复** |
+| P2-3 | **P2** | 模块三 | `src/settings/service/home.rs:544-565` | `Today` 模式下 `summary.in_progress` 仅计当日而 `items` 含逾期进行中条目，二者口径错位 | **已修复** |
+| P2-4 | **P2** | 模块三 | `assets/home.css:117-124` | `.home-hero-right` 为 `flex: 0 0 auto`，在 721–960px 视口无法收缩触发 `flex-wrap` | **已修复** |
+| P2-5 | **P2** | 全部 | `workspace_status.rs` / `focus_and_paste.rs` / `home/tests.rs` | 缺失宽字符截断、`PaneView::Lx`、History/紧凑态停表、紧凑布局点 ws、未打开 worktree、`range=""` 回退及 `7d/30d` 排除窗外逾期 Todo 等回归测试 | **已修复** |
+| P3-1 | **P3** | 模块一 | `src/app/state/compact.rs:180` | `pane.agent.is_some()` 后再调 `retained_terminal_agent()` 冗余，可直接读取 `pane.agent.as_ref().map(|s| s.state)` | **已修复** |
+| P3-2 | **P3** | 模块三 | `assets/home.js:493`、`assets/todo.js:616`、`src/settings/service/home.rs:3` | 切换范围时未立即刷新 KPI 标题文本；两处旧注释仍残留 `7d/30d` / `默认 7d` | **已修复** |
+| P3-3 | **P3** | 模块二 | `src/event/mouse/hit.rs:97` | 紧凑布局切工作区应走 `back_to_compact_chat(state)`，确保同步清理瞬态右侧面板与选区 | **已修复** |
+| P3-4 | **P3** | 文档 | `design.md` / `task.md` | `tab_ask_marker` 色值描述偏差、引用不存在的 `mouse/release.rs`、`design.md` §3.1/3.2 矛盾、`task.md` 状态未更新 | **已修复** |
 
 ---
 

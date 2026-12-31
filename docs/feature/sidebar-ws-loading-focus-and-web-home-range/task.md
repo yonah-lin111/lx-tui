@@ -2,7 +2,7 @@
 
 > 对应设计文档：`docs/feature/sidebar-ws-loading-focus-and-web-home-range/design.md`  
 > 评审报告：`docs/feature/sidebar-ws-loading-focus-and-web-home-range/review.md`  
-> 状态：**主体已完成，正在执行 Review 修复（P1–P3）**
+> 状态：**已完成（含 Review P1–P3 修复与精确验证）**
 
 ---
 

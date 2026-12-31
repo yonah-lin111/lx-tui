@@ -439,8 +439,12 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
     let payload_today: Value = serde_json::from_str(body(&resp_today)).expect("json today");
     assert_eq!(payload_today["range"], "today");
     assert_eq!(payload_today["usage"]["range"], "today");
+    assert_eq!(payload_today["usage"]["summary"]["requestCount"], 6);
     assert_eq!(payload_today["todo"]["range"], "today");
     assert_eq!(payload_today["todo"]["rangeDays"], 1);
+    assert_eq!(payload_today["todo"]["summary"]["total"], 8);
+    assert_eq!(payload_today["todo"]["summary"]["done"], 1);
+    assert_eq!(payload_today["todo"]["summary"]["inProgress"], 1);
     assert_eq!(payload_today["heatmap"]["activeDays"], 3);
     assert_eq!(payload_today["heatmap"]["totalRequests"], 8);
     assert!(
@@ -449,6 +453,18 @@ async fn home_api_aggregates_all_sections_and_never_leaks_secrets() {
             .is_some_and(|items| items.iter().any(|item| item["text"] == "overdue-p0")),
         "Today 模式下逾期 P0 仍应出现在焦点队列中"
     );
+
+    // range 为空串时应正确回退到兼容参数 usageRange=30d。
+    let resp_fallback = request(
+        port,
+        &get(&format!("/api/home?token={token}&range=&usageRange=30d")),
+    )
+    .await;
+    assert_eq!(status(&resp_fallback), 200);
+    let payload_fallback: Value =
+        serde_json::from_str(body(&resp_fallback)).expect("json fallback");
+    assert_eq!(payload_fallback["range"], "30d");
+    assert_eq!(payload_fallback["usage"]["summary"]["requestCount"], 8);
 
     // 切换 30d 应把 15 天前的记录纳入 Usage 统计，且支持新参数 `range=30d`。
     let resp_30d = request(port, &get(&format!("/api/home?token={token}&range=30d"))).await;
