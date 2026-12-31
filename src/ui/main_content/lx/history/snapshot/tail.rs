@@ -157,10 +157,7 @@ impl Builder<'_> {
                 message_index,
                 step_index: RECAP_RUNNING_SLOT_BLOCK,
                 width: self.width,
-                sig: u64::try_from(crate::ui::text::elapsed_seconds(
-                    i64::try_from(pending.elapsed_ms).unwrap_or(i64::MAX),
-                ))
-                .unwrap_or(0),
+                sig: 0,
             };
             let width = self.width;
             let block = self.block(
