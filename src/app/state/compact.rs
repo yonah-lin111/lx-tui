@@ -202,9 +202,7 @@ impl AppState {
 
     /// 侧栏 Active 工作区列表当前是否实际可见（排除折叠、History 视图与紧凑布局非左栏）。
     pub fn is_workspace_list_visible(&self) -> bool {
-        if self.sidebar_collapsed
-            || self.workspace_history.mode != super::WorkspaceMode::Active
-        {
+        if self.sidebar_collapsed || self.workspace_history.mode != super::WorkspaceMode::Active {
             return false;
         }
         self.compact_restore.is_none() || self.compact_panel() == Some(CompactPanel::Left)
