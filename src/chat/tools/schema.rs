@@ -70,6 +70,7 @@ static TOOLS: [ToolSpec; 24] = [
         "update_plan",
         "Replace the Build-mode task progress checklist (NOT read-only Plan mode / `enter_plan`; disabled in Plan mode). \
          Each step has `step` and `status` (`pending` / `in_progress` / `completed`; max one `in_progress`). \
+         Keep each `step` concise (short verb phrase, ~5-10 words, single line; no long explanations). \
          Batch independent edits/implementations and mark completed steps together—never tick off steps one by one or spend a dedicated turn calling only `update_plan`. Empty `plan` clears it.",
         update_plan_parameters,
     ),
@@ -1077,7 +1078,7 @@ fn update_plan_parameters() -> Value {
                     "properties": {
                         "step": {
                             "type": "string",
-                            "description": format!("Short step description (max {MAX_STEP_CHARS} characters).")
+                            "description": format!("Short single-line action phrase (~5-10 words; no long sentences or implementation details); max {MAX_STEP_CHARS} characters.")
                         },
                         "status": {
                             "type": "string",

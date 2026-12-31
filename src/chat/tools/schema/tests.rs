@@ -219,6 +219,17 @@ fn write_stdin_and_update_plan_schemas_are_strict() {
         parameters["properties"]["plan"]["items"]["properties"]["status"]["enum"],
         serde_json::json!(["pending", "in_progress", "completed"])
     );
+    assert!(
+        plan.description.contains("short verb phrase"),
+        "update_plan 描述需约束简洁步骤：{}",
+        plan.description
+    );
+    assert!(
+        parameters["properties"]["plan"]["items"]["properties"]["step"]["description"]
+            .as_str()
+            .is_some_and(|desc| desc.contains("single-line")),
+        "step 字段描述需约束单行简短短语"
+    );
 }
 
 #[test]

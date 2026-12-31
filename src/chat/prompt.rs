@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-34";
+pub const PROMPT_VERSION: &str = "lx-35";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -74,7 +74,7 @@ You are lx, a terminal coding agent in the user's workspace. Be concise, precise
 
 ## Planning
 
-- `update_plan`: optional Build-mode checklist (1-7 steps, max one `in_progress`; disabled in Plan mode). Skip simple tasks. Batch edits/work first and mark completed steps together; never tick off one by one or spend a turn calling only `update_plan` (bundle with real tools).
+- `update_plan`: optional Build-mode checklist (1-7 short single-line steps ~5-10 words, max one `in_progress`; disabled in Plan mode). Skip simple tasks. Batch work, mark steps done together; never tick one by one or call it alone (bundle with real tools).
 
 ## Task execution
 
