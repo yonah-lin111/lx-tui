@@ -406,6 +406,7 @@ pub(super) fn draw_animated(
                 call,
                 loading_frame,
                 animating,
+                folds.body,
             );
             return;
         }
@@ -567,6 +568,7 @@ pub(super) fn draw_animated(
                 call,
                 loading_frame,
                 animating,
+                folds.body,
             );
             return;
         }
@@ -727,8 +729,8 @@ pub(super) fn has_expandable_content_with_group(
             command::params_expandable(call, width)
                 || command::output_expandable_with_group(call, width, in_group)
         }
-        Some(crate::app::state::ToolDetailView::Plan(_))
-        | Some(crate::app::state::ToolDetailView::Ask(_))
+        Some(crate::app::state::ToolDetailView::Plan(view)) => plan::has_more(view, width),
+        Some(crate::app::state::ToolDetailView::Ask(_))
         | Some(crate::app::state::ToolDetailView::Skill(_)) => false,
         None if call.name == "update_plan"
             || call.name == crate::chat::tools::ask::ASK_TOOL
@@ -980,8 +982,26 @@ pub(super) fn card_regions_with_group(
             command::blocks_with_group(call, width, folds, in_group, last),
             in_group,
         ),
-        Some(crate::app::state::ToolDetailView::Plan(_))
-        | Some(crate::app::state::ToolDetailView::Ask(_)) => Vec::new(),
+        Some(crate::app::state::ToolDetailView::Plan(view)) => {
+            if !plan::has_more(view, width) {
+                return Vec::new();
+            }
+            let cols = card_text_cols(
+                plan::header_cols(call, width),
+                plan::body_cols(view, width, folds.body),
+                step_rows,
+            );
+            vec![CardRegion::toggle(
+                CardSection::Body,
+                RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                cols,
+                true,
+            )]
+        }
+        Some(crate::app::state::ToolDetailView::Ask(_)) => Vec::new(),
         None if call.name == "update_plan"
             || call.name == crate::chat::tools::ask::ASK_TOOL
             || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL =>

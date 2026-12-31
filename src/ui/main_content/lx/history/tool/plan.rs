@@ -30,6 +30,8 @@ const EXPLANATION_SAMPLE_CHARS: usize = 512;
 const MARKER_COLS: usize = 4;
 /// 启用悬挂缩进时正文至少保留的列数（与 `markdown_render::wrap` 对齐）。
 const MIN_HANG_BODY_WIDTH: usize = 4;
+/// 紧凑态最多展示的未完成步骤条数（对齐 Claude Code 5 条上限）。
+const COMPACT_MAX_VISIBLE_STEPS: usize = 5;
 
 fn is_cjk_opening_bracket(ch: char) -> bool {
     matches!(
@@ -179,14 +181,55 @@ fn wrap_step_text(text: &str, max_width: usize) -> Vec<String> {
     lines
 }
 
-/// 计划卡片的全部节点（标题之外），按目标宽度预折行并应用 4 列悬挂缩进。
-fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
-    if view.is_empty() {
-        return vec![Node::text(
-            text::agent::PLAN_EMPTY,
-            style::agent_step_detail(),
-        )];
+/// 紧凑态筛选结果：最多 5 条未完成步骤（进行中优先），隐藏已完成与其余待办。
+struct CompactView<'a> {
+    visible: Vec<&'a (String, PlanStepView)>,
+    completed_hidden: usize,
+    more_hidden: usize,
+    any_truncated: bool,
+}
+
+fn compact_view<'a>(view: &'a PlanSnapshotView, width: u16) -> CompactView<'a> {
+    let completed = view.completed();
+    let mut incomplete: Vec<&(String, PlanStepView)> = view
+        .steps
+        .iter()
+        .filter(|(_, status)| *status != PlanStepView::Completed)
+        .collect();
+    incomplete.sort_by_key(|(_, status)| match status {
+        PlanStepView::InProgress => 0,
+        PlanStepView::Pending => 1,
+        PlanStepView::Completed => 2,
+    });
+    let visible: Vec<_> = incomplete
+        .iter()
+        .copied()
+        .take(COMPACT_MAX_VISIBLE_STEPS)
+        .collect();
+    let more_hidden = incomplete.len().saturating_sub(visible.len());
+    let text_width = usize::from(tree::content_width(width).saturating_sub(MARKER_COLS)).max(1);
+    let any_truncated = visible.iter().any(|(step, _)| {
+        let cleaned = single_line(step, EXPLANATION_SAMPLE_CHARS);
+        text::truncate_to_width(&cleaned, text_width) != cleaned
+    });
+    CompactView {
+        visible,
+        completed_hidden: completed,
+        more_hidden,
+        any_truncated,
     }
+}
+
+fn step_styles(status: PlanStepView) -> (ratatui::style::Style, ratatui::style::Style) {
+    match status {
+        PlanStepView::Pending => (style::todo_status_open(), style::text()),
+        PlanStepView::InProgress => (style::todo_status_active(), style::todo_status_active()),
+        PlanStepView::Completed => (style::todo_status_done(), style::todo_text_done()),
+    }
+}
+
+/// 展开态：全部步骤按原顺序完整折行并应用 4 列悬挂缩进。
+fn expanded_nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     let body_width = tree::content_width(width);
     let can_hang = body_width >= MARKER_COLS + MIN_HANG_BODY_WIDTH;
     let text_width = body_width.saturating_sub(MARKER_COLS).max(1);
@@ -195,12 +238,7 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     for (step, status) in &view.steps {
         let marker = text::agent::plan_marker(*status);
-        // 与右侧 Todo 与 Prompt Todo 条目样式统一：`[ ]` 默认正文色、`[~]` 黄色、`[x]` 灰色无删除线，已完成正文压暗加删除线。
-        let (marker_style, step_style) = match status {
-            PlanStepView::Pending => (style::todo_status_open(), style::text()),
-            PlanStepView::InProgress => (style::todo_status_active(), style::todo_status_active()),
-            PlanStepView::Completed => (style::todo_status_done(), style::todo_text_done()),
-        };
+        let (marker_style, step_style) = step_styles(*status);
         let cleaned = single_line(step, EXPLANATION_SAMPLE_CHARS);
         if !can_hang {
             lines.push(vec![
@@ -227,14 +265,94 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     vec![Node::block(lines)]
 }
 
+/// 紧凑态：单行截断、最多 5 条未完成项，隐藏已完成并附摘要；全部完成时收成单行提示。
+fn compact_nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
+    if view.completed() == view.steps.len() && !view.is_empty() {
+        return vec![Node::text(
+            text::agent::plan_all_completed(view.steps.len()),
+            style::agent_step_detail(),
+        )];
+    }
+    let compact = compact_view(view, width);
+    let body_width = usize::from(tree::content_width(width)).max(1);
+    let text_width = body_width.saturating_sub(MARKER_COLS).max(1);
+    let mut lines: Vec<Vec<Segment>> = Vec::new();
+    for (step, status) in &compact.visible {
+        let marker = text::agent::plan_marker(*status);
+        let (marker_style, step_style) = step_styles(*status);
+        let cleaned = single_line(step, EXPLANATION_SAMPLE_CHARS);
+        let clipped = text::truncate_to_width(&cleaned, text_width);
+        lines.push(vec![
+            Segment::new(format!("{marker} "), marker_style),
+            Segment::new(clipped, step_style),
+        ]);
+    }
+    if let Some(summary) = text::agent::plan_hidden_summary(
+        compact.completed_hidden,
+        compact.more_hidden,
+    ) {
+        let clipped = text::truncate_to_width(&summary, body_width);
+        lines.push(vec![Segment::new(clipped, style::agent_step_detail())]);
+    }
+    vec![Node::block(lines)]
+}
+
+/// 计划卡片的全部节点（标题之外）：紧凑态按需收起，展开态完整折行。
+fn nodes(view: &PlanSnapshotView, width: u16, expanded: bool) -> Vec<Node> {
+    if view.is_empty() {
+        return vec![Node::text(
+            text::agent::PLAN_EMPTY,
+            style::agent_step_detail(),
+        )];
+    }
+    if expanded {
+        return expanded_nodes(view, width);
+    }
+    compact_nodes(view, width)
+}
+
+/// 紧凑态下是否存在被折叠/截断的内容（决定是否可点击展开与登记点击面）。
+pub(super) fn has_more(view: &PlanSnapshotView, width: u16) -> bool {
+    if width == 0 || view.is_empty() {
+        return false;
+    }
+    if view.completed() > 0 {
+        return true;
+    }
+    let compact = compact_view(view, width);
+    compact.more_hidden > 0 || compact.any_truncated
+}
+
+/// 标题逐行文字列（点击面用）。
+pub(super) fn header_cols(call: &ToolCallView, width: u16) -> Option<(u16, u16)> {
+    let segments = header_with_verb(
+        call,
+        width,
+        0,
+        true,
+        text::agent::VERB_UPDATE_PLAN,
+        status_of(call),
+    );
+    super::super::text_cols::segment_cols(&segments)
+}
+
+/// 树体逐行文字列（点击面用）。
+pub(super) fn body_cols(
+    view: &PlanSnapshotView,
+    width: u16,
+    expanded: bool,
+) -> Vec<Option<(u16, u16)>> {
+    tree::layout(&[Section::fixed(nodes(view, width, expanded))], width).row_cols()
+}
+
 /// 计划卡片占用的渲染行数。
-pub(super) fn rows(call: &ToolCallView, width: u16, _expanded: bool) -> usize {
+pub(super) fn rows(call: &ToolCallView, width: u16, expanded: bool) -> usize {
     if width == 0 {
         return 0;
     }
     if let Some(crate::app::state::ToolDetailView::Plan(view)) = call.detail.as_deref() {
         return title_rows()
-            + tree::layout(&[Section::fixed(nodes(view, width))], width)
+            + tree::layout(&[Section::fixed(nodes(view, width, expanded))], width)
                 .rows
                 .len();
     }
@@ -292,6 +410,7 @@ pub(super) fn draw(
     call: &ToolCallView,
     loading_frame: usize,
     animating: bool,
+    expanded: bool,
 ) {
     let width = rect.width;
     if width == 0 {
@@ -314,7 +433,7 @@ pub(super) fn draw(
     }
     *row_index += 1;
     let body_nodes = if let Some(view) = view {
-        nodes(view, width)
+        nodes(view, width, expanded)
     } else if let Some(err_nodes) = fallback_error_nodes(call) {
         err_nodes
     } else {
@@ -338,13 +457,16 @@ pub(super) fn draw_body(
     call: &ToolCallView,
     _loading_frame: usize,
     _animating: bool,
+    expanded: bool,
     _last: bool,
 ) {
     if rect.width == 0 {
         return;
     }
     let body_nodes = match call.detail.as_deref() {
-        Some(crate::app::state::ToolDetailView::Plan(view)) => nodes(view, rect.width),
+        Some(crate::app::state::ToolDetailView::Plan(view)) => {
+            nodes(view, rect.width, expanded)
+        }
         _ => fallback_error_nodes(call).unwrap_or_else(|| {
             vec![Node::text(
                 text::tool_status_label(call.status),

@@ -294,6 +294,7 @@ pub(crate) fn draw_body_animated(
                 call,
                 loading_frame,
                 animating,
+                folds.body,
                 last,
             );
         }
@@ -424,6 +425,7 @@ pub(crate) fn draw_body_animated(
                 call,
                 loading_frame,
                 animating,
+                folds.body,
                 last,
             );
         }

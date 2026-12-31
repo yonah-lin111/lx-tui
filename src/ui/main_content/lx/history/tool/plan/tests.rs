@@ -24,13 +24,13 @@ fn plan(steps: Vec<(&str, PlanStepView)>, explanation: Option<&str>) -> ToolCall
     }
 }
 
-fn flat(call: &ToolCallView, width: u16) -> String {
-    let height = rows(call, width, false).max(1) as u16;
+fn flat(call: &ToolCallView, width: u16, expanded: bool) -> String {
+    let height = rows(call, width, expanded).max(1) as u16;
     let rect = Rect::new(0, 0, width, height);
     let mut grid = Grid::new(rect);
     let mut row = 0;
-    draw(&mut grid, rect, 0, &mut row, call, 0, false);
-    assert_eq!(row, rows(call, width, false));
+    draw(&mut grid, rect, 0, &mut row, call, 0, false, expanded);
+    assert_eq!(row, rows(call, width, expanded));
     let mut out = String::new();
     for y in 0..height {
         for x in 0..width {
@@ -54,7 +54,7 @@ fn title_has_progress_and_steps_form_one_block() {
         ],
         Some("checking behavior"),
     );
-    let text = flat(&call, 70);
+    let text = flat(&call, 70, true);
     assert!(text.contains("1/3 completed"), "{text}");
     assert!(text.contains("[x] Implement command tools"), "{text}");
     assert!(text.contains("[~] Verify process cleanup"), "{text}");
@@ -78,7 +78,7 @@ fn title_has_progress_and_steps_form_one_block() {
 #[test]
 fn empty_plan_closes_with_cleared_node() {
     let call = plan(Vec::new(), Some("wrapped up"));
-    let text = flat(&call, 50);
+    let text = flat(&call, 50, false);
     assert!(text.contains(text::agent::PLAN_EMPTY), "{text}");
     assert!(!text.contains("completed"), "{text}");
     assert!(!text.contains("wrapped up"), "空计划不画解释：{text}");
@@ -94,8 +94,8 @@ fn long_chinese_step_wraps_and_geometry_holds() {
         None,
     );
     for width in [10u16, 20, 30] {
-        let text = flat(&call, width);
-        assert_eq!(rows(&call, width, false), text.lines().count());
+        let text = flat(&call, width, true);
+        assert_eq!(rows(&call, width, true), text.lines().count());
         assert!(!text.contains('\u{fffd}'), "{text}");
         assert!(
             text.lines()
@@ -145,9 +145,9 @@ fn wrapped_step_indents_continuations_to_text_column_and_avoids_word_split() {
     );
     let hang_prefix = format!("{}{}", text::agent::TREE_PAD, " ".repeat(MARKER_COLS));
     for width in [80u16, 91] {
-        let rendered = flat(&call, width);
+        let rendered = flat(&call, width, true);
         let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(rows(&call, width, false), lines.len());
+        assert_eq!(rows(&call, width, true), lines.len());
         assert!(
             lines[1].starts_with(&format!("{}[x] ", text::agent::TREE_LEAF)),
             "{rendered}"
@@ -202,12 +202,12 @@ fn narrow_width_falls_back_cleanly_and_rows_equal_draw() {
         None,
     );
     for width in [0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 30, 40, 80] {
-        let expected = rows(&call, width, false);
+        let expected = rows(&call, width, true);
         if width == 0 {
             assert_eq!(expected, 0);
             continue;
         }
-        let rendered = flat(&call, width);
+        let rendered = flat(&call, width, true);
         assert_eq!(expected, rendered.lines().count(), "width={width}");
         assert!(!rendered.contains('\u{fffd}'), "width={width}\n{rendered}");
         if tree::content_width(width) >= MARKER_COLS + MIN_HANG_BODY_WIDTH {
@@ -313,12 +313,12 @@ fn wrap_step_text_preserves_zero_width_combining_and_zwj_clusters() {
         let expected_body_rows = wrap_step_text("更新文档、代码与测试", text_width).len()
             + wrap_step_text(sample, text_width).len();
         assert_eq!(
-            rows(&call, width, false),
+            rows(&call, width, true),
             title_rows() + expected_body_rows,
             "tree::layout must pass wrapped chunks 1:1 without double-wrapping at width={width}"
         );
-        let rendered = flat(&call, width);
-        assert_eq!(rows(&call, width, false), rendered.lines().count());
+        let rendered = flat(&call, width, true);
+        assert_eq!(rows(&call, width, true), rendered.lines().count());
         assert!(!rendered.contains('\u{fffd}'), "width={width}\n{rendered}");
     }
 }
@@ -334,11 +334,11 @@ fn pending_step_uses_crisp_slate_body_color() {
         None,
     );
     let width = 40u16;
-    let height = rows(&call, width, false).max(1) as u16;
+    let height = rows(&call, width, true).max(1) as u16;
     let rect = Rect::new(0, 0, width, height);
     let mut grid = Grid::new(rect);
     let mut row = 0;
-    draw(&mut grid, rect, 0, &mut row, &call, 0, false);
+    draw(&mut grid, rect, 0, &mut row, &call, 0, false, true);
 
     // 第 1 行 Completed（`[x]` 压暗无删除线，正文压暗+删除线）、第 2 行 InProgress（黄色）、第 3 行 Pending（默认）；前 9 列为树前缀 + 状态标记。
     let marker_col = 5u16;
@@ -370,7 +370,7 @@ fn pending_step_uses_crisp_slate_body_color() {
         None,
     );
     let narrow = 32u16;
-    let wrapped_h = rows(&wrapped_call, narrow, false).max(1) as u16;
+    let wrapped_h = rows(&wrapped_call, narrow, true).max(1) as u16;
     assert!(wrapped_h >= 3, "窄宽应产生至少两行步骤正文");
     let wrapped_rect = Rect::new(0, 0, narrow, wrapped_h);
     let mut wrapped_grid = Grid::new(wrapped_rect);
@@ -383,6 +383,7 @@ fn pending_step_uses_crisp_slate_body_color() {
         &wrapped_call,
         0,
         false,
+        true,
     );
     // 续行（row 2）前导悬挂缩进（col 5..9）不含 CROSSED_OUT，正文起列（col 9）含 CROSSED_OUT。
     for pad_col in 5..9u16 {
@@ -532,4 +533,121 @@ fn ask_and_rich_tools_suppress_raw_json_while_streaming_without_detail() {
             "{name} 流式阶段绝不泄露裸 JSON:\n{rendered}"
         );
     }
+}
+
+#[test]
+fn compact_all_completed_collapses_to_hint_and_expands() {
+    let call = plan(
+        vec![
+            ("done one", PlanStepView::Completed),
+            ("done two", PlanStepView::Completed),
+            ("done three", PlanStepView::Completed),
+            ("done four", PlanStepView::Completed),
+            ("done five", PlanStepView::Completed),
+            ("done six", PlanStepView::Completed),
+        ],
+        None,
+    );
+    let view = match call.detail.as_deref() {
+        Some(ToolDetailView::Plan(view)) => view,
+        _ => panic!("expected plan view"),
+    };
+    assert!(has_more(view, 60), "全完成计划必须可点击展开");
+    assert_eq!(rows(&call, 60, false), 2, "标题 + 折叠提示");
+    let compact = flat(&call, 60, false);
+    assert!(
+        compact.contains("All 6 steps completed"),
+        "全完成必须折叠为提示：{compact}"
+    );
+    assert!(!compact.contains("done one"), "紧凑态不铺已完成清单：{compact}");
+    let expanded = flat(&call, 60, true);
+    assert!(expanded.contains("[x] done one"), "{expanded}");
+    assert!(rows(&call, 60, true) > rows(&call, 60, false));
+}
+
+#[test]
+fn compact_hides_completed_prioritizes_in_progress_and_caps_five() {
+    let call = plan(
+        vec![
+            ("done a", PlanStepView::Completed),
+            ("done b", PlanStepView::Completed),
+            ("done c", PlanStepView::Completed),
+            ("active work", PlanStepView::InProgress),
+            ("todo 1", PlanStepView::Pending),
+            ("todo 2", PlanStepView::Pending),
+            ("todo 3", PlanStepView::Pending),
+            ("todo 4", PlanStepView::Pending),
+            ("todo 5", PlanStepView::Pending),
+        ],
+        None,
+    );
+    let compact = flat(&call, 70, false);
+    assert!(compact.contains("[~] active work"), "{compact}");
+    for item in ["todo 1", "todo 2", "todo 3", "todo 4"] {
+        assert!(compact.contains(&format!("[ ] {item}")), "{compact}");
+    }
+    assert!(!compact.contains("done a"), "紧凑态隐藏已完成：{compact}");
+    assert!(!compact.contains("todo 5"), "最多展示 5 条待办：{compact}");
+    assert!(
+        compact.contains("… 3 completed · +1 more"),
+        "摘要行必须说明隐藏数量：{compact}"
+    );
+    assert_eq!(
+        rows(&call, 70, false) as usize,
+        compact.lines().count(),
+        "rows 与 draw 同源"
+    );
+    let expanded = flat(&call, 70, true);
+    assert!(expanded.contains("[x] done a"), "{expanded}");
+    assert!(expanded.contains("[ ] todo 5"), "{expanded}");
+}
+
+#[test]
+fn compact_truncates_long_step_single_line_and_is_expandable() {
+    let long = "step with a deliberately long description that must be truncated on a single line";
+    let call = plan(vec![(long, PlanStepView::Pending)], None);
+    let view = match call.detail.as_deref() {
+        Some(ToolDetailView::Plan(view)) => view,
+        _ => panic!("expected plan view"),
+    };
+    assert!(has_more(view, 30), "单行被截断时必须可展开");
+    assert_eq!(rows(&call, 30, false), 2, "紧凑态单行截断，不折行");
+    let compact = flat(&call, 30, false);
+    assert!(compact.contains('…'), "超宽步骤必须单行省略：{compact}");
+    assert!(
+        rows(&call, 30, true) > 2,
+        "展开态恢复完整折行：{}",
+        flat(&call, 30, true)
+    );
+}
+
+#[test]
+fn short_incomplete_plan_is_not_expandable_but_completed_is() {
+    let short = plan(
+        vec![
+            ("one", PlanStepView::Pending),
+            ("two", PlanStepView::InProgress),
+        ],
+        None,
+    );
+    let view = match short.detail.as_deref() {
+        Some(ToolDetailView::Plan(view)) => view,
+        _ => panic!("expected plan view"),
+    };
+    assert!(!has_more(view, 60), "短未完成计划无需展开");
+    assert!(!super::super::has_expandable_content(&short, 60));
+    let step_rows = rows(&short, 60, false);
+    assert!(
+        super::super::card_regions(&short, 60, super::super::Folds::default(), step_rows).is_empty(),
+        "不可展开时不得登记点击面"
+    );
+
+    let done = plan(vec![("one", PlanStepView::Completed)], None);
+    assert!(super::super::has_expandable_content(&done, 60));
+    let step_rows = rows(&done, 60, false);
+    assert_eq!(
+        super::super::card_regions(&done, 60, super::super::Folds::default(), step_rows).len(),
+        1,
+        "全完成折叠后点击可展开"
+    );
 }

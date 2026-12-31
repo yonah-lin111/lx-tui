@@ -480,7 +480,9 @@ fn plan_snapshot_group_also_applies_hanging_indent_and_matches_rows() {
             model_output: None,
         },
     });
-    let lx = lx_with(vec![message]);
+    let message_id = message.id.clone();
+    let mut lx = lx_with(vec![message]);
+    assert!(lx.chat.toggle_detail(&message_id, "call-plan-2"));
 
     let area = Rect::new(0, 0, 91, 20);
     let text = rendered_text(&lx, area);
@@ -492,7 +494,7 @@ fn plan_snapshot_group_also_applies_hanging_indent_and_matches_rows() {
     let hang_prefix = format!("{}    ", text::agent::TREE_PAD);
     let in_progress_start = lines
         .iter()
-        .position(|line| line.starts_with(&format!("{}[>] ", text::agent::TREE_PAD)))
+        .position(|line| line.starts_with(&format!("{}[~] ", text::agent::TREE_PAD)))
         .expect("in-progress start");
     let pending_start = lines
         .iter()

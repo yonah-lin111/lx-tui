@@ -605,6 +605,21 @@ pub fn plan_marker(status: crate::app::state::PlanStepView) -> &'static str {
     }
 }
 
+/// 计划卡片紧凑态：全部完成时折叠为单行提示（点击展开全量步骤）。
+pub fn plan_all_completed(total: usize) -> String {
+    format!("All {total} steps completed · click to expand")
+}
+
+/// 计划卡片紧凑态：隐藏条目摘要（无隐藏返回 None）。
+pub fn plan_hidden_summary(completed_hidden: usize, more_hidden: usize) -> Option<String> {
+    match (completed_hidden, more_hidden) {
+        (0, 0) => None,
+        (completed, 0) => Some(format!("… {completed} completed hidden")),
+        (0, more) => Some(format!("… +{more} more")),
+        (completed, more) => Some(format!("… {completed} completed · +{more} more")),
+    }
+}
+
 /// 详情行：`cwd: /path`。
 pub fn cwd_label(cwd: &str) -> String {
     format!("{CWD_PREFIX} {cwd}")

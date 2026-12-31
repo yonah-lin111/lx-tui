@@ -235,7 +235,7 @@ fn plan_card_renders_three_markers_and_count() {
         ("Verify process cleanup", PlanStepView::InProgress),
         ("Review terminal display", PlanStepView::Pending),
     ]);
-    let (text, _) = render(&call, 70, false);
+    let (text, _) = render(&call, 70, true);
     assert!(text.contains("[x] Implement command tools"), "{text}");
     assert!(text.contains("[~] Verify process cleanup"), "{text}");
     assert!(text.contains("[ ] Review terminal display"), "{text}");
@@ -494,7 +494,7 @@ fn plan_steps_use_the_tree_and_omit_explanation() {
         ("one", PlanStepView::Completed),
         ("two", PlanStepView::Pending),
     ]);
-    let (text, _) = render(&call, 60, false);
+    let (text, _) = render(&call, 60, true);
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].contains("1/2 completed"), "完成计数在标题：{text}");
     assert!(
@@ -519,7 +519,7 @@ fn plan_steps_use_the_tree_and_omit_explanation() {
     if let Some(ToolDetailView::Plan(view)) = without.detail.as_deref_mut() {
         view.explanation = None;
     }
-    let (text, _) = render(&without, 60, false);
+    let (text, _) = render(&without, 60, true);
     let lines: Vec<&str> = text.lines().collect();
     assert!(
         lines[1].starts_with(text::agent::TREE_LEAF),
@@ -940,8 +940,8 @@ fn plan_long_step_uses_hanging_indent_and_preserves_word_boundaries() {
             PlanStepView::Pending,
         ),
     ]);
-    let (rendered, advanced) = render(&call, 91, false);
-    assert_eq!(advanced, rows(&call, 91, folds(false)));
+    let (rendered, advanced) = render(&call, 91, true);
+    assert_eq!(advanced, rows(&call, 91, folds(true)));
     assert!(rendered.contains("Esc LIFO"), "{rendered}");
     let hang_prefix = format!("{}{}", text::agent::TREE_PAD, "    ");
     let lines: Vec<&str> = rendered.lines().collect();
@@ -959,8 +959,8 @@ fn plan_long_step_uses_hanging_indent_and_preserves_word_boundaries() {
     }
 
     for width in [0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 30, 40, 80] {
-        let (text, adv) = render(&call, width, false);
-        assert_eq!(adv, rows(&call, width, folds(false)), "width={width}");
+        let (text, adv) = render(&call, width, true);
+        assert_eq!(adv, rows(&call, width, folds(true)), "width={width}");
         assert!(!text.contains('\u{fffd}'), "width={width}: {text}");
     }
 }
