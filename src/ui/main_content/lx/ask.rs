@@ -59,6 +59,8 @@ const REVIEW_INDENT: u16 = crate::tiling::LX_ASK_EDITOR_INSET;
 const NOTE_PREFIX_COLS: u16 = 6;
 /// `Submit` 汇总页备注正文左缩进（`REVIEW_INDENT` + `Note: ` 前缀）。
 const NOTE_CONTENT_INDENT: u16 = REVIEW_INDENT + NOTE_PREFIX_COLS;
+/// `Submit` 汇总页区块标题左缩进：对齐题目头 `✓ <header>` 的标题文字列。
+const REVIEW_TITLE_INDENT: u16 = QUESTION_INDENT + 2;
 /// Tab 短标签最大显示列数（超出截断并补 `…`）。
 const MAX_TAB_HEADER_COLS: usize = 18;
 /// 面板最小可用行数：顶线 + 一行可选行 + 底栏（题目 tab 另算）。

@@ -14,9 +14,10 @@ use crate::ui::text::agent as a;
 use super::super::grid::Grid;
 use super::{
     AskChrome, AskLayout, NOTE_CONTENT_INDENT, NOTE_PREFIX_COLS, PreviewMode, QUESTION_INDENT,
-    REVIEW_INDENT, ROW_PREFIX_OPTION, ROW_PREFIX_OTHER, RowKind, active_editor_content_offset,
-    active_editor_row_matches, editor_row_line, option_text_width, other_text, other_text_width,
-    other_window, review_answer_lines, tab_label, truncate_to_width, wrap,
+    REVIEW_INDENT, REVIEW_TITLE_INDENT, ROW_PREFIX_OPTION, ROW_PREFIX_OTHER, RowKind,
+    active_editor_content_offset, active_editor_row_matches, editor_row_line, option_text_width,
+    other_text, other_text_width, other_window, review_answer_lines, tab_label, truncate_to_width,
+    wrap,
 };
 
 /// 绘制面板；返回聚焦且编辑态时的光标绝对坐标（行, 列）。
@@ -744,11 +745,12 @@ fn draw_review_note(grid: &mut Grid, rect: Rect, ask: &AskState, index: usize, l
     );
 }
 
-/// `Submit` 汇总：整轮总备注标题行。
+/// `Submit` 汇总：整轮总备注标题行（标题文字与题目头对齐）。
 fn draw_overall_note_header(grid: &mut Grid, rect: Rect, ask: &AskState) {
     let pointed = ask.confirm_focus == ConfirmFocus::OverallNote;
+    let x = rect.x.saturating_add(REVIEW_TITLE_INDENT);
     grid.put_clipped(
-        rect.x.saturating_add(REVIEW_INDENT),
+        x,
         rect.y,
         a::ASK_OVERALL_NOTE_HEADER,
         if pointed {
@@ -756,7 +758,7 @@ fn draw_overall_note_header(grid: &mut Grid, rect: Rect, ask: &AskState) {
         } else {
             style::muted()
         },
-        rect.width.saturating_sub(REVIEW_INDENT),
+        rect.right().saturating_sub(x),
     );
 }
 
@@ -771,7 +773,17 @@ fn draw_overall_note(grid: &mut Grid, rect: Rect, ask: &AskState, line: usize) {
         if pointed {
             grid.put_clipped(rect.x, rect.y, a::ASK_CURSOR, style::accent(), 2);
         }
-        grid.put_clipped(prefix_x, rect.y, ">", style::muted(), 1);
+        grid.put_clipped(
+            prefix_x,
+            rect.y,
+            a::ASK_NOTE_PREFIX,
+            if pointed {
+                style::text()
+            } else {
+                style::muted()
+            },
+            NOTE_PREFIX_COLS,
+        );
     }
     draw_note_body(
         grid,

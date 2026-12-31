@@ -615,12 +615,31 @@ fn submit_tab_renders_note_editors_overall_note_and_submit_button() {
         .find(|row| matches!(row.kind, RowKind::OverallNoteHeader))
         .expect("overall header");
     assert!(row_text(&grid, area, header.rect.y).contains("Overall note"));
+    assert_eq!(
+        grid.cell(header.rect.x + REVIEW_TITLE_INDENT, header.rect.y)
+            .ch,
+        'O',
+        "Overall note 标题文字与题目头标题列对齐"
+    );
+    let q0_head = review
+        .rows
+        .iter()
+        .find(|row| matches!(row.kind, RowKind::ReviewHeader { index: 0 }))
+        .expect("q0 header");
+    assert_eq!(
+        q0_head.rect.x + REVIEW_TITLE_INDENT,
+        header.rect.x + REVIEW_TITLE_INDENT,
+        "Overall note 与题目头共用同一标题列"
+    );
     let overall = review
         .rows
         .iter()
         .find(|row| matches!(row.kind, RowKind::OverallNote { line: 0 }))
         .expect("overall note row");
-    assert!(row_text(&grid, area, overall.rect.y).contains("Add overall note…"));
+    assert!(
+        row_text(&grid, area, overall.rect.y).contains("Note: Add overall note…"),
+        "总备注输入框与单题备注输入框同款前缀"
+    );
     assert_eq!(
         hit(
             area,
