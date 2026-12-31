@@ -112,7 +112,7 @@ pub enum WorkspaceAgentBadge {
 > **关键点（性能与正确性）**：
 > - 当工作区只有 `Blocked` 没有 `Working` 时，`has_working_workspace_badge()` 返回 `false`，不会白白触发 100ms 空转重绘。
 > - 当工作区同时有 `Blocked` 和 `Working` 时，`workspace_agent_badge()` 短路返回 `Blocked`，该工作区显示静态 `?`，因此也不会触发不必要的 100ms 重绘。
-> - 当侧栏折叠（`state.sidebar_collapsed`）且无展开需求时，事件循环可额外检查 `!state.sidebar_collapsed && state.has_working_workspace_badge()`，避免折叠态后台空转重绘！
+> - **可见性门控**：事件循环与 `advance_sidebar_loading` 统一复用 `AppState::is_workspace_list_visible()`，仅在 `WorkspaceMode::Active`、`!sidebar_collapsed` 且（非紧凑布局或紧凑布局正显示 `CompactPanel::Left`）时推进帧，避免 History 模式或紧凑隐藏侧栏时后台空转。
 
 #### B. 侧栏 Loading 帧计数与事件循环节拍
 
@@ -158,8 +158,8 @@ pub enum WorkspaceAgentBadge {
 
 - **字形复用**：直接使用 `text::SESSION_RUNNING_FRAMES`（`src/ui/text/chat.rs:56`，需确认 `ui::text` 导出路径，已为 `pub use chat::*` 或 `text::SESSION_RUNNING_FRAMES`）和 `text::TAB_ASK_MARKER`（`"?"`）。
 - **颜色样式**（`src/ui/style.rs`）：
-  - `Blocked (?)`：沿用 `style::tab_ask_marker()`（深琥珀 `Indexed(166)` + Bold）。
-  - `Working (⠋)`：复用 `style::agent_status(AgentState::Working)`（`Color::Green` + Bold），或新增语义 helper `pub fn workspace_working_spinner() -> Style { agent_status(AgentState::Working) }`，叠加 `highlight`（hover/drag 时仅叠背景色，保留绿色前景）。
+  - `Blocked (?)`：沿用 `style::tab_ask_marker()`（暖琥珀 `lx::CHAT_STEP_AMBER` `#de8f54`，去除 `DIM`）。
+  - `Working (⠋)`：复用 `style::agent_status(AgentState::Working)`（`Color::Green` + Bold），封装为 `pub fn workspace_working_spinner() -> Style`，叠加 `highlight`（hover/drag 时仅叠背景色，保留绿色前景）。
 
 ### 2.4 右对齐渲染算法（`src/ui/left_panel/mod.rs`）
 
@@ -247,7 +247,7 @@ let name_budget = if show_index {
     content_budget
 };
 let rendered_name = if name_budget > 0 {
-    text::ellipsize(&label, name_budget)
+    text::ellipsize_width(&label, name_budget)
 } else {
     String::new()
 };
@@ -300,7 +300,7 @@ if let Some(glyph) = badge_glyph
 | --- | --- | --- | --- | --- |
 | 点击 Agents 条目 | `src/event/mouse/hit.rs:65-85` | `Panes`（经 `activate_agent_item` → `focus_agent_pane` → `focus_pane`） | **`Panes`** | 保持不变；额外核实双击/无效 pane 时不误落 `Sidebar` |
 | 点击 Active 工作区条目 | `src/event/mouse/hit.rs:95-103` | `Sidebar`（被第 97 行 `focus_sidebar` 强覆盖） | **`Panes`** | 将 `update::focus_sidebar(state)` 替换为 `update::focus_panes(state)` |
-| 点击未打开 worktree（灰项） | `src/event/mouse/hit.rs:104-111` | `Sidebar`（被第 106 行 `focus_sidebar` 强覆盖） | **`Panes`** | 移除 `update::focus_sidebar(state)`，改为仅在未弹出信任弹窗时调用 `update::focus_panes(state)`（见下方关键点） |
+| 点击未打开 worktree（灰项） | `src/event/mouse/hit.rs:104-111` | `Sidebar`（被第 106 行 `focus_sidebar` 强覆盖） | 成功打开/切换时 **`Panes`**；缺失或待信任保持原焦点 | 移除 `hit.rs` 中的 `focus_sidebar`，交由 `worktree.rs` 仅在真正打开/切换成功时调用 `focus_panes(state)` |
 | History 双击 / 回车打开 | `hit.rs:149-162` / `workspace_history/mod.rs:590-635` | `Panes`（内部已调 `focus_panes`） | **`Panes`** | 保持不变 |
 | 点击工作区组折叠三角 `▾`/`▸` | `hit.rs:86-94` | 不变 | 保持不变 | 不触发切换，不抢主区焦点 |
 | 点击 History 搜索框 / 单击选中 / 组折叠 | `hit.rs:124-154` | `Sidebar` | `Sidebar` | 保持 History 键盘搜索流不被打断 |
@@ -308,14 +308,12 @@ if let Some(glyph) = badge_glyph
 
 ### 3.2 关键点与边界细节
 
-1. **拖拽工作区重排（`begin_workspace_drag`）**：
-   - 在 `hit.rs:95-103` 中，`update::begin_workspace_drag(state, index)` 依赖 `state.workspace_drag`，不依赖 `FocusedContainer::Sidebar`。
-   - 按下即切工作区并 `update::focus_panes(state)`，拖动过程（`mouse/drag.rs`）和松手（`mouse/release.rs`）都不会改变焦点，松手后焦点自然停留在主区 `Panes`。
-2. **未打开 worktree 触发 `Overlay::TrustWorkspace`**：
-   - `update::open_unopened_worktree(state, target)` 在目录已打开时会立刻切换并调 `focus_panes`；若目录未信任，会发 `Effect::CheckTrust`，异步弹出 `Overlay::TrustWorkspace`。
-   - 若在 `hit.rs:104-111` 将 `update::focus_sidebar(state)` 改为 `update::focus_panes(state)`：
-     - 已信任/已打开场景：焦点立即切到 `Panes`；
-     - 未信任场景：先聚焦 `Panes`，随后弹窗打开接管键盘；若用户拒绝信任关闭弹窗，焦点留在原工作区主区 `Panes`，不会莫名卡回侧栏。
+1. **拖拽工作区重排（`begin_workspace_drag`）与紧凑布局**：
+   - 桌面布局下，`update::begin_workspace_drag(state, index)` 依赖 `state.workspace_drag`，不依赖 `FocusedContainer::Sidebar`；拖动（`mouse/drag.rs`）与松手（`mouse/drag.rs::handle_mouse_up_left`）均不修改焦点。
+   - **紧凑布局（`view.compact`）下**，切回主区使用 `update::back_to_compact_chat(state)`（清理瞬态右侧面板与选区），且**不调用** `begin_workspace_drag`，避免侧栏收起后残留拖拽状态。
+2. **未打开 worktree（已打开 / 缺失 / 未信任）**：
+   - `open_unopened_worktree_with_action`（`src/app/update/worktree.rs:503-536`）在已打开分支内已调用 `focus_panes(state)`，信任通过后的 `open_worktree_checkout` 也会调用 `focus_panes(state)`。
+   - 因此 `hit.rs` 不再无条件覆盖焦点：目录缺失或弹出 `Overlay::TrustWorkspace` 被取消时，焦点留在发起点击的侧栏，不把用户踢出侧栏。
 3. **点击已激活工作区 + 右侧 Todo/Docs/Web 聚焦场景**：
    - 原 `switch_workspace`（`src/app/update/workspace.rs:413-432`）只在 `state.prompt_focused()` 时交回主区。
    - 改为在 `hit.rs:95-103` 显式调用 `update::focus_panes(state)` 后，无论之前焦点在 `Sidebar`、`Prompt`、`Todo`、`Docs`、`Web` 还是 `Files`，点击左侧栏工作区都会统一提交 Todo 行内编辑（`focus_panes` 内部已调用 `commit_todo_edit`）并将焦点交给主区 `Panes`。
@@ -328,16 +326,19 @@ if let Some(glyph) = badge_glyph
 ```rust
     if let Some(index) = ui::workspace_item_at(view, state, column, row) {
         update::switch_workspace(state, index);
-        update::focus_panes(state);
+        if view.compact {
+            update::back_to_compact_chat(state);
+        } else {
+            update::focus_panes(state);
+            update::begin_workspace_drag(state, index);
+        }
         ensure_workspace_visible(state, view);
         reveal_active_tab(state, view);
-        update::begin_workspace_drag(state, index);
         *dirty = true;
         return true;
     }
     if let Some(target) = ui::workspace_unopened_at(view, state, column, row) {
         update::open_unopened_worktree(state, target);
-        update::focus_panes(state);
         ensure_workspace_visible(state, view);
         reveal_active_tab(state, view);
         *dirty = true;
@@ -364,12 +365,10 @@ enum HomeRange {
 }
 
 impl HomeRange {
-    /// 解析首页时间范围参数：优先读取 `range`，兼容旧参数 `usageRange`；缺省为 `today`。
+    /// 解析首页时间范围参数：优先读取 `range`，兼容旧参数 `usageRange`（先各自 trim/去空再回退）；缺省为 `today`。
     fn parse(range: Option<&str>, legacy_usage_range: Option<&str>) -> Result<Self, String> {
-        let raw = range
-            .or(legacy_usage_range)
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
+        let normalize = |raw: Option<&str>| raw.map(str::trim).filter(|value| !value.is_empty());
+        let raw = normalize(range).or_else(|| normalize(legacy_usage_range));
         match raw {
             None | Some("today") => Ok(Self::Today),
             Some("7d") => Ok(Self::Days7),
@@ -510,13 +509,18 @@ struct HomeTodoSection {
              }
          };
 
+         let in_progress = match range {
+             HomeRange::Today => home.in_progress,
+             HomeRange::Days7 | HomeRange::Days30 => overview_summary.in_progress,
+         };
+
          HomeTodoSection {
              date: today.to_string(),
              range: range.as_str(),
              range_days: days,
              summary: HomeTodoSummary {
                  today_open: home.today_open,
-                 in_progress: overview_summary.in_progress,
+                 in_progress,
                  overdue: home.overdue,
                  total: overview_summary.total,
                  open: overview_summary.open,

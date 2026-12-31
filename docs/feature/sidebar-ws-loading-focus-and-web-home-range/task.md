@@ -1,7 +1,8 @@
 # 左侧栏 WS Loading / 主区聚焦 & Web 首页统一时间范围与 Todo 默认当日 — 执行清单
 
 > 对应设计文档：`docs/feature/sidebar-ws-loading-focus-and-web-home-range/design.md`  
-> 状态：**待用户审核确认后执行**
+> 评审报告：`docs/feature/sidebar-ws-loading-focus-and-web-home-range/review.md`  
+> 状态：**主体已完成，正在执行 Review 修复（P1–P3）**
 
 ---
 
@@ -166,3 +167,12 @@ rtk cargo clippy --all-targets -- -D warnings
 
 ### 文档同步（若规范有变动）
 - 核对 `docs/standards/tui-design-requirements.md` 中关于侧栏工作区状态符与点击焦点的描述，必要时同步更新。
+
+---
+
+## 阶段五：Review 修复（对应 `review.md` P1–P3）
+
+- **R1（P1-1 + P2-1 + P3-1）**：`src/ui/left_panel/mod.rs` 改用 `text::ellipsize_width` 修复 CJK 宽字符截断；`src/app/state/compact.rs` 新增 `is_workspace_list_visible()` 并简化 `pane.agent.as_ref()`；`src/event/mod.rs` 与 `advance_sidebar_loading` 接入可见性门控避免 History/紧凑隐藏态 100ms 空转。
+- **R2（P1-2 + P2-2 + P3-3）**：`src/event/mouse/hit.rs` 紧凑布局切工作区改走 `back_to_compact_chat` 且不调 `begin_workspace_drag`；移除未打开 worktree 分支的无条件 `focus_panes`，由 `worktree.rs` 仅在真正打开/切换成功时聚焦主区。
+- **R3（P1-3 + P2-3 + P2-4 + P3-2）**：`src/settings/service/home.rs` 修复 `HomeRange::parse` 空串回退与 `Today` 模式 `summary.in_progress` 口径一致；`assets/home.css` 将 `.home-hero-right` 改为 `flex: 0 1 auto; min-width: 0;`；`assets/home.js` 切换范围时立即刷新 KPI 标题；更新旧注释。
+- **R4（P2-5）**：补齐 `workspace_status.rs`、`focus_and_paste.rs`、`home/tests.rs` 回归测试并执行全套受影响验证 + `fmt` + `clippy`。
