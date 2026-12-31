@@ -338,7 +338,7 @@ fn running_recap_shows_placeholder_under_pending_message() {
     let lines = rows_text(&buf, area);
     let text = lines.join("\n");
     assert!(text.contains(text::LX_RECAP_RUNNING), "{text}");
-    assert!(text.contains("3s"), "{text}");
+    assert!(!text.contains("3s"), "生成中 Recap 不显示实时计时：{text}");
     assert!(
         text.contains(text::agent::STEP_MARK_DIAMOND_HOLLOW),
         "生成中必须是空心菱形：{text}"

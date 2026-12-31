@@ -286,9 +286,9 @@ fn expanded_compact_summary_uses_muted_markdown_styles() {
     );
 }
 
-/// 正在执行的压缩请求在时间线末尾显示动态呼吸条目及耗时。
+/// 正在执行的压缩请求在时间线末尾显示动态呼吸条目，不显示实时计时。
 #[test]
-fn running_compact_displays_breathing_glyph_and_elapsed() {
+fn running_compact_displays_breathing_glyph_without_elapsed() {
     let mut lx = Lx::new();
     lx.compact.start("compact-op-1".into(), 1_000);
     lx.compact.elapsed_ms = Some(3_200);
@@ -314,19 +314,13 @@ fn running_compact_displays_breathing_glyph_and_elapsed() {
         .join("\n");
     assert!(text.contains("Compacting context..."), "{text}");
     assert!(text.contains('◆'), "相位 0 必须为实心菱形：{text}");
-    assert!(text.contains("3s"), "耗时最小单位为秒：{text}");
-    // 整行运行态（含 ` · 3s`）统一橙黄，不得退回暗灰。
+    assert!(!text.contains("3s"), "消息列表运行中不显示实时计时：{text}");
+    // 整行运行态统一橙黄，不得退回暗灰。
     assert_eq!(grid.cell(0, area.y).style, style::chat_step_mark_alive());
     let label_x = "◆ Compacting context...".chars().count() as u16 - 1;
     assert_eq!(
         grid.cell(label_x, area.y).style,
         style::chat_step_label_alive()
-    );
-    let sec_x = "◆ Compacting context... · 3s".chars().count() as u16 - 1;
-    assert_eq!(
-        grid.cell(sec_x, area.y).style,
-        style::chat_step_label_alive(),
-        "耗时后缀必须同为橙黄，消除橙+灰split"
     );
 
     // 相位 4（呼吸到空心菱形）
@@ -346,7 +340,7 @@ fn running_compact_displays_breathing_glyph_and_elapsed() {
         "呼吸相位必须为空心菱形：{text_hollow}"
     );
     assert_eq!(
-        grid_hollow.cell(sec_x, area.y).style,
+        grid_hollow.cell(label_x, area.y).style,
         style::chat_step_label_alive()
     );
 }

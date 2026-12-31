@@ -1,7 +1,7 @@
 //! 消息尾部 recap 系统事件卡（`◆ Recap`）与生成中占位行。
 //!
 //! 复用 [`SystemCard`]：标题（`◆ Recap · HH:MM`）+ 单行常显元信息 + 可折叠摘要。
-//! 摘要走思考块同款压暗 Markdown；生成中只画一行 `◇ Generating recap... · Ns`。
+//! 摘要走思考块同款压暗 Markdown；生成中只画一行 `◇ Generating recap...`。
 
 use crate::app::state::lx::{MessageRecapView, RecapPending};
 use crate::ui::main_content::lx::history::tool::Segment;
@@ -42,19 +42,18 @@ pub(super) fn build(recap: &MessageRecapView, width: u16, expanded: bool) -> Sys
     SystemCard::new(width, header, fixed, summary, expanded)
 }
 
-/// 生成中占位卡（整行橙黄，支持窄屏折行；`elapsed_ms` 由 tick 每秒更新，菱形随 `loading_frame` 呼吸闪烁）。
+/// 生成中占位卡（整行橙黄，支持窄屏折行；菱形随 `loading_frame` 呼吸闪烁，不显示实时计时）。
 pub(super) fn running_card(
-    pending: &RecapPending,
+    _pending: &RecapPending,
     width: u16,
     loading_frame: usize,
     animating: bool,
 ) -> SystemCard {
     let mark = StepMark::Running.segment(StepKind::System, loading_frame, animating);
-    let dur = text::format_duration_seconds(i64::try_from(pending.elapsed_ms).unwrap_or(i64::MAX));
     let header = vec![
         Segment::new(mark, style::chat_step_mark_alive()),
         Segment::new(
-            format!("{} · {dur}", text::LX_RECAP_RUNNING),
+            text::LX_RECAP_RUNNING.to_string(),
             style::chat_step_label_alive(),
         ),
     ];

@@ -7,7 +7,7 @@
 //! - 正文只有压缩摘要是折叠项：折叠态保留前
 //!   [`super::system_event::CONTENT_PREVIEW_ROWS`] 行 + `… N more lines`，
 //!   展开后铺开全部（压暗 Markdown，与工具输出同一套交互）；
-//! - 运行中仍是单行状态：`◇ Compacting context... · 3s`（整行橙黄）。
+//! - 运行中仍是单行状态：`◇ Compacting context...`（整行橙黄，不显示实时计时）。
 //!
 //! 快照行数、点击面与绘制数据都从 [`SystemCard`] 取，绝不各算一份。
 
@@ -158,18 +158,10 @@ fn running_header_segments(
     } else {
         text::chat::COMPACTING_LABEL
     };
-    let mut segments = vec![
+    vec![
         Segment::new(mark, style::chat_step_mark_alive()),
         Segment::new(title, style::chat_step_label_alive()),
-    ];
-    if let Some(elapsed) = compact.elapsed_ms.filter(|&ms| ms > 0) {
-        let dur = text::format_duration_seconds(elapsed);
-        segments.push(Segment::new(
-            format!(" · {dur}"),
-            style::chat_step_label_alive(),
-        ));
-    }
-    segments
+    ]
 }
 
 /// 运行中压缩占用的行数（与 [`draw_running`] 同口径）。
