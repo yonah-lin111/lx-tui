@@ -612,3 +612,49 @@ fn async_ask_queue_is_separate_bounded_and_clears_with_all_asks() {
     assert!(lx.async_asks.is_empty(), "clear_all_asks 同步清空异步题");
     assert!(lx.ask.is_none());
 }
+
+#[test]
+fn confirm_focus_navigation_and_note_text_preservation() {
+    let mut ask = state(vec![
+        question("a", false, &["A"]),
+        question("b", true, &["B"]),
+    ]);
+    assert!(ask.goto_tab(9), "越界 tab 进入 Submit 汇总");
+    assert!(ask.is_confirm());
+    assert_eq!(ask.confirm_focus, ConfirmFocus::SubmitButton);
+
+    assert!(ask.move_confirm_focus(-1));
+    assert_eq!(ask.confirm_focus, ConfirmFocus::OverallNote);
+    assert!(ask.move_confirm_focus(-1));
+    assert_eq!(ask.confirm_focus, ConfirmFocus::QuestionNote(1));
+    assert!(ask.move_confirm_focus(-1));
+    assert_eq!(ask.confirm_focus, ConfirmFocus::QuestionNote(0));
+    assert!(!ask.move_confirm_focus(-1), "已在首槽位，边界钳制");
+
+    assert!(ask.begin_confirm_edit(ConfirmFocus::QuestionNote(0)));
+    assert!(ask.editing);
+    ask.editor_mut().expect("editor").insert_str("keep api");
+    assert!(ask.commit_edit());
+    assert!(!ask.editing);
+    assert_eq!(ask.question_notes[0].text(), "keep api");
+
+    assert!(ask.begin_confirm_edit(ConfirmFocus::OverallNote));
+    ask.editor_mut().expect("editor").insert_str("minimal diff");
+    assert!(ask.cancel_edit());
+    assert!(!ask.editing);
+    assert_eq!(ask.overall_note.text(), "minimal diff");
+
+    assert!(ask.goto_tab(0));
+    assert!(ask.goto_tab(9));
+    assert_eq!(ask.confirm_focus, ConfirmFocus::SubmitButton);
+    assert_eq!(
+        ask.question_notes[0].text(),
+        "keep api",
+        "切回题目再回来保留备注"
+    );
+    assert_eq!(ask.overall_note.text(), "minimal diff");
+    assert!(
+        !ask.begin_confirm_edit(ConfirmFocus::SubmitButton),
+        "按钮不可编辑"
+    );
+}

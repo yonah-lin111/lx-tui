@@ -72,8 +72,12 @@ fn toast_message(state: &AppState, pane: PaneId) -> Option<String> {
 }
 
 fn answer_effect(state: &AppState) -> Option<crate::chat::tools::AskAnswers> {
+    answer_submission(state).map(|submission| submission.answers)
+}
+
+fn answer_submission(state: &AppState) -> Option<crate::chat::tools::AskSubmission> {
     state.effects.iter().find_map(|effect| match effect {
-        crate::app::effects::Effect::AnswerAsk { answers, .. } => Some(answers.clone()),
+        crate::app::effects::Effect::AnswerAsk { submission, .. } => Some(submission.clone()),
         _ => None,
     })
 }
@@ -293,7 +297,8 @@ fn space_in_confirm_tab_behaves_like_enter() {
 }
 
 #[test]
-fn confirm_tab_arrows_scroll_the_review_instead_of_moving_the_highlight() {
+fn confirm_tab_arrows_move_focus_between_notes_and_submit_button() {
+    use crate::app::state::ConfirmFocus;
     let (mut state, pane, _key) = asking(vec![
         question("a", false, &["A"]),
         question("b", false, &["B"]),
@@ -301,17 +306,83 @@ fn confirm_tab_arrows_scroll_the_review_instead_of_moving_the_highlight() {
     press(&mut state, LxInput::Tab);
     press(&mut state, LxInput::Tab);
     assert!(panel(&state, pane).is_confirm());
-    {
-        let ask = state
-            .pane_mut_anywhere(pane)
-            .and_then(|target| target.lx.ask.as_mut())
-            .expect("ask");
-        ask.sync_list_window(0, 20, 5);
-    }
-    press(&mut state, LxInput::Down);
-    assert_eq!(panel(&state, pane).viewport(), Some(1), "汇总里 ↓ 是滚动");
+    assert_eq!(
+        panel(&state, pane).confirm_focus,
+        ConfirmFocus::SubmitButton,
+        "默认聚焦底部 Submit 按钮"
+    );
     press(&mut state, LxInput::Up);
-    assert_eq!(panel(&state, pane).viewport(), Some(0));
+    assert_eq!(panel(&state, pane).confirm_focus, ConfirmFocus::OverallNote);
+    press(&mut state, LxInput::Up);
+    assert_eq!(
+        panel(&state, pane).confirm_focus,
+        ConfirmFocus::QuestionNote(1)
+    );
+    press(&mut state, LxInput::Up);
+    assert_eq!(
+        panel(&state, pane).confirm_focus,
+        ConfirmFocus::QuestionNote(0)
+    );
+    press(&mut state, LxInput::Down);
+    assert_eq!(
+        panel(&state, pane).confirm_focus,
+        ConfirmFocus::QuestionNote(1)
+    );
+    press(&mut state, LxInput::Down);
+    assert_eq!(panel(&state, pane).confirm_focus, ConfirmFocus::OverallNote);
+    press(&mut state, LxInput::Down);
+    assert_eq!(
+        panel(&state, pane).confirm_focus,
+        ConfirmFocus::SubmitButton
+    );
+}
+
+#[test]
+fn submit_tab_notes_and_overall_note_flow_into_answer_submission() {
+    let (mut state, pane, _key) = asking(vec![
+        question("a", false, &["A"]),
+        question("b", true, &["B"]),
+    ]);
+    press(&mut state, LxInput::Enter);
+    assert_eq!(panel(&state, pane).current, 1, "第 1 题选中后前进");
+    press(&mut state, LxInput::Char(' '));
+    press(&mut state, LxInput::Tab);
+    assert!(panel(&state, pane).is_confirm());
+
+    // Submit 默认焦点在按钮：Up 三次到第 1 题备注框；直接键入进入编辑态。
+    for _ in 0..3 {
+        press(&mut state, LxInput::Up);
+    }
+    for ch in "keep".chars() {
+        press(&mut state, LxInput::Char(ch));
+    }
+    assert!(panel(&state, pane).editing);
+    press(&mut state, LxInput::Enter);
+    assert!(!panel(&state, pane).editing, "Enter 结束备注编辑且保留文本");
+
+    press(&mut state, LxInput::Down);
+    press(&mut state, LxInput::Enter);
+    for ch in "fix".chars() {
+        press(&mut state, LxInput::Char(ch));
+    }
+    press(&mut state, LxInput::Enter);
+
+    press(&mut state, LxInput::Down);
+    press(&mut state, LxInput::Enter);
+    for ch in "ship".chars() {
+        press(&mut state, LxInput::Char(ch));
+    }
+    press(&mut state, LxInput::Enter);
+
+    press(&mut state, LxInput::Down);
+    press(&mut state, LxInput::Enter);
+    assert!(!ask_present(&state, pane), "Enter 在 Submit 按钮上提交");
+    let submission = answer_submission(&state).expect("AnswerAsk submission");
+    assert_eq!(submission.answers.get("a"), Some(&vec!["A".to_string()]));
+    assert_eq!(submission.answers.get("b"), Some(&vec!["B".to_string()]));
+    assert_eq!(submission.notes.get("a").map(String::as_str), Some("keep"));
+    assert_eq!(submission.notes.get("b").map(String::as_str), Some("fix"));
+    assert_eq!(submission.overall_note.as_deref(), Some("ship"));
 }
 
 #[test]
@@ -1311,8 +1382,10 @@ fn async_submit_emits_answer_async_effect_without_clock_compensation() {
         .iter()
         .find_map(|effect| match effect {
             Effect::AnswerAsyncAsk {
-                call_id, answers, ..
-            } => Some((call_id.clone(), answers.clone())),
+                call_id,
+                submission,
+                ..
+            } => Some((call_id.clone(), submission.answers.clone())),
             _ => None,
         })
         .expect("AnswerAsyncAsk");

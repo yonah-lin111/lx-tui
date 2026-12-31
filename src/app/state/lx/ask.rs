@@ -12,9 +12,27 @@ mod queue;
 
 use super::{Lx, LxRow, RequestKey};
 
+/// Submit Tab 上的可聚焦槽位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConfirmFocus {
+    /// 第 `index` 道题下方的单题备注输入框（`0..questions.len()`）。
+    QuestionNote(usize),
+    /// 最底部的整轮 QA 总备注输入框。
+    OverallNote,
+    /// 最底部的最终 `Submit` 提交按钮（进入 Submit Tab 时的默认焦点）。
+    #[default]
+    SubmitButton,
+}
+
 /// 鼠标在 ask 面板上的命中（几何由渲染层 `layout()` 提供，事件层不重算）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskHit {
+    /// Submit Tab：第 `index` 题下方的备注输入框。
+    ReviewNote(usize),
+    /// Submit Tab：最底部总备注输入框。
+    OverallNote,
+    /// Submit Tab：最底部 `Submit` 提交按钮。
+    SubmitButton,
     /// 当前题的某个选项行（`0..options.len()`）。
     Option(usize),
     /// 固定最后一行的「其他」。
@@ -73,6 +91,12 @@ pub struct AskState {
     ///
     /// 单题单选没有汇总 tab：选中即提交，`confirm` 恒为 `false`。
     pub confirm: bool,
+    /// Submit Tab 每题下方的独立备注编辑器（与 `questions` 等长）。
+    pub question_notes: Vec<AskEditor>,
+    /// Submit Tab 最底部的整轮总备注编辑器（装箱避免 Lx 递归尺寸）。
+    pub overall_note: Box<AskEditor>,
+    /// Submit Tab 当前焦点槽位；进入 Submit Tab 时重置为 `SubmitButton`。
+    pub confirm_focus: ConfirmFocus,
     /// 统一列表的滚动起点、总行数与可视行数（由事件循环按几何同步）。
     ///
     /// 选项与角色画预览现在是同一份可滚列表，`PageUp`/`PageDown` 在 `app/` 层
@@ -123,6 +147,9 @@ impl AskState {
             async_mode: false,
             question_ref: None,
             confirm: false,
+            question_notes: (0..count).map(|_| AskEditor::new()).collect(),
+            overall_note: Box::new(AskEditor::new()),
+            confirm_focus: ConfirmFocus::SubmitButton,
             list_scroll: 0,
             list_total: 0,
             list_visible: 0,
@@ -357,6 +384,9 @@ impl AskState {
         if !self.editing {
             return false;
         }
+        if self.is_confirm() {
+            return self.finish_confirm_edit();
+        }
         let current = self.current;
         let zero_options = self
             .question()
@@ -399,10 +429,76 @@ impl AskState {
 
     /// 退出编辑态，文本保留（`Esc` 语义）。
     pub fn cancel_edit(&mut self) -> bool {
-        if let Some(editor) = self.custom.get_mut(self.current) {
+        if self.is_confirm() {
+            if let Some(editor) = self.active_editor_mut() {
+                editor.clear_text_selection();
+            }
+        } else if let Some(editor) = self.custom.get_mut(self.current) {
             editor.clear_text_selection();
         }
         std::mem::replace(&mut self.editing, false)
+    }
+
+    /// 退出 Submit Tab 备注编辑态，保留已输入文本；返回原本是否在编辑。
+    pub fn finish_confirm_edit(&mut self) -> bool {
+        if !self.is_confirm() {
+            return false;
+        }
+        if let Some(editor) = self.active_editor_mut() {
+            editor.clear_text_selection();
+        }
+        std::mem::replace(&mut self.editing, false)
+    }
+
+    /// Submit Tab 焦点在槽位序列 `[Q0 note, …, QN note, Overall note, Submit]` 中的下标。
+    fn confirm_focus_index(&self) -> usize {
+        match self.confirm_focus {
+            ConfirmFocus::QuestionNote(index) => index.min(self.questions.len().saturating_sub(1)),
+            ConfirmFocus::OverallNote => self.questions.len(),
+            ConfirmFocus::SubmitButton => self.questions.len().saturating_add(1),
+        }
+    }
+
+    /// 在 Submit Tab 焦点槽位间移动（边界钳制）；返回是否产生变化。
+    pub fn move_confirm_focus(&mut self, delta: isize) -> bool {
+        if !self.is_confirm() {
+            return false;
+        }
+        let total = self.questions.len().saturating_add(2);
+        let current = self.confirm_focus_index();
+        let next = (current as isize)
+            .saturating_add(delta)
+            .clamp(0, total.saturating_sub(1) as isize) as usize;
+        let next_focus = if next < self.questions.len() {
+            ConfirmFocus::QuestionNote(next)
+        } else if next == self.questions.len() {
+            ConfirmFocus::OverallNote
+        } else {
+            ConfirmFocus::SubmitButton
+        };
+        let changed = next_focus != self.confirm_focus;
+        self.confirm_focus = next_focus;
+        let had_viewport = self.viewport.take().is_some();
+        changed || had_viewport
+    }
+
+    /// 聚焦 Submit Tab 的某个备注输入框并进入编辑态（光标落到末尾）。
+    pub fn begin_confirm_edit(&mut self, focus: ConfirmFocus) -> bool {
+        if !self.is_confirm() || focus == ConfirmFocus::SubmitButton {
+            return false;
+        }
+        if self.editing {
+            self.cancel_edit();
+        }
+        self.confirm_focus = focus;
+        self.viewport = None;
+        self.preview_scroll = 0;
+        if let Some(editor) = self.active_editor_mut() {
+            editor.clear_text_selection();
+            editor.set_cursor_end();
+        }
+        self.editing = true;
+        true
     }
 
     /// tab 总数：单题无 tab（恒 1），其余为「题目数 + Submit 汇总」。
@@ -439,10 +535,9 @@ impl AskState {
             if self.confirm {
                 return false;
             }
-            if let Some(editor) = self.custom.get_mut(self.current) {
-                editor.clear_text_selection();
-            }
+            self.clear_all_text_selections();
             self.confirm = true;
+            self.confirm_focus = ConfirmFocus::SubmitButton;
             self.editing = false;
             self.viewport = None;
             self.preview_scroll = 0;
@@ -452,11 +547,10 @@ impl AskState {
         if index == self.current && !self.confirm {
             return false;
         }
-        if let Some(editor) = self.custom.get_mut(self.current) {
-            editor.clear_text_selection();
-        }
+        self.clear_all_text_selections();
         self.current = index;
         self.confirm = false;
+        self.confirm_focus = ConfirmFocus::SubmitButton;
         self.editing = Self::starts_in_edit(&self.questions, index);
         self.viewport = None;
         self.preview_scroll = 0;
@@ -545,7 +639,12 @@ impl AskState {
         let width = width.max(1);
         let rows = Self::MAX_OTHER_EDIT_ROWS as u16;
         let mut changed = false;
-        for editor in &mut self.custom {
+        for editor in self
+            .custom
+            .iter_mut()
+            .chain(self.question_notes.iter_mut())
+            .chain(std::iter::once(self.overall_note.as_mut()))
+        {
             if editor.width() != width {
                 editor.resize(width, rows);
                 changed = true;
@@ -643,21 +742,51 @@ impl AskState {
         changed
     }
 
+    /// 当前活动编辑器：题目页为当前题手写缓冲，Submit Tab 为聚焦的备注/总备注输入框。
+    pub fn active_editor(&self) -> Option<&AskEditor> {
+        if self.is_confirm() {
+            match self.confirm_focus {
+                ConfirmFocus::QuestionNote(index) => self.question_notes.get(index),
+                ConfirmFocus::OverallNote => Some(self.overall_note.as_ref()),
+                ConfirmFocus::SubmitButton => None,
+            }
+        } else {
+            self.custom.get(self.current)
+        }
+    }
+
+    /// 当前活动编辑器（可变）。
+    pub fn active_editor_mut(&mut self) -> Option<&mut AskEditor> {
+        if self.is_confirm() {
+            match self.confirm_focus {
+                ConfirmFocus::QuestionNote(index) => self.question_notes.get_mut(index),
+                ConfirmFocus::OverallNote => Some(self.overall_note.as_mut()),
+                ConfirmFocus::SubmitButton => None,
+            }
+        } else {
+            self.custom.get_mut(self.current)
+        }
+    }
+
     /// 该题手写缓冲（供编辑态按键/粘贴使用）。
     pub fn editor_mut(&mut self) -> Option<&mut AskEditor> {
-        self.custom.get_mut(self.current)
+        self.active_editor_mut()
     }
 
     /// 当前题手写缓冲（只读；渲染编辑框用）。
     pub fn editor(&self) -> Option<&AskEditor> {
-        self.custom.get(self.current)
+        self.active_editor()
     }
 
-    /// 清除全部题目手写缓冲的文本选区。
+    /// 清除全部题目手写缓冲与 Submit 备注的文本选区。
     pub fn clear_all_text_selections(&mut self) {
         for editor in &mut self.custom {
             editor.clear_text_selection();
         }
+        for editor in &mut self.question_notes {
+            editor.clear_text_selection();
+        }
+        self.overall_note.clear_text_selection();
     }
 
     /// 同步全部手写缓冲的软换行宽度与可视高度。
@@ -676,7 +805,12 @@ impl AskState {
             base
         };
         let rows = height.clamp(1, Self::MAX_OTHER_EDIT_ROWS as u16);
-        for editor in &mut self.custom {
+        for editor in self
+            .custom
+            .iter_mut()
+            .chain(self.question_notes.iter_mut())
+            .chain(std::iter::once(self.overall_note.as_mut()))
+        {
             editor.resize(effective, rows);
         }
     }

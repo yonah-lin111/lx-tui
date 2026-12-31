@@ -58,7 +58,7 @@ pub use approval::{
     ApprovalAction, ApprovalOption, ApprovalState, ExternalApprovalKind, ExternalApprovalOption,
     ExternalUrlDecision,
 };
-pub use ask::{AskAsyncPushError, AskEditor, AskHit, AskState, AskWheelZone};
+pub use ask::{AskAsyncPushError, AskEditor, AskHit, AskState, AskWheelZone, ConfirmFocus};
 pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
 pub use chat::{
