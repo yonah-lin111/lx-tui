@@ -237,7 +237,13 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 return false;
             };
             target.lx.chat.committing_spans.clear();
+            let was_unbound = target.lx.chat.session_id.is_none();
             target.lx.chat.session_id = Some(session_id.clone());
+            if was_unbound {
+                // 首次绑定新建会话时对齐 DB 初始 epoch=0，防止发首轮前的本地模式切换
+                // 令本地 epoch 超过 Daemon 权威 epoch 从而误丢 `WorkModeUpdated`。
+                target.lx.work_mode_epoch = 0;
+            }
             target.lx.chat.pending_lazy_load = false;
             if let Some(candidate) = target.lx.chat.direct_turn_candidate.as_mut()
                 && candidate.local_generation == local_generation

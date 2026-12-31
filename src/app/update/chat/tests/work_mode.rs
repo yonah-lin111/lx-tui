@@ -1487,3 +1487,92 @@ fn r4_k1_k2_k3_k6_k7_k8_build_review_panel_safety_and_draft_rules() {
         );
     }
 }
+
+/// 回归：未落库空窗格在首轮发送前反复切 Plan -> Build -> Plan 不得推进本地 `work_mode_epoch`，
+/// 否则首轮 Daemon 建库 `epoch=1` 后广播 `WorkModeUpdated(epoch=1, open_review_panel=true)` 会被误判过期丢弃。
+#[test]
+fn empty_pane_repeated_plan_toggle_does_not_drop_first_turn_build_review_popup() {
+    use crate::app::actions::LxInput;
+    use crate::app::state::lx::work_mode::BuildReviewOptionKind;
+    use crate::app::update::{apply_lx_input, on_daemon_client_event};
+    use crate::daemon::{DaemonClientEvent, DaemonEvent, EventEnvelope};
+
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .chat
+            .session_id
+            .is_none()
+    );
+
+    // Build -> Plan -> Build -> Plan（均在空会话发送前完成）
+    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(&mut state, pane));
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.work_mode,
+        WorkMode::Plan
+    );
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.work_mode_epoch, 0);
+
+    // 切回 Build（空 Plan 2 项面板选 ReturnToBuildEmpty）
+    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(&mut state, pane));
+    select_build_option(&mut state, pane, BuildReviewOptionKind::ReturnToBuildEmpty);
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.work_mode,
+        WorkMode::Build
+    );
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.work_mode_epoch, 0);
+
+    // 再次切到 Plan
+    assert!(crate::app::update::chat::work_mode::toggle_work_mode_shortcut(&mut state, pane));
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.work_mode,
+        WorkMode::Plan
+    );
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.work_mode_epoch, 0);
+
+    // 模拟首轮绑定到新建的 Daemon 会话（DB 侧 epoch=1），随后收到 `request_build` 广播。
+    state.pane_mut_anywhere(pane).unwrap().lx.chat.session_id = Some("sess-first-plan".into());
+    let req = BuildReviewRequest::new(
+        "sess-first-plan".into(),
+        "call_first_review".into(),
+        1,
+        "Add --loud flag".into(),
+        ReviewBody::Proposal {
+            text: "Add --loud".into(),
+        },
+    );
+    let handled = on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 10,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::WorkModeUpdated {
+                session_id: "sess-first-plan".into(),
+                work_mode: WorkMode::Plan,
+                work_mode_epoch: 1,
+                bound_docs: Vec::new(),
+                pending_build_review: Some(req.clone()),
+                open_review_panel: true,
+            },
+        }]),
+    );
+    assert!(handled);
+    let t = state.pane_anywhere(pane).unwrap();
+    assert_eq!(t.lx.work_mode, WorkMode::Plan);
+    assert_eq!(t.lx.work_mode_epoch, 1);
+    assert_eq!(
+        t.lx.pending_build_review
+            .as_ref()
+            .map(|r| r.request_id.as_str()),
+        Some("call_first_review")
+    );
+    assert!(
+        matches!(t.lx.slash, Some(SlashPanel::BuildReview(_))),
+        "首轮 request_build 必须正常弹出 BuildReviewPanel"
+    );
+}

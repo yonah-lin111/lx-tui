@@ -160,7 +160,14 @@ fn apply_plan_command_inner(
                 return false;
             };
             t.lx.work_mode = WorkMode::Plan;
-            t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
+            // 未落库空会话尚无 DB 行（DB 新建会话一律从 epoch=0 起步）：
+            // 仅已绑定持久会话时递增本地 epoch，避免发首轮前反复切换导致本地 epoch 超前 DB
+            // 进而把首轮 `request_build` 广播的 `WorkModeUpdated(epoch=1)` 误判为过期丢弃。
+            if session_id.is_some() {
+                t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
+            } else {
+                t.lx.work_mode_epoch = 0;
+            }
             t.lx.pending_build_review = None;
             t.lx.slash = None;
             t.lx.work_mode_epoch
@@ -408,7 +415,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             } else {
                 if let Some(t) = state.pane_mut_anywhere(pane) {
                     t.lx.work_mode = WorkMode::Build;
-                    t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
+                    t.lx.work_mode_epoch = 0;
                     t.lx.plan_bound_docs.clear();
                     t.lx.pending_build_review = None;
                     t.lx.plan_doc_review_started = false;
@@ -549,7 +556,7 @@ pub fn apply_build_review_enter(state: &mut AppState, pane: PaneId) -> bool {
             // 未落库纯内存新会话无 DB 行：仅此时本地切换并派发。
             if let Some(t) = state.pane_mut_anywhere(pane) {
                 t.lx.work_mode = WorkMode::Build;
-                t.lx.work_mode_epoch = t.lx.work_mode_epoch.saturating_add(1);
+                t.lx.work_mode_epoch = 0;
                 t.lx.plan_bound_docs.clear();
                 t.lx.pending_build_review = None;
                 t.lx.plan_doc_review_started = false;
