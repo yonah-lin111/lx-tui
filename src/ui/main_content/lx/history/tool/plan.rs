@@ -207,7 +207,9 @@ fn compact_view<'a>(view: &'a PlanSnapshotView, width: u16) -> CompactView<'a> {
         .take(COMPACT_MAX_VISIBLE_STEPS)
         .collect();
     let more_hidden = incomplete.len().saturating_sub(visible.len());
-    let text_width = usize::from(tree::content_width(width).saturating_sub(MARKER_COLS)).max(1);
+    let text_width = tree::content_width(width)
+        .saturating_sub(MARKER_COLS)
+        .max(1);
     let any_truncated = visible.iter().any(|(step, _)| {
         let cleaned = single_line(step, EXPLANATION_SAMPLE_CHARS);
         text::truncate_to_width(&cleaned, text_width) != cleaned
@@ -274,7 +276,7 @@ fn compact_nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
         )];
     }
     let compact = compact_view(view, width);
-    let body_width = usize::from(tree::content_width(width)).max(1);
+    let body_width = tree::content_width(width).max(1);
     let text_width = body_width.saturating_sub(MARKER_COLS).max(1);
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     for (step, status) in &compact.visible {
@@ -448,6 +450,8 @@ pub(super) fn draw(
 }
 
 /// 快照合并调用体：跳过标题，直接平铺最新计划步骤（完成计数或等待状态已在组头展示）。
+// draw_body 与单卡 draw/group 共用布局入参，参数数量与其它工具卡片接口对齐。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_body(
     grid: &mut Grid,
     rect: Rect,
