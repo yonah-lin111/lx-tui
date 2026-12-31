@@ -170,9 +170,9 @@ pub fn pin_lx_viewport(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
-/// 推进侧栏工作区 loading 转轮帧；仅当侧栏未折叠且存在 `Working` 徽标时返回 `true`。
+/// 推进侧栏工作区 loading 转轮帧；仅当工作区列表可见且存在 `Working` 徽标时返回 `true`。
 pub fn advance_sidebar_loading(state: &mut AppState) -> bool {
-    if state.sidebar_collapsed || !state.has_working_workspace_badge() {
+    if !state.is_workspace_list_visible() || !state.has_working_workspace_badge() {
         return false;
     }
     state.sidebar_loading_frame = state.sidebar_loading_frame.wrapping_add(1);

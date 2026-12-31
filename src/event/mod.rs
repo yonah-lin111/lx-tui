@@ -585,7 +585,8 @@ async fn run_loop(
         }
         // lx 与侧栏工作区 loading 转轮：任一动画源活跃时按 `LOADING_FRAME_INTERVAL` 推进（空闲不计时）。
         let lx_animating = state.has_streaming_lx();
-        let sidebar_animating = !state.sidebar_collapsed && state.has_working_workspace_badge();
+        let sidebar_animating =
+            state.is_workspace_list_visible() && state.has_working_workspace_badge();
         if lx_animating || sidebar_animating {
             let at = spinner_at.get_or_insert_with(|| Instant::now() + LOADING_FRAME_INTERVAL);
             if Instant::now() >= *at {

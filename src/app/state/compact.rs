@@ -177,10 +177,7 @@ impl AppState {
             for pane in tab.panes_iter() {
                 let state = match pane.view {
                     super::PaneView::Lx => Some(pane.lx.agent_state()),
-                    _ if pane.agent.is_some() => pane
-                        .retained_terminal_agent()
-                        .map(|(_, agent_state)| agent_state),
-                    _ => None,
+                    _ => pane.agent.as_ref().map(|snapshot| snapshot.state),
                 };
                 match state {
                     Some(crate::detect::AgentState::Blocked) => {
@@ -203,7 +200,17 @@ impl AppState {
         self.workspace_agent_badge(workspace_index) == Some(WorkspaceAgentBadge::Blocked)
     }
 
-    /// 任意非远程工作区是否存在需要显示动态 loading 的 `Working` 徽标（零分配短路扫描）。
+    /// 侧栏 Active 工作区列表当前是否实际可见（排除折叠、History 视图与紧凑布局非左栏）。
+    pub fn is_workspace_list_visible(&self) -> bool {
+        if self.sidebar_collapsed
+            || self.workspace_history.mode != super::WorkspaceMode::Active
+        {
+            return false;
+        }
+        self.compact_restore.is_none() || self.compact_panel() == Some(CompactPanel::Left)
+    }
+
+    /// 任意非远程工作区是否存在处于 `Working` 状态的徽标（零分配短路扫描）。
     pub fn has_working_workspace_badge(&self) -> bool {
         (0..self.workspaces.len())
             .any(|idx| self.workspace_agent_badge(idx) == Some(WorkspaceAgentBadge::Working))

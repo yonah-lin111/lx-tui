@@ -320,7 +320,7 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                     content_budget
                 };
                 let rendered_name = if name_width > 0 {
-                    text::ellipsize(&label, name_width)
+                    text::ellipsize_width(&label, name_width)
                 } else {
                     String::new()
                 };
