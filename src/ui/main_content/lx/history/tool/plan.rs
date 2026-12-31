@@ -287,10 +287,9 @@ fn compact_nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
             Segment::new(clipped, step_style),
         ]);
     }
-    if let Some(summary) = text::agent::plan_hidden_summary(
-        compact.completed_hidden,
-        compact.more_hidden,
-    ) {
+    if let Some(summary) =
+        text::agent::plan_hidden_summary(compact.completed_hidden, compact.more_hidden)
+    {
         let clipped = text::truncate_to_width(&summary, body_width);
         lines.push(vec![Segment::new(clipped, style::agent_step_detail())]);
     }
@@ -464,9 +463,7 @@ pub(super) fn draw_body(
         return;
     }
     let body_nodes = match call.detail.as_deref() {
-        Some(crate::app::state::ToolDetailView::Plan(view)) => {
-            nodes(view, rect.width, expanded)
-        }
+        Some(crate::app::state::ToolDetailView::Plan(view)) => nodes(view, rect.width, expanded),
         _ => fallback_error_nodes(call).unwrap_or_else(|| {
             vec![Node::text(
                 text::tool_status_label(call.status),

@@ -559,7 +559,10 @@ fn compact_all_completed_collapses_to_hint_and_expands() {
         compact.contains("All 6 steps completed"),
         "全完成必须折叠为提示：{compact}"
     );
-    assert!(!compact.contains("done one"), "紧凑态不铺已完成清单：{compact}");
+    assert!(
+        !compact.contains("done one"),
+        "紧凑态不铺已完成清单：{compact}"
+    );
     let expanded = flat(&call, 60, true);
     assert!(expanded.contains("[x] done one"), "{expanded}");
     assert!(rows(&call, 60, true) > rows(&call, 60, false));
@@ -638,7 +641,8 @@ fn short_incomplete_plan_is_not_expandable_but_completed_is() {
     assert!(!super::super::has_expandable_content(&short, 60));
     let step_rows = rows(&short, 60, false);
     assert!(
-        super::super::card_regions(&short, 60, super::super::Folds::default(), step_rows).is_empty(),
+        super::super::card_regions(&short, 60, super::super::Folds::default(), step_rows)
+            .is_empty(),
         "不可展开时不得登记点击面"
     );
 
