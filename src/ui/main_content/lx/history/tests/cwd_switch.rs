@@ -80,61 +80,86 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
     let drawn = render(&mut grid, area, &lx, 0, &mut pane_cache);
     assert_eq!(drawn, layout(area, &lx, &mut pane_cache).total_rows);
     let text = rows_text(&grid, area).join("\n");
-    let time_label = crate::platform::local_time_label(1_761_300_002_000);
+    assert_eq!(
+        text.matches("◆ Context update").count(),
+        2,
+        "连续两次真实手动 /cd 各自保留一张 Context update 卡:\n{text}"
+    );
     assert!(
-        text.contains(&format!("◆ Working directory · {time_label}")),
+        text.contains(&format!("Directory · User   {exp_a} -> {exp_b}")),
         "{text}"
     );
-    assert!(!text.contains("Working directory x"), "{text}");
-    assert!(!text.contains("cwd: "), "不再重复显示 cwd: 行：{text}");
-    assert!(text.contains(&format!("  ├─ {exp_a} → {exp_c}")), "{text}");
-    assert!(!text.contains(&exp_b), "连续合并只显示首尾单跳：{text}");
-    assert!(text.contains("more line"), "默认折叠保留预览: {text}");
-    assert!(!text.contains("line 5"), "折叠态隐藏超限行: {text}");
+    assert!(
+        text.contains(&format!("Directory · User   {exp_b} -> {exp_c}")),
+        "{text}"
+    );
+    assert!(
+        text.contains("Prompt · 7 lines"),
+        "默认折叠显示 Prompt 行数: {text}"
+    );
+    assert!(!text.contains("Step 1"), "折叠态隐藏注入正文: {text}");
+    assert!(!text.contains("Step 2"), "折叠态隐藏注入正文: {text}");
 
     let header_y = rows_text(&grid, area)
         .iter()
-        .position(|line| line.starts_with("◆ Working directory"))
+        .position(|line| line.starts_with("◆ Context update"))
         .expect("header row") as u16;
     assert_eq!(
         grid.cell(area.x, area.y + header_y).style,
         style::chat_system_event()
     );
-    let dot_x = area.x + "◆ Working directory".chars().count() as u16 + 1;
-    assert_eq!(grid.cell(dot_x, area.y + header_y).style, style::muted());
     assert_eq!(
         grid.cell(area.x + 2, area.y + header_y + 1).style,
         style::chat_notice_connector()
     );
-    let trans_row = rows_text(&grid, area)[usize::from(header_y + 1)].clone();
-    let arrow_x = area.x
-        + trans_row
-            .chars()
-            .position(|ch| ch == '→')
-            .expect("arrow col") as u16;
-    assert_eq!(
-        grid.cell(arrow_x, area.y + header_y + 1).style,
-        style::chat_system_event(),
-        "◆ Working directory 切换箭头 → 使用柔化系统青蓝"
+    // 标题行与摘要行均不响应点击（仅 Prompt 标签行可点）。
+    assert!(
+        super::super::super::card_target_at(
+            area,
+            &lx,
+            area.x + 4,
+            area.y + header_y,
+            &mut pane_cache
+        )
+        .is_none(),
+        "标题行不得响应点击"
     );
-    assert_eq!(
-        grid.cell(area.x + 5, area.y + header_y + 1).style,
-        style::muted(),
-        "路径本身保持 muted"
+    assert!(
+        super::super::super::card_target_at(
+            area,
+            &lx,
+            area.x + 6,
+            area.y + header_y + 1,
+            &mut pane_cache
+        )
+        .is_none(),
+        "Directory 摘要行不得响应点击"
     );
 
-    let hit_y = (area.y..area.bottom())
-        .find(|y| {
+    // 点击第二张卡的 `Prompt · 7 lines` 标签（C06：独立展开，不影响第一张）。
+    let prompt_rows: Vec<u16> = (area.y..area.bottom())
+        .filter(|y| {
             (area.x..area.right())
                 .map(|x| grid.cell(x, *y).ch)
                 .collect::<String>()
-                .contains("Step 2")
+                .contains("Prompt · 7 lines")
         })
-        .expect("prompt preview row");
-    let hit = super::super::super::card_target_at(area, &lx, area.x + 6, hit_y, &mut pane_cache);
+        .collect();
+    assert_eq!(prompt_rows.len(), 2, "两张卡各有独立 Prompt 行");
+    let second_prompt_y = prompt_rows[1];
+    let hit = super::super::super::card_target_at(
+        area,
+        &lx,
+        area.x + 6,
+        second_prompt_y,
+        &mut pane_cache,
+    );
     assert!(
-        matches!(hit, Some(crate::app::state::CardTarget::CwdSwitch { .. })),
-        "点击面应命中工作目录切换提示: {hit:?}"
+        matches!(
+            hit,
+            Some(crate::app::state::CardTarget::CwdSwitch { ref switch_id }) if switch_id == "csw-2"
+        ),
+        "点击第二张卡 Prompt 应命中 csw-2: {hit:?}"
     );
 
     let mut state = crate::app::state::AppState::demo();
@@ -153,18 +178,45 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
     ));
 
     let expanded_lx = &state.pane_anywhere(pane).expect("pane").lx;
-    let mut grid2 = Grid::new(area);
-    let drawn2 = render(&mut grid2, area, expanded_lx, 0, &mut pane_cache);
+    assert!(
+        !expanded_lx.cwd_switch.is_expanded("csw-1"),
+        "第一张保持折叠"
+    );
+    assert!(expanded_lx.cwd_switch.is_expanded("csw-2"), "第二张展开");
+    let area_tall = Rect::new(0, 0, 100, 26);
+    let mut grid2 = Grid::new(area_tall);
+    let drawn2 = render(&mut grid2, area_tall, expanded_lx, 0, &mut pane_cache);
     assert_eq!(
         drawn2,
-        layout(area, expanded_lx, &mut pane_cache).total_rows
+        layout(area_tall, expanded_lx, &mut pane_cache).total_rows
     );
-    let expanded = rows_text(&grid2, area).join("\n");
+    let expanded = rows_text(&grid2, area_tall).join("\n");
     assert!(
-        expanded.contains("line 5"),
-        "展开后显示完整提示词: {expanded}"
+        expanded.contains("Step 2") && expanded.contains("line 5"),
+        "展开第二张后显示完整提示词: {expanded}"
     );
-    assert!(!expanded.contains("more line"), "{expanded}");
+    assert!(!expanded.contains("Step 1"), "第一张正文仍折叠: {expanded}");
+
+    // 展开正文行本身不可点击（C12）。
+    let body_y = (area_tall.y..area_tall.bottom())
+        .find(|y| {
+            (area_tall.x..area_tall.right())
+                .map(|x| grid2.cell(x, *y).ch)
+                .collect::<String>()
+                .contains("Step 2")
+        })
+        .expect("expanded body row");
+    assert!(
+        super::super::super::card_target_at(
+            area_tall,
+            expanded_lx,
+            area_tall.x + 8,
+            body_y,
+            &mut pane_cache
+        )
+        .is_none(),
+        "展开正文行不得响应点击"
+    );
 
     assert!(crate::app::update::toggle_lx_card(
         &mut state,
@@ -209,19 +261,31 @@ fn tool_source_cwd_switches_are_skipped_and_split_user_coalescing() {
     assert_eq!(drawn, layout(area, &mixed, &mut pane_cache).total_rows);
     let text = rows_text(&grid, area).join("\n");
     assert_eq!(
-        text.matches("◆ Working directory").count(),
+        text.matches("◆ Context update").count(),
         2,
-        "中间夹有 Tool 切换时必须拆为两条独立系统卡: {text}"
+        "中间夹有 Tool 切换时必须拆为两条独立 Context update 卡: {text}"
     );
-    assert!(
-        !text.contains("Working directory x"),
-        "不得跨 Tool 合并: {text}"
-    );
-    assert!(text.contains("  ├─ /ws/a → /ws/b"), "{text}");
-    assert!(text.contains("  ├─ /ws/c → /ws/d"), "{text}");
+    assert!(text.contains("Directory · User   /ws/a -> /ws/b"), "{text}");
+    assert!(text.contains("Directory · User   /ws/c -> /ws/d"), "{text}");
     assert!(
         !text.contains("Tool secret"),
         "Tool 记录正文不得泄露到系统卡: {text}"
+    );
+
+    // 仅有空提示 User 记录（如仅对齐 `@` 根）不触发历史存在性、不渲染空卡。
+    let mut only_empty_user = Lx::new();
+    only_empty_user.cwd_switch.set_switches(vec![cwd_notice(
+        1,
+        "/ws/a",
+        "/ws/a",
+        CwdSwitchSource::User,
+        "",
+    )]);
+    assert!(!has_history(&only_empty_user));
+    assert!(!only_empty_user.has_history_content());
+    assert_eq!(
+        layout(Rect::new(0, 0, 80, 10), &only_empty_user, &mut cache()).total_rows,
+        0
     );
 }
 
@@ -247,36 +311,38 @@ fn merged_cwd_switch_collapses_when_non_first_item_was_pre_expanded() {
     ]);
     assert!(lx.cwd_switch.toggle("csw-2"));
 
-    let area = Rect::new(0, 0, 80, 20);
+    let area = Rect::new(0, 0, 80, 24);
     let mut pane_cache = cache();
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let expanded_text = rows_text(&grid, area).join("\n");
-    assert!(expanded_text.contains("Working directory"));
-    assert!(!expanded_text.contains("Working directory x"));
+    assert_eq!(expanded_text.matches("◆ Context update").count(), 2);
     assert!(expanded_text.contains("line 5"), "{expanded_text}");
 
-    let hit_y = (area.y..area.bottom())
-        .find(|y| {
+    let prompt_rows: Vec<u16> = (area.y..area.bottom())
+        .filter(|y| {
             (area.x..area.right())
                 .map(|x| grid.cell(x, *y).ch)
                 .collect::<String>()
-                .contains("Step 2")
+                .contains("Prompt · 7 lines")
         })
-        .expect("expanded prompt row");
-    let hit = super::super::super::card_target_at(area, &lx, area.x + 6, hit_y, &mut pane_cache)
-        .expect("hit cwd switch card");
+        .collect();
+    assert_eq!(prompt_rows.len(), 2);
+    let hit =
+        super::super::super::card_target_at(area, &lx, area.x + 6, prompt_rows[1], &mut pane_cache)
+            .expect("hit second cwd switch card");
     let crate::app::state::CardTarget::CwdSwitch { switch_id } = hit else {
         panic!("expected CwdSwitch card target, got {hit:?}");
     };
+    assert_eq!(switch_id, "csw-2");
     assert!(lx.cwd_switch.toggle(&switch_id));
 
     let mut grid_collapsed = Grid::new(area);
     render(&mut grid_collapsed, area, &lx, 0, &mut pane_cache);
     let collapsed_text = rows_text(&grid_collapsed, area).join("\n");
-    assert!(collapsed_text.contains("more line"), "{collapsed_text}");
     assert!(!collapsed_text.contains("line 5"), "{collapsed_text}");
 
+    // 独立切换：折叠 csw-1 不会误关已展开的 csw-2。
     let mut state = crate::app::state::AppState::demo();
     let pane = state.active_tab().layout.focus();
     if let Some(target) = state.pane_mut_anywhere(pane) {
@@ -288,9 +354,10 @@ fn merged_cwd_switch_collapses_when_non_first_item_was_pre_expanded() {
         &mut state, pane, "csw-1"
     ));
     let target = state.pane_anywhere(pane).expect("pane");
+    assert!(!target.lx.cwd_switch.is_expanded("csw-1"));
     assert!(
-        target.lx.cwd_switch.expanded.is_empty(),
-        "合并区间点击折叠应清空同组所有已展开 ID"
+        target.lx.cwd_switch.is_expanded("csw-2"),
+        "手动 /cd 独立折叠，收起 csw-1 不得影响 csw-2"
     );
 }
 
@@ -362,6 +429,6 @@ fn session_move_renders_distinct_title_and_does_not_coalesce_with_user_cd() {
     let drawn = render(&mut grid, area, &lx, 0, &mut pane_cache);
     assert!(drawn > 0);
     let text = rows_text(&grid, area).join("\n");
-    assert!(text.contains("Working directory"));
-    assert!(text.contains("Session moved"));
+    assert!(text.contains("Context update"), "{text}");
+    assert!(text.contains("Session moved"), "{text}");
 }

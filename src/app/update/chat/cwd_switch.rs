@@ -195,6 +195,10 @@ fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
     else {
         return Vec::new();
     };
+    // 手动 `/cd`（`User`）逐条独立展示与折叠，不与相邻手动切换合并。
+    if target_source == CwdSwitchSource::User {
+        return vec![switch_id.to_string()];
+    }
     let same_source: Vec<(usize, &CwdSwitchNoticeView)> = lx
         .cwd_switch
         .switches

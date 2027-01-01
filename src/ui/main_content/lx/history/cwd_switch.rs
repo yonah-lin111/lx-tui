@@ -43,8 +43,35 @@ fn injected_prompt(slice: &[CwdSwitchNoticeView]) -> &str {
         .unwrap_or("")
 }
 
-/// 卡片（折叠 / 展开同一构造器）。
+/// 卡片（折叠 / 展开同一构造器）：
+/// - `/move` 保持独立 `Session moved` 系统卡；
+/// - 手动 `/cd`（`User`）采用统一 `Context update` 卡片（`Directory · User` + 可点击 `Prompt`）。
 pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -> SystemCard {
+    if let Some(last) = slice.last()
+        && last.source == crate::db::chat::CwdSwitchSource::User
+    {
+        let from = last.abbreviated_from();
+        let to = last.abbreviated_to();
+        let raw_prompt = last.injected_prompt.trim();
+        let wrapped = if raw_prompt.is_empty() {
+            None
+        } else if raw_prompt.starts_with("<system-update>") {
+            Some(raw_prompt.to_string())
+        } else {
+            Some(crate::chat::agent::wrap_system_update(raw_prompt))
+        };
+        let changes = [super::system_event::ChangeLine {
+            label: text::CONTEXT_UPDATE_DIR_USER,
+            from: (!from.trim().is_empty()).then_some(from.as_str()),
+            to: to.as_str(),
+        }];
+        return super::system_event::context_update_card(
+            width,
+            &changes,
+            wrapped.as_deref(),
+            expanded,
+        );
+    }
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let mut header = vec![Segment::new(
         format!("{mark}{}", title_for(slice)),

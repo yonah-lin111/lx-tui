@@ -72,8 +72,96 @@ fn injected_prompt(slice: &[ModelSwitchNoticeView]) -> &str {
         .unwrap_or("")
 }
 
-/// 卡片（折叠 / 展开同一构造器）。
+/// 从 `from_label` 剥离尾部 ` (variant)` 后缀，提取纯模型展示名（供 `Context update` 的 `Model` 摘要行使用）。
+fn base_model_label(label: Option<&str>, fallback_model: Option<&str>) -> Option<String> {
+    if let Some(raw) = label.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some((head, tail)) = raw.rsplit_once(" (")
+            && tail.ends_with(')')
+            && !head.trim().is_empty()
+        {
+            return Some(head.trim().to_string());
+        }
+        return Some(raw.to_string());
+    }
+    fallback_model
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// 卡片（折叠 / 展开同一构造器）：
+/// - 带用户锚点（`after_user_sequence.is_some()`）的新记录统一采用 `Context update` 卡片；
+/// - 无锚点的旧独立记录维持原 `Model switched` 卡片与合并规则。
 pub(super) fn build(slice: &[ModelSwitchNoticeView], width: u16, expanded: bool) -> SystemCard {
+    if slice.len() == 1 && slice[0].after_user_sequence.is_some() {
+        let notice = &slice[0];
+        let model_changed = !notice.is_variant_only();
+        let variant_changed = notice.from_variant != notice.to_variant;
+
+        let mut from_model_text =
+            base_model_label(notice.from_label.as_deref(), notice.from_model.as_deref());
+        let mut to_model_text = notice.to_label.clone();
+        // 展示名相同但 provider 不同时补 provider 消歧（design §4.1）。
+        if model_changed
+            && from_model_text.as_deref() == Some(to_model_text.as_str())
+            && notice.from_provider.as_deref() != Some(notice.to_provider.as_str())
+        {
+            if let (Some(prev), Some(fp)) = (&from_model_text, notice.from_provider.as_deref()) {
+                from_model_text = Some(format!("{prev} ({fp})"));
+            }
+            to_model_text = format!("{to_model_text} ({})", notice.to_provider);
+        }
+
+        let from_reasoning = notice
+            .from_variant
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(text::CONTEXT_UPDATE_DEFAULT_REASONING);
+        let to_reasoning = notice
+            .to_variant
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(text::CONTEXT_UPDATE_DEFAULT_REASONING);
+
+        let mut changes: Vec<super::system_event::ChangeLine<'_>> = Vec::new();
+        if model_changed {
+            changes.push(super::system_event::ChangeLine {
+                label: text::CONTEXT_UPDATE_MODEL,
+                from: from_model_text.as_deref(),
+                to: to_model_text.as_str(),
+            });
+        }
+        if variant_changed {
+            changes.push(super::system_event::ChangeLine {
+                label: text::CONTEXT_UPDATE_REASONING,
+                from: Some(from_reasoning),
+                to: to_reasoning,
+            });
+        }
+        if changes.is_empty() {
+            changes.push(super::system_event::ChangeLine {
+                label: text::CONTEXT_UPDATE_MODEL,
+                from: from_model_text.as_deref(),
+                to: to_model_text.as_str(),
+            });
+        }
+
+        let raw_prompt = notice.injected_prompt.trim();
+        let wrapped = if raw_prompt.is_empty() {
+            None
+        } else if raw_prompt.starts_with("<system-update>") {
+            Some(raw_prompt.to_string())
+        } else {
+            Some(crate::chat::agent::wrap_system_update(raw_prompt))
+        };
+        return super::system_event::context_update_card(
+            width,
+            &changes,
+            wrapped.as_deref(),
+            expanded,
+        );
+    }
+
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let mut header = vec![Segment::new(
         format!("{mark}{}", title(slice.len())),

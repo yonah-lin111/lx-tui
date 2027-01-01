@@ -106,12 +106,17 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         while message < source.messages.len() && is_legacy_report_row(source.messages, message) {
             message += 1;
         }
-        // Tool 来源目录切换由工具调用卡片自己渲染，系统卡片仅消费 User（`/cd`）与 Move（`/move`）。
+        // Tool 来源目录切换由工具调用卡片自己渲染；仅对齐 `@` 根的空提示 User 记录不渲染独立卡。
         while cwd_idx < source.cwd_switches.len()
             && !matches!(
                 source.cwd_switches[cwd_idx].source,
-                crate::db::chat::CwdSwitchSource::User | crate::db::chat::CwdSwitchSource::Move
+                crate::db::chat::CwdSwitchSource::Move
             )
+            && !(source.cwd_switches[cwd_idx].source == crate::db::chat::CwdSwitchSource::User
+                && !source.cwd_switches[cwd_idx]
+                    .injected_prompt
+                    .trim()
+                    .is_empty())
         {
             cwd_idx += 1;
         }
@@ -322,38 +327,40 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             });
             continue;
         }
-        // 连续同来源手动工作目录切换合并为一条 `xN`：仅合并索引紧邻且同来源的 `User` 或 `Move` 条目，
-        // 遇到跨来源（`/cd` vs `/move`）、`Tool` 切换或其它时间线条目立即停止，避免标题或区间混杂。
+        // 手动 `/cd`（`User`）逐条独立展示为 `Context update`，不合并相邻手动切换；
+        // `/move` 保持原有独立合并规则。
         if next_cwd == Some(smallest) {
             let first = cwd_idx;
             let first_source = source.cwd_switches[first].source;
             let mut last = cwd_idx;
             cwd_idx += 1;
             let mut count = 1;
-            while cwd_idx < source.cwd_switches.len() {
-                let item = &source.cwd_switches[cwd_idx];
-                if item.source != first_source || last + 1 != cwd_idx {
-                    break;
+            if first_source == crate::db::chat::CwdSwitchSource::Move {
+                while cwd_idx < source.cwd_switches.len() {
+                    let item = &source.cwd_switches[cwd_idx];
+                    if item.source != first_source || last + 1 != cwd_idx {
+                        break;
+                    }
+                    let next = item.sequence;
+                    let blocked = [
+                        next_message,
+                        next_notice,
+                        next_standalone_inj,
+                        next_checkpoint,
+                        next_switch,
+                        next_perm,
+                        next_hook,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|sequence| sequence <= next);
+                    if blocked {
+                        break;
+                    }
+                    last = cwd_idx;
+                    cwd_idx += 1;
+                    count += 1;
                 }
-                let next = item.sequence;
-                let blocked = [
-                    next_message,
-                    next_notice,
-                    next_standalone_inj,
-                    next_checkpoint,
-                    next_switch,
-                    next_perm,
-                    next_hook,
-                ]
-                .into_iter()
-                .flatten()
-                .any(|sequence| sequence <= next);
-                if blocked {
-                    break;
-                }
-                last = cwd_idx;
-                cwd_idx += 1;
-                count += 1;
             }
             out.push(TimelineEntry::CwdSwitch { first, last, count });
             continue;

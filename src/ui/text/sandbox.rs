@@ -37,6 +37,27 @@ pub const LX_CD_PANEL_CUSTOM_HINT: &str = "No match · press Enter to use the ty
 pub const LX_CD_PANEL_EMPTY: &str = "No directories available";
 pub const LX_CD_EMPTY_MESSAGES: &str = "Send a message before using /cd.";
 
+/// 统一上下文更新卡片（`Context update`）标题、字段标签与可点击 `Prompt` 入口文案。
+pub const CONTEXT_UPDATE_TITLE: &str = "Context update";
+pub const CONTEXT_UPDATE_DIR_USER: &str = "Directory · User";
+pub const CONTEXT_UPDATE_DIR_AGENT: &str = "Directory · Agent";
+pub const CONTEXT_UPDATE_MODEL: &str = "Model";
+pub const CONTEXT_UPDATE_REASONING: &str = "Reasoning";
+pub const CONTEXT_UPDATE_DEFAULT_REASONING: &str = "Default";
+pub const CONTEXT_UPDATE_PROMPT_LABEL: &str = "Prompt";
+
+/// `Context update` 末节点可点击首行文案：宽屏 `Prompt · N lines`（单行 `1 line`），窄屏退为 `Prompt`。
+pub fn context_update_prompt_header(lines: usize, narrow: bool) -> String {
+    if narrow {
+        return CONTEXT_UPDATE_PROMPT_LABEL.to_string();
+    }
+    if lines == 1 {
+        format!("{CONTEXT_UPDATE_PROMPT_LABEL} · 1 line")
+    } else {
+        format!("{CONTEXT_UPDATE_PROMPT_LABEL} · {lines} lines")
+    }
+}
+
 /// `/permission` 命令描述。
 pub const LX_PERMISSION_COMMAND_DESC: &str = "Switch the sandbox mode for this session";
 /// `/permission` 命令面板标题。
