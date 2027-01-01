@@ -847,8 +847,9 @@ fn persist_queued_session_writes_before_build(
                 workspace,
                 session_id: sid,
                 model,
-                commit,
+                commit: _,
             } => {
+                // D6/D7：选择持久化旁路只保存模型选择，绝不绕过真人提交直接写模型切换记录。
                 if let Err(err) = db.set_chat_session_model(&workspace, &sid, &model) {
                     tracing::warn!(%err, session = %sid, "persist model before build failed");
                     crate::app::update::show_lx_toast(
@@ -857,22 +858,6 @@ fn persist_queued_session_writes_before_build(
                         crate::app::toast::Toast::new(
                             crate::app::toast::ToastKind::Warning,
                             "Failed to save model change; staying in Plan mode",
-                            Some(pane),
-                            std::time::Instant::now(),
-                        ),
-                    );
-                    return false;
-                }
-                if let Some(commit) = commit
-                    && let Err(err) = db.record_model_switch(&workspace, &commit)
-                {
-                    tracing::warn!(%err, session = %sid, "record model switch before build failed");
-                    crate::app::update::show_lx_toast(
-                        state,
-                        pane,
-                        crate::app::toast::Toast::new(
-                            crate::app::toast::ToastKind::Warning,
-                            "Failed to record model switch; staying in Plan mode",
                             Some(pane),
                             std::time::Instant::now(),
                         ),

@@ -171,23 +171,22 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         ),
     );
     let instructions = load_instructions(workspace, &startup_cwd);
-    if let Some(session_id) = existing_session {
-        record_model_switch_if_changed(
-            db,
-            workspace,
-            &effective_cwd,
-            session_id,
-            model,
-            &messages,
-            instructions.is_some(),
-        )?;
-    }
-    let model_switches = match existing_session {
-        Some(session_id) => db
-            .model_switches(workspace, session_id)
-            .map_err(|error| format!("database error: {error}"))?,
-        None => Vec::new(),
+    let user_root = crate::config::user_data_root().ok();
+    let instruction_sources = super::load_instructions(
+        user_root.as_deref(),
+        Some(workspace),
+        Some(&effective_cwd),
+        true,
+    )
+    .source_labels();
+    let to_identity = super::ModelIdentity {
+        display_name: model.display_name.clone(),
+        provider_id: model.provider.clone(),
+        model_id: model.model.clone(),
+        variant: model.variant.clone(),
+        supports_image_input: model.supports_image_input,
     };
+    let empty_names = std::collections::HashMap::new();
     let permission_switches = match existing_session {
         Some(session_id) => db
             .permission_switches(workspace, session_id)
@@ -226,14 +225,25 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     };
 
     let committed = db
-        .begin_turn_with_attachments(
+        .begin_turn_with_context(
             workspace,
             existing_session,
             &prepared.raw_text,
             &prepared.attachments,
             &model.snapshot(),
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: Some(&startup_cwd),
+                to_identity: Some(&to_identity),
+                instruction_sources: &instruction_sources,
+                model_display_names: &empty_names,
+            },
         )
         .map_err(|error| format!("failed to start turn: {error}"))?;
+    let model_switches = db
+        .model_switches(workspace, &committed.session_id)
+        .map_err(|error| format!("database error: {error}"))?;
 
     let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
         &crate::platform::EnvironmentFacts::capture(),

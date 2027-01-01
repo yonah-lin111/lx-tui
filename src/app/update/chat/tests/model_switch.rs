@@ -74,18 +74,52 @@ fn active_session_model_switch_records_notice_and_toggles_card() {
         },
     );
 
-    let switch_id = {
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert_eq!(lx.model_switch.switches.len(), 1);
-        let sw = &lx.model_switch.switches[0];
-        assert_eq!(sw.sequence, 2);
-        assert_eq!(sw.to_provider, "q");
-        assert_eq!(sw.to_model, "n");
-        assert!(sw.injected_prompt.contains("# Your Model"));
-        sw.id.clone()
-    };
+    // D6/D7：仅选择模型时更新会话选择并派发 SetChatSessionModel(commit: None)，绝不立即插卡。
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "q");
+    assert_eq!(lx.chat.selection.as_ref().expect("sel").model, "n");
+    assert_eq!(
+        lx.chat.selection.as_ref().expect("sel").variant.as_deref(),
+        Some("max")
+    );
+    assert!(
+        lx.model_switch.switches.is_empty(),
+        "仅选模型在用户再次发送前不得生成更新卡"
+    );
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SetChatSessionModel { commit: None, .. })),
+        "应只持久化选择而不生成即时切换记录"
+    );
 
-    // 点击卡片展开/折叠
+    // 模拟下一次真人开轮原子提交返回锚定记录后，卡片可独立展开/折叠。
+    let sw = crate::db::chat::ModelSwitchRecord {
+        id: "msw-anchored-1".into(),
+        sequence: 4,
+        after_user_sequence: Some(2),
+        from_provider: Some("p".into()),
+        from_model: Some("m".into()),
+        from_variant: None,
+        to_provider: "q".into(),
+        to_model: "n".into(),
+        to_variant: Some("max".into()),
+        from_label: Some("M".into()),
+        to_label: "Model N".into(),
+        updated_sources: vec!["core/model".into()],
+        injected_prompt: "# Your Model".into(),
+        created_at_ms: 100,
+    };
+    let switch_id = sw.id.clone();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .model_switch
+        .switches
+        .push(crate::app::state::ModelSwitchNoticeView::from_record(&sw));
+
     assert!(toggle_lx_card(
         &mut state,
         pane,
@@ -307,20 +341,17 @@ fn streaming_model_switch_defers_coalesces_and_flushes_at_turn_end() {
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
     assert!(lx.pending_model_switch().is_none());
     assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "r");
-    assert_eq!(lx.model_switch.switches.len(), 1, "轮末只生成一条单跳卡片");
-    let sw = &lx.model_switch.switches[0];
-    assert_eq!(sw.from_provider.as_deref(), Some("p"));
-    assert_eq!(sw.to_provider, "r");
-    assert_eq!(sw.to_model, "z");
+    assert_eq!(lx.chat.selection.as_ref().expect("sel").model, "z");
     assert!(
-        state.effects.iter().any(|e| matches!(
-            e,
-            Effect::SetChatSessionModel {
-                commit: Some(_),
-                ..
-            }
-        )),
-        "轮末必须发 SetChatSessionModel 持久化"
+        lx.model_switch.switches.is_empty(),
+        "D7：轮末 flush 仅更新选择，开轮前不得生成模型更新卡"
+    );
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SetChatSessionModel { commit: None, .. })),
+        "轮末必须发 SetChatSessionModel(commit: None) 持久化选择"
     );
 }
 
@@ -465,7 +496,7 @@ fn streaming_esc_recalls_steer_first_then_pending_model_switch_and_interrupted_t
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
     assert!(lx.pending_model_switch().is_none());
     assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "q");
-    assert_eq!(lx.model_switch.switches.len(), 1);
+    assert!(lx.model_switch.switches.is_empty());
 }
 
 #[test]
@@ -556,10 +587,10 @@ fn pending_model_switch_flushes_on_turn_failed() {
             .is_some()
     );
 
-    // begin_turn 失败回 Idle 时应一并提交待生效切换。
+    // begin_turn 失败回 Idle 时应一并提交待生效选择，但仍不生成注入卡（M08）。
     assert!(on_turn_failed(&mut state, pane, gen2));
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
     assert!(lx.pending_model_switch().is_none());
     assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "q");
-    assert_eq!(lx.model_switch.switches.len(), 1);
+    assert!(lx.model_switch.switches.is_empty());
 }

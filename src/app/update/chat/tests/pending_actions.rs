@@ -366,7 +366,10 @@ fn fifo_flush_pauses_at_shell_preserves_user_draft_and_resumes_after_shell_termi
     {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
         assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "q");
-        assert_eq!(lx.model_switch.switches.len(), 1);
+        assert!(
+            lx.model_switch.switches.is_empty(),
+            "D7：轮末 Model flush 仅更新选择，不提前生成注入卡"
+        );
         assert_eq!(lx.input, "keep my draft", "轮末启动 Shell 不得覆盖用户草稿");
         assert_eq!(lx.sandbox_mode, None, "排在 Shell 后的 Permission 尚未执行");
         assert_eq!(lx.pending_actions.len(), 3);
