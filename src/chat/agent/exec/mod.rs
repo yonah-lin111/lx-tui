@@ -296,6 +296,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         skill_blocks: &skill_blocks,
         runtime_summary: runtime_summary.as_deref(),
         supports_image_input: model.supports_image_input,
+        current_user_sequence: Some(committed.user_sequence),
     });
     // 冻结本轮增量上下文：exec resume 续轮时按同一份字节回放。
     if let Err(error) = db.set_user_message_turn_context(

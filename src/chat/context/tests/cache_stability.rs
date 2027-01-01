@@ -36,6 +36,7 @@ fn assembly_with(
         skill_blocks: &[],
         runtime_summary,
         supports_image_input: true,
+        current_user_sequence: None,
     })
 }
 
@@ -149,6 +150,7 @@ fn tool_replay_does_not_duplicate_image_omitted_note() {
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: false,
+        current_user_sequence: None,
     });
     let tool_content = result
         .request
@@ -480,6 +482,7 @@ fn parallel_tool_batch_replay_matches_in_turn_order_and_splits_consecutive_tool_
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
 
     let tags: Vec<String> = asm
@@ -596,6 +599,7 @@ fn replay_keeps_intra_step_serial_calls_in_same_batch() {
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
     let tags: Vec<String> = asm
         .request

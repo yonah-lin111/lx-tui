@@ -167,6 +167,7 @@ fn backfill_restores_context_cleared_at_ms_even_when_provider_metadata_present()
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: false,
+        current_user_sequence: None,
     });
     for call_id in ["call-1", "call-2"] {
         let item = assembled

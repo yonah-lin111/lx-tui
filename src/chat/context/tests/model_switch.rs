@@ -57,6 +57,7 @@ fn model_switch_injects_system_update_in_sequence_order_before_draft() {
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
 
@@ -137,6 +138,7 @@ fn trimmed_history_retains_latest_prior_model_switch_and_accounts_for_system_pro
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
 
@@ -199,6 +201,7 @@ fn compact_checkpoint_filters_earlier_model_switches() {
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
 
@@ -242,6 +245,7 @@ fn permission_switches_interleave_with_model_switches_in_sequence_order() {
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
     assert_eq!(
@@ -312,6 +316,7 @@ fn narrow_budget_with_empty_kept_retains_only_latest_switches() {
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
 
@@ -358,6 +363,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         hook_contexts: &[],
         skill_blocks: &skill_blocks,
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
     assert_eq!(
@@ -386,6 +392,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         hook_contexts: &[],
         skill_blocks: &skill_blocks,
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
     assert!(
@@ -429,6 +436,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
     assert_eq!(
@@ -492,6 +500,7 @@ fn cwd_switches_interleave_with_model_and_permission_switches_and_skip_empty() {
         cwd_switches: &cwd_switches,
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
         hook_contexts: &[],
     });
@@ -547,6 +556,7 @@ fn trimmed_history_retains_latest_prior_and_narrow_cwd_switch_and_counts_tokens(
         cwd_switches: &cwd_switches,
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
         hook_contexts: &[],
     });
@@ -579,6 +589,7 @@ fn trimmed_history_retains_latest_prior_and_narrow_cwd_switch_and_counts_tokens(
         cwd_switches: &narrow_cwd,
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
         hook_contexts: &[],
     });
@@ -635,6 +646,7 @@ fn tool_source_cwd_switches_are_never_replayed_as_system_updates() {
         cwd_switches: &cwd_switches,
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
         hook_contexts: &[],
     });
@@ -668,6 +680,7 @@ fn tool_source_cwd_switches_are_never_replayed_as_system_updates() {
         cwd_switches: &cwd_switches,
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
         hook_contexts: &[],
     });
@@ -783,5 +796,178 @@ fn same_model_replays_reasoning_and_signatures_while_cross_model_drops_them() {
             ModelItem::AssistantReasoning { text, .. } if text == "orphan tail thought"
         )),
         "interrupted trailing orphan reasoning must be dropped"
+    );
+}
+
+#[test]
+fn anchored_model_switch_inserts_after_real_user_before_skills_and_replays_identically() {
+    let mut sw = switch_record(45, "DeepSeek V4.1 Flash", "Model switched A -> B");
+    sw.after_user_sequence = Some(43);
+
+    let history = vec![
+        message("u0", 0, 0, "user", "complete", "turn 1 question"),
+        message("a0", 1, 0, "assistant", "complete", "turn 1 answer"),
+    ];
+    let skill_blocks = vec!["<skill>extra skill</skill>".to_string()];
+
+    // 1. 当轮发送（user=43，物理更新=45，锚点=43）：位于真实 user 之后、skill_blocks 之前。
+    let first = assemble(&AssemblyInput {
+        messages: &history,
+        draft: "Fix the parser.",
+        draft_attachments: &[],
+        model: &model(),
+        context_limit: None,
+        output_limit: None,
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[sw.clone()],
+        permission_switches: &[],
+        cwd_switches: &[],
+        hook_contexts: &[],
+        skill_blocks: &skill_blocks,
+        supports_image_input: true,
+        current_user_sequence: Some(43),
+        runtime_summary: None,
+    });
+    let user_pos = first
+        .request
+        .items
+        .iter()
+        .position(|item| matches!(item, ModelItem::UserText(t) if t == "Fix the parser."))
+        .expect("real user item");
+    let update_pos = first
+        .request
+        .items
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                ModelItem::UserText(t) if t == "<system-update>\nModel switched A -> B\n</system-update>"
+            )
+        })
+        .expect("anchored update item");
+    let skill_pos = first
+        .request
+        .items
+        .iter()
+        .position(
+            |item| matches!(item, ModelItem::UserText(t) if t == "<skill>extra skill</skill>"),
+        )
+        .expect("skill item");
+    assert_eq!(update_pos, user_pos + 1, "锚定更新必须紧随真实用户消息");
+    assert_eq!(skill_pos, update_pos + 1, "skill 块位于锚定更新之后");
+    assert!(first.synthetic_user_indices.contains(&update_pos));
+    assert!(!first.synthetic_user_indices.contains(&user_pos));
+    assert!(
+        first
+            .request
+            .turns
+            .iter()
+            .all(|t| !t.text.contains("Model switched")),
+        "纯文本 turns 视图只保留真人内容"
+    );
+
+    // 2. 下一轮回放（user=43, assistant=44 已成为历史，新草稿 user=46）：
+    //    锚定更新仍在 user 43 后、assistant 44 前，字节完全一致，且不漂移到 user 46 前（M09/M14）。
+    let history2 = vec![
+        message("u0", 0, 0, "user", "complete", "turn 1 question"),
+        message("a0", 1, 0, "assistant", "complete", "turn 1 answer"),
+        message("u43", 43, 1, "user", "complete", "Fix the parser."),
+        message("a44", 44, 1, "assistant", "complete", "Fixed it."),
+    ];
+    let second = assemble(&AssemblyInput {
+        messages: &history2,
+        draft: "Run the test.",
+        draft_attachments: &[],
+        model: &model(),
+        context_limit: None,
+        output_limit: None,
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[sw.clone()],
+        permission_switches: &[],
+        cwd_switches: &[],
+        hook_contexts: &[],
+        skill_blocks: &[],
+        supports_image_input: true,
+        current_user_sequence: Some(46),
+        runtime_summary: None,
+    });
+    let u43_pos = second
+        .request
+        .items
+        .iter()
+        .position(|item| matches!(item, ModelItem::UserText(t) if t == "Fix the parser."))
+        .expect("u43");
+    let upd2_pos = second
+        .request
+        .items
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                ModelItem::UserText(t) if t == "<system-update>\nModel switched A -> B\n</system-update>"
+            )
+        })
+        .expect("replayed update");
+    let a44_pos = second
+        .request
+        .items
+        .iter()
+        .position(|item| matches!(item, ModelItem::AssistantText(t) if t == "Fixed it."))
+        .expect("a44");
+    assert_eq!(upd2_pos, u43_pos + 1);
+    assert_eq!(a44_pos, upd2_pos + 1);
+    assert_eq!(
+        second.request.items[upd2_pos], first.request.items[update_pos],
+        "当轮与下一轮回放字节必须完全一致"
+    );
+    assert!(second.groups()[1].max_pre_update_sequence.is_none());
+
+    // 3. checkpoint 覆盖至 44 时，物理 45（锚点 43）已随宿主被覆盖，不得在压缩后再补一次（M14）。
+    let compact = crate::chat::context::CompactContext {
+        end_sequence: 44,
+        summary: "Summary up to 44".into(),
+        model_label: "Model B".into(),
+    };
+    let after_compact = assemble(&AssemblyInput {
+        messages: &history2,
+        draft: "After compact",
+        draft_attachments: &[],
+        model: &model(),
+        context_limit: None,
+        output_limit: None,
+        variant_params: None,
+        compact: Some(&compact),
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[sw],
+        permission_switches: &[],
+        cwd_switches: &[],
+        hook_contexts: &[],
+        skill_blocks: &[],
+        supports_image_input: true,
+        current_user_sequence: Some(46),
+        runtime_summary: None,
+    });
+    assert!(
+        !after_compact.request.items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(t) if t.contains("Model switched A -> B")
+        )),
+        "checkpoint 覆盖 44 后不得再重放锚定到 43 的物理 45 记录"
     );
 }

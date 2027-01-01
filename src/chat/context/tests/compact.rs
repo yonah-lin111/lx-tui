@@ -40,6 +40,7 @@ fn assemble_with(
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     })
 }
@@ -230,6 +231,7 @@ fn plan_completed_prefix_computes_exact_dual_cutpoints_and_keeps_trailing_shell_
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
     assert!(assembly.has_compact_prompt);
     assert!(assembly.synthetic_user_indices.contains(&0));
@@ -405,6 +407,7 @@ fn plan_completed_prefix_rejects_negative_cases() {
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
     assert!(asm_omitted.omitted_turns > 0);
     assert!(

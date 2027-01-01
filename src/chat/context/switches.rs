@@ -57,6 +57,29 @@ fn escape_xml(raw: &str) -> String {
     out
 }
 
+/// 构建 `after_user_sequence -> &ModelSwitchRecord` 只读索引（仅包含非空注入文本的新锚定记录）。
+pub(super) fn anchored_model_switch_map(
+    model_switches: &[ModelSwitchRecord],
+) -> std::collections::HashMap<i64, &ModelSwitchRecord> {
+    let mut map = std::collections::HashMap::new();
+    for sw in model_switches {
+        if let Some(anchor) = sw.after_user_sequence
+            && !sw.injected_prompt.trim().is_empty()
+        {
+            map.insert(anchor, sw);
+        }
+    }
+    map
+}
+
+/// 估算单条锚定模型更新包裹后的 token 占用（与真实注入共用同一 `wrap_system_update`）。
+pub(super) fn anchored_update_tokens(record: Option<&ModelSwitchRecord>) -> u64 {
+    let Some(sw) = record.filter(|s| !s.injected_prompt.trim().is_empty()) else {
+        return 0;
+    };
+    super::estimate_tokens(&crate::chat::agent::wrap_system_update(&sw.injected_prompt)) as u64
+}
+
 /// 估算保留的 `<system-update>` 与 `<hook-context>` 包裹文本占用的 token 数。
 pub(super) fn retained_update_tokens(updates: &[SystemUpdateRef<'_>]) -> u64 {
     updates
@@ -82,10 +105,13 @@ pub(super) fn collect_retained_updates<'a>(
 ) -> Vec<SystemUpdateRef<'a>> {
     let mut updates = Vec::new();
     if omitted_turns > 0 {
-        if let Some(prior) = model_switches
-            .iter()
-            .rfind(|sw| sw.sequence > start_after && sw.sequence < min_sequence)
-        {
+        // 仅旧独立模型切换（`after_user_sequence.is_none()`）参与裁剪后的前置兜底；
+        // 新锚定记录从属于宿主用户轮，宿主被裁则一并丢弃，绝不漂移到下一轮前。
+        if let Some(prior) = model_switches.iter().rfind(|sw| {
+            sw.after_user_sequence.is_none()
+                && sw.sequence > start_after
+                && sw.sequence < min_sequence
+        }) {
             updates.push(SystemUpdateRef {
                 sequence: prior.sequence,
                 injected_prompt: &prior.injected_prompt,
@@ -119,7 +145,7 @@ pub(super) fn collect_retained_updates<'a>(
     }
     for sw in model_switches
         .iter()
-        .filter(|sw| sw.sequence > min_sequence)
+        .filter(|sw| sw.after_user_sequence.is_none() && sw.sequence > min_sequence)
     {
         updates.push(SystemUpdateRef {
             sequence: sw.sequence,

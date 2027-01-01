@@ -224,6 +224,7 @@ fn move_session_across_workspaces_updates_session_children_and_records_move_swit
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: false,
+        current_user_sequence: None,
     });
     assert!(
         assembled.request.items.iter().any(|item| match item {

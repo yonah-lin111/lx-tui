@@ -312,6 +312,20 @@ pub(super) fn start_stream(
             .or_else(|| workspace_root.clone());
         let (skills, skill_omitted) =
             skills::catalog_prompt(persistence, config_root.as_deref(), false);
+        let current_user_sequence = pane
+            .lx
+            .chat
+            .messages
+            .iter()
+            .find(|m| m.id == assistant_id)
+            .and_then(|asst| {
+                pane.lx
+                    .chat
+                    .messages
+                    .iter()
+                    .find(|m| m.role == "user" && m.turn_index == asst.turn_index)
+                    .map(|m| m.sequence)
+            });
         let (draft_text, draft_attachments) =
             timeline::latest_user_draft_and_attachments(&pane.lx.chat.messages);
         // 合成汇报轮的草稿是注入的报告文本，不是用户输入：跳过 `@` 引用块提取。
@@ -566,6 +580,7 @@ pub(super) fn start_stream(
             skill_blocks: &skill_blocks,
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
+            current_user_sequence,
         });
         let mut tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;

@@ -389,6 +389,7 @@ fn report_message_and_turn_replay_in_one_turn() {
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
     let text = format!("{:?}", assembly.request.items);

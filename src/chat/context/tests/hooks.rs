@@ -41,6 +41,7 @@ fn hook_contexts_inject_in_sequence_order_with_xml_escaping() {
         hook_contexts: &hook_contexts,
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
 
@@ -106,6 +107,7 @@ fn hook_contexts_deduct_from_budget_and_respect_compact_checkpoint() {
         hook_contexts: &hook_contexts,
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
     assert_eq!(assembly.omitted_turns, 1, "Hook 上下文体积计入预算扣除");
@@ -135,6 +137,7 @@ fn hook_contexts_deduct_from_budget_and_respect_compact_checkpoint() {
         hook_contexts: &hook_contexts,
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
     let text = format!("{:?}", after_compact.request.items);

@@ -95,6 +95,8 @@ pub struct AssemblyInput<'a> {
     pub runtime_summary: Option<&'a str>,
     /// 当前模型是否支持图片输入；false 时工具图片降级为文本占位。
     pub supports_image_input: bool,
+    /// 当前草稿已落库的用户消息序号（用于精确匹配本轮锚定模型更新；预览/压缩/无草稿调用传 `None`）。
+    pub current_user_sequence: Option<i64>,
 }
 
 /// 装配用的 compact 摘要（从持久化检查点投影而来）。
@@ -392,6 +394,21 @@ const ENVELOPE_RESERVE_TOKENS: u64 = 256;
 /// - 按 `turn_index` 分组；纳入 user 为 `complete` 且 assistant 为非 `streaming` 终态的轮次。
 /// - 估算超过 `context - output_reserve - envelope_reserve` 时停止纳入更老轮。
 /// - 单条当前消息超限时 `draft_exceeds` 为真（调用方报错，不截断）。
+/// 将锚定到指定用户消息的模型更新紧跟真实用户内容之后写入 `items`，同步登记 `synthetic_user_indices`。
+fn push_after_user_model_update(
+    items: &mut Vec<ModelItem>,
+    synthetic_user_indices: &mut std::collections::BTreeSet<usize>,
+    record: Option<&crate::db::chat::ModelSwitchRecord>,
+) {
+    let Some(sw) = record.filter(|s| !s.injected_prompt.trim().is_empty()) else {
+        return;
+    };
+    synthetic_user_indices.insert(items.len());
+    items.push(ModelItem::UserText(crate::chat::agent::wrap_system_update(
+        &sw.injected_prompt,
+    )));
+}
+
 pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     // compact 生效时只回放检查点之后的消息：更早的原文已由摘要表达。
     let start_after = input
@@ -411,6 +428,19 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     strip_old_tool_images(&mut planned);
     if !input.supports_image_input {
         strip_all_tool_images(&mut planned);
+    }
+    let anchored_switches = switches::anchored_model_switch_map(input.model_switches);
+    let current_anchored_switch = input
+        .current_user_sequence
+        .and_then(|seq| anchored_switches.get(&seq).copied());
+    let current_anchored_tokens = switches::anchored_update_tokens(current_anchored_switch);
+    for turn in &mut planned {
+        if !turn.is_user_shell {
+            let extra = switches::anchored_update_tokens(
+                anchored_switches.get(&turn.user_sequence).copied(),
+            );
+            turn.tokens = turn.tokens.saturating_add(extra);
+        }
     }
     let draft_image_tokens = {
         let mut unique_sources = std::collections::HashSet::new();
@@ -439,6 +469,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         turn_env::estimate_turn_context_reserve(input.environment, input.runtime_summary);
     let current_turn_tokens = draft_tokens
         .saturating_add(skill_block_tokens)
+        .saturating_add(current_anchored_tokens)
         .saturating_add(turn_context_reserve_tokens);
     // 系统前缀保持静态：环境/运行时走当前轮 `<turn_context>`，compact 摘要进 `items` 首项。
     let system_prompt =
@@ -611,6 +642,13 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
                 images: Vec::new(),
             });
         }
+        if !turn.is_user_shell {
+            push_after_user_model_update(
+                &mut items,
+                &mut synthetic_user_indices,
+                anchored_switches.get(&turn.user_sequence).copied(),
+            );
+        }
         items.extend(turn.items.iter().cloned());
         groups.push(ContextGroup {
             turn_start,
@@ -643,6 +681,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     let draft_exceeds = budget.is_some_and(|budget| {
         draft_tokens
             .saturating_add(skill_block_tokens)
+            .saturating_add(current_anchored_tokens)
             .saturating_add(actual_turn_context_tokens)
             > budget
     });
@@ -678,6 +717,11 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
             images: Vec::new(),
         });
     }
+    push_after_user_model_update(
+        &mut items,
+        &mut synthetic_user_indices,
+        current_anchored_switch,
+    );
     for block in input.skill_blocks {
         synthetic_user_indices.insert(items.len());
         items.push(ModelItem::UserText(block.clone()));
