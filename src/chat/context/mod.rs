@@ -389,11 +389,6 @@ const CHARS_PER_TOKEN: usize = 4;
 /// 请求封装开销预留（消息结构、role 标记等）。
 const ENVELOPE_RESERVE_TOKENS: u64 = 256;
 
-/// 装配上下文。
-///
-/// - 按 `turn_index` 分组；纳入 user 为 `complete` 且 assistant 为非 `streaming` 终态的轮次。
-/// - 估算超过 `context - output_reserve - envelope_reserve` 时停止纳入更老轮。
-/// - 单条当前消息超限时 `draft_exceeds` 为真（调用方报错，不截断）。
 /// 将锚定到指定用户消息的模型更新紧跟真实用户内容之后写入 `items`，同步登记 `synthetic_user_indices`。
 fn push_after_user_model_update(
     items: &mut Vec<ModelItem>,
@@ -409,6 +404,11 @@ fn push_after_user_model_update(
     )));
 }
 
+/// 装配上下文。
+///
+/// - 按 `turn_index` 分组；纳入 user 为 `complete` 且 assistant 为非 `streaming` 终态的轮次。
+/// - 估算超过 `context - output_reserve - envelope_reserve` 时停止纳入更老轮。
+/// - 单条当前消息超限时 `draft_exceeds` 为真（调用方报错，不截断）。
 pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     // compact 生效时只回放检查点之后的消息：更早的原文已由摘要表达。
     let start_after = input

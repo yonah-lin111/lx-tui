@@ -332,7 +332,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 assistant_sequence,
                 model_label,
             );
-            merge_model_switch_projection(target, model_switch.as_ref());
+            merge_model_switch_projection(target, model_switch.as_deref());
             // 拉一次权威快照补齐在 `session_id` 绑定前到达的早期增量（仅当从 Committing 迁移时）。
             if was_committing {
                 state.effects.push(Effect::RequestDaemonSessionSnapshot {
@@ -615,7 +615,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         assistant_sequence,
                         model_label.clone(),
                     );
-                    merge_model_switch_projection(target, model_switch.as_ref());
+                    merge_model_switch_projection(target, model_switch.as_deref());
                     target.lx.chat.request = RequestState::Streaming {
                         key: RequestKey {
                             pane,

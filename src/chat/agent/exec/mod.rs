@@ -13,7 +13,7 @@ use crate::chat::agent_loop::{ModelContext, TurnOutcome};
 use crate::chat::events::RequestPurpose;
 use crate::chat::{DraftImageAttachment, ModelImage, ModelItem, context};
 use crate::db::Database;
-use crate::db::chat::{ModelSnapshot, ModelSwitchCommit};
+use crate::db::chat::ModelSnapshot;
 
 pub mod cli;
 mod cwd_switch;
@@ -655,73 +655,6 @@ fn last_assistant_model(
                 })
             })
     }))
-}
-
-/// 恢复会话时模型发生变化则写入切换时间线（先于新 user 消息落库）。
-#[allow(clippy::too_many_arguments)]
-fn record_model_switch_if_changed(
-    db: &Database,
-    workspace: &Path,
-    cwd: &Path,
-    session_id: &str,
-    model: &ExecModelTarget,
-    messages: &[crate::db::chat::ChatMessage],
-    has_instructions: bool,
-) -> Result<(), String> {
-    let Some(from) = messages
-        .iter()
-        .rev()
-        .find(|message| message.role == "assistant")
-        .and_then(previous_snapshot)
-    else {
-        return Ok(());
-    };
-    let to = model.snapshot();
-    if from == to {
-        return Ok(());
-    }
-    let from_label = snapshot_label(&from);
-    let identity = model_identity(model);
-    let updated_sources =
-        crate::chat::agent::compute_updated_sources(Some(&from), &to, has_instructions);
-    let injected_prompt = crate::chat::agent::render_model_switch_update(
-        Some(&from_label),
-        &identity,
-        &updated_sources,
-        &[],
-    );
-    db.record_model_switch(
-        workspace,
-        &ModelSwitchCommit {
-            session_id: session_id.to_string(),
-            model: to,
-            from_label: Some(from_label),
-            to_label: identity.label_with_variant(),
-            updated_sources,
-            injected_prompt,
-            cwd: Some(cwd.to_path_buf()),
-            to_identity: identity,
-        },
-    )
-    .map_err(|error| format!("database error: {error}"))?;
-    Ok(())
-}
-
-fn previous_snapshot(message: &crate::db::chat::ChatMessage) -> Option<ModelSnapshot> {
-    Some(ModelSnapshot {
-        provider: message.model_provider.clone()?,
-        model: message.model_id.clone()?,
-        variant: message.variant.clone(),
-    })
-}
-
-/// 历史模型没有展示名：用 `provider/model (variant)` 作为稳定标签。
-fn snapshot_label(snapshot: &ModelSnapshot) -> String {
-    let base = format!("{}/{}", snapshot.provider, snapshot.model);
-    match snapshot.variant.as_deref().filter(|v| !v.is_empty()) {
-        Some(variant) => format!("{base} ({variant})"),
-        None => base,
-    }
 }
 
 fn model_identity(model: &ExecModelTarget) -> crate::chat::agent::ModelIdentity {

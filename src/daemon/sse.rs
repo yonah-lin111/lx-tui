@@ -47,7 +47,7 @@ pub enum DaemonClientEvent {
         title: String,
         record_history: bool,
         turn_context: Option<String>,
-        model_switch: Option<crate::db::chat::ModelSwitchRecord>,
+        model_switch: Option<Box<crate::db::chat::ModelSwitchRecord>>,
     },
     /// 客户端向 Daemon 提交新轮次失败（回退 `Committing` 保留草稿并弹窗格内错误提示）。
     TurnSubmitFailed {

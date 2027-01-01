@@ -398,7 +398,7 @@ fn cd_panel_exact_query_selects_exact_entry_without_breaking_group_order_and_ref
  {
     let startup = Path::new("/work/app");
     let ext = PathBuf::from("/tmp/app");
-    let mut panel = CdPanel::build(Some(startup), None, &[ext.clone()], &[], None);
+    let mut panel = CdPanel::build(Some(startup), None, std::slice::from_ref(&ext), &[], None);
 
     // 精确输入外部路径：列表仍保持 Project 在前、External 在后，但默认选中精确命中的 External 项。
     panel.set_query("/tmp/app");

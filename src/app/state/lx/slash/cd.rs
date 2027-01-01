@@ -235,7 +235,7 @@ impl CdPanel {
             && snap.is_git_repo
         {
             let mut discovered: Vec<&CdWorktreeItem> = snap.other_worktrees.iter().collect();
-            discovered.sort_by(|a, b| abbreviate_home(&a.path).cmp(&abbreviate_home(&b.path)));
+            discovered.sort_by_key(|a| abbreviate_home(&a.path));
             for wt in discovered {
                 push_candidate(&wt.path, false);
             }

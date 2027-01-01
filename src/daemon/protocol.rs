@@ -452,7 +452,7 @@ pub enum DaemonEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_context: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        model_switch: Option<crate::db::chat::ModelSwitchRecord>,
+        model_switch: Option<Box<crate::db::chat::ModelSwitchRecord>>,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,

@@ -431,7 +431,7 @@ impl SessionCoordinator {
                 user_attachments: user_attachments.clone(),
                 subagent_report_json,
                 turn_context: turn_context.clone(),
-                model_switch: model_switch.clone(),
+                model_switch: model_switch.clone().map(Box::new),
                 assistant_message_id: assistant_message_id.clone(),
                 assistant_sequence,
                 model,

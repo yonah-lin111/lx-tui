@@ -116,17 +116,14 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             message += 1;
         }
         // Tool 来源目录切换由工具调用卡片自己渲染；仅对齐 `@` 根的空提示 User 记录不渲染独立卡。
-        while cwd_idx < source.cwd_switches.len()
-            && !matches!(
-                source.cwd_switches[cwd_idx].source,
-                crate::db::chat::CwdSwitchSource::Move
-            )
-            && !(source.cwd_switches[cwd_idx].source == crate::db::chat::CwdSwitchSource::User
-                && !source.cwd_switches[cwd_idx]
-                    .injected_prompt
-                    .trim()
-                    .is_empty())
-        {
+        while cwd_idx < source.cwd_switches.len() {
+            let sw = &source.cwd_switches[cwd_idx];
+            let visible = sw.source == crate::db::chat::CwdSwitchSource::Move
+                || (sw.source == crate::db::chat::CwdSwitchSource::User
+                    && !sw.injected_prompt.trim().is_empty());
+            if visible {
+                break;
+            }
             cwd_idx += 1;
         }
         while hook_idx < hook_events.len()

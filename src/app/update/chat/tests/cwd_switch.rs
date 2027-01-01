@@ -649,24 +649,25 @@ fn toggle_cwd_switch_merges_contiguous_user_switches_only() {
     }
     assert!(set_cwd_switches(&mut state, pane, &switches));
 
-    // 点击 csw-u2 会展开连续用户组 [csw-u1, csw-u2] 的首条 csw-u1，不影响 seq 3 之后的 csw-u3。
+    // D4 / §4.1：手动 `/cd`（User）逐条独立展示与折叠，点击 csw-u2 只展开 csw-u2，不影响 csw-u1 与 csw-u3。
     assert!(toggle_cwd_switch(&mut state, pane, "csw-u2"));
     let sw = &state.pane_anywhere(pane).expect("pane").lx.cwd_switch;
-    assert!(sw.is_expanded("csw-u1"));
+    assert!(sw.is_expanded("csw-u2"));
+    assert!(!sw.is_expanded("csw-u1"));
     assert!(!sw.is_expanded("csw-u3"));
 
-    // Tool 来源切换不产生用户系统事件卡，toggle_cwd_switch 返回 false。
+    // Tool 来源切换不产生外层用户系统事件卡，toggle_cwd_switch 返回 false。
     assert!(!toggle_cwd_switch(&mut state, pane, "csw-t1"));
 
-    // 再次点击收起整组。
-    assert!(toggle_cwd_switch(&mut state, pane, "csw-u1"));
+    // 再次点击 csw-u2 收起自身。
+    assert!(toggle_cwd_switch(&mut state, pane, "csw-u2"));
     assert!(
         !state
             .pane_anywhere(pane)
             .expect("pane")
             .lx
             .cwd_switch
-            .is_expanded("csw-u1")
+            .is_expanded("csw-u2")
     );
 }
 
