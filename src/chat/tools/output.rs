@@ -16,6 +16,24 @@ mod subagent;
 
 use subagent::format_subagent;
 
+/// 显式 `change_directory` 工具返回给模型的唯一目录反馈文本（与结构化展示片段同源）。
+pub fn format_change_directory_for_model(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    changed: bool,
+) -> String {
+    if changed {
+        format!(
+            "Changed working directory from {} to {}. Relative paths and workspace-write permissions now apply to {}; the previous directory is no longer writable unless you switch back.",
+            from.display(),
+            to.display(),
+            to.display()
+        )
+    } else {
+        format!("Working directory is already {}.", to.display())
+    }
+}
+
 /// 把结构化结果转成给模型的唯一文本表示。
 ///
 /// 所有截断都显式呈现（`truncated` / `next_offset` / 行截断标记），不静默省略。
@@ -121,18 +139,7 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
         }
         ToolExecutionResult::ChangeDirectory {
             from, to, changed, ..
-        } => {
-            if *changed {
-                format!(
-                    "Changed working directory from {} to {}. Relative paths and workspace-write permissions now apply to {}; the previous directory is no longer writable unless you switch back.",
-                    from.display(),
-                    to.display(),
-                    to.display()
-                )
-            } else {
-                format!("Working directory is already {}.", to.display())
-            }
-        }
+        } => format_change_directory_for_model(from, to, *changed),
         ToolExecutionResult::WorkMode { summary, .. } => summary.clone(),
         ToolExecutionResult::InspectCommand(res) => {
             super::inspect_command::format_inspect_for_model(res)

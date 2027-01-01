@@ -71,7 +71,7 @@ pub use mutation::{
     MutationError, MutationOperation, MutationRecorder, MutationRecorderFactory, MutationTicket,
     ObservedMutation, ObservedPath, PathMutation, PreparedMutation,
 };
-pub use output::{format_for_model, to_result_json, to_summary};
+pub use output::{format_change_directory_for_model, format_for_model, to_result_json, to_summary};
 pub use plan_args::build_plan_result;
 pub(crate) use process_args::is_banned_prefix;
 pub use process_args::{

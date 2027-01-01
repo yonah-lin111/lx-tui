@@ -78,6 +78,7 @@ fn completed_change_directory_is_one_line_when_collapsed_and_expands_tree() {
             to: to_path,
             changed: true,
             reason: Some("fix backend".into()),
+            context_update_text: None,
         }),
         None,
     );
@@ -127,6 +128,7 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
             to: "/tmp/work".into(),
             changed: false,
             reason: None,
+            context_update_text: None,
         }),
         None,
     );
@@ -145,6 +147,7 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
             to: "/tmp/work".into(),
             changed: false,
             reason: Some("stay here".into()),
+            context_update_text: None,
         }),
         None,
     );
@@ -166,6 +169,7 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
             to: "/tmp/next".into(),
             changed: true,
             reason: None,
+            context_update_text: None,
         }),
         None,
     );
@@ -260,6 +264,7 @@ fn cwd_rows_and_draw_agree_across_narrow_and_wide_widths() {
             to: "/ws/very/long/repository/subpath/target".into(),
             changed: true,
             reason: Some("inspect and patch nested workspace files with long reason text".into()),
+            context_update_text: None,
         }),
         None,
     );
@@ -291,6 +296,7 @@ fn change_directory_never_collapses_into_summary_or_groups() {
             to: "/ws/b".into(),
             changed: true,
             reason: None,
+            context_update_text: None,
         }),
         None,
     );
@@ -303,6 +309,7 @@ fn change_directory_never_collapses_into_summary_or_groups() {
             to: "/ws/c".into(),
             changed: true,
             reason: None,
+            context_update_text: None,
         }),
         None,
     );

@@ -293,6 +293,7 @@ pub(crate) fn cancel_pending(
 }
 
 /// FinishTool：真实结果原子落库 → 状态终态 + 摘要 → 回执。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_tool(
     state: &mut AppState,
     streams: &mut ChatStreams,
@@ -301,6 +302,7 @@ pub(crate) fn finish_tool(
     ticket: &ToolCallTicket,
     outcome: ToolOutcome,
     model_output: Option<String>,
+    auto_cwd_update: Option<crate::chat::agent_loop::AutoCwdUpdate>,
     reply: oneshot::Sender<Result<(), HostError>>,
 ) -> bool {
     if streams.subagents.contains_key(&key.session) {
@@ -319,7 +321,12 @@ pub(crate) fn finish_tool(
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     };
-    let result = db_result_of(&outcome, model_output);
+    let result = db_result_of_with_context(
+        &ticket.call_id,
+        &outcome,
+        model_output,
+        auto_cwd_update.as_ref(),
+    );
     // 文件详情与实时摘要都来自这份**即将落库**的 JSON（若落库前的序列化失败则为 None）。
     let settled_result_json = result.result_json.clone();
     let settled_model_output = result.model_output.clone();
@@ -580,6 +587,7 @@ pub(crate) fn detail_of(
                             .map(str::trim)
                             .filter(|text| !text.is_empty())
                             .map(str::to_string),
+                        context_update_text: None,
                     },
                 ))
             }),
@@ -617,6 +625,62 @@ pub(crate) fn detail_of(
 }
 
 /// 工具执行结局 → DB 结算记录（取消不带结果体，失败与成功都带规范化 JSON）。
+/// 在 `db_result_of` 基础上补充可信的目录上下文展示片段（design §4.2 / §4.3）：
+/// - 显式 `change_directory`（非 `auto-cd:`）且 `changed=true`：写入 `context_update_text`；
+/// - 父写工具确认保留自动切目录说明：写入 `auto_cwd_update: { synthetic_call_id, text }`，
+///   保留所有既有工具结果字段（如 `diff` / `error` / `changes`）。
+pub(crate) fn db_result_of_with_context(
+    call_id: &str,
+    outcome: &ToolOutcome,
+    model_output: Option<String>,
+    auto_cwd_update: Option<&crate::chat::agent_loop::AutoCwdUpdate>,
+) -> ToolCallResult {
+    let mut base = db_result_of(outcome, model_output);
+    let mut explicit_cwd_text: Option<String> = None;
+    if let ToolOutcome::Executed(ToolExecutionResult::ChangeDirectory {
+        from,
+        to,
+        changed: true,
+        ..
+    }) = outcome
+        && crate::chat::tools::cwd::auto_switch_parent_call_id(call_id).is_none()
+    {
+        explicit_cwd_text = Some(crate::chat::tools::format_change_directory_for_model(
+            from, to, true,
+        ));
+    }
+    if explicit_cwd_text.is_none() && auto_cwd_update.is_none() {
+        return base;
+    }
+    let mut value: serde_json::Value = base
+        .result_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .filter(|v: &serde_json::Value| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(map) = value.as_object_mut() {
+        if let Some(text) = explicit_cwd_text {
+            map.insert(
+                "context_update_text".to_string(),
+                serde_json::Value::String(text),
+            );
+        }
+        if let Some(update) = auto_cwd_update {
+            map.insert(
+                "auto_cwd_update".to_string(),
+                serde_json::json!({
+                    "synthetic_call_id": update.synthetic_call_id,
+                    "text": update.text,
+                }),
+            );
+        }
+    }
+    if let Ok(serialized) = serde_json::to_string(&value) {
+        base.result_json = Some(serialized);
+    }
+    base
+}
+
 pub(crate) fn db_result_of(outcome: &ToolOutcome, model_output: Option<String>) -> ToolCallResult {
     match outcome {
         ToolOutcome::Cancelled => ToolCallResult {

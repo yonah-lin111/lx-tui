@@ -54,6 +54,8 @@ pub enum AgentHostEvent {
         outcome: ToolOutcome,
         /// 同轮模型可见文本（已截断）；与历史回放共用同一份字节。
         model_output: Option<String>,
+        /// 父写工具确认保留的自动切目录说明片段（供 `auto-cd:` 卡片二阶段补齐 Prompt）。
+        auto_cwd_update: Option<crate::chat::agent_loop::AutoCwdUpdate>,
         reply: oneshot::Sender<Result<(), HostError>>,
     },
     /// 沙箱审批（显式提权 / on-failure 重试）；回执丢失等价于取消。
@@ -299,12 +301,14 @@ impl AgentHost for EventHost {
                 ticket,
                 outcome,
                 model_output,
+                auto_cwd_update,
                 reply,
             } => AgentHostEvent::FinishTool {
                 key: self.key.clone(),
                 ticket,
                 outcome,
                 model_output,
+                auto_cwd_update,
                 reply,
             },
             AgentHostRequest::ApproveSandbox {
@@ -484,6 +488,7 @@ pub fn handle_agent_host_event(
                 ticket,
                 outcome,
                 model_output,
+                auto_cwd_update: _,
                 reply,
             } => super::btw::finish_tool(
                 state,
@@ -507,6 +512,7 @@ pub fn handle_agent_host_event(
             ticket,
             outcome,
             model_output,
+            auto_cwd_update,
             reply,
         } => super::finish_tool(
             state,
@@ -516,6 +522,7 @@ pub fn handle_agent_host_event(
             &ticket,
             outcome,
             model_output,
+            auto_cwd_update,
             reply,
         ),
         AgentHostEvent::Mutation(event) => {

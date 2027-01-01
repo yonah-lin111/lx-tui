@@ -33,6 +33,7 @@ pub(crate) mod subagent;
 mod timeline;
 pub mod title;
 mod tool_calls;
+pub(crate) use tool_calls::db_result_of_with_context;
 pub mod usage;
 pub mod user_shell;
 pub mod web;

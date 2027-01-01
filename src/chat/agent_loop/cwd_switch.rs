@@ -56,6 +56,12 @@ pub(super) enum PreWriteSwitchOutcome {
     Proceed,
     /// 已自动切换工作目录并重定位 `call.arguments_json`，附带切换前后的路径用于结果尾注。
     Switched { from: PathBuf, to: PathBuf },
+    /// 已成功切换目录，但随后父写工具参数重定位失败：仍携带切换信息把目录说明随父错误返回给模型（design §4.3）。
+    RejectAfterSwitch {
+        result: ToolExecutionResult,
+        from: PathBuf,
+        to: PathBuf,
+    },
     /// 跨多工作区或宿主拒绝切换，直接返回工具失败（绝不写盘）。
     Reject(ToolExecutionResult),
     /// 等待审批/切换期间取消，上层按 `Cancelled` 结算并中断本轮。
@@ -298,8 +304,8 @@ where
             let Some(relocated) =
                 relocate_write_or_edit_arguments(&call.name, &call.arguments_json, &old_cwd, &to)
             else {
-                return PreWriteSwitchOutcome::Reject(
-                    ToolFailure::new(
+                return PreWriteSwitchOutcome::RejectAfterSwitch {
+                    result: ToolFailure::new(
                         ToolErrorCode::PatchInvalid,
                         format!(
                             "failed to relocate relative paths for `{}` after switching working directory from \"{}\" to \"{}\"",
@@ -309,7 +315,9 @@ where
                         ),
                     )
                     .into_result(Vec::new()),
-                );
+                    from,
+                    to,
+                };
             };
             call.arguments_json = relocated;
             PreWriteSwitchOutcome::Switched { from, to }
@@ -581,6 +589,13 @@ where
             );
         }
         PreWriteSwitchOutcome::Reject(rejected) => return (rejected, None, None),
+        PreWriteSwitchOutcome::RejectAfterSwitch { result, from, to } => {
+            return (
+                result,
+                Some(auto_switch_model_note(&from, &to, &call.name)),
+                Some((from, to)),
+            );
+        }
         PreWriteSwitchOutcome::Proceed => (None, None),
         PreWriteSwitchOutcome::Switched { from, to } => (
             Some(auto_switch_model_note(&from, &to, &call.name)),

@@ -575,34 +575,53 @@ impl super::Builder<'_> {
         block.start = self.rows;
         let block_start = self.rows;
         if let AssistantStepView::Tool { call, .. } = step {
-            // 链接行必须**先于**整卡折叠面登记：命中取第一条重叠区域，整卡面
-            // 覆盖链接行会把打开 Agents 的点击永久吞掉。
-            for (offset, agent_id) in tool::agent_links(call, self.width) {
-                self.snapshot.cards.push(CardRegion {
-                    kind: CardKind::AgentLink { agent_id },
-                    card_start: block_start.saturating_add(offset),
-                    card_rows: 1,
-                    card_cols: CardCols::Full,
-                    clickable: true,
-                });
+            if let BlockPaint::SystemEvent { card } = block.paint.as_ref() {
+                if let Some(span) = card.click_span() {
+                    let expanded = source.chat.detail_is_expanded(&message.id, &call.call_id);
+                    self.snapshot.cards.push(CardRegion {
+                        kind: CardKind::Tool {
+                            message_id: message.id.clone(),
+                            call_id: call.call_id.clone(),
+                            section: crate::app::state::CardSection::Body,
+                            expanded,
+                        },
+                        card_start: block_start.saturating_add(span.offset),
+                        card_rows: span.rows,
+                        card_cols: CardCols::Text(span.cols),
+                        clickable: true,
+                    });
+                }
+            } else {
+                // 链接行必须**先于**整卡折叠面登记：命中取第一条重叠区域，整卡面
+                // 覆盖链接行会把打开 Agents 的点击永久吞掉。
+                for (offset, agent_id) in tool::agent_links(call, self.width) {
+                    self.snapshot.cards.push(CardRegion {
+                        kind: CardKind::AgentLink { agent_id },
+                        card_start: block_start.saturating_add(offset),
+                        card_rows: 1,
+                        card_cols: CardCols::Full,
+                        clickable: true,
+                    });
+                }
+                for (offset, agent_id) in
+                    tool::external_agent_links_with_group(call, self.width, false)
+                {
+                    self.snapshot.cards.push(CardRegion {
+                        kind: CardKind::ExternalAgentLink { agent_id },
+                        card_start: block_start.saturating_add(offset),
+                        card_rows: 1,
+                        card_cols: CardCols::Full,
+                        clickable: true,
+                    });
+                }
+                self.tool_cards(
+                    message,
+                    call,
+                    block.paint.card_spans(),
+                    block.rows,
+                    block_start,
+                );
             }
-            for (offset, agent_id) in tool::external_agent_links_with_group(call, self.width, false)
-            {
-                self.snapshot.cards.push(CardRegion {
-                    kind: CardKind::ExternalAgentLink { agent_id },
-                    card_start: block_start.saturating_add(offset),
-                    card_rows: 1,
-                    card_cols: CardCols::Full,
-                    clickable: true,
-                });
-            }
-            self.tool_cards(
-                message,
-                call,
-                block.paint.card_spans(),
-                block.rows,
-                block_start,
-            );
         }
         if let AssistantStepView::Part { part, .. } = step
             && part.kind == crate::chat::events::PartKind::Reasoning

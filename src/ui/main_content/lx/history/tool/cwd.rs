@@ -17,15 +17,76 @@ use std::path::Path;
 
 use ratatui::layout::Rect;
 
-use crate::app::state::{ToolCallView, ToolDetailView, ToolStatus};
+use crate::app::state::{
+    AssistantStepView, ChatMessageView, ToolCallView, ToolDetailView, ToolStatus,
+};
 use crate::ui::{style, text};
 
+use super::super::system_event::{ChangeLine, SystemCard, context_update_card};
 use super::super::{Grid, visible_row};
 use super::tree::{self, Node, Section};
 use super::{
     MAX_FALLBACK_PARSE_BYTES, Segment, TEXT_SAMPLE_CHARS, file_summary, header_with_verb,
     put_segments, single_line, title_rows,
 };
+
+/// 判断一条 `change_directory` 工具步骤是否应原位替换为统一 `Context update` 卡片（D4 / design §4.2-4.3）：
+/// - 仅当 `status == Completed` 且 `changed == true`；
+/// - 显式切换需具备可信的 `context_update_text`（旧缺损记录保留原工具摘要，绝不捏造）；
+/// - 写前自动切换（`auto-cd:`）确认真实移动后即可原位展示摘要，待父工具保存反馈后再补同卡 `Prompt`。
+pub(in crate::ui::main_content::lx::history) fn is_context_update_card(
+    call: &ToolCallView,
+) -> bool {
+    crate::app::state::lx::chat::is_context_update_cwd_call(call)
+}
+
+/// 取得该 Agent 目录切换卡片确认已送达模型的可展开提示词片段：
+/// - 显式切换：取 `CwdToolDetailView.context_update_text`；
+/// - 写前自动切换：仅在同 assistant 消息内找到携带匹配 `synthetic_call_id` 的父工具 `auto_cwd_update` 时返回。
+pub(in crate::ui::main_content::lx::history) fn resolve_context_update_prompt(
+    message: &ChatMessageView,
+    call: &ToolCallView,
+) -> Option<String> {
+    if crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id).is_some() {
+        for step in &message.steps {
+            if let AssistantStepView::Tool { call: sibling, .. } = step
+                && sibling.call_id != call.call_id
+                && let Some((syn_id, text)) =
+                    crate::app::state::lx::chat::tool_view::parse_auto_cwd_update(
+                        sibling.result_json.as_deref(),
+                    )
+                && syn_id == call.call_id
+            {
+                return Some(text);
+            }
+        }
+        return None;
+    }
+    match call.detail.as_deref() {
+        Some(ToolDetailView::Cwd(view)) => view.context_update_text.clone(),
+        _ => None,
+    }
+}
+
+/// 构建 Agent 成功切目录的原位 `Context update` 卡片（`Directory · Agent`）。
+pub(in crate::ui::main_content::lx::history) fn build_context_update_card(
+    message: &ChatMessageView,
+    call: &ToolCallView,
+    width: u16,
+    expanded: bool,
+) -> SystemCard {
+    let (from, to) = match call.detail.as_deref() {
+        Some(ToolDetailView::Cwd(view)) => (abbreviate_str(&view.from), abbreviate_str(&view.to)),
+        _ => (String::new(), target_fallback(call).unwrap_or_default()),
+    };
+    let prompt = resolve_context_update_prompt(message, call);
+    let changes = [ChangeLine {
+        label: text::CONTEXT_UPDATE_DIR_AGENT,
+        from: (!from.trim().is_empty()).then_some(from.as_str()),
+        to: to.as_str(),
+    }];
+    context_update_card(width, &changes, prompt.as_deref(), expanded)
+}
 
 fn abbreviate_str(raw: &str) -> String {
     let cleaned = single_line(raw, TEXT_SAMPLE_CHARS);

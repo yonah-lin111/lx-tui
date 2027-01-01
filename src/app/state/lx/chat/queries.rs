@@ -31,6 +31,24 @@ pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
     )
 }
 
+/// 判断一条 `change_directory` 工具步骤是否应原位替换为统一 `Context update` 卡片（D4 / design §4.2-4.3）：
+/// - 仅当 `status == Completed` 且 `changed == true`；
+/// - 显式切换需具备可信的 `context_update_text`（旧缺损记录保留原工具摘要）；
+/// - 写前自动切换（`auto-cd:`）确认真实移动后即可原位展示摘要，待父工具保存反馈后再补同卡 `Prompt`。
+pub fn is_context_update_cwd_call(call: &ToolCallView) -> bool {
+    if call.name != "change_directory" || call.status != super::ToolStatus::Completed {
+        return false;
+    }
+    let Some(super::ToolDetailView::Cwd(view)) = call.detail.as_deref() else {
+        return false;
+    };
+    if !view.changed {
+        return false;
+    }
+    view.context_update_text.is_some()
+        || crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id).is_some()
+}
+
 /// 提取工具折叠摘要组的稳定锚点键：优先非空 `call_id`，缺失时回退时间线 `pos:<position>`。
 pub fn summary_anchor_key(call: &ToolCallView) -> String {
     if !call.call_id.is_empty() {
@@ -86,6 +104,7 @@ fn is_absorbable_inline_hook(message: &ChatMessageView, step: &AssistantStepView
 impl LxChat {
     fn is_summary_collapsible_tool(&self, message: &ChatMessageView, call: &ToolCallView) -> bool {
         is_summary_collapsible_tool_name(&call.name)
+            && !is_context_update_cwd_call(call)
             && !message.has_anomalous_tool_hooks(&call.call_id)
     }
 

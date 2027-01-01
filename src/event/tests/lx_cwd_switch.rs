@@ -374,6 +374,7 @@ fn clicking_change_directory_tool_card_and_working_directory_system_card_toggles
         to: "/ws/sub".into(),
         changed: true,
         reason: Some("verify click".into()),
+        context_update_text: None,
     })));
 
     if let Some(target) = h.state.pane_mut_anywhere(h.pane) {

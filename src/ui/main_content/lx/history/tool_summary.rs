@@ -32,8 +32,12 @@ pub(crate) struct SummaryGroup {
     pub(crate) expanded: bool,
 }
 
-/// 判断工具是否纳入折叠摘要组（委托 [`crate::app::state::lx::chat::is_summary_collapsible_tool_name`] 唯一来源）。
+/// 判断工具是否纳入折叠摘要组（委托 [`crate::app::state::lx::chat::is_summary_collapsible_tool_name`] 唯一来源）；
+/// 已原位替换为 `Context update` 的成功目录切换绝不并入工具折叠摘要组（design §4.2）。
 pub(crate) fn is_collapsible_tool(call: &ToolCallView) -> bool {
+    if super::tool::cwd::is_context_update_card(call) {
+        return false;
+    }
     crate::app::state::lx::chat::is_summary_collapsible_tool_name(&call.name)
 }
 

@@ -424,6 +424,24 @@ pub struct CwdToolDetailView {
     pub to: String,
     pub changed: bool,
     pub reason: Option<String>,
+    /// 显式 `change_directory` 实际返回给模型的目录反馈片段（仅 `changed=true` 且非合成步骤有值）。
+    pub context_update_text: Option<String>,
+}
+
+/// 从父写工具 `result_json` 解析写前自动切目录确认随模型反馈送达的关联片段 `(synthetic_call_id, text)`。
+pub fn parse_auto_cwd_update(result_json: Option<&str>) -> Option<(String, String)> {
+    let raw = result_json?;
+    if !raw.contains("auto_cwd_update") {
+        return None;
+    }
+    let value = serde_json::from_str::<Value>(raw).ok()?;
+    let obj = value.get("auto_cwd_update")?.as_object()?;
+    let synthetic_call_id = obj.get("synthetic_call_id")?.as_str()?.trim().to_string();
+    let text = obj.get("text")?.as_str()?.trim().to_string();
+    if synthetic_call_id.is_empty() || text.is_empty() {
+        return None;
+    }
+    Some((synthetic_call_id, text))
 }
 
 impl CwdToolDetailView {
@@ -444,11 +462,18 @@ impl CwdToolDetailView {
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_string);
+        let context_update_text = value
+            .get("context_update_text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
         Some(Self {
             from,
             to,
             changed,
             reason,
+            context_update_text,
         })
     }
 }

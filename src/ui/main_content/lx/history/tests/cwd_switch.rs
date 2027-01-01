@@ -432,3 +432,131 @@ fn session_move_renders_distinct_title_and_does_not_coalesce_with_user_cd() {
     assert!(text.contains("Context update"), "{text}");
     assert!(text.contains("Session moved"), "{text}");
 }
+
+#[test]
+fn agent_explicit_and_auto_cwd_switch_replace_in_place_with_two_stage_prompt() {
+    use crate::app::state::{CwdToolDetailView, ToolCallView, ToolDetailView, ToolStatus};
+
+    // 1. 显式 change_directory（Completed + changed=true + context_update_text）原位替换，
+    //    而 changed=false 维持工具卡（C07）。
+    let mut explicit_ok = ToolCallView::new("call-cd-ok", "change_directory", 0);
+    explicit_ok.status = ToolStatus::Completed;
+    explicit_ok.detail = Some(Box::new(ToolDetailView::Cwd(CwdToolDetailView {
+        from: "/ws/a".into(),
+        to: "/ws/b".into(),
+        changed: true,
+        reason: Some("inspect api".into()),
+        context_update_text: Some(
+            "Changed working directory from /ws/a to /ws/b. Relative paths now apply to /ws/b."
+                .into(),
+        ),
+    })));
+
+    let mut explicit_same = ToolCallView::new("call-cd-same", "change_directory", 1);
+    explicit_same.status = ToolStatus::Completed;
+    explicit_same.detail = Some(Box::new(ToolDetailView::Cwd(CwdToolDetailView {
+        from: "/ws/b".into(),
+        to: "/ws/b".into(),
+        changed: false,
+        reason: None,
+        context_update_text: None,
+    })));
+
+    // 2. 写前自动切目录（auto-cd:call-w）阶段一：已真实移动，父写工具尚未结算 -> 仅摘要无 Prompt（C11）。
+    let mut auto_cd = ToolCallView::new("auto-cd:call-w", "change_directory", 2);
+    auto_cd.status = ToolStatus::Completed;
+    auto_cd.detail = Some(Box::new(ToolDetailView::Cwd(CwdToolDetailView {
+        from: "/ws/b".into(),
+        to: "/ws/c".into(),
+        changed: true,
+        reason: Some("auto-switch before write".into()),
+        context_update_text: None,
+    })));
+
+    let mut parent_write = ToolCallView::new("call-w", "write", 3);
+    parent_write.status = ToolStatus::Running;
+
+    let mut asst = message("assistant", "complete", vec![]);
+    asst.id = "a-agent-cd".into();
+    asst.sequence = 1;
+    asst.steps = vec![
+        AssistantStepView::Tool {
+            position: 0,
+            call: explicit_ok,
+        },
+        AssistantStepView::Tool {
+            position: 1,
+            call: explicit_same,
+        },
+        AssistantStepView::Tool {
+            position: 2,
+            call: auto_cd,
+        },
+        AssistantStepView::Tool {
+            position: 3,
+            call: parent_write,
+        },
+    ];
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![asst];
+    let area = Rect::new(0, 0, 96, 28);
+    let mut pane_cache = cache();
+    let mut grid = Grid::new(area);
+    let drawn = render(&mut grid, area, &lx, 0, &mut pane_cache);
+    assert_eq!(drawn, layout(area, &lx, &mut pane_cache).total_rows);
+    let stage1 = rows_text(&grid, area).join("\n");
+    assert_eq!(
+        stage1.matches("◆ Context update").count(),
+        2,
+        "显式成功与 auto-cd 成功均原位替换为 Context update:\n{stage1}"
+    );
+    assert!(
+        stage1.contains("Directory · Agent   /ws/a -> /ws/b"),
+        "{stage1}"
+    );
+    assert!(
+        stage1.contains("Directory · Agent   /ws/b -> /ws/c"),
+        "{stage1}"
+    );
+    assert_eq!(
+        stage1.matches("Prompt · 1 line").count(),
+        1,
+        "阶段一只有显式切换带 Prompt，未结算父工具的 auto-cd 暂无 Prompt:\n{stage1}"
+    );
+
+    // 3. 阶段二：父写工具失败（C08），但结果中携带已确认送达的 auto_cwd_update -> 同一张 auto-cd 卡补齐 Prompt！
+    if let AssistantStepView::Tool { call, .. } = &mut lx.chat.messages[0].steps[3] {
+        call.status = ToolStatus::Failed;
+        call.error = Some("write failed".into());
+        call.result_json = Some(
+            serde_json::json!({
+                "error": "write failed",
+                "auto_cwd_update": {
+                    "synthetic_call_id": "auto-cd:call-w",
+                    "text": "[Working directory automatically switched from \"/ws/b\" to \"/ws/c\" before write.]"
+                }
+            })
+            .to_string(),
+        );
+    }
+    let mut grid2 = Grid::new(area);
+    let drawn2 = render(&mut grid2, area, &lx, 0, &mut pane_cache);
+    assert_eq!(drawn2, layout(area, &lx, &mut pane_cache).total_rows);
+    let stage2 = rows_text(&grid2, area).join("\n");
+    assert_eq!(
+        stage2.matches("Prompt · 1 line").count(),
+        2,
+        "阶段二父工具保存反馈后，auto-cd 原卡立即补齐 Prompt（缓存同步失效）:\n{stage2}"
+    );
+
+    // 展开 auto-cd 的 Prompt 验证内容逐字匹配父工具反馈。
+    lx.chat.toggle_detail("a-agent-cd", "auto-cd:call-w");
+    let mut grid3 = Grid::new(area);
+    render(&mut grid3, area, &lx, 0, &mut pane_cache);
+    let expanded = rows_text(&grid3, area).join("\n");
+    assert!(
+        expanded.contains("Working directory automatically switched"),
+        "展开 auto-cd 卡应展示父工具实际保留的目录说明:\n{expanded}"
+    );
+}
