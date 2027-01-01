@@ -13,6 +13,7 @@ fn switch_view(
     crate::app::state::ModelSwitchNoticeView {
         id: format!("msw-{sequence}"),
         sequence,
+        after_user_sequence: None,
         from_provider: Some("anthropic".into()),
         from_model: Some("claude-sonnet-4".into()),
         from_variant: Some("high".into()),

@@ -62,6 +62,7 @@ fn switch_record(id: &str, sequence: i64) -> crate::db::chat::ModelSwitchRecord 
     crate::db::chat::ModelSwitchRecord {
         id: id.into(),
         sequence,
+        after_user_sequence: None,
         from_provider: Some("p".into()),
         from_model: Some("m".into()),
         from_variant: None,

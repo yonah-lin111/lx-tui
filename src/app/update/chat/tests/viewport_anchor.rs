@@ -311,6 +311,7 @@ fn toggling_report_and_model_switch_while_following_pins_viewport() {
         target.lx.model_switch.switches.push(ModelSwitchNoticeView {
             id: "switch-1".into(),
             sequence: 101,
+            after_user_sequence: None,
             from_provider: None,
             from_model: None,
             from_variant: None,

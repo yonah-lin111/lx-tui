@@ -20,6 +20,8 @@ type SwitchOrigin = (i64, Option<String>, Option<String>, Option<String>);
 pub struct ModelSwitchRecord {
     pub id: String,
     pub sequence: i64,
+    /// 锚定的宿主用户消息序号；`Some(seq)` 为新契约（展示在该用户消息正下方），`None` 为旧独立轮间切换记录。
+    pub after_user_sequence: Option<i64>,
     pub from_provider: Option<String>,
     pub from_model: Option<String>,
     pub from_variant: Option<String>,
@@ -38,6 +40,11 @@ impl ModelSwitchRecord {
     pub fn is_variant_only(&self) -> bool {
         self.from_provider.as_deref() == Some(self.to_provider.as_str())
             && self.from_model.as_deref() == Some(self.to_model.as_str())
+    }
+
+    /// 按时间线归属解释的逻辑序号：锚定记录归属其宿主用户消息，旧独立记录使用物理序号。
+    pub fn logical_sequence(&self) -> i64 {
+        self.after_user_sequence.unwrap_or(self.sequence)
     }
 }
 
@@ -78,8 +85,8 @@ impl Database {
             return Ok(Vec::new());
         }
         let mut statement = self.conn.prepare(
-            r#"SELECT external_id, sequence, from_provider, from_model, from_variant,
-                      to_provider, to_model, to_variant, from_label, to_label,
+            r#"SELECT external_id, sequence, after_user_sequence, from_provider, from_model,
+                      from_variant, to_provider, to_model, to_variant, from_label, to_label,
                       updated_sources_json, injected_prompt, created_at_ms
                FROM agent_model_switch
                WHERE session_id = ?1
@@ -168,6 +175,7 @@ impl Database {
         Ok(Some(ModelSwitchRecord {
             id,
             sequence,
+            after_user_sequence: None,
             from_provider,
             from_model,
             from_variant,
@@ -279,22 +287,23 @@ impl Database {
 }
 
 fn read_model_switch(row: &Row<'_>) -> rusqlite::Result<ModelSwitchRecord> {
-    let sources_json: String = row.get(10)?;
+    let sources_json: String = row.get(11)?;
     let updated_sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
     Ok(ModelSwitchRecord {
         id: row.get(0)?,
         sequence: row.get(1)?,
-        from_provider: row.get(2)?,
-        from_model: row.get(3)?,
-        from_variant: row.get(4)?,
-        to_provider: row.get(5)?,
-        to_model: row.get(6)?,
-        to_variant: row.get(7)?,
-        from_label: row.get(8)?,
-        to_label: row.get(9)?,
+        after_user_sequence: row.get(2)?,
+        from_provider: row.get(3)?,
+        from_model: row.get(4)?,
+        from_variant: row.get(5)?,
+        to_provider: row.get(6)?,
+        to_model: row.get(7)?,
+        to_variant: row.get(8)?,
+        from_label: row.get(9)?,
+        to_label: row.get(10)?,
         updated_sources,
-        injected_prompt: row.get(11)?,
-        created_at_ms: row.get(12)?,
+        injected_prompt: row.get(12)?,
+        created_at_ms: row.get(13)?,
     })
 }
 
@@ -310,11 +319,13 @@ pub(super) fn copy_model_switches_for_fork(
     boundary: i64,
 ) -> Result<()> {
     let mut statement = conn.prepare(
-        r#"SELECT sequence, from_provider, from_model, from_variant, to_provider, to_model,
-                  to_variant, from_label, to_label, updated_sources_json, injected_prompt,
-                  created_at_ms
+        r#"SELECT sequence, after_user_sequence, from_provider, from_model, from_variant,
+                  to_provider, to_model, to_variant, from_label, to_label,
+                  updated_sources_json, injected_prompt, created_at_ms
            FROM agent_model_switch
-           WHERE session_id = ?1 AND sequence >= ?2 AND sequence < ?3
+           WHERE session_id = ?1
+             AND COALESCE(after_user_sequence, sequence) >= ?2
+             AND COALESCE(after_user_sequence, sequence) < ?3
            ORDER BY sequence"#,
     )?;
     #[allow(clippy::type_complexity)]
@@ -322,22 +333,24 @@ pub(super) fn copy_model_switches_for_fork(
         .query_map(params![source_session, start_seq, boundary], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
-                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<i64>>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, Option<String>>(3)?,
-                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(4)?,
                 row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
+                row.get::<_, String>(6)?,
                 row.get::<_, Option<String>>(7)?,
-                row.get::<_, String>(8)?,
+                row.get::<_, Option<String>>(8)?,
                 row.get::<_, String>(9)?,
                 row.get::<_, String>(10)?,
-                row.get::<_, i64>(11)?,
+                row.get::<_, String>(11)?,
+                row.get::<_, i64>(12)?,
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for (
         sequence,
+        after_user_sequence,
         from_provider,
         from_model,
         from_variant,
@@ -353,14 +366,15 @@ pub(super) fn copy_model_switches_for_fork(
     {
         conn.execute(
             r#"INSERT INTO agent_model_switch
-                   (external_id, session_id, sequence, from_provider, from_model, from_variant,
-                    to_provider, to_model, to_variant, from_label, to_label,
-                    updated_sources_json, injected_prompt, created_at_ms)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"#,
+                   (external_id, session_id, sequence, after_user_sequence, from_provider,
+                    from_model, from_variant, to_provider, to_model, to_variant, from_label,
+                    to_label, updated_sources_json, injected_prompt, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"#,
             params![
                 new_external_id("msw"),
                 new_session_id,
                 sequence,
+                after_user_sequence,
                 from_provider,
                 from_model,
                 from_variant,

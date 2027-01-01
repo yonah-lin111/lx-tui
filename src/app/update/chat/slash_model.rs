@@ -96,6 +96,7 @@ fn commit_model_switch_now(
                     .push(crate::app::state::ModelSwitchNoticeView {
                         id: crate::db::new_external_id("msw"),
                         sequence: next_seq,
+                        after_user_sequence: None,
                         from_provider: from_snapshot.as_ref().map(|s| s.provider.clone()),
                         from_model: from_snapshot.as_ref().map(|s| s.model.clone()),
                         from_variant: from_snapshot.as_ref().and_then(|s| s.variant.clone()),

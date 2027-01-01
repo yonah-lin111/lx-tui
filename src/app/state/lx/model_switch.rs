@@ -26,6 +26,8 @@ pub struct ModelSwitchNoticeView {
     pub id: String,
     /// 时间线序号（与消息、撤销提示、compact 检查点共用）。
     pub sequence: i64,
+    /// 锚定的宿主用户消息序号；`Some(seq)` 为新契约，`None` 为旧独立轮间切换记录。
+    pub after_user_sequence: Option<i64>,
     pub from_provider: Option<String>,
     pub from_model: Option<String>,
     pub from_variant: Option<String>,
@@ -50,6 +52,7 @@ impl ModelSwitchNoticeView {
         Self {
             id: record.id.clone(),
             sequence: record.sequence,
+            after_user_sequence: record.after_user_sequence,
             from_provider: record.from_provider.clone(),
             from_model: record.from_model.clone(),
             from_variant: record.from_variant.clone(),
@@ -69,6 +72,7 @@ impl ModelSwitchNoticeView {
         ModelSwitchRecord {
             id: self.id.clone(),
             sequence: self.sequence,
+            after_user_sequence: self.after_user_sequence,
             from_provider: self.from_provider.clone(),
             from_model: self.from_model.clone(),
             from_variant: self.from_variant.clone(),

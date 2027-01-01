@@ -8,6 +8,7 @@ fn switch_record(sequence: i64, to_label: &str, prompt: &str) -> ModelSwitchReco
     ModelSwitchRecord {
         id: format!("msw-{sequence}"),
         sequence,
+        after_user_sequence: None,
         from_provider: Some("anthropic".into()),
         from_model: Some("claude-sonnet-4".into()),
         from_variant: Some("high".into()),
