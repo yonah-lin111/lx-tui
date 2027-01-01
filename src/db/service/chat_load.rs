@@ -125,7 +125,7 @@ impl Persistence {
             let checkpoints = db
                 .compact_checkpoints(workspace, session_id)
                 .unwrap_or_default();
-            let switches = db.model_switches(workspace, session_id).unwrap_or_default();
+            let switches = db.model_switches(workspace, session_id)?;
             let recaps = db.load_recaps(workspace, session_id).unwrap_or_default();
             let usage_cards = db
                 .load_usage_cards(workspace, session_id)

@@ -246,7 +246,9 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
         {
             consider_latest(&mut latest, checkpoint.sequence, 0, LatestKind::Compact);
         }
-        if let Some(switch) = target.lx.model_switch.switches.last() {
+        if let Some(switch) =
+            super::rewind_system::latest_legacy_model_switch(&target.lx.model_switch.switches)
+        {
             consider_latest(&mut latest, switch.sequence, 0, LatestKind::ModelSwitch);
         }
         if let Some((_, recap)) = super::rewind_system::latest_recap(&target.lx.recap) {

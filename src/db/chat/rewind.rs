@@ -791,7 +791,7 @@ impl Database {
                 params![commit.session_id, turn_index],
             )?;
             transaction.execute(
-                "DELETE FROM agent_model_switch WHERE session_id = ?1 AND sequence >= ?2",
+                "DELETE FROM agent_model_switch WHERE session_id = ?1 AND COALESCE(after_user_sequence, sequence) >= ?2",
                 params![commit.session_id, target_sequence],
             )?;
             transaction.execute(
@@ -854,7 +854,7 @@ impl Database {
                     r#"SELECT to_provider, to_model, to_variant
                        FROM agent_model_switch
                        WHERE session_id = ?1
-                       ORDER BY sequence DESC, id DESC
+                       ORDER BY COALESCE(after_user_sequence, sequence) DESC, sequence DESC, id DESC
                        LIMIT 1"#,
                     params![commit.session_id],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -1214,7 +1214,7 @@ impl Database {
         // 核对本轮序列及之后不存在独立切换、检查点或挂起审批。
         let extra_events: i64 = transaction.query_row(
             r#"SELECT
-                (SELECT COUNT(*) FROM agent_model_switch WHERE session_id = ?1 AND sequence >= ?2)
+                (SELECT COUNT(*) FROM agent_model_switch WHERE session_id = ?1 AND COALESCE(after_user_sequence, sequence) >= ?2)
               + (SELECT COUNT(*) FROM agent_permission_switch WHERE session_id = ?1 AND sequence >= ?2)
               + (SELECT COUNT(*) FROM agent_compact_checkpoint WHERE session_id = ?1 AND sequence >= ?2)
               + (SELECT COUNT(*) FROM agent_work_mode_switch WHERE session_id = ?1 AND sequence >= ?2)

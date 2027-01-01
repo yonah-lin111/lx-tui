@@ -11,8 +11,9 @@ pub(super) use projection::resolve_turn_attachments;
 pub(crate) use projection::sync_open_history_live_statuses;
 use projection::{
     close_prior_open_reasoning, ensure_streaming_assistant_message, ensure_turn_messages_ordered,
-    live_tool_to_view, panes_bound_to_session, project_async_ask_to_pane,
-    project_attention_to_pane, show_active_lx_notice, sync_pending_async_asks_to_pane,
+    live_tool_to_view, merge_model_switch_projection, panes_bound_to_session,
+    project_async_ask_to_pane, project_attention_to_pane, show_active_lx_notice,
+    sync_pending_async_asks_to_pane,
 };
 
 use std::time::Instant;
@@ -186,6 +187,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             title,
             record_history,
             turn_context,
+            model_switch,
         } => {
             let models = state.models.clone();
             // 严格校验请求态，防止 SSE `SessionExecutionSettled` 先行将窗格置回 `Idle`
@@ -330,6 +332,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 assistant_sequence,
                 model_label,
             );
+            merge_model_switch_projection(target, model_switch.as_ref());
             // 拉一次权威快照补齐在 `session_id` 绑定前到达的早期增量（仅当从 Committing 迁移时）。
             if was_committing {
                 state.effects.push(Effect::RequestDaemonSessionSnapshot {
@@ -575,6 +578,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             user_attachments,
             subagent_report_json,
             turn_context,
+            model_switch,
             assistant_message_id,
             assistant_sequence,
             model,
@@ -611,6 +615,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         assistant_sequence,
                         model_label.clone(),
                     );
+                    merge_model_switch_projection(target, model_switch.as_ref());
                     target.lx.chat.request = RequestState::Streaming {
                         key: RequestKey {
                             pane,

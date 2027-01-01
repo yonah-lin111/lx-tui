@@ -423,6 +423,7 @@ impl DaemonBridge {
                                         title: resp.title,
                                         record_history: resp.record_history,
                                         turn_context: resp.turn_context,
+                                        model_switch: resp.model_switch,
                                     }));
                             }
                             Err(error) => {

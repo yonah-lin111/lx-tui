@@ -93,6 +93,15 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
     let mut cwd_idx = 0usize;
     let mut hook_idx = 0usize;
     let mut announced_events = std::collections::HashSet::new();
+    // 提前分离锚定模型更新（`after_user_sequence.is_some()`）：仅紧随宿主 user 消息渲染一次，
+    // 不参与常规 `min(sequence)` 外层游标与旧卡合并（design §5.4 / §5.4.1）。
+    let mut anchored_model_switches: std::collections::HashMap<i64, usize> =
+        std::collections::HashMap::new();
+    for (idx, sw) in source.switches.iter().enumerate() {
+        if let Some(anchor) = sw.after_user_sequence {
+            anchored_model_switches.insert(anchor, idx);
+        }
+    }
     while message < source.messages.len()
         || notice < source.notices.len()
         || standalone_inj < source.standalone_context_injections.len()
@@ -152,6 +161,12 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         {
             checkpoint += 1;
         }
+        // 锚定模型更新已由宿主 user 消息正下方接管，外层游标直接跳过。
+        while switch_idx < source.switches.len()
+            && source.switches[switch_idx].after_user_sequence.is_some()
+        {
+            switch_idx += 1;
+        }
         let next_message = source.messages.get(message).map(|item| item.sequence);
         let next_notice = source.notices.get(notice).map(|item| item.sequence);
         let next_standalone_inj = source
@@ -205,6 +220,15 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 }
             }
             out.push(TimelineEntry::Message(message));
+            if msg.role == "user"
+                && let Some(&sw_idx) = anchored_model_switches.get(&msg.sequence)
+            {
+                out.push(TimelineEntry::ModelSwitch {
+                    first: sw_idx,
+                    last: sw_idx,
+                    count: 1,
+                });
+            }
             message += 1;
             continue;
         }
@@ -266,6 +290,9 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             switch_idx += 1;
             let mut count = 1;
             while switch_idx < source.switches.len() {
+                if source.switches[switch_idx].after_user_sequence.is_some() {
+                    break;
+                }
                 let next = source.switches[switch_idx].sequence;
                 let blocked = [
                     next_message,

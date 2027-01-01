@@ -253,8 +253,8 @@ impl Database {
                 .query_row(
                     r#"SELECT to_provider, to_model, to_variant
                        FROM agent_model_switch
-                       WHERE session_id = ?1 AND sequence < ?2
-                       ORDER BY sequence DESC, id DESC
+                       WHERE session_id = ?1 AND COALESCE(after_user_sequence, sequence) < ?2
+                       ORDER BY COALESCE(after_user_sequence, sequence) DESC, sequence DESC, id DESC
                        LIMIT 1"#,
                     params![source_session, boundary],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -267,8 +267,8 @@ impl Database {
                     .query_row(
                         r#"SELECT from_provider, from_model, from_variant
                            FROM agent_model_switch
-                           WHERE session_id = ?1 AND sequence >= ?2
-                           ORDER BY sequence ASC, id ASC
+                           WHERE session_id = ?1 AND COALESCE(after_user_sequence, sequence) >= ?2
+                           ORDER BY COALESCE(after_user_sequence, sequence) ASC, sequence ASC, id ASC
                            LIMIT 1"#,
                         params![source_session, boundary],
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),

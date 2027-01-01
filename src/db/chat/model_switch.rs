@@ -15,8 +15,8 @@ use super::{Database, DbError, ModelSnapshot, Result, new_external_id, now_ms};
 /// 切换记录的源模型行：`(sequence, provider, model, variant)`。
 type SwitchOrigin = (i64, Option<String>, Option<String>, Option<String>);
 
-/// 一条已持久化的模型切换时间线记录（供时间线渲染与上下文 `<system-update>` 注入读取）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 一条已持久化的模型切换时间线记录（供时间线渲染、Daemon 投影与上下文 `<system-update>` 注入读取）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelSwitchRecord {
     pub id: String,
     pub sequence: i64,
@@ -223,18 +223,29 @@ impl Database {
         if revision != expected_revision {
             return Err(DbError::RewindTargetChanged);
         }
-        let switch: Option<SwitchOrigin> = transaction
+        let switch: Option<(Option<i64>, SwitchOrigin)> = transaction
             .query_row(
-                r#"SELECT sequence, from_provider, from_model, from_variant
+                r#"SELECT after_user_sequence, sequence, from_provider, from_model, from_variant
                    FROM agent_model_switch
                    WHERE external_id = ?1 AND session_id = ?2"#,
                 params![switch_id, session_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
+                    ))
+                },
             )
             .optional()?;
-        let Some((sequence, from_provider, from_model, from_variant)) = switch else {
+        let Some((after_user_sequence, (sequence, from_provider, from_model, from_variant))) =
+            switch
+        else {
             return Err(DbError::RewindTargetChanged);
         };
+        // 带用户锚点的新模型更新从属于该用户轮，禁止走独立模型切换撤销（design §5.4.1）。
+        if after_user_sequence.is_some() {
+            return Err(DbError::RewindTargetChanged);
+        }
         // 只能撤销最新一条：更晚的切换存在时目标已过期。
         let later: Option<String> = transaction
             .query_row(

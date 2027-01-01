@@ -725,6 +725,7 @@ async fn handle_start_turn(
         user_msg_id,
         user_attachments,
         turn_context,
+        model_switch,
         assistant_id,
         assistant_seq,
         started_at,
@@ -743,6 +744,13 @@ async fn handle_start_turn(
             let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
             let user_attachments = user_msg.map(|m| m.attachments.clone()).unwrap_or_default();
             let turn_context = user_msg.and_then(|m| m.turn_context.clone());
+            let model_switch = user_msg.and_then(|u| {
+                p.lx.model_switch
+                    .switches
+                    .iter()
+                    .find(|sw| sw.after_user_sequence == Some(u.sequence))
+                    .map(crate::app::state::ModelSwitchNoticeView::to_record)
+            });
             let asst_seq =
                 p.lx.chat
                     .messages
@@ -762,6 +770,7 @@ async fn handle_start_turn(
                 user_id,
                 user_attachments,
                 turn_context,
+                model_switch,
                 asst_id,
                 asst_seq,
                 p.lx.chat
@@ -794,6 +803,7 @@ async fn handle_start_turn(
         user_attachments,
         req.subagent_report_json,
         turn_context,
+        model_switch,
         assistant_id,
         assistant_seq,
         req.model,

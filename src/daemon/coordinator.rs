@@ -326,6 +326,7 @@ impl SessionCoordinator {
             Vec::new(),
             None,
             None,
+            None,
             assistant_message_id,
             assistant_sequence,
             model,
@@ -349,6 +350,7 @@ impl SessionCoordinator {
         user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         subagent_report_json: Option<String>,
         turn_context: Option<String>,
+        model_switch: Option<crate::db::chat::ModelSwitchRecord>,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,
@@ -398,6 +400,7 @@ impl SessionCoordinator {
         live.user_attachments = user_attachments.clone();
         live.subagent_report_json = subagent_report_json.clone();
         live.turn_context = turn_context.clone();
+        live.model_switch = model_switch.clone();
         live.work_mode = initial_work_mode.work_mode;
         live.work_mode_epoch = initial_work_mode.work_mode_epoch;
         live.plan_bound_docs = initial_work_mode.plan_bound_docs;
@@ -428,6 +431,7 @@ impl SessionCoordinator {
                 user_attachments: user_attachments.clone(),
                 subagent_report_json,
                 turn_context: turn_context.clone(),
+                model_switch: model_switch.clone(),
                 assistant_message_id: assistant_message_id.clone(),
                 assistant_sequence,
                 model,
@@ -446,6 +450,7 @@ impl SessionCoordinator {
                 seq,
                 record_history,
                 turn_context,
+                model_switch,
             },
             cancel_rx,
             steer_rx,

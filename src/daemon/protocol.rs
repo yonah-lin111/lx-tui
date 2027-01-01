@@ -227,6 +227,8 @@ pub struct LiveTurnSnapshot {
     pub subagent_report_json: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_switch: Option<crate::db::chat::ModelSwitchRecord>,
     #[serde(default)]
     pub is_steered: bool,
     #[serde(default)]
@@ -343,6 +345,9 @@ pub struct StartTurnResponse {
     /// 本轮冻结的用户消息增量上下文（`<turn_context>`），供客户端开轮立即渲染提示词注入卡。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_context: Option<String>,
+    /// 本轮原子生成的锚定模型更新投影（HTTP 回执与 SSE 广播同源）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_switch: Option<crate::db::chat::ModelSwitchRecord>,
 }
 
 /// `POST /api/sessions/:id/steer` 请求体。
@@ -446,6 +451,8 @@ pub enum DaemonEvent {
         subagent_report_json: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_context: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model_switch: Option<crate::db::chat::ModelSwitchRecord>,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,

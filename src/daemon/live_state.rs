@@ -39,6 +39,7 @@ pub struct LiveTurnBuffer {
     pub user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
     pub subagent_report_json: Option<String>,
     pub turn_context: Option<String>,
+    pub model_switch: Option<crate::db::chat::ModelSwitchRecord>,
     pub is_steered: bool,
     pub model: Option<ModelSelection>,
     pub started_at_ms: i64,
@@ -84,6 +85,7 @@ impl LiveTurnBuffer {
             user_attachments: Vec::new(),
             subagent_report_json: None,
             turn_context: None,
+            model_switch: None,
             is_steered: false,
             model,
             started_at_ms,
@@ -235,6 +237,8 @@ impl LiveTurnBuffer {
         if model.is_some() {
             self.model = model;
         }
+        self.turn_context = None;
+        self.model_switch = None;
         self.parts.clear();
         self.tools.clear();
         self.context_injections.clear();
@@ -267,6 +271,7 @@ impl LiveTurnBuffer {
             user_attachments: self.user_attachments.clone(),
             subagent_report_json: self.subagent_report_json.clone(),
             turn_context: self.turn_context.clone(),
+            model_switch: self.model_switch.clone(),
             is_steered: self.is_steered,
             title: self.title.clone(),
             model: self.model.clone(),

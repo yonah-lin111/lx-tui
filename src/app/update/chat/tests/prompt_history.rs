@@ -337,6 +337,7 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
             title: "title".into(),
             record_history: true,
             turn_context: None,
+            model_switch: None,
         },
     ));
     {
@@ -410,6 +411,7 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
             title: "title".into(),
             record_history: true,
             turn_context: None,
+            model_switch: None,
         },
     ));
     assert!(
@@ -458,6 +460,7 @@ fn synthetic_report_turn_never_records_prompt_history_local_or_daemon() {
             title: "title".into(),
             record_history: false,
             turn_context: None,
+            model_switch: None,
         },
     ));
     assert!(state.prompt_history.entries().is_empty());

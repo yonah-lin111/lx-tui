@@ -519,7 +519,7 @@ fn system_event_selected(history: HistorySource<'_>, source: BlockSource) -> boo
         (RewindTargetKind::ModelSwitch, BlockSource::ModelSwitch { last, .. }) => history
             .switches
             .get(last)
-            .is_some_and(|item| item.id == selected_id),
+            .is_some_and(|item| item.after_user_sequence.is_none() && item.id == selected_id),
         (RewindTargetKind::Recap, BlockSource::Recap { message_index }) => history
             .messages
             .get(message_index)
