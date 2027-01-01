@@ -349,7 +349,7 @@ fn items_with_extra<'a>(
         SlashPanel::Hooks(panel) => {
             super::slash_hooks::items(panel, extra_labels, extra_previews, extra_tags)
         }
-        SlashPanel::Cd(panel) => super::slash_cd::items(panel, extra_labels, extra_tags),
+        SlashPanel::Cd(panel) => super::slash_cd::items(panel, grouped_model),
         SlashPanel::Move(_) => Vec::new(),
         SlashPanel::OpenClawAgent(panel) => {
             if panel.all_entries.is_empty() {
@@ -528,10 +528,12 @@ fn panel_extras(
             let (labels, previews, tags) = super::slash_hooks::extras(hooks_panel);
             (labels, previews, tags, None)
         }
-        SlashPanel::Cd(cd) => {
-            let (labels, tags) = super::slash_cd::extras(cd, input, area);
-            (labels, Vec::new(), tags, None)
-        }
+        SlashPanel::Cd(cd) => (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            super::slash_cd::build_cd_panel_model(cd, input, area),
+        ),
         _ => (Vec::new(), Vec::new(), Vec::new(), None),
     }
 }
@@ -682,6 +684,7 @@ fn disabled_mask(
                 .collect(),
         ),
         crate::app::state::SlashPanel::Model(_)
+        | crate::app::state::SlashPanel::Cd(_)
         | crate::app::state::SlashPanel::OpenClawAgent(_) => {
             grouped_model.map(|model| model.disabled.clone())
         }

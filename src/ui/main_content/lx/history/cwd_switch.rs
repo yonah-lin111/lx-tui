@@ -23,13 +23,13 @@ fn transition_node(slice: &[CwdSwitchNoticeView]) -> Option<Node> {
     let to = last.abbreviated_to();
     if from.trim().is_empty() {
         Some(Node::new(vec![
-            Segment::new("→ ", style::chat_system_event()),
+            Segment::new("→ ", style::muted()),
             Segment::new(to, style::muted()),
         ]))
     } else {
         Some(Node::new(vec![
             Segment::new(from, style::muted()),
-            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::chat_system_event()),
+            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::muted()),
             Segment::new(to, style::muted()),
         ]))
     }
@@ -61,7 +61,7 @@ pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -
             Some(crate::chat::agent::wrap_system_update(raw_prompt))
         };
         let changes = [super::system_event::ChangeLine {
-            label: text::CONTEXT_UPDATE_DIR_USER,
+            label: text::CONTEXT_UPDATE_DIR,
             from: (!from.trim().is_empty()).then_some(from.as_str()),
             to: to.as_str(),
         }];

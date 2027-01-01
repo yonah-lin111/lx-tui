@@ -55,13 +55,38 @@ fn cd_panel_renders_project_tag_current_marker_and_footer() {
         "当前目录 ❯ 应使用蓝色强调色"
     );
 
+    let project_header_row = lines
+        .iter()
+        .position(|line| line.trim() == text::LX_CD_GROUP_PROJECT)
+        .expect("Project group header row");
+    let external_header_row = lines
+        .iter()
+        .position(|line| line.trim() == text::LX_CD_GROUP_EXTERNAL)
+        .expect("External group header row");
     let project_row = lines
         .iter()
         .position(|line| line.contains("/work/main-project"))
         .expect("project row");
     assert!(
-        lines[project_row].contains("[Start]") && lines[project_row].contains("Project"),
-        "原项目行带 Project 分组与 [Start] 标签"
+        project_header_row < project_row && project_row < external_header_row,
+        "Project 分组头在项目路径之上，External 分组头在外部路径之上:\n{full}"
+    );
+    assert!(
+        lines[project_row].contains("[Start]") && !lines[project_row].contains("Project"),
+        "路径行只带路径与 [Start] 标签，不再重复 Project 前缀:\n{}",
+        lines[project_row]
+    );
+    // 分组头不可点击。
+    let lay = slash::layout(area, &lx).expect("cd panel layout");
+    assert_eq!(
+        slash::item_at(area, &lx, lay.rect.x + 4, project_header_row as u16),
+        None,
+        "Project 分组头不可点击"
+    );
+    assert_eq!(
+        slash::item_at(area, &lx, lay.rect.x + 4, external_header_row as u16),
+        None,
+        "External 分组头不可点击"
     );
     let project_marker_x = lines[project_row]
         .chars()

@@ -81,7 +81,7 @@ pub(in crate::ui::main_content::lx::history) fn build_context_update_card(
     };
     let prompt = resolve_context_update_prompt(message, call);
     let changes = [ChangeLine {
-        label: text::CONTEXT_UPDATE_DIR_AGENT,
+        label: text::CONTEXT_UPDATE_DIR,
         from: (!from.trim().is_empty()).then_some(from.as_str()),
         to: to.as_str(),
     }];
@@ -182,7 +182,7 @@ fn body_nodes(call: &ToolCallView, width: u16) -> Vec<Node> {
         if view.changed {
             nodes.push(Node::new(vec![
                 Segment::new(abbreviate_str(&view.from), style::chat_tool_param()),
-                Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::chat_system_event()),
+                Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::muted()),
                 Segment::new(abbreviate_str(&view.to), style::chat_tool_param()),
             ]));
         } else {
@@ -213,7 +213,7 @@ fn body_nodes(call: &ToolCallView, width: u16) -> Vec<Node> {
         nodes.push(Node::new(vec![
             Segment::new(
                 format!("{} ", text::agent::FILE_DIFF_MOVE_SEP.trim()),
-                style::chat_system_event(),
+                style::muted(),
             ),
             Segment::new(target, style::chat_tool_param()),
         ]));

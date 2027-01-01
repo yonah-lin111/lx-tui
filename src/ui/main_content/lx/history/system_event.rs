@@ -79,7 +79,7 @@ fn truncate_single_line_segments(segments: &[Segment], max_width: usize) -> Vec<
     out
 }
 
-/// `Context update` 卡片中的单行变更摘要（如 `Directory · User`、`Model`、`Reasoning`）。
+/// `Context update` 卡片中的单行变更摘要（如 `Directory`、`Model`、`Reasoning`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ChangeLine<'a> {
     pub label: &'a str,
@@ -87,21 +87,25 @@ pub(super) struct ChangeLine<'a> {
     pub to: &'a str,
 }
 
-/// 统计冻结提示词片段的逻辑行数（不随终端宽度变化，末尾换行不额外计空行）。
-pub(super) fn prompt_logical_lines(prompt: &str) -> usize {
-    let trimmed = prompt.trim_end_matches(['\r', '\n']);
-    if trimmed.trim().is_empty() {
-        return 0;
-    }
-    trimmed.lines().count().max(1)
+/// 拼接折叠态单行摘要文本（不带 `·` 分隔符，箭头与正文统一压暗）。
+fn context_update_inline_summary(changes: &[ChangeLine<'_>]) -> String {
+    changes
+        .iter()
+        .map(
+            |item| match item.from.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(prev) => format!("{} {} -> {}", item.label, prev, item.to),
+                None => format!("{} -> {}", item.label, item.to),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-/// 统一 `Context update` 卡片构建器（design §4.1 / §4.1.1 / §4.2）：
-/// - 标题行：`◆ Context update`（统一使用 `StepMark::Done` + `StepKind::System`）；
-/// - 固定变更摘要行（不可点击）；
-/// - 若存在非空 `prompt`，末节点首行固定为 `Prompt · N lines`（窄屏退为 `Prompt`），
-///   展开后将压暗正文挂到该末节点的续行（`└─` 续行不补竖线）；
-/// - 点击热区**仅覆盖 `Prompt` 标签所在单行的文本列**，不影响其他 `SystemCard` 调用方。
+/// 统一 `Context update` 卡片构建器：
+/// - 折叠态严格占 1 行：`◆ Context update <变更摘要>`（超宽以 `…` 截断，无树体，无 `·` 分类）；
+/// - 点击整卡任意行展开/收起；
+/// - 展开态显示标题 `◆ Context update` + 树体节点（完整变更摘要，箭头统一 `muted` 非蓝色）
+///   + 若存在非空注入提示词，以 `prompt inject:`（`muted`）直接展示压暗 Markdown 内容。
 pub(super) fn context_update_card(
     width: u16,
     changes: &[ChangeLine<'_>],
@@ -113,11 +117,16 @@ pub(super) fn context_update_card(
     use unicode_width::UnicodeWidthStr;
 
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
-    let header_segments = vec![Segment::new(
+    let mut header_segments = vec![Segment::new(
         format!("{mark}{}", text::CONTEXT_UPDATE_TITLE),
         style::chat_system_event(),
     )];
-    let header = wrap_spans(&header_segments, usize::from(width));
+    if !expanded {
+        let summary = context_update_inline_summary(changes);
+        if !summary.is_empty() {
+            header_segments.push(Segment::new(format!("  {summary}"), style::muted()));
+        }
+    }
 
     let label_col = changes
         .iter()
@@ -128,66 +137,27 @@ pub(super) fn context_update_card(
     let mut nodes: Vec<Node> = Vec::with_capacity(changes.len() + 1);
     for item in changes {
         let pad = label_col.saturating_sub(item.label.width()) + 3;
-        let mut segs = vec![Segment::new(
-            format!("{}{}", item.label, " ".repeat(pad)),
-            style::muted(),
-        )];
-        match item.from.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(prev) => {
-                segs.push(Segment::new(prev, style::muted()));
-                segs.push(Segment::new(" -> ", style::chat_system_event()));
-                segs.push(Segment::new(item.to, style::muted()));
-            }
-            None => {
-                segs.push(Segment::new("-> ", style::chat_system_event()));
-                segs.push(Segment::new(item.to, style::muted()));
-            }
-        }
-        nodes.push(Node::new(segs));
-    }
-
-    let prompt_text = prompt
-        .map(|p| p.trim_end_matches(['\r', '\n']))
-        .filter(|p| !p.trim().is_empty());
-    let prompt_node_index = prompt_text.map(|raw| {
-        let line_count = prompt_logical_lines(raw);
-        let avail = usize::from(body_width(width));
-        let full_label = text::context_update_prompt_header(line_count, false);
-        let label = if full_label.width() <= avail {
-            full_label
-        } else {
-            text::context_update_prompt_header(line_count, true)
+        let text_line = match item.from.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(prev) => format!("{}{}{} -> {}", item.label, " ".repeat(pad), prev, item.to),
+            None => format!("{}{}-> {}", item.label, " ".repeat(pad), item.to),
         };
-        let mut rows = vec![vec![Segment::new(label, style::chat_system_event())]];
-        if expanded {
-            let body_lines = super::tool::muted_markdown_lines(raw, body_width(width));
-            rows.extend(body_lines);
-        }
-        let idx = nodes.len();
-        nodes.push(Node::block(rows));
-        idx
-    });
-
-    let sections = vec![Section::fixed(nodes)];
-    let body = tree::layout(&sections, width);
-
-    // 仅将 `Prompt` 标签所在单行的文本列注册为点击热区（展开正文、树连接符、空白均不响应）。
-    let click = prompt_node_index.and_then(|node_idx| {
-        let row_idx = *body.node_rows.get(node_idx)?;
-        let row_col = body.row_cols().get(row_idx).copied().flatten()?;
-        Some(ClickSpan {
-            offset: header.len() + row_idx,
-            rows: 1,
-            cols: vec![Some(row_col)],
-        })
-    });
-
-    SystemCard {
-        header,
-        body,
-        click,
-        extra_clicks: Vec::new(),
+        nodes.push(Node::text(text_line, style::muted()));
     }
+
+    if let Some(raw) = prompt
+        .map(|p| p.trim_end_matches(['\r', '\n']))
+        .filter(|p| !p.trim().is_empty())
+    {
+        let mut rows = vec![vec![Segment::new(
+            text::CONTEXT_UPDATE_PROMPT_HEADER,
+            style::muted(),
+        )]];
+        let body_lines = super::tool::muted_markdown_lines(raw, body_width(width));
+        rows.extend(body_lines);
+        nodes.push(Node::block(rows));
+    }
+
+    SystemCard::collapsible_sections(width, header_segments, nodes, expanded)
 }
 
 impl SystemCard {
