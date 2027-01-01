@@ -134,6 +134,7 @@ fn active_session_cycle_records_mergeable_model_switch_notice() {
             created_at_ms: 1000,
             revision: 0,
             attachments: Vec::new(),
+            model_switch: None,
         },
     );
 
@@ -391,6 +392,7 @@ fn streaming_ctrl_t_cycles_from_pending_and_reverts_when_wrapping_back() {
             created_at_ms: 1000,
             revision: 0,
             attachments: Vec::new(),
+            model_switch: None,
         },
     );
 

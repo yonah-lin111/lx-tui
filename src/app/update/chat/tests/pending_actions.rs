@@ -75,6 +75,7 @@ fn start_stream(
             created_at_ms: 1000,
             revision: 0,
             attachments: Vec::new(),
+            model_switch: None,
         },
     );
     state.effects.clear();

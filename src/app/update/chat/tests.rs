@@ -128,6 +128,7 @@ fn committed(session: &str) -> TurnCommitted {
         turn_index: 0,
         created_at_ms: 1_000,
         attachments: Vec::new(),
+        model_switch: None,
     }
 }
 

@@ -273,6 +273,8 @@ async fn run_engine_loop(
                                 attachments: Vec::new(),
                                 subagent_report_json: None,
                                 superseded_build_review_title: None,
+                                is_prompt_turn: Some(false),
+                                cd_project_cwd: None,
                             };
                             match allocate_virtual_pane(
                                 &mut state,
@@ -662,6 +664,15 @@ async fn handle_start_turn(
             target.lx.plan_doc_review_started = false;
         }
         target.lx.superseded_build_review_title = req.superseded_build_review_title.clone();
+        if session_id.is_none()
+            && let Some(project) = req
+                .cd_project_cwd
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            target.lx.cwd_switch.cd_project_cwd = Some(std::path::PathBuf::from(project));
+        }
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
         }
@@ -671,7 +682,20 @@ async fn handle_start_turn(
         target.lx.input = req.prompt.clone();
         target.lx.cursor = target.lx.input.len();
     }
-    let submitted = if req.subagent_report_json.is_some() {
+    // v4 协议严格校验发送来源：带子 agent 报告强制为合成轮；否则缺失 is_prompt_turn 拒绝开轮，绝不默认 true。
+    let effective_is_prompt = if req.subagent_report_json.is_some() {
+        false
+    } else {
+        match req.is_prompt_turn {
+            Some(flag) => flag,
+            None => {
+                return Err(CoordinatorError::BadRequest(
+                    "missing required is_prompt_turn field in StartTurnRequest".into(),
+                ));
+            }
+        }
+    };
+    let submitted = if !effective_is_prompt {
         if req.attachments.is_empty() {
             update::try_send_synthetic(state, pane)
         } else {

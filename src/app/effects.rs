@@ -182,6 +182,8 @@ pub enum Effect {
         draft: String,
         attachments: Vec<crate::db::chat::MessageAttachmentInput>,
         model: crate::db::chat::ModelSnapshot,
+        /// 是否为真实独立用户提示词（仅 `true` 时参与模型净变化基线判定与锚定更新生成）。
+        is_prompt_turn: bool,
     },
     /// 启动网络流：按冻结模型快照与装配上下文执行，结果按 key 回投。
     StartChatStream {

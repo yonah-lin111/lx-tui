@@ -194,6 +194,23 @@ pub struct TurnCommitted {
     pub created_at_ms: i64,
     /// 用户消息写入的附件元数据列表。
     pub attachments: Vec<MessageAttachmentMeta>,
+    /// 本轮事务内因净模型/思考等级变化原子生成的锚定更新记录（仅真人独立提示词且相对基线有变化时为 `Some`）。
+    pub model_switch: Option<ModelSwitchRecord>,
+}
+
+/// 开轮事务内用于原子计算模型更新与写入精确项目起点的上下文参数（design §5.3）。
+#[derive(Debug, Clone)]
+pub struct BeginTurnContext<'a> {
+    /// 是否为真实独立用户提示词（仅 `true` 时比较基线并生成模型更新，且推进基线）。
+    pub is_prompt_turn: bool,
+    /// 新建会话时写入 `agent_session.cd_project_cwd` 的精确项目起点。
+    pub cd_project_cwd: Option<&'a Path>,
+    /// 本轮冻结目标模型身份（含展示名与 variant）；提供时事务内按净变化原子生成锚定模型更新。
+    pub to_identity: Option<&'a crate::chat::agent::ModelIdentity>,
+    /// 本轮有效目录与信任下预先加载的可信指令文件来源标签列表（事务外完成 IO）。
+    pub instruction_sources: &'a [String],
+    /// 基线模型 `(provider, model) -> display_name` 查找表（用于展示友好旧名，缺失时退回原始 `model_id`）。
+    pub model_display_names: &'a std::collections::HashMap<(String, String), String>,
 }
 
 /// 发送一轮时的模型快照（写入 assistant message 与 session 选择三列）。
@@ -439,6 +456,37 @@ impl Database {
         model: &ModelSnapshot,
         entry_mode: &str,
     ) -> Result<TurnCommitted> {
+        let empty_names = std::collections::HashMap::new();
+        self.begin_turn_with_context(
+            workspace,
+            existing_session,
+            user_text,
+            attachments,
+            model,
+            entry_mode,
+            &BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: None,
+                instruction_sources: &[],
+                model_display_names: &empty_names,
+            },
+        )
+    }
+
+    /// 开启一轮（完整契约）：单事务内写入 `cd_project_cwd`、`is_prompt_turn`、user(`N`)、assistant(`N+1`)，
+    /// 并在真人独立提示词相对上次真人轮基线发生净变化时原子写入锚定 `agent_model_switch`(`N+2`, `after_user_sequence = N`)。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_turn_with_context(
+        &self,
+        workspace: &Path,
+        existing_session: Option<&str>,
+        user_text: &str,
+        attachments: &[MessageAttachmentInput],
+        model: &ModelSnapshot,
+        entry_mode: &str,
+        ctx: &BeginTurnContext<'_>,
+    ) -> Result<TurnCommitted> {
         let entry_mode = if entry_mode == "hybrid" {
             "hybrid"
         } else {
@@ -505,13 +553,17 @@ impl Database {
                     first_label,
                     PREVIEW_CHARS,
                 );
+                let cd_project_str = ctx
+                    .cd_project_cwd
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(super::path_string);
                 transaction.execute(
                     r#"INSERT INTO agent_session
                            (external_id, workspace_id, source, entry_mode, title, first_user_message,
-                            model_provider, model_id, variant, status, archived,
+                            model_provider, model_id, variant, cd_project_cwd, status, archived,
                             created_at_ms, updated_at_ms, last_message_at_ms)
-                       VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, 'active', 0,
-                               ?9, ?9, ?9)"#,
+                       VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 0,
+                               ?10, ?10, ?10)"#,
                     params![
                         session_id,
                         workspace_external,
@@ -521,18 +573,34 @@ impl Database {
                         model.provider,
                         model.model,
                         model.variant,
+                        cd_project_str,
                         now,
                     ],
                 )?;
                 (session_id, 0, 0, 0)
             }
         };
+        // 在插入本轮消息之前读取上一独立真人轮基线（避免读到自己）。
+        let baseline = if existing_session.is_some() && ctx.is_prompt_turn {
+            model_switch::last_prompt_model_in_session(&transaction, &session_id)?
+        } else {
+            None
+        };
         let user_message_id = new_external_id("msg");
+        let is_prompt_int: i64 = i64::from(ctx.is_prompt_turn);
         transaction.execute(
             r#"INSERT INTO agent_message
-                   (external_id, session_id, sequence, turn_index, role, status, created_at_ms)
-               VALUES (?1, ?2, ?3, ?4, 'user', 'complete', ?5)"#,
-            params![user_message_id, session_id, next_sequence, turn_index, now],
+                   (external_id, session_id, sequence, turn_index, role, status,
+                    is_prompt_turn, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, 'user', 'complete', ?5, ?6)"#,
+            params![
+                user_message_id,
+                session_id,
+                next_sequence,
+                turn_index,
+                is_prompt_int,
+                now
+            ],
         )?;
         transaction.execute(
             r#"INSERT INTO agent_message_part
@@ -563,6 +631,49 @@ impl Database {
                 now,
             ],
         )?;
+        // 真人独立提示词且相对基线存在稳定身份净变化时，同事务在 N+2 原子写入锚定更新（after_user_sequence = N）。
+        let committed_switch = if ctx.is_prompt_turn
+            && let Some(before) = baseline.as_ref()
+            && before != model
+            && let Some(to_identity) = ctx.to_identity
+        {
+            let from_name = ctx
+                .model_display_names
+                .get(&(before.provider.clone(), before.model.clone()))
+                .cloned()
+                .unwrap_or_else(|| before.model.clone());
+            let from_label = match before.variant.as_deref().filter(|v| !v.is_empty()) {
+                Some(v) => format!("{from_name} ({v})"),
+                None => from_name,
+            };
+            let updated_sources = crate::chat::agent::compute_updated_sources(
+                Some(before),
+                model,
+                !ctx.instruction_sources.is_empty(),
+            );
+            let injected_prompt = crate::chat::agent::render_anchored_model_update(
+                before,
+                Some(&from_label),
+                to_identity,
+                &updated_sources,
+                ctx.instruction_sources,
+            );
+            Some(model_switch::insert_anchored_model_switch_in_tx(
+                &transaction,
+                &session_id,
+                next_sequence + 2,
+                next_sequence,
+                before,
+                model,
+                Some(from_label),
+                to_identity.display_name.clone(),
+                updated_sources,
+                injected_prompt,
+                now,
+            )?)
+        } else {
+            None
+        };
         // 首轮把 session 的当前选择同步为该轮模型（后续 /model 覆盖这三列）。
         if existing_session.is_some() {
             update_session_selection(&transaction, &session_id, &workspace_external, model, now)?;
@@ -585,6 +696,7 @@ impl Database {
             revision,
             created_at_ms: now,
             attachments: attachment_metas,
+            model_switch: committed_switch,
         })
     }
 

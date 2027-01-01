@@ -547,6 +547,7 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
         draft: "fail first".into(),
         attachments: Vec::new(),
         model: model_snapshot(),
+        is_prompt_turn: true,
     });
     no_db.pump(&mut state);
     assert!(state.run_stats.touched_sessions.is_empty());
@@ -566,6 +567,7 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
         draft: "hello first".into(),
         attachments: Vec::new(),
         model: model_snapshot(),
+        is_prompt_turn: true,
     });
     service.pump(&mut state);
     let s1 = state
@@ -596,6 +598,7 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
         draft: "hello second".into(),
         attachments: Vec::new(),
         model: model_snapshot(),
+        is_prompt_turn: true,
     });
     service.pump(&mut state);
     let s2 = state
@@ -727,6 +730,7 @@ fn delete_chat_session_clears_last_session_id_but_keeps_touched_sessions() {
         draft: "first".into(),
         attachments: Vec::new(),
         model: model_snapshot(),
+        is_prompt_turn: true,
     });
     service.pump(&mut state);
     let s1 = state
@@ -749,6 +753,7 @@ fn delete_chat_session_clears_last_session_id_but_keeps_touched_sessions() {
         draft: "second".into(),
         attachments: Vec::new(),
         model: model_snapshot(),
+        is_prompt_turn: true,
     });
     service.pump(&mut state);
     let s2 = state

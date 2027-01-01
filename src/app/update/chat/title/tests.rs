@@ -102,6 +102,7 @@ fn first_turn_schedules_session_title_and_manual_rename_cancels_it() {
         revision: 1,
         created_at_ms: 1000,
         attachments: Vec::new(),
+        model_switch: None,
     };
     assert!(crate::app::update::on_turn_committed(
         &mut state, pane, generation, &committed

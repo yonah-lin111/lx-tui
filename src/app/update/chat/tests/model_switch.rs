@@ -44,6 +44,7 @@ fn active_session_model_switch_records_notice_and_toggles_card() {
             created_at_ms: 1000,
             revision: 0,
             attachments: Vec::new(),
+            model_switch: None,
         },
     );
 
@@ -200,6 +201,7 @@ fn start_streaming_turn(state: &mut AppState, pane: PaneId, session_id: &str) ->
             created_at_ms: 1000,
             revision: 0,
             attachments: Vec::new(),
+            model_switch: None,
         },
     );
     state.effects.clear();

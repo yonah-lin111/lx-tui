@@ -184,6 +184,7 @@ fn guard_begin_turns_drops_request_for_closed_pane() {
             model: "m".to_string(),
             variant: None,
         },
+        is_prompt_turn: true,
     });
 
     let mut streams = ChatStreams::default();

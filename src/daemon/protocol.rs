@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::ai::ModelSelection;
 
 /// 当前 Daemon 协议版本；不兼容变更时递增，用于版本漂移检查。
-pub const DAEMON_PROTOCOL_VERSION: u32 = 3;
+pub const DAEMON_PROTOCOL_VERSION: u32 = 4;
 /// 零客户端连接且零活跃任务/后台进程时的空闲自动退出时长（秒）。
 pub const DAEMON_IDLE_TIMEOUT_SECS: u64 = 120;
 /// SSE 心跳注释帧间隔（秒），与 `opencode-v2` 保持一致。
@@ -308,6 +308,12 @@ pub struct StartTurnRequest {
     /// 若本轮在 Plan 模式下自动作废了未决 Build Approval 提案，透传旧提案标题供 Daemon 注入 `<plan_review_superseded>`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_build_review_title: Option<String>,
+    /// 是否为真实独立用户提示词（v4 必填语义；缺失时服务端拒绝，绝不默认 `true`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_prompt_turn: Option<bool>,
+    /// 新建会话时的精确 `/cd` 项目起点（已有会话由服务端以 DB 为准）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cd_project_cwd: Option<String>,
 }
 
 fn default_record_history() -> bool {

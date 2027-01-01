@@ -148,6 +148,7 @@ impl Database {
             revision,
             created_at_ms: now,
             attachments: Vec::new(),
+            model_switch: None,
         })
     }
 

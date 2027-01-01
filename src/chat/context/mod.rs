@@ -39,7 +39,6 @@ pub use user_shell::format_user_shell;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
 pub(crate) use limits::TRUNCATED_MARKER;
 pub use limits::{MAX_TOOL_RESULT_REPLAY_BYTES, truncate_result_for_replay};
 use replay::{PlannedTurn, planned_tokens};

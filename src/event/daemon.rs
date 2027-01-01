@@ -340,7 +340,7 @@ impl DaemonBridge {
                     draft,
                     attachments,
                     model,
-                    ..
+                    is_prompt_turn,
                 } => {
                     let Some(client) = self.client.clone() else {
                         continue;
@@ -376,6 +376,13 @@ impl DaemonBridge {
                     let superseded_build_review_title = state
                         .pane_mut_anywhere(pane)
                         .and_then(|p| p.lx.superseded_build_review_title.take());
+                    let cd_project_cwd = if session_id.is_none() {
+                        state
+                            .cd_project_cwd_for_pane(pane)
+                            .map(|p| p.to_string_lossy().into_owned())
+                    } else {
+                        None
+                    };
                     let req = StartTurnRequest {
                         prompt: draft,
                         model: Some(crate::config::ai::ModelSelection {
@@ -395,6 +402,8 @@ impl DaemonBridge {
                         attachments,
                         subagent_report_json: None,
                         superseded_build_review_title,
+                        is_prompt_turn: Some(is_prompt_turn),
+                        cd_project_cwd,
                     };
                     let tx = sender.clone();
                     tokio::spawn(async move {
