@@ -567,6 +567,9 @@ pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool 
     if super::session::block_if_session_loading(state, pane, true) {
         return true;
     }
+    if super::slash_cd::block_empty_cd_execution(state, pane) {
+        return true;
+    }
     if busy {
         show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_CD_BUSY);
         return true;

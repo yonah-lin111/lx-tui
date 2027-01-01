@@ -683,12 +683,13 @@ fn finish_manual_cd(
     draft_revision: u64,
     resolved: Result<PathBuf, String>,
 ) -> bool {
-    let Some((is_lx, uses_local, current_session, can_send, compact_running)) =
+    let Some((is_lx, uses_local, current_session, messages_empty, can_send, compact_running)) =
         state.pane_anywhere(pane).map(|target| {
             (
                 target.view == PaneView::Lx,
                 target.lx.entry.uses_local_chat(),
                 target.lx.chat.session_id.clone(),
+                target.lx.chat.messages.is_empty(),
                 target.lx.chat.request.can_send(),
                 target.lx.compact.is_running(),
             )
@@ -698,6 +699,19 @@ fn finish_manual_cd(
     };
     if !is_lx || !uses_local || current_session != session_id {
         return false;
+    }
+    if messages_empty {
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Warning,
+                text::LX_CD_EMPTY_MESSAGES,
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+        return true;
     }
     let session_busy = session_id.as_deref().is_some_and(|sid| {
         state.all_pane_ids().into_iter().any(|other| {

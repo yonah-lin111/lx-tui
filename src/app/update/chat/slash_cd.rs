@@ -227,6 +227,26 @@ pub fn apply_cd_discovery_result(
     }
 }
 
+/// D5 空列表执行守卫：消息列表为空时禁止执行 `/cd`（仍允许打开面板浏览与搜索）。
+///
+/// 判据严格为 `pane.lx.chat.messages.is_empty()`（单有系统通知或已分配空 session 仍阻断；
+/// 已有本地 Shell 或聊天消息则放行）。阻断时只在当前窗格显示一次英文 Toast，保留面板、高亮与草稿。
+pub(super) fn block_empty_cd_execution(state: &mut AppState, pane: PaneId) -> bool {
+    let is_empty = state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.chat.messages.is_empty());
+    if !is_empty {
+        return false;
+    }
+    show_lx_hint(
+        state,
+        pane,
+        InputHintLevel::Warning,
+        text::LX_CD_EMPTY_MESSAGES,
+    );
+    true
+}
+
 /// 确认 `/cd` 二级面板高亮项（`from_tab = true` 时在无匹配占位行不做提交）。
 pub(super) fn apply_cd_panel_enter(state: &mut AppState, pane: PaneId, from_tab: bool) -> bool {
     let selected = state
@@ -240,22 +260,27 @@ pub(super) fn apply_cd_panel_enter(state: &mut AppState, pane: PaneId, from_tab:
     let Some((has_matches, entry)) = selected else {
         return false;
     };
+    if !has_matches && from_tab {
+        return true;
+    }
+    if super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
+    if block_empty_cd_execution(state, pane) {
+        return true;
+    }
     if !has_matches {
-        if from_tab {
-            return true;
-        }
         // 无匹配历史：视为用户手敲全新路径，关闭面板后直接走标准 `/cd <path>` 提交链路。
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.slash = None;
+            target.lx.cwd_switch.bump_cd_panel_generation();
         }
         return try_submit_cd_command(state, pane);
     }
     let Some(entry) = entry else {
-        return false;
-    };
-    if super::session::block_if_session_loading(state, pane, true) {
+        // 后台刷新导致原高亮项消失并清除选中：禁止把原下标静默提交为另一路径。
         return true;
-    }
+    };
     if is_cd_session_busy(state, pane) {
         show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_CD_BUSY);
         return true;

@@ -83,12 +83,42 @@ fn selecting_cd_from_slash_panel_echoes_prefix_and_handles_standalone() {
     );
 }
 
+fn seed_non_empty_message(state: &mut AppState, pane: PaneId) {
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target
+        .lx
+        .chat
+        .messages
+        .push(crate::app::state::ChatMessageView {
+            id: "msg-seed-1".into(),
+            sequence: 0,
+            turn_index: 0,
+            role: "user".into(),
+            status: "complete".into(),
+            kind: "chat".into(),
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: None,
+        });
+}
+
 #[test]
 fn cd_empty_at_startup_keeps_echo_and_warns_without_effect() {
     // 1. 面板打开态直接回车选中当前项目目录：关闭面板、清空输入并提示 Already in ...，不派发切换。
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/startup-ws"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
     for ch in "/cd ".chars() {
         crate::app::update::apply_lx_input(&mut state, LxInput::Char(ch));
     }
@@ -140,6 +170,7 @@ fn cd_empty_when_switched_resets_to_startup_cwd() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/startup-ws"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
         target.lx.chat.session_id = Some("sess-1".into());
@@ -186,6 +217,7 @@ fn cd_with_path_emits_change_session_cwd_effect_in_draft_and_aliases() {
         let mut state = ready_state("");
         state.workspaces[0].cwd = Some(PathBuf::from("/startup-ws"));
         let pane = focus_pane(&state);
+        seed_non_empty_message(&mut state, pane);
         for ch in typed.chars() {
             crate::app::update::apply_lx_input(&mut state, LxInput::Char(ch));
         }
@@ -227,6 +259,7 @@ fn cd_is_blocked_while_streaming_compacting_or_session_busy_elsewhere() {
     // 1. 本窗格正在流式回复
     let mut state = ready_state("");
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.chat.request = RequestState::Streaming {
             key: RequestKey {
@@ -257,6 +290,7 @@ fn cd_is_blocked_while_streaming_compacting_or_session_busy_elsewhere() {
     // 2. 本窗格正在 compact
     let mut state_compact = ready_state("");
     let pane_c = focus_pane(&state_compact);
+    seed_non_empty_message(&mut state_compact, pane_c);
     if let Some(target) = state_compact.pane_mut_anywhere(pane_c) {
         target.lx.compact.running = Some("op-1".into());
         target.lx.input = "/cd /other".into();
@@ -277,6 +311,7 @@ fn cd_is_blocked_while_streaming_compacting_or_session_busy_elsewhere() {
     // 3. 同一会话在另一个窗格流式运行中
     let mut state_other = ready_state("");
     let pane1 = focus_pane(&state_other);
+    seed_non_empty_message(&mut state_other, pane1);
     let pane2 = state_other
         .active_tab_mut()
         .split_pane(pane1, crate::app::state::Direction::Horizontal)
@@ -803,6 +838,7 @@ fn cd_empty_when_only_mention_cwd_switched_resets_to_startup_cwd() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/startup-ws"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
         target.lx.chat.session_id = Some("sess-1".into());

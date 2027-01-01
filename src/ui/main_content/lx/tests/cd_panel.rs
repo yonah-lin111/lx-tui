@@ -28,8 +28,8 @@ fn cd_panel_renders_project_tag_current_marker_and_footer() {
     assert!(full.contains(text::LX_CD_PANEL_TITLE), "标题可见:\n{full}");
     assert!(full.contains(text::LX_CD_PANEL_FOOTER), "页脚可见:\n{full}");
     assert!(
-        full.contains("[Project]"),
-        "原项目行应带 [Project] 标签:\n{full}"
+        full.contains("[Start]") && full.contains("Project"),
+        "原项目行应带 Project 分组与 [Start] 标签:\n{full}"
     );
     assert!(full.contains("/work/main-project"), "{full}");
     assert!(full.contains("/work/repo-alpha"), "{full}");
@@ -60,8 +60,8 @@ fn cd_panel_renders_project_tag_current_marker_and_footer() {
         .position(|line| line.contains("/work/main-project"))
         .expect("project row");
     assert!(
-        lines[project_row].contains("[Project]"),
-        "原项目行带 [Project] 标签"
+        lines[project_row].contains("[Start]") && lines[project_row].contains("Project"),
+        "原项目行带 Project 分组与 [Start] 标签"
     );
     let project_marker_x = lines[project_row]
         .chars()
@@ -177,11 +177,11 @@ fn cd_panel_narrow_width_ellipsizes_middle_preserving_worktree_names_and_project
 
     let project_line = lines
         .iter()
-        .find(|line| line.contains("[Project]"))
-        .expect("project row visible with [Project] tag");
+        .find(|line| line.contains("[Start]") || line.contains("[S]"))
+        .expect("project row visible with Start tag");
     assert!(
         project_line.contains('…') && project_line.contains("main-branch"),
-        "原项目超长路径应中间省略并保留尾段与 [Project]: {project_line:?}"
+        "原项目超长路径应中间省略并保留尾段与 Start: {project_line:?}"
     );
     let feat_a_line = lines
         .iter()
@@ -230,7 +230,7 @@ fn cd_panel_narrow_width_ellipsizes_middle_preserving_worktree_names_and_project
     let overflow_full = overflow_lines.join("\n");
     let overflow_project = overflow_lines
         .iter()
-        .find(|line| line.contains("[Project]"))
+        .find(|line| line.contains("[Start]") || line.contains("[S]"))
         .expect("overflow project row");
     assert!(
         overflow_project.contains('…') && overflow_project.contains("main-branch"),
@@ -239,5 +239,71 @@ fn cd_panel_narrow_width_ellipsizes_middle_preserving_worktree_names_and_project
     assert!(
         overflow_full.contains("feat-a") && overflow_full.contains("feat-b"),
         "滚动条存在时相邻 worktree 尾段仍需可区分:\n{overflow_full}"
+    );
+}
+
+#[test]
+fn cd_panel_renders_groups_agent_tag_and_degrades_gracefully_at_40_cols() {
+    use crate::app::state::lx::slash::{CdDiscoverySnapshot, CdWorktreeItem};
+    use crate::db::chat::CwdSwitchSource;
+
+    let startup = Path::new("/work/app");
+    let wt_fix = PathBuf::from("/work/app-fix");
+    let ext_notes = PathBuf::from("/tmp/中文笔记/notes");
+    let discovery = CdDiscoverySnapshot {
+        startup_cwd: startup.to_path_buf(),
+        is_git_repo: true,
+        project_checkout_root: Some(startup.to_path_buf()),
+        other_worktrees: vec![CdWorktreeItem {
+            path: wt_fix.clone(),
+            branch: Some("fix/login".into()),
+        }],
+        independent_git_roots: Vec::new(),
+    };
+    let arrivals = vec![
+        (wt_fix.clone(), CwdSwitchSource::Tool),
+        (ext_notes.clone(), CwdSwitchSource::Tool),
+    ];
+    let panel = CdPanel::build(
+        Some(startup),
+        Some(&wt_fix),
+        &[wt_fix.clone(), ext_notes.clone()],
+        &arrivals,
+        Some(&discovery),
+    );
+
+    // 宽屏：完整展示分组、分支、Start 与 Agent。
+    let wide = Rect::new(0, 0, 88, 24);
+    let mut lx = Lx::new();
+    lx.replace_input("/cd ");
+    lx.slash = Some(SlashPanel::Cd(Box::new(panel.clone())));
+    let mut buf = Buffer::empty(wide);
+    let _ = render(wide, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let wide_full = buffer_lines(&buf, wide).join("\n");
+    assert!(wide_full.contains("Project"), "{wide_full}");
+    assert!(wide_full.contains("Worktrees"), "{wide_full}");
+    assert!(wide_full.contains("External"), "{wide_full}");
+    assert!(wide_full.contains("Agent"), "{wide_full}");
+    assert!(wide_full.contains("Start"), "{wide_full}");
+
+    // 40 列窄屏含中文路径：不得 panic、不溢出，组名降级为 Proj/Tree/Ext，保留 Agent/A。
+    let narrow = Rect::new(0, 0, 40, 20);
+    let mut buf_narrow = Buffer::empty(narrow);
+    let _ = render(
+        narrow,
+        &mut buf_narrow,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let narrow_full = buffer_lines(&buf_narrow, narrow).join("\n");
+    assert!(
+        narrow_full.contains("notes"),
+        "窄屏应保留路径尾段:\n{narrow_full}"
+    );
+    assert!(
+        narrow_full.contains("Agent") || narrow_full.contains("[A]"),
+        "窄屏应保留 Agent 或缩写 A:\n{narrow_full}"
     );
 }

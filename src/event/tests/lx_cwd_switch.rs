@@ -215,6 +215,34 @@ async fn slash_cd_flow_switches_cwd_syncs_mention_and_highlights_top_rule() {
 
     let mut h = Harness::new(Rect::new(0, 0, 120, 30));
     h.set_workspace(&ws);
+    // D5：消息列表非空才允许执行 /cd。
+    h.state
+        .pane_mut_anywhere(h.pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages
+        .push(ChatMessageView {
+            id: "u0".into(),
+            sequence: 0,
+            turn_index: 0,
+            role: "user".into(),
+            status: "complete".into(),
+            kind: "chat".into(),
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: None,
+        });
 
     // 1. Type `/cd` -> slash panel opens -> Enter opens `/cd` secondary panel with `/cd ` and `[path]` argument hint.
     h.type_text("/cd");

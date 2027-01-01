@@ -15,6 +15,36 @@ fn type_str(state: &mut AppState, text: &str) {
     }
 }
 
+/// 写入一条最小已落库用户消息，用于测试非空会话的 `/cd` 正常切换路径（D5 要求空消息列表阻断执行）。
+fn seed_non_empty_message(state: &mut AppState, pane: PaneId) {
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target
+        .lx
+        .chat
+        .messages
+        .push(crate::app::state::ChatMessageView {
+            id: "msg-seed-1".into(),
+            sequence: 0,
+            turn_index: 0,
+            role: "user".into(),
+            status: "complete".into(),
+            kind: "chat".into(),
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: None,
+        });
+}
+
 #[test]
 fn typing_cd_space_and_aliases_opens_cd_panel_with_project_and_history() {
     for prefix in ["/cd ", "/dir ", "/cwd "] {
@@ -70,6 +100,7 @@ fn filtering_and_selecting_history_entry_emits_change_cwd_and_keeps_draft() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/work/main-project"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
     assert!(apply_session_cwd_switched(
         &mut state,
         pane,
@@ -128,6 +159,7 @@ fn selecting_current_entry_closes_clears_and_shows_already_in_toast() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/work/main-project"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
 
     type_str(&mut state, "/cd ");
     state.effects.clear();
@@ -156,6 +188,7 @@ fn unmatched_typed_path_tab_is_noop_and_enter_submits_new_path() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/work/main-project"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
 
     type_str(&mut state, "/cd /brand/new-repo");
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
@@ -270,6 +303,7 @@ fn cd_panel_blocks_while_busy_and_ignores_non_local_entries() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/work/main-project"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
     assert!(apply_session_cwd_switched(
         &mut state,
         pane,
@@ -325,6 +359,7 @@ fn mouse_click_selects_cd_entry_and_ignores_placeholder() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/work/main-project"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
     assert!(apply_session_cwd_switched(
         &mut state,
         pane,
@@ -365,6 +400,7 @@ fn newline_and_enter_folder_are_noop_while_cd_panel_is_open() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/work/main-project"));
     let pane = focus_pane(&state);
+    seed_non_empty_message(&mut state, pane);
     assert!(apply_session_cwd_switched(
         &mut state,
         pane,
@@ -507,6 +543,7 @@ fn multi_pane_same_session_cwd_switch_and_rewind_refresh_open_cd_panel() {
     };
 
     // 3. 在 pane2 点选切回 dir-a：不得误判为 Already in，必须正常派发 Effect::ChangeSessionCwd。
+    seed_non_empty_message(&mut state, pane2);
     state.effects.clear();
     assert!(crate::app::update::select_lx_slash(
         &mut state,
@@ -549,5 +586,232 @@ fn multi_pane_same_session_cwd_switch_and_rewind_refresh_open_cd_panel() {
     assert_eq!(
         panel2.all_entries[panel2.filtered[cur_idx]].path,
         PathBuf::from("/work/dir-a")
+    );
+}
+
+#[test]
+fn empty_message_list_allows_browsing_but_blocks_all_cd_executions_with_pane_toast() {
+    use crate::app::state::lx::slash::{CdDiscoveryOutcome, CdDiscoverySnapshot, CdWorktreeItem};
+
+    let mut state = ready_state("");
+    let startup = PathBuf::from("/work/main-project");
+    let wt = PathBuf::from("/work/main-fix");
+    state.workspaces[0].cwd = Some(startup.clone());
+    let pane = focus_pane(&state);
+
+    // 1. 打开面板浏览并接收未访问工作树发现结果：无 Toast，允许自由浏览与移动高亮。
+    type_str(&mut state, "/cd ");
+    let generation = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .cwd_switch
+        .cd_panel_generation;
+    assert!(crate::app::update::apply_cd_discovery_result(
+        &mut state,
+        pane,
+        None,
+        &startup,
+        generation,
+        CdDiscoveryOutcome::Resolved(CdDiscoverySnapshot {
+            startup_cwd: startup.clone(),
+            is_git_repo: true,
+            project_checkout_root: Some(startup.clone()),
+            other_worktrees: vec![CdWorktreeItem {
+                path: wt.clone(),
+                branch: Some("fix".into()),
+            }],
+            independent_git_roots: Vec::new(),
+        }),
+    ));
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.toast.is_none(),
+        "仅浏览与接收发现结果不应弹 Toast"
+    );
+
+    // 2. 在空消息列表上按 Enter 确认候选：拦截、弹窗格 Toast、保留面板与草稿、不派发切换。
+    state.effects.clear();
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::ChangeSessionCwd { .. })),
+        "空消息列表确认候选不得派发 ChangeSessionCwd"
+    );
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(
+        matches!(lx.slash, Some(SlashPanel::Cd(_))),
+        "阻断时保留面板"
+    );
+    assert_eq!(lx.input, "/cd ", "阻断时保留草稿");
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(crate::ui::text::LX_CD_EMPTY_MESSAGES)
+    );
+    assert!(
+        state.toast.is_none(),
+        "提示必须落窗格 toast，禁止落全局 toast"
+    );
+
+    // 3. 手敲无匹配路径：Tab 无动作（不弹 Toast），Enter 阻断并弹 Toast。
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    type_str(&mut state, "/brand/new");
+    crate::app::update::apply_lx_input(&mut state, LxInput::Tab);
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.toast.is_none(),
+        "无匹配 Tab 不算确认，不弹 Toast"
+    );
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(crate::ui::text::LX_CD_EMPTY_MESSAGES)
+    );
+    assert!(matches!(lx.slash, Some(SlashPanel::Cd(_))));
+
+    // 4. Esc 关闭面板后直接提交 `/cwd /brand/new`：同样阻断，无法绕过。
+    crate::app::update::apply_lx_input(&mut state, LxInput::Escape);
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("/cwd /brand/new");
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::ChangeSessionCwd { .. }))
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .toast
+            .as_ref()
+            .map(|t| t.message.as_str()),
+        Some(crate::ui::text::LX_CD_EMPTY_MESSAGES)
+    );
+
+    // 5. 写入一条本地 Shell 消息后（messages 非空），允许执行 `/cd`（C13）。
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    seed_non_empty_message(&mut state, pane);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages[0]
+        .kind = "user_shell".into();
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+    assert!(
+        state.effects.iter().any(
+            |e| matches!(e, Effect::ChangeSessionCwd { raw_path, .. } if raw_path == "/brand/new")
+        ),
+        "仅有本地 Shell 消息也属于非空列表，应放行 /cd"
+    );
+}
+
+#[test]
+fn stale_cd_discovery_result_is_ignored_and_valid_result_preserves_selection() {
+    use crate::app::state::lx::slash::{CdDiscoveryOutcome, CdDiscoverySnapshot, CdWorktreeItem};
+
+    let mut state = ready_state("");
+    let startup = PathBuf::from("/work/main-project");
+    let wt_a = PathBuf::from("/work/wt-a");
+    let wt_b = PathBuf::from("/work/wt-b");
+    state.workspaces[0].cwd = Some(startup.clone());
+    let pane = focus_pane(&state);
+
+    // 历史中已有 wt_a；打开面板后下移选中 wt_a。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .cwd_switch
+        .record_visited_cwd(wt_a.clone());
+    type_str(&mut state, "/cd ");
+    let gen1 = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .cwd_switch
+        .cd_panel_generation;
+    crate::app::update::apply_lx_input(&mut state, LxInput::Down);
+    if let Some(SlashPanel::Cd(panel)) = state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
+    {
+        assert_eq!(
+            panel.active_entry().map(|e| e.path.as_path()),
+            Some(wt_a.as_path())
+        );
+    }
+
+    // 1. 有效回执加入 wt_b 并重排：用户显式选中的 wt_a 必须按路径保留。
+    assert!(crate::app::update::apply_cd_discovery_result(
+        &mut state,
+        pane,
+        None,
+        &startup,
+        gen1,
+        CdDiscoveryOutcome::Resolved(CdDiscoverySnapshot {
+            startup_cwd: startup.clone(),
+            is_git_repo: true,
+            project_checkout_root: Some(startup.clone()),
+            other_worktrees: vec![
+                CdWorktreeItem {
+                    path: wt_b.clone(),
+                    branch: Some("b".into()),
+                },
+                CdWorktreeItem {
+                    path: wt_a.clone(),
+                    branch: Some("a".into()),
+                },
+            ],
+            independent_git_roots: Vec::new(),
+        }),
+    ));
+    if let Some(SlashPanel::Cd(panel)) = state.pane_anywhere(pane).expect("pane").lx.slash.as_ref()
+    {
+        assert_eq!(
+            panel.active_entry().map(|e| e.path.as_path()),
+            Some(wt_a.as_path()),
+            "异步发现重排后必须按路径保留用户高亮项"
+        );
+    }
+
+    // 2. Esc 关闭后重开得到 gen2：迟到的 gen1 回执必须被静默丢弃。
+    crate::app::update::apply_lx_input(&mut state, LxInput::Escape);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .replace_input("");
+    type_str(&mut state, "/cd ");
+    let gen2 = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .cwd_switch
+        .cd_panel_generation;
+    assert_ne!(gen1, gen2);
+    assert!(
+        !crate::app::update::apply_cd_discovery_result(
+            &mut state,
+            pane,
+            None,
+            &startup,
+            gen1,
+            CdDiscoveryOutcome::Resolved(CdDiscoverySnapshot {
+                startup_cwd: startup.clone(),
+                is_git_repo: false,
+                project_checkout_root: None,
+                other_worktrees: Vec::new(),
+                independent_git_roots: Vec::new(),
+            }),
+        ),
+        "旧代次发现回执必须被丢弃"
     );
 }
