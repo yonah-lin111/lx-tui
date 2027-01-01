@@ -185,6 +185,7 @@ pub use slash::{
     toggle_model_picker_favorite, toggle_model_picker_favorite_at,
 };
 pub(crate) use slash::{apply_slash_tab, refresh_slash_panel};
+pub use slash_cd::apply_cd_discovery_result;
 pub use slash_move::{
     apply_move_candidates, apply_session_moved, begin_move_session_trust_prompt, open_move_panel,
     open_workspace_in_background, select_move_tab, switch_move_tab,

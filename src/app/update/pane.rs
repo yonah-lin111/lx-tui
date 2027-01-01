@@ -452,8 +452,11 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     // 真正关闭二级面板（`/model` 第一级、`/resume`、命令候选）：整框清空。
                     // 命令候选面板（`/`）不清：它的过滤词就是命令本身，由
                     // `accept_slash_command` 按行删除，`Esc` 关闭时草稿应原样保留。
-                    super::super::state::SlashPanel::Commands { .. }
-                    | super::super::state::SlashPanel::Cd(_) => lx.slash = None,
+                    super::super::state::SlashPanel::Commands { .. } => lx.slash = None,
+                    super::super::state::SlashPanel::Cd(_) => {
+                        lx.slash = None;
+                        lx.cwd_switch.bump_cd_panel_generation();
+                    }
                     _ => {
                         lx.slash = None;
                         lx.clear();

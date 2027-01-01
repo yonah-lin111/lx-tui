@@ -293,16 +293,25 @@ impl Database {
                 None
             },
         )?;
+        let source_cd_project_cwd: Option<String> = transaction
+            .query_row(
+                "SELECT cd_project_cwd FROM agent_session WHERE external_id = ?1",
+                params![source_session],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|s| !s.trim().is_empty());
         transaction.execute(
             r#"INSERT INTO agent_session
                    (external_id, workspace_id, source, entry_mode, title, first_user_message,
-                    model_provider, model_id, variant, sandbox_mode, cwd, work_mode,
-                    work_mode_epoch, plan_bound_docs_json, status, archived,
+                    model_provider, model_id, variant, sandbox_mode, cwd, cd_project_cwd,
+                    work_mode, work_mode_epoch, plan_bound_docs_json, status, archived,
                     created_at_ms, updated_at_ms, last_message_at_ms,
                     total_input_tokens, total_output_tokens, revision)
-               VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+               VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
                        0, NULL, 'active', 0,
-                       ?12, ?12, ?13, ?14, ?15, 0)"#,
+                       ?13, ?13, ?14, ?15, ?16, 0)"#,
             params![
                 new_session_id,
                 workspace_external,
@@ -314,6 +323,7 @@ impl Database {
                 effective_variant,
                 effective_sandbox_mode,
                 effective_cwd,
+                source_cd_project_cwd,
                 effective_work_mode.as_str(),
                 now,
                 last_message_at_ms.unwrap_or(now),

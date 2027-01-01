@@ -323,17 +323,28 @@ impl Persistence {
         let persisted_cwd = self
             .with_db(|db| db.session_cwd(workspace, session_id))
             .flatten();
+        let persisted_cd_project_cwd = self
+            .with_db(|db| db.session_cd_project_cwd(workspace, session_id))
+            .flatten();
         let cwd_switches = self
             .with_db(|db| db.cwd_switches(workspace, session_id))
             .unwrap_or_default();
         let startup_cwd = state.workspace_cwd_for_pane(pane);
+        let resolved_cd_project_cwd = persisted_cd_project_cwd.or_else(|| {
+            crate::app::state::LxCwdSwitch::fallback_legacy_project_cwd(
+                &cwd_switches,
+                startup_cwd.as_deref(),
+            )
+        });
+        let effective_project_anchor = resolved_cd_project_cwd
+            .as_deref()
+            .or(startup_cwd.as_deref());
         let (effective_cwd, missing_saved_cwd) = match persisted_cwd {
             Some(saved) if saved.is_dir() => {
                 let canonical = std::fs::canonicalize(&saved)
                     .map(|path| crate::platform::sandbox::roots::normalize_path(&path))
                     .unwrap_or(saved);
-                let same_as_startup = startup_cwd
-                    .as_deref()
+                let same_as_startup = effective_project_anchor
                     .is_some_and(|start| crate::chat::tools::cwd::paths_same(&canonical, start));
                 if same_as_startup {
                     (None, None)
@@ -357,22 +368,23 @@ impl Persistence {
             let canonical = std::fs::canonicalize(&saved)
                 .map(|path| crate::platform::sandbox::roots::normalize_path(&path))
                 .unwrap_or(saved);
-            let same_as_startup = startup_cwd
-                .as_deref()
+            let same_as_startup = effective_project_anchor
                 .is_some_and(|start| crate::chat::tools::cwd::paths_same(&canonical, start));
             (!same_as_startup).then_some(canonical)
         });
-        let (prev_active_cwd, prev_mention_cwd, prev_approved_empty) = state
+        let (prev_active_cwd, prev_mention_cwd, prev_cd_project_cwd, prev_approved_empty) = state
             .pane_anywhere(pane)
             .map(|target| {
                 (
                     target.lx.cwd_switch.active_cwd.clone(),
                     target.lx.cwd_switch.mention_cwd.clone(),
+                    target.lx.cwd_switch.cd_project_cwd.clone(),
                     target.lx.cwd_switch.approved_external_dirs.is_empty(),
                 )
             })
-            .unwrap_or((None, None, true));
+            .unwrap_or((None, None, None, true));
         if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.cwd_switch.cd_project_cwd = resolved_cd_project_cwd.clone();
             target.lx.cwd_switch.active_cwd = effective_cwd.clone();
             target.lx.cwd_switch.mention_cwd = effective_mention_cwd.clone();
             target.lx.cwd_switch.clear_approved_external_dirs();
@@ -382,6 +394,7 @@ impl Persistence {
         }
         let cwd_active_changed = prev_active_cwd != effective_cwd
             || prev_mention_cwd != effective_mention_cwd
+            || prev_cd_project_cwd != resolved_cd_project_cwd
             || (effective_cwd.is_some() && prev_approved_empty);
         let cwd_switches_changed = update::set_cwd_switches(state, pane, &cwd_switches);
         let mention_changed = update::sync_lx_mention_root(state, pane);

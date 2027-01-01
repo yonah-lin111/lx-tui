@@ -116,6 +116,64 @@ impl Database {
         Ok(())
     }
 
+    /// 读取会话的 `/cd` 固定项目起点（`agent_session.cd_project_cwd`）；未设置或空串返回 `None`。
+    pub fn session_cd_project_cwd(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+    ) -> Result<Option<PathBuf>> {
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let raw: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT cd_project_cwd FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                params![session_id, workspace_external],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(value) = raw else {
+            return Err(DbError::SessionMissing);
+        };
+        Ok(value.filter(|s| !s.trim().is_empty()).map(PathBuf::from))
+    }
+
+    /// 仅当 `agent_session.cd_project_cwd` 尚未写入时补齐精确项目起点（不覆盖已有值）。
+    pub fn set_session_cd_project_cwd_if_missing(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        project_cwd: &Path,
+    ) -> Result<()> {
+        if project_cwd.as_os_str().is_empty() {
+            return Ok(());
+        }
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let transaction = self.write_transaction()?;
+        let owned: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                params![session_id, workspace_external],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if owned.is_none() {
+            return Err(DbError::SessionMissing);
+        }
+        let project_text = path_string(project_cwd);
+        transaction.execute(
+            "UPDATE agent_session SET cd_project_cwd = ?1 \
+             WHERE external_id = ?2 AND workspace_id = ?3 \
+               AND (cd_project_cwd IS NULL OR TRIM(cd_project_cwd) = '')",
+            params![project_text, session_id, workspace_external],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// 按 `(sequence ASC, id ASC)` 加载会话的全部目录切换记录（双条件校验工作区归属）。
     pub fn cwd_switches(&self, workspace: &Path, session_id: &str) -> Result<Vec<CwdSwitchRecord>> {
         let workspace_external = self

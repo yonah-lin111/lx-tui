@@ -38,7 +38,7 @@ pub(super) fn items<'a>(panel: &'a CdPanel, extra_labels: &'a [String]) -> Vec<C
                 .get(vis_idx)
                 .map_or(entry.display.as_str(), String::as_str),
             preview: "",
-            tag: if entry.is_project {
+            tag: if entry.is_start {
                 text::LX_CD_TAG_PROJECT
             } else {
                 ""
@@ -70,7 +70,7 @@ pub(super) fn labels(panel: &CdPanel, input: Rect, area: Rect) -> Vec<String> {
     entries
         .into_iter()
         .map(|entry| {
-            let show_project_tag = entry.is_project
+            let show_project_tag = entry.is_start
                 && content_width
                     >= marker_cols + INLINE_MIN_LABEL_WIDTH + COLUMN_GAP + project_tag_width;
             let reserved = if show_project_tag {

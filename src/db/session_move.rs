@@ -157,7 +157,7 @@ impl Database {
 
         transaction.execute(
             "UPDATE agent_session
-             SET workspace_id = ?1, cwd = ?2, updated_at_ms = ?3
+             SET workspace_id = ?1, cwd = ?2, cd_project_cwd = ?2, updated_at_ms = ?3
              WHERE external_id = ?4",
             params![target_ws_id, to_cwd_str, now, session_id],
         )?;

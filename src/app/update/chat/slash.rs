@@ -571,7 +571,7 @@ pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool 
         show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_CD_BUSY);
         return true;
     }
-    let startup_cwd = state.workspace_cwd_for_pane(pane);
+    let startup_cwd = state.cd_project_cwd_for_pane(pane);
     let target_path = if raw_path.is_empty() {
         if has_switched_cwd {
             let Some(startup) = startup_cwd.as_ref() else {

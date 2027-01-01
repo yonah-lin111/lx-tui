@@ -1,7 +1,9 @@
 //! `/cd` 二级目录选择面板的构建、编辑同步与确认切换逻辑。
 
+use std::path::Path;
+
 use crate::app::effects::Effect;
-use crate::app::state::lx::slash::SlashCommand;
+use crate::app::state::lx::slash::{CdDiscoveryOutcome, SlashCommand};
 use crate::app::state::{AppState, CdPanel, InputHintLevel, PaneView, SlashPanel};
 use crate::tiling::PaneId;
 use crate::ui::text;
@@ -37,16 +39,57 @@ pub(super) fn build_cd_panel(state: &AppState, pane: PaneId, query: &str) -> Opt
     if target.view != PaneView::Lx || target.lx.shell_mode() || !target.lx.entry.uses_local_chat() {
         return None;
     }
-    let startup_cwd = state
-        .workspace_cwd_for_pane(pane)
-        .or_else(|| target.lx.cwd_switch.startup_cwd.clone());
+    let startup_cwd = state.cd_project_cwd_for_pane(pane);
     let current_cwd = state
         .session_cwd_for_pane(pane)
         .or_else(|| startup_cwd.clone());
     let history = target.lx.cwd_switch.visited_history_newest_first();
-    let mut panel = CdPanel::new(startup_cwd.as_deref(), current_cwd.as_deref(), &history);
+    let arrivals = target.lx.cwd_switch.last_arrival_sources();
+    let discovery = target
+        .lx
+        .cwd_switch
+        .cd_discovery_cache
+        .as_ref()
+        .filter(|snap| {
+            startup_cwd
+                .as_deref()
+                .is_some_and(|start| crate::chat::tools::cwd::paths_same(&snap.startup_cwd, start))
+        });
+    let mut panel = CdPanel::build(
+        startup_cwd.as_deref(),
+        current_cwd.as_deref(),
+        &history,
+        &arrivals,
+        discovery,
+    );
     panel.set_query(query);
     Some(panel)
+}
+
+/// 发起一次 `/cd` 面板后台工作树探测（打开面板时调用一次，查询词变化时不重复发起）。
+fn queue_cd_worktree_discovery(state: &mut AppState, pane: PaneId) {
+    let Some(startup_cwd) = state.cd_project_cwd_for_pane(pane) else {
+        return;
+    };
+    let Some((session_id, history_paths, generation)) =
+        state.pane_mut_anywhere(pane).map(|target| {
+            let generation = target.lx.cwd_switch.bump_cd_panel_generation();
+            (
+                target.lx.chat.session_id.clone(),
+                target.lx.cwd_switch.visited_history_newest_first(),
+                generation,
+            )
+        })
+    else {
+        return;
+    };
+    state.effects.push(Effect::DiscoverCdWorktrees {
+        pane,
+        session_id,
+        startup_cwd,
+        history_paths,
+        generation,
+    });
 }
 
 /// 选中 `/cd` 命令时打开二级目录面板，并同步把输入框设为 `/cd `。
@@ -64,6 +107,7 @@ pub(super) fn open_cd_panel(state: &mut AppState, pane: PaneId) -> bool {
         target.lx.clear_text_selection();
     }
     target.lx.slash = Some(SlashPanel::Cd(Box::new(panel)));
+    queue_cd_worktree_discovery(state, pane);
     true
 }
 
@@ -92,9 +136,10 @@ pub(super) fn sync_cd_panel_after_edit(state: &mut AppState, pane: PaneId) -> bo
             }
             return true;
         }
-        // 用户删掉了 `/cd ` 的空格或清空了输入：关闭 Cd 面板，返回 false 交给 refresh_slash_panel 恢复 Commands。
+        // 用户删掉了 `/cd ` 的空格或清空了输入：关闭 Cd 面板并递增代次作废在途探测。
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.slash = None;
+            target.lx.cwd_switch.bump_cd_panel_generation();
         }
         return false;
     }
@@ -104,6 +149,7 @@ pub(super) fn sync_cd_panel_after_edit(state: &mut AppState, pane: PaneId) -> bo
         && let Some(target) = state.pane_mut_anywhere(pane)
     {
         target.lx.slash = Some(SlashPanel::Cd(Box::new(panel)));
+        queue_cd_worktree_discovery(state, pane);
         return true;
     }
     false
@@ -112,35 +158,28 @@ pub(super) fn sync_cd_panel_after_edit(state: &mut AppState, pane: PaneId) -> bo
 /// 当会话工作目录或切换历史更新时（如另一窗格切目录、Agent 调用 `change_directory` 或 `/rewind`），
 /// 原地重建已打开的 `/cd` 二级面板并保留过滤词与仍存在的高亮项，使 `is_current` 与历史顺序即时同步。
 pub(super) fn refresh_open_cd_panel(state: &mut AppState, pane: PaneId) -> bool {
-    let Some((query, prev_active_path, prev_viewport)) =
-        state
-            .pane_anywhere(pane)
-            .and_then(|target| match &target.lx.slash {
-                Some(SlashPanel::Cd(panel)) => Some((
-                    panel.query.clone(),
-                    panel.active_entry().map(|entry| entry.path.clone()),
-                    panel.window.viewport,
-                )),
-                _ => None,
-            })
+    let Some((query, prev_active_path, prev_had_matches, prev_viewport)) = state
+        .pane_anywhere(pane)
+        .and_then(|target| match &target.lx.slash {
+            Some(SlashPanel::Cd(panel)) => Some((
+                panel.query.clone(),
+                panel.active_entry().map(|entry| entry.path.clone()),
+                panel.has_matches(),
+                panel.window.viewport,
+            )),
+            _ => None,
+        })
     else {
         return false;
     };
     let Some(mut next) = build_cd_panel(state, pane, &query) else {
         return false;
     };
-    if let Some(prev_path) = prev_active_path
-        && let Some(pos) = next.filtered.iter().position(|&idx| {
-            next.all_entries
-                .get(idx)
-                .is_some_and(|entry| crate::chat::tools::cwd::paths_same(&entry.path, &prev_path))
-        })
-    {
-        next.window.active = pos;
-        next.window.anchor = pos;
-        next.window.viewport =
-            prev_viewport.map(|start| start.min(next.filtered.len().saturating_sub(1)));
-    }
+    next.restore_selection_after_refresh(
+        prev_active_path.as_deref(),
+        prev_had_matches,
+        prev_viewport,
+    );
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -150,6 +189,42 @@ pub(super) fn refresh_open_cd_panel(state: &mut AppState, pane: PaneId) -> bool 
     };
     target.lx.slash = Some(SlashPanel::Cd(Box::new(next)));
     changed
+}
+
+/// 处理 `/cd` 面板后台工作树探测回执：严格校验面板仍开、窗格、会话、启动根与打开代次。
+/// 无效或陈旧回执静默丢弃；有效回执更新缓存并按最新历史/查询原地重建面板，保持已选路径。
+pub fn apply_cd_discovery_result(
+    state: &mut AppState,
+    pane: PaneId,
+    session_id: Option<&str>,
+    startup_cwd: &Path,
+    generation: u64,
+    outcome: CdDiscoveryOutcome,
+) -> bool {
+    let current_startup = state.cd_project_cwd_for_pane(pane);
+    let matches_open = state.pane_anywhere(pane).is_some_and(|target| {
+        matches!(target.lx.slash, Some(SlashPanel::Cd(_)))
+            && target.lx.cwd_switch.cd_panel_generation == generation
+            && target.lx.chat.session_id.as_deref() == session_id
+            && current_startup
+                .as_deref()
+                .is_some_and(|cur| crate::chat::tools::cwd::paths_same(cur, startup_cwd))
+    });
+    if !matches_open {
+        return false;
+    }
+    match outcome {
+        CdDiscoveryOutcome::Resolved(snapshot) => {
+            if let Some(target) = state.pane_mut_anywhere(pane) {
+                target.lx.cwd_switch.cd_discovery_cache = Some(snapshot);
+            }
+            refresh_open_cd_panel(state, pane)
+        }
+        CdDiscoveryOutcome::Failed => {
+            // 查询失败时不清空同起点既有有效快照，也不弹干扰 Toast；保守保持当前视图。
+            false
+        }
+    }
 }
 
 /// 确认 `/cd` 二级面板高亮项（`from_tab = true` 时在无匹配占位行不做提交）。
@@ -185,7 +260,7 @@ pub(super) fn apply_cd_panel_enter(state: &mut AppState, pane: PaneId, from_tab:
         show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_CD_BUSY);
         return true;
     }
-    let startup_cwd = state.workspace_cwd_for_pane(pane);
+    let startup_cwd = state.cd_project_cwd_for_pane(pane);
     // 只有当执行目录与 `@` 提及根均已落在该目录时才视为无变更轻提示；
     // 若仅 `mention_cwd` 偏离目标目录（如 Agent 切回启动目录后用户执行 `/cd ` 复位），仍需派发切换同步复位。
     let already_in_entry = entry.is_current

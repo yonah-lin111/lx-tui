@@ -261,6 +261,11 @@ fn begin(
     } else {
         None
     };
+    let project_cwd = if request.session_id.is_none() {
+        state.cd_project_cwd_for_pane(request.pane)
+    } else {
+        None
+    };
     // 先落库预登记：失败绝不 spawn（不产生不可追踪副作用），草稿保留。
     let committed = match persistence.begin_user_shell_with_mode(
         &request.workspace,
@@ -278,6 +283,18 @@ fn begin(
     state
         .run_stats
         .record_touched_session(committed.session_id.clone());
+    if request.session_id.is_none()
+        && let Some(project) = project_cwd.as_deref()
+    {
+        let _ = persistence.set_session_cd_project_cwd_if_missing(
+            &request.workspace,
+            &committed.session_id,
+            project,
+        );
+        if let Some(target) = state.pane_mut_anywhere(request.pane) {
+            target.lx.cwd_switch.cd_project_cwd = Some(project.to_path_buf());
+        }
+    }
     if let Some(cwd) = draft_cwd.as_deref()
         && let Err(error) =
             persistence.set_session_cwd(&request.workspace, &committed.session_id, Some(cwd))

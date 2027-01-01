@@ -243,6 +243,17 @@ impl Persistence {
         db.set_session_cwd(workspace, session_id, cwd)
     }
 
+    /// 仅当 `agent_session.cd_project_cwd` 缺失时写入精确项目起点。
+    pub fn set_session_cd_project_cwd_if_missing(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        project_cwd: &Path,
+    ) -> crate::db::Result<()> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.set_session_cd_project_cwd_if_missing(workspace, session_id, project_cwd)
+    }
+
     /// 同事务更新会话生效工作目录，并在满足记录条件时追加目录切换时间线记录。
     pub fn record_cwd_switch(
         &self,
@@ -692,6 +703,11 @@ impl Persistence {
                 } else {
                     None
                 };
+                let project_cwd = if session_id.is_none() {
+                    state.cd_project_cwd_for_pane(pane)
+                } else {
+                    None
+                };
                 let committed = self.with_db(|db| {
                     db.begin_turn_with_attachments_and_mode(
                         &workspace,
@@ -707,6 +723,20 @@ impl Persistence {
                         state
                             .run_stats
                             .record_touched_session(committed.session_id.clone());
+                        if session_id.is_none()
+                            && let Some(project) = project_cwd.as_deref()
+                        {
+                            let _ = self.with_db(|db| {
+                                db.set_session_cd_project_cwd_if_missing(
+                                    &workspace,
+                                    &committed.session_id,
+                                    project,
+                                )
+                            });
+                            if let Some(target) = state.pane_mut_anywhere(pane) {
+                                target.lx.cwd_switch.cd_project_cwd = Some(project.to_path_buf());
+                            }
+                        }
                         if session_id.is_none()
                             && let Some(cwd) = draft_cwd.as_deref()
                             && let Err(error) =

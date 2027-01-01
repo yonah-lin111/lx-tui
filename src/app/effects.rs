@@ -348,6 +348,14 @@ pub enum Effect {
         /// 发起时的输入框修订号：只有回投时仍匹配才允许清空草稿。
         draft_revision: u64,
     },
+    /// 打开 `/cd` 面板时在后台探测同仓可用工作树与嵌套独立仓库（一次打开仅查询一次）。
+    DiscoverCdWorktrees {
+        pane: crate::tiling::PaneId,
+        session_id: Option<String>,
+        startup_cwd: PathBuf,
+        history_paths: Vec<PathBuf>,
+        generation: u64,
+    },
     /// 提交一次沙箱审批裁决；事件层据此唤醒 agent loop。
     AnswerApproval {
         key: crate::app::state::lx::RequestKey,

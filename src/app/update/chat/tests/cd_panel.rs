@@ -60,7 +60,7 @@ fn typing_cd_space_and_aliases_opens_cd_panel_with_project_and_history() {
             ],
             "{prefix:?} 应保持原项目第 1 位 + 最近访问倒序"
         );
-        assert!(panel.all_entries[0].is_project);
+        assert!(panel.all_entries[0].is_start);
         assert_eq!(panel.current_index(), Some(1));
     }
 }

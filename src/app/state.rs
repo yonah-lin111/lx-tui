@@ -860,6 +860,23 @@ impl AppState {
             .or_else(|| self.workspace_cwd_for_pane(id))
     }
 
+    /// 窗格用于 `/cd` 分组、`Start` 首项与空参回根的固定项目起点：
+    /// 已绑定会话优先取持久化的 `cd_project_cwd`（普通 `/cd` 不改变，仅 `/move` 重算）；
+    /// 无会话或旧库无起点时回退工作区启动目录。
+    pub fn cd_project_cwd_for_pane(&self, id: PaneId) -> Option<PathBuf> {
+        if let Some(pane) = self.pane_anywhere(id)
+            && pane.view == PaneView::Lx
+            && pane.lx.chat.session_id.is_some()
+            && let Some(project) = pane.lx.cwd_switch.cd_project_cwd.clone()
+        {
+            return Some(project);
+        }
+        self.workspace_cwd_for_pane(id).or_else(|| {
+            self.pane_anywhere(id)
+                .and_then(|pane| pane.lx.cwd_switch.startup_cwd.clone())
+        })
+    }
+
     /// 窗格的 chat 会话存储键：git 工作区取仓库主 checkout，使同一仓库的主
     /// checkout 与 linked worktree 共用一份 `/resume` 列表；其余取工作区 cwd。
     ///
