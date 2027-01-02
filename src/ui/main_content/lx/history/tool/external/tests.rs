@@ -123,7 +123,7 @@ fn running_external_tool_uses_uniform_amber_header_and_empty_title_fallback() {
     let (call, view) = external_call(ToolStatus::Running, "   ", "in_progress", None);
     let (rendered, grid) = render(&call, &view, 60, false);
     let first = rendered.lines().next().unwrap_or("");
-    assert_eq!(first.trim_end(), "■ External tool · in_progress");
+    assert_eq!(first.trim_end(), "■ External tool · running");
     assert_eq!(grid.cell(0, 0).style, style::chat_step_mark_alive());
     assert_eq!(grid.cell(2, 0).style, style::chat_tool_verb_running());
     let sep_idx = first.find('·').expect("sep");

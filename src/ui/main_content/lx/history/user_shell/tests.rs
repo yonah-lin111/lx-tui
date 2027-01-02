@@ -147,8 +147,9 @@ fn running_and_finished_use_distinct_labels() {
     let done = shell("", ProcessStateView::Exited { code: Some(0) });
     let running_text = text_of(&running, 40, folds(false, false));
     let done_text = text_of(&done, 40, folds(false, false));
-    assert!(running_text[0].contains("Running"));
+    assert!(running_text[0].contains("running"));
     assert!(done_text[0].contains("You run command"));
+    assert!(done_text[0].contains("exit 0"));
     assert!(
         running_text
             .iter()
@@ -157,7 +158,7 @@ fn running_and_finished_use_distinct_labels() {
     );
     assert!(!running_text.iter().any(|line| line.contains("line 0")));
     assert!(done_text.iter().any(|line| line.contains("(no output)")));
-    assert!(!done_text[0].contains("Running"), "终态不得残留运行文案");
+    assert!(!done_text[0].contains("running"), "终态不得残留运行文案");
 }
 
 #[test]

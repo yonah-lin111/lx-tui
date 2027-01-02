@@ -47,10 +47,10 @@ pub struct Blocks {
     pub output_cols: Vec<Option<(u16, u16)>>,
 }
 
-/// 标题右侧状态：`Running` / `exit 2 · 1.2s`。
+/// 标题右侧状态：`running` / `exit 2 · 1.2s`。
 fn title_status(shell: &UserShellView) -> String {
     if shell.is_running() {
-        return text::agent::STATE_RUNNING.to_string();
+        return text::tool_status_label(crate::app::state::ToolStatus::Running).to_string();
     }
     let mut parts = vec![text::agent::proc_exit_label(shell.state)];
     if let Some(duration) = shell.duration_ms {
