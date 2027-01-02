@@ -347,23 +347,6 @@ impl LxChat {
                 (false, _) => LoadingPhase::Working,
             };
         };
-        if message.tools().any(|call| {
-            matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
-                && call.name == "wait_agent"
-        }) {
-            return LoadingPhase::WaitingAgents;
-        }
-        if running_external > 0
-            && message.tools().any(|call| {
-                matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
-                    && matches!(
-                        call.detail.as_deref(),
-                        Some(ToolDetailView::Hybrid(view)) if view.action == "wait"
-                    )
-            })
-        {
-            return LoadingPhase::RunningExternal(running_external);
-        }
         if let Some(call) = message.tools().find(|call| {
             matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
                 && call.name == crate::chat::tools::web_search::WEB_SEARCH_TOOL

@@ -137,30 +137,6 @@ pub(crate) fn handle_app_event(
                 reply,
             );
         }
-        AppEvent::SubagentWaitReady {
-            key,
-            targets,
-            timed_out,
-            all,
-            mode,
-            timeout_ms,
-            auto_continue,
-            reply,
-        } => {
-            chat::handle_subagent_wait_ready(
-                state,
-                chat_streams,
-                persistence,
-                key,
-                targets,
-                timed_out,
-                all,
-                mode,
-                timeout_ms,
-                auto_continue,
-                reply,
-            );
-        }
         AppEvent::CompactFinished {
             pane,
             session_id,

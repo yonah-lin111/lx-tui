@@ -92,9 +92,7 @@ pub(super) enum Step {
     },
     /// 只等取消（`Ctrl+C` 中断测试）。
     Hang,
-    /// 从上一条 spawn 结果里取出 agent id，生成 `send_input(interrupt = true)`。
-    SendInputInterrupt { message: String },
-    /// 先挂起 `millis` 毫秒再回放内层步骤（`wait_agent` 自动续等回归用）。
+    /// 先挂起 `millis` 毫秒再回放内层步骤。
     Delay { millis: u64, then: Box<Step> },
 }
 
@@ -168,32 +166,6 @@ pub(super) fn tool_step_with_text(text: &str, calls: &[(&str, &str, &str)]) -> S
     }
 }
 
-/// 从请求历史里取最近一次 spawn 结果中的 agent id，生成打断输入。
-pub(super) fn send_input_interrupt_step(request: &ChatRequest, message: &str) -> Step {
-    let agent_id = request.items.iter().rev().find_map(|item| match item {
-        ModelItem::ToolResult { content, .. } => {
-            let (_, rest) = content.split_once("Spawned subagent `")?;
-            Some(rest.split_once('`')?.0.to_string())
-        }
-        _ => None,
-    });
-    let Some(agent_id) = agent_id else {
-        return Step::Response {
-            deltas: Vec::new(),
-            stop: StopReason::Failed {
-                code: "missing spawn result".to_string(),
-            },
-        };
-    };
-    let arguments = serde_json::json!({
-        "target": agent_id,
-        "message": message,
-        "interrupt": true,
-    })
-    .to_string();
-    tool_step(&[("call-input", "send_input", arguments.as_str())])
-}
-
 /// 脚本化模型流：主轮与子 agent 轮各自一条队列，顺带记录全部请求快照。
 #[derive(Default)]
 pub(super) struct ScriptedFactory {
@@ -232,9 +204,6 @@ impl ScriptedFactory {
         };
         let step = queue.lock().ok().and_then(|mut queue| queue.pop_front());
         match step {
-            Some(Step::SendInputInterrupt { message }) => {
-                send_input_interrupt_step(request, &message)
-            }
             Some(step) => step,
             None => Step::Response {
                 deltas: Vec::new(),
@@ -279,7 +248,7 @@ impl ExecStreamFactory for ScriptedFactory {
                 }
                 Step::Hang => hang_until_cancelled(cancel).await,
                 // `take` 已把动态步骤解析成具体响应；走到这里说明脚本状态异常。
-                Step::SendInputInterrupt { .. } | Step::Delay { .. } => StreamOutcome {
+                Step::Delay { .. } => StreamOutcome {
                     deltas: Vec::new(),
                     stop: StopReason::Failed {
                         code: "unresolved dynamic step".to_string(),

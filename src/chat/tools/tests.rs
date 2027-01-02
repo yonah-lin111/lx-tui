@@ -14,6 +14,7 @@ fn available_tools_are_the_seventeen_stable_names() {
         .chain(std::iter::once(crate::chat::hybrid::HYBRID_TOOL_NAME))
         .chain([
             crate::chat::work_mode::ENTER_PLAN_TOOL,
+            crate::chat::work_mode::BIND_PLAN_DOCS_TOOL,
             crate::chat::work_mode::REQUEST_BUILD_TOOL,
         ])
         .collect();

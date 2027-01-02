@@ -10,10 +10,10 @@ use super::super::events::{
     format_tool_summary, item_details_for_finish, item_details_for_start,
 };
 use super::processor_tests::{
-    agent_list_item, agent_status, call, process_result, read_call, read_result, subagent_outcome,
+    agent_list_item, call, process_result, read_call, read_result, subagent_outcome,
     web_search_result,
 };
-use crate::chat::agent::{AgentRole, SubagentOutcome, WaitMode};
+use crate::chat::agent::{AgentRole, SubagentOutcome};
 use crate::chat::agent_loop::ToolOutcome;
 use crate::chat::plan::{PlanSnapshot, PlanStep, PlanStepStatus};
 use crate::chat::process::{ProcessResultKind, ProcessState};
@@ -370,12 +370,6 @@ fn collab_start_identity_follows_each_tool_schema() {
             Some("sub-3"),
         ),
         (
-            call("wait_agent", r#"{"targets":["sub-1","sub-2"]}"#),
-            "wait_agent sub-1, sub-2",
-            Some("sub-1, sub-2"),
-        ),
-        (call("wait_agent", "{}"), "wait_agent (all)", None),
-        (
             call("cancel_agent_input", r#"{"submission_id":"sub-9"}"#),
             "cancel_agent_input sub-9",
             Some("sub-9"),
@@ -397,59 +391,9 @@ fn collab_start_identity_follows_each_tool_schema() {
     }
 }
 
-/// 多目标等待/列表必须聚合全部标识，而不是只保留第一个。
+/// 多目标列表必须聚合全部标识，而不是只保留第一个。
 #[test]
-fn collab_finish_aggregates_every_settled_agent() {
-    let wait_call = call("wait_agent", r#"{"targets":["sub-1","sub-2"]}"#);
-    let waited = subagent_outcome(SubagentOutcome::Waited {
-        timed_out: false,
-        agents: vec![
-            agent_status("sub-1", AgentRole::Explorer, "inspect cli", "completed"),
-            agent_status("sub-2", AgentRole::Explorer, "scan docs", "completed"),
-        ],
-        all: false,
-        mode: WaitMode::All,
-    });
-    match item_details_for_finish(&wait_call, &waited) {
-        ThreadItemDetails::CollabToolCall {
-            agent_id,
-            role,
-            title,
-            status,
-            ..
-        } => {
-            assert_eq!(agent_id.as_deref(), Some("sub-1, sub-2"));
-            assert_eq!(role.as_deref(), Some("explorer"));
-            assert_eq!(title.as_deref(), Some("inspect cli, scan docs"));
-            assert_eq!(status, ItemStatus::Completed);
-        }
-        other => panic!("expected collab tool call, got {other:?}"),
-    }
-
-    // 角色不一致时不能谎报单一角色；空标题不参与拼接。
-    let mixed = subagent_outcome(SubagentOutcome::Waited {
-        timed_out: false,
-        agents: vec![
-            agent_status("sub-1", AgentRole::Explorer, "inspect cli", "completed"),
-            agent_status("sub-2", AgentRole::Executor, "", "failed"),
-        ],
-        all: false,
-        mode: WaitMode::All,
-    });
-    match item_details_for_finish(&wait_call, &mixed) {
-        ThreadItemDetails::CollabToolCall {
-            agent_id,
-            role,
-            title,
-            ..
-        } => {
-            assert_eq!(agent_id.as_deref(), Some("sub-1, sub-2"));
-            assert_eq!(role, None);
-            assert_eq!(title.as_deref(), Some("inspect cli"));
-        }
-        other => panic!("expected collab tool call, got {other:?}"),
-    }
-
+fn collab_finish_aggregates_every_listed_agent() {
     let list = call("list_agents", "{}");
     let listed = subagent_outcome(SubagentOutcome::Listed {
         agents: vec![
@@ -460,48 +404,6 @@ fn collab_finish_aggregates_every_settled_agent() {
     match item_details_for_finish(&list, &listed) {
         ThreadItemDetails::CollabToolCall { agent_id, .. } => {
             assert_eq!(agent_id.as_deref(), Some("sub-1, sub-2"));
-        }
-        other => panic!("expected collab tool call, got {other:?}"),
-    }
-}
-
-/// `wait_agent` 超时且无人结束才算失败；拿到部分报告的超时仍算正常结算。
-#[test]
-fn wait_agent_timeout_is_marked_failed() {
-    let call = call("wait_agent", r#"{"targets":["sub-1"]}"#);
-    let timed_out = subagent_outcome(SubagentOutcome::Waited {
-        timed_out: true,
-        agents: Vec::new(),
-        all: false,
-        mode: WaitMode::All,
-    });
-    let (line, is_error) = format_tool_outcome_line(&call, &timed_out, 500);
-    assert_eq!(line, "wait timed out (500ms)");
-    assert!(is_error);
-    match item_details_for_finish(&call, &timed_out) {
-        ThreadItemDetails::CollabToolCall { status, .. } => {
-            assert_eq!(status, ItemStatus::Failed);
-        }
-        other => panic!("expected collab tool call, got {other:?}"),
-    }
-
-    let partial = subagent_outcome(SubagentOutcome::Waited {
-        timed_out: true,
-        agents: vec![agent_status(
-            "sub-1",
-            AgentRole::Explorer,
-            "inspect",
-            "failed",
-        )],
-        all: false,
-        mode: WaitMode::All,
-    });
-    let (line, is_error) = format_tool_outcome_line(&call, &partial, 500);
-    assert_eq!(line, "wait timed out (500ms)");
-    assert!(!is_error);
-    match item_details_for_finish(&call, &partial) {
-        ThreadItemDetails::CollabToolCall { status, .. } => {
-            assert_eq!(status, ItemStatus::Completed);
         }
         other => panic!("expected collab tool call, got {other:?}"),
     }

@@ -20,11 +20,6 @@ fn empty_detail() -> SubagentDetailView {
         agent_status: None,
         model_label: None,
         fork_context: false,
-        targets: Vec::new(),
-        all: false,
-        mode: WaitMode::All,
-        timeout_ms: None,
-        timed_out: false,
         agents: Vec::new(),
         report: None,
         closed_status: None,
@@ -44,37 +39,6 @@ fn call(name: &str, detail: SubagentDetailView) -> ToolCallView {
         result_json: None,
         detail: Some(Box::new(ToolDetailView::Subagent(detail))),
         model_output: None,
-    }
-}
-
-fn wait_view() -> SubagentDetailView {
-    SubagentDetailView {
-        targets: vec!["a1".into(), "a2".into()],
-        agents: vec![
-            AgentStatusView {
-                agent_id: "a1".into(),
-                nickname: None,
-                agent_path: None,
-                title: "调查事件流".into(),
-                role: AgentRole::Explorer,
-                status: "completed".into(),
-                stopped_by_user: false,
-                report: None,
-                progress: None,
-            },
-            AgentStatusView {
-                agent_id: "a2".into(),
-                nickname: None,
-                agent_path: None,
-                title: "检查存储层".into(),
-                role: AgentRole::Explorer,
-                status: "running".into(),
-                stopped_by_user: false,
-                report: None,
-                progress: None,
-            },
-        ],
-        ..empty_detail()
     }
 }
 
@@ -159,91 +123,6 @@ fn render_group_body(calls: &[&ToolCallView], width: u16) -> (String, Grid) {
         out.push('\n');
     }
     (out, grid)
-}
-
-#[test]
-fn wait_conditions_stay_in_the_title_and_targets_omit_squares() {
-    let call = call("wait_agent", wait_view());
-    let text = flat(&call, 70, false);
-    let title = text.lines().next().unwrap_or("");
-    assert!(title.contains("Wait agents"), "{text}");
-    assert!(title.contains("2 targets"), "调用条件在标题右侧：{text}");
-    assert!(title.contains("all"), "{text}");
-    assert!(title.contains("until done"), "{text}");
-    let body: String = text.lines().skip(1).collect::<Vec<_>>().join("\n");
-    assert!(!body.contains(text::agent::STEP_MARK_FILLED), "{text}");
-    assert!(body.contains("explorer — 调查事件流 (completed)"), "{text}");
-    assert!(body.contains("explorer — 检查存储层 (running)"), "{text}");
-}
-
-#[test]
-fn wait_condition_shows_explicit_timeout_instead_of_until_done() {
-    let mut explicit = wait_view();
-    explicit.timeout_ms = Some(8_000);
-    let text = flat(&call("wait_agent", explicit), 80, false);
-    let header = text.lines().next().unwrap_or("");
-    assert!(
-        header.contains("2 targets · all · 8s"),
-        "expected explicit 8s timeout in header: {text}"
-    );
-    assert!(
-        !header.contains("until done"),
-        "must NOT render until done when timeout_ms is Some: {text}"
-    );
-
-    let mut all_timed = wait_view();
-    all_timed.all = true;
-    all_timed.targets.clear();
-    all_timed.timeout_ms = Some(30_000);
-    all_timed.timed_out = true;
-    let text = flat(&call("wait_agent", all_timed), 80, false);
-    let header = text.lines().next().unwrap_or("");
-    assert!(
-        header.contains("all · 30s · timed out"),
-        "expected all · 30s · timed out: {text}"
-    );
-    assert!(!header.contains("until done"), "{text}");
-}
-
-#[test]
-fn wait_links_point_at_target_rows() {
-    let call = call("wait_agent", wait_view());
-    let links = agent_links(&call, 60);
-    assert_eq!(links.len(), 2);
-    let text: Vec<String> = flat(&call, 60, false).lines().map(str::to_string).collect();
-    assert!(text[links[0].0].contains("调查事件流"), "{text:?}");
-    assert!(text[links[1].0].contains("检查存储层"), "{text:?}");
-}
-
-#[test]
-fn expanded_report_adds_report_nodes() {
-    let mut view = wait_view();
-    view.agents[0].report = Some("事件流已确认".into());
-    let call = call("wait_agent", view);
-    let collapsed = rows(&call, 60, false);
-    let expanded = rows(&call, 60, true);
-    assert!(expanded > collapsed);
-    let text = flat(&call, 60, true);
-    assert!(text.contains(text::agent::REPORT_LABEL), "{text}");
-    assert!(text.contains("事件流已确认"), "{text}");
-}
-
-/// 报告长行按列宽折行，几何与绘制严格一致；不出现 `·` 拼接。
-#[test]
-fn long_report_wraps_and_geometry_holds() {
-    let mut view = wait_view();
-    view.agents[0].report = Some(format!("事件流确认{}", "长".repeat(200)));
-    let call = call("wait_agent", view);
-    for width in [10u16, 20, 40, 80] {
-        let text = flat(&call, width, true);
-        for line in text.lines() {
-            assert!(
-                line.chars().count() <= usize::from(width),
-                "宽 {width} 越界：{line:?}"
-            );
-        }
-        assert!(text.contains("Repor"), "宽 {width} 缺报告标题：{text}");
-    }
 }
 
 #[test]
@@ -490,9 +369,24 @@ fn send_input_renders_muted_quoted_preview_and_expands_long_instruction() {
 
 #[test]
 fn expanded_subagent_report_uses_muted_markdown_instead_of_bright_text() {
-    let mut view = wait_view();
-    view.agents[0].report = Some("found `target_fn` in module".into());
-    let call = call("wait_agent", view);
+    let mut view = empty_detail();
+    view.role = Some(AgentRole::Explorer);
+    view.title = Some("Investigate".into());
+    view.agent_id = Some("a1".into());
+    view.report = Some(crate::chat::agent::SubagentReportView {
+        agent_id: "a1".into(),
+        nickname: None,
+        role: AgentRole::Explorer,
+        title: "Investigate".into(),
+        status: "completed".into(),
+        files_changed: 0,
+        changed_paths: Vec::new(),
+        duration_ms: None,
+        body: "found `target_fn` in module".into(),
+        output_truncated: false,
+        delivered_at_ms: 0,
+    });
+    let call = call("spawn_agent", view);
     let (tree, _) = layout(&call, 80, true);
     let report_label = tree
         .rows
@@ -586,47 +480,7 @@ fn cancelled_spawn_renders_muted_header_and_cancelled_status() {
 }
 
 #[test]
-fn wait_header_labels_user_stopped_targets_and_explicit_statuses() {
-    let mut view = wait_view();
-    view.agents[0].status = "cancelled".into();
-    view.agents[0].stopped_by_user = true;
-    view.agents[1].status = "failed".into();
-    let (text, _) = render_grid(&call("wait_agent", view), 80, false);
-    assert!(text.contains("stopped"), "等待标题必须标明已停止：{text}");
-    assert!(text.contains("(cancelled, stopped)"), "{text}");
-    assert!(text.contains("(failed)"), "{text}");
-}
-
-#[test]
-fn wait_all_and_list_agents_render_no_inner_squares_and_fallbacks() {
-    let mut view = wait_view();
-    view.targets.clear();
-    view.all = true;
-    let wait_all = call("wait_agent", view);
-    let text = flat(&wait_all, 60, false);
-    assert!(text.contains("调查事件流 (completed)"), "{text}");
-    assert!(text.contains("检查存储层 (running)"), "{text}");
-    assert!(!text.contains("All subagents"), "{text}");
-    assert_eq!(
-        agent_links(&wait_all, 60),
-        vec![(1, "a1".into()), (2, "a2".into())]
-    );
-
-    let mut empty_wait = empty_detail();
-    empty_wait.all = true;
-    let empty_wait_text = flat(&call("wait_agent", empty_wait), 60, false);
-    assert!(
-        empty_wait_text.contains("└─ All subagents"),
-        "{empty_wait_text}"
-    );
-    assert_eq!(
-        empty_wait_text
-            .matches(text::agent::STEP_MARK_FILLED)
-            .count(),
-        1,
-        "only header should have ■:\n{empty_wait_text}"
-    );
-
+fn list_agents_render_no_inner_squares_and_fallbacks() {
     let empty_list = flat(&call("list_agents", empty_detail()), 60, false);
     assert!(
         empty_list.contains(text::LX_TASK_AGENTS_EMPTY),

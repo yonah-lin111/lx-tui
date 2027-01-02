@@ -1,8 +1,8 @@
-//! 子 agent 控制工具（`spawn_agent` / `wait_agent` / `send_input` / `interrupt_agent` 等）的卡片详情视图。
+//! 子 agent 控制工具（`spawn_agent` / `send_input` / `interrupt_agent` / `list_agents` 等）的卡片详情视图。
 
 use serde_json::Value;
 
-/// `spawn_agent` / `wait_agent` / `close_agent` / `interrupt_agent` 等共用的详情（按 `name` 取标题）。
+/// `spawn_agent` / `close_agent` / `interrupt_agent` / `list_agents` 等共用的详情（按 `name` 取标题）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubagentDetailView {
     /// spawn 的角色。
@@ -25,17 +25,7 @@ pub struct SubagentDetailView {
     pub model_label: Option<String>,
     /// spawn 是否开启了 `fork_context`。
     pub fork_context: bool,
-    /// wait 的目标 id；为空表示等待本会话全部子 agent。
-    pub targets: Vec<String>,
-    /// wait 是否以全部子 agent 为目标。
-    pub all: bool,
-    /// wait 的完成条件。
-    pub mode: crate::chat::agent::WaitMode,
-    /// wait 调用配置的等待超时（毫秒）；旧记录/结果回放可能缺失。
-    pub timeout_ms: Option<u64>,
-    /// wait 是否超时。
-    pub timed_out: bool,
-    /// wait 结算到的 agent 状态。
+    /// `list_agents` 返回的 agent 状态列表。
     pub agents: Vec<crate::chat::agent::AgentStatusView>,
     /// spawn 卡片展开时显示的子 agent 最终报告。
     pub report: Option<crate::chat::agent::SubagentReportView>,
@@ -66,11 +56,6 @@ impl SubagentDetailView {
             live_activity: None,
             model_label: None,
             fork_context: false,
-            targets: Vec::new(),
-            all: false,
-            mode: crate::chat::agent::WaitMode::All,
-            timeout_ms: None,
-            timed_out: false,
             agents: Vec::new(),
             report: None,
             closed_status: None,
@@ -134,16 +119,6 @@ impl SubagentDetailView {
                 if self.agent_id.is_none() {
                     self.agent_id = Some(id);
                 }
-            }
-            crate::chat::agent::SubagentOp::Wait {
-                targets,
-                mode,
-                timeout_ms,
-            } => {
-                self.all = targets.is_empty();
-                self.targets = targets;
-                self.mode = mode;
-                self.timeout_ms = Some(timeout_ms);
             }
             crate::chat::agent::SubagentOp::Close { target } => {
                 if self.agent_id.is_none() {
@@ -252,66 +227,6 @@ impl SubagentDetailView {
                     value.get("model").and_then(Value::as_str),
                     value.get("reasoning_effort").and_then(Value::as_str),
                 );
-            }
-            "wait_agent" => {
-                view.timed_out = value
-                    .get("timed_out")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                view.all = value.get("all").and_then(Value::as_bool).unwrap_or(false);
-                view.mode = crate::chat::agent::WaitMode::parse(
-                    value
-                        .get("wait_for")
-                        .and_then(Value::as_str)
-                        .unwrap_or("all"),
-                );
-                if let Some(agents) = value.get("agents").and_then(Value::as_array) {
-                    for agent in agents {
-                        let Some(agent_id) = agent.get("agent_id").and_then(Value::as_str) else {
-                            continue;
-                        };
-                        let Some(role) = agent
-                            .get("role")
-                            .and_then(Value::as_str)
-                            .and_then(crate::chat::agent::AgentRole::parse)
-                        else {
-                            continue;
-                        };
-                        view.agents.push(crate::chat::agent::AgentStatusView {
-                            agent_id: agent_id.to_string(),
-                            nickname: agent
-                                .get("nickname")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_string),
-                            agent_path: agent
-                                .get("agent_path")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_string),
-                            title: agent
-                                .get("title")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string(),
-                            role,
-                            status: agent
-                                .get("status")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string(),
-                            stopped_by_user: agent
-                                .get("stopped_by_user")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
-                            report: agent
-                                .get("report")
-                                .and_then(Value::as_str)
-                                .map(str::to_string),
-                            progress: None,
-                        });
-                    }
-                }
             }
             "close_agent" => {
                 view.agent_id = value

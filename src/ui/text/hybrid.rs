@@ -63,7 +63,6 @@ pub const LX_STOP_UNAVAILABLE_EXTERNAL_AGENTS: &str = "No running external agent
 /// `hybrid_agent` tool card action verbs.
 pub const VERB_TOOL_HYBRID_SPAWN: &str = "Spawn external";
 pub const VERB_TOOL_HYBRID_SEND: &str = "Send external";
-pub const VERB_TOOL_HYBRID_WAIT: &str = "Wait external";
 pub const VERB_TOOL_HYBRID_INTERRUPT: &str = "Interrupt external";
 pub const VERB_TOOL_HYBRID_RESUME: &str = "Resume external";
 pub const VERB_TOOL_HYBRID_SET_MODEL: &str = "Set model";

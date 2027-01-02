@@ -326,7 +326,6 @@ fn tool_activity(call: &crate::app::state::ToolCallView) -> String {
                 |pattern| format!("search {pattern}"),
             ),
         "spawn_agent" => "spawning subagent...".to_string(),
-        "wait_agent" => "waiting for subagents...".to_string(),
         _ => call.name.clone(),
     }
 }

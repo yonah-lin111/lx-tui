@@ -186,7 +186,6 @@ fn is_collapsible_tool_matches_inclusion_and_exclusion_lists() {
         "inspect_command",
         "change_directory",
         "list_agents",
-        "wait_agent",
         "close_agent",
         "interrupt_agent",
         "cancel_agent_input",

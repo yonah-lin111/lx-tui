@@ -167,7 +167,6 @@ fn verb_for_call_maps_all_actions_and_fallback() {
     let cases = [
         ("spawn", text::VERB_TOOL_HYBRID_SPAWN),
         ("send", text::VERB_TOOL_HYBRID_SEND),
-        ("wait", text::VERB_TOOL_HYBRID_WAIT),
         ("interrupt", text::VERB_TOOL_HYBRID_INTERRUPT),
         ("resume", text::VERB_TOOL_HYBRID_RESUME),
         ("set_model", text::VERB_TOOL_HYBRID_SET_MODEL),
@@ -233,72 +232,6 @@ fn header_and_body_align_with_subagent_cards() {
         "must not show live internal activity: {rendered}"
     );
 
-    // Wait header uses wait_condition and never breathes; target rows have NO inner ■ squares.
-    let mut wait_targets = empty_view("wait");
-    wait_targets.targets = vec!["ext_01".into(), "ext_02".into()];
-    wait_targets.agents = vec![
-        agent_item("ext_01", "opencode", "idle", None),
-        agent_item("ext_02", "opencode", "running", None),
-    ];
-    let wait_call = hybrid_call(ToolStatus::Running, Some(wait_targets), "{}");
-    let (w0, _) = render_card(&wait_call, 80, 0, false, true);
-    let (w1, _) = render_card(&wait_call, 80, text::agent::STEP_BREATH_TICKS, false, true);
-    assert!(w0.starts_with(text::agent::STEP_MARK_FILLED), "{w0}");
-    assert!(
-        w1.starts_with(text::agent::STEP_MARK_FILLED),
-        "wait header must not breathe: {w1}"
-    );
-    assert!(
-        w0.lines()
-            .next()
-            .unwrap_or("")
-            .contains("Wait external · 2 targets · all · until done"),
-        "{w0}"
-    );
-    assert!(
-        w0.contains("  ├─ [opencode] Task for ext_01 (idle)"),
-        "{w0}"
-    );
-    assert!(
-        w0.contains("  └─ [opencode] Task for ext_02 (running)"),
-        "{w0}"
-    );
-    assert_eq!(
-        w0.matches(text::agent::STEP_MARK_FILLED).count(),
-        1,
-        "wait body must have NO inner ■:\n{w0}"
-    );
-    assert!(
-        !w0.contains("Thinking"),
-        "wait must not show live activity: {w0}"
-    );
-
-    // Wait all + timed out
-    let mut wait_all = empty_view("wait");
-    wait_all.all = true;
-    wait_all.timed_out = true;
-    let (rendered, _) = render_card(
-        &hybrid_call(ToolStatus::Completed, Some(wait_all), "{}"),
-        80,
-        0,
-        false,
-        false,
-    );
-    assert!(
-        rendered
-            .lines()
-            .next()
-            .unwrap_or("")
-            .contains("Wait external · all · until done · timed out"),
-        "{rendered}"
-    );
-    assert!(rendered.contains("└─ All external agents"), "{rendered}");
-    assert_eq!(
-        rendered.matches(text::agent::STEP_MARK_FILLED).count(),
-        1,
-        "{rendered}"
-    );
-
     // List renders clean header (no status) and badge target rows with explicit (status).
     let mut list = empty_view("list");
     list.agents = vec![
@@ -355,35 +288,6 @@ fn spawn_completed_freezes_green_header_despite_external_status() {
             "completed spawn must not render post-hoc error:\n{rendered}"
         );
     }
-}
-
-#[test]
-fn wait_timeout_ms_shows_duration_instead_of_until_done() {
-    let mut wait = empty_view("wait");
-    wait.targets = vec!["ext_01".into(), "ext_02".into()];
-    wait.timeout_ms = Some(8_000);
-    wait.agents = vec![
-        agent_item("ext_01", "opencode", "idle", None),
-        agent_item("ext_02", "codex", "running", None),
-    ];
-    wait.agents[0].stopped_by_user = true;
-    let (rendered, _) = render_card(
-        &hybrid_call(ToolStatus::Completed, Some(wait), "{}"),
-        90,
-        0,
-        false,
-        false,
-    );
-    let header = rendered.lines().next().unwrap_or("");
-    assert!(
-        header.contains("2 targets · all · 8s · stopped"),
-        "{rendered}"
-    );
-    assert!(!header.contains("until done"), "{rendered}");
-    assert!(
-        rendered.contains("[opencode] Task for ext_01 (idle, stopped)"),
-        "{rendered}"
-    );
 }
 
 #[test]
@@ -550,43 +454,7 @@ fn report_hidden_when_collapsed_and_dimmed_markdown_when_expanded() {
 }
 
 #[test]
-fn wait_multi_report_branch_continuations_keep_bar_and_empty_list_placeholder() {
-    let mut wait = empty_view("wait");
-    wait.targets = vec!["ext_01".into(), "ext_02".into()];
-    wait.agents = vec![
-        agent_item(
-            "ext_01",
-            "opencode",
-            "completed",
-            Some("First report line 1\nFirst report line 2"),
-        ),
-        agent_item(
-            "ext_02",
-            "opencode",
-            "completed",
-            Some("Second report line 1\nSecond report line 2"),
-        ),
-    ];
-    let call = hybrid_call(ToolStatus::Completed, Some(wait), "{}");
-
-    let (wide, _) = render_card(&call, 80, 0, true, false);
-    assert!(
-        wide.contains("  ├─ [opencode] Task for ext_01 (completed)"),
-        "{wide}"
-    );
-    assert!(
-        wide.contains("  ├─ [opencode] Task for ext_02 (completed)"),
-        "{wide}"
-    );
-    assert!(
-        wide.contains("  │  First report line 1"),
-        "├─ report continuations keep │:\n{wide}"
-    );
-    assert!(
-        wide.contains("     Second report line 1"),
-        "└─ report continuations have NO │:\n{wide}"
-    );
-
+fn empty_list_renders_placeholder() {
     let list_empty = hybrid_call(ToolStatus::Completed, Some(empty_view("list")), "{}");
     let (list_empty_text, _) = render_card(&list_empty, 80, 0, false, false);
     assert!(

@@ -110,14 +110,6 @@ pub(super) fn tool_signature(
             hash.write_str(view.agent_status.as_deref().unwrap_or(""));
             hash.write_str(view.model_label.as_deref().unwrap_or(""));
             hash.write_u8(u8::from(view.fork_context));
-            hash.write_usize(view.targets.len());
-            for target in &view.targets {
-                hash.write_str(target);
-            }
-            hash.write_u8(u8::from(view.all));
-            hash.write_str(view.mode.as_str());
-            hash.write_u64(view.timeout_ms.unwrap_or(0));
-            hash.write_u8(u8::from(view.timed_out));
             hash.write_usize(view.agents.len());
             for agent in &view.agents {
                 hash.write_str(&agent.agent_id);

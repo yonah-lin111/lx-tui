@@ -10,6 +10,7 @@ fn tool_order_and_names_are_fixed() {
         vec![
             "read",
             "search",
+            "glob",
             "web_search",
             "edit",
             "write",
@@ -30,6 +31,7 @@ fn tool_order_and_names_are_fixed() {
             "cancel_agent_input",
             "hybrid_agent",
             "enter_plan",
+            "bind_plan_docs",
             "request_build",
         ]
     );
@@ -47,6 +49,7 @@ fn tools_for_filters_by_surface() {
     let expected_main: Vec<&str> = vec![
         "read",
         "search",
+        "glob",
         "web_search",
         "edit",
         "write",
@@ -66,10 +69,11 @@ fn tools_for_filters_by_surface() {
         "list_agents",
         "cancel_agent_input",
         "enter_plan",
+        "bind_plan_docs",
         "request_build",
     ];
     assert_eq!(main, expected_main);
-    assert_eq!(main.len(), 22);
+    assert_eq!(main.len(), 24);
     assert!(!main.contains(&HYBRID_TOOL_NAME));
     assert!(main.contains(&"change_directory"));
 
@@ -78,16 +82,16 @@ fn tools_for_filters_by_surface() {
         .map(|s| s.name)
         .collect();
     let mut expected_hybrid = expected_main.clone();
-    expected_hybrid.insert(expected_hybrid.len() - 2, HYBRID_TOOL_NAME);
+    expected_hybrid.insert(expected_hybrid.len() - 3, HYBRID_TOOL_NAME);
     assert_eq!(hybrid_main, expected_hybrid);
-    assert_eq!(hybrid_main.len(), 23);
+    assert_eq!(hybrid_main.len(), 25);
     let explorer: Vec<&str> = tools_for(ToolSurface::Explorer)
         .iter()
         .map(|s| s.name)
         .collect();
     assert_eq!(
         explorer,
-        vec!["read", "search", "web_search", "inspect_command"]
+        vec!["read", "search", "glob", "web_search", "inspect_command"]
     );
     let executor: Vec<&str> = tools_for(ToolSurface::Executor)
         .iter()
@@ -98,6 +102,7 @@ fn tools_for_filters_by_surface() {
         vec![
             "read",
             "search",
+            "glob",
             "web_search",
             "edit",
             "write",
@@ -520,7 +525,7 @@ fn btw_tool_surface_is_read_only() {
     let snapshot = crate::mcp::McpToolSnapshot::default();
     let decls = super::turn_tools_for_btw(&snapshot);
     let names: Vec<&str> = decls.iter().map(|decl| decl.name.as_str()).collect();
-    assert_eq!(names, vec!["read", "search", "curr_time"]);
+    assert_eq!(names, vec!["read", "search", "glob", "curr_time"]);
     for forbidden in [
         "edit",
         "write",
@@ -545,7 +550,10 @@ fn btw_tool_surface_is_read_only() {
             "BTW must not declare {forbidden}"
         );
     }
-    assert_eq!(ToolSurface::Btw.names(), &["read", "search", "curr_time"]);
+    assert_eq!(
+        ToolSurface::Btw.names(),
+        &["read", "search", "glob", "curr_time"]
+    );
 }
 
 #[test]
@@ -596,7 +604,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     }];
     let snapshot = crate::mcp::McpToolSnapshot::default();
     let hybrid_decls = turn_tools_with_hybrid(ToolSurface::HybridMain, &snapshot, None, &catalog);
-    assert_eq!(hybrid_decls.len(), 23);
+    assert_eq!(hybrid_decls.len(), 25);
     let hybrid_decl = hybrid_decls
         .iter()
         .find(|decl| decl.name == HYBRID_TOOL_NAME)
@@ -608,7 +616,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     );
 
     let native_decls = turn_tools_with_hybrid(ToolSurface::Main, &snapshot, None, &catalog);
-    assert_eq!(native_decls.len(), 22);
+    assert_eq!(native_decls.len(), 24);
     assert!(
         !native_decls
             .iter()

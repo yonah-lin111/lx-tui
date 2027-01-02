@@ -273,15 +273,6 @@ pub const MAX_CONCURRENT_SUBAGENTS: usize = 4;
 pub const MAX_FORK_TURNS: u32 = 64;
 /// Token 预算耗尽时的稳定停止原因码。
 pub const BUDGET_EXCEEDED_CODE: &str = "budget_exceeded";
-/// 单次 `wait_agent` 的目标数上限。
-pub const MAX_WAIT_TARGETS: usize = 8;
-/// `wait_agent` 默认超时（毫秒）。
-///
-/// 子 agent 的完整调查通常要几分钟，60s 会让父轮次在目标仍在运行时提前收尾；
-/// 与 codex 的“prefer longer waits (minutes)”一致，默认给 5 分钟。
-pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 300_000;
-/// `wait_agent` 超时上限（毫秒），对齐 codex 的 1 小时硬上限。
-pub const MAX_WAIT_TIMEOUT_MS: u64 = 3_600_000;
 /// 报告正文上限（字节）。
 pub const MAX_REPORT_BYTES: usize = 8 * 1024;
 /// `spawn_agent` 的 task 文本上限（字符）。
@@ -473,13 +464,6 @@ pub enum SubagentOp {
     Interrupt { target: String },
     /// 显式恢复终态或重启后的子 agent。
     Resume { id: String },
-    /// 等待子 agent 结束（或超时）。`targets` 为空表示等待本会话全部
-    /// 子 agent；`mode` 决定等全部还是任意一个。
-    Wait {
-        targets: Vec<String>,
-        mode: WaitMode,
-        timeout_ms: u64,
-    },
     /// 停止一个子 agent（不产生报告）。
     Close { target: String },
     /// 列出当前父会话（或指定路径前缀下）的子 agent 状态与排队计数。
@@ -533,15 +517,6 @@ pub enum SubagentOutcome {
         agent_id: String,
         status: String,
         queued_count: usize,
-    },
-    /// 等待结算；`report` 只在本次领取到报告时非空。
-    Waited {
-        timed_out: bool,
-        agents: Vec<AgentStatusView>,
-        /// 本次是否以「全部子 agent」为目标（targets 为空）。
-        all: bool,
-        /// 全部等待或任意一个完成。
-        mode: WaitMode,
     },
     /// 已停止；不产生报告。
     Closed {
@@ -603,7 +578,6 @@ impl SubagentOutcome {
             Self::InputAccepted { .. } => "send_input",
             Self::Interrupted { .. } => "interrupt_agent",
             Self::Resumed { .. } => "resume_agent",
-            Self::Waited { .. } => "wait_agent",
             Self::Closed { .. } => "close_agent",
             Self::Listed { .. } | Self::ListedUnchanged { .. } => "list_agents",
             Self::InputCancelled { .. } => "cancel_agent_input",
@@ -700,58 +674,6 @@ impl SubagentOutcome {
                 "agent_id": agent_id,
                 "status": status,
                 "queued_count": queued_count,
-            }),
-            Self::Waited {
-                timed_out,
-                agents,
-                all,
-                mode,
-            } => json!({
-                "tool": "wait_agent",
-                "timed_out": timed_out,
-                "all": all,
-                "wait_for": mode.as_str(),
-                "agents": agents
-                    .iter()
-                    .map(|agent| {
-                        let mut item = json!({
-                            "agent_id": agent.agent_id,
-                            "title": agent.title,
-                            "role": agent.role.as_str(),
-                            "status": agent.status,
-                            "report": agent.report,
-                        });
-                        if let Some(map) = item.as_object_mut() {
-                            if let Some(nick) = agent.nickname.as_deref().filter(|s| !s.is_empty()) {
-                                map.insert("nickname".into(), Value::String(nick.to_string()));
-                            }
-                            if let Some(path) = agent.agent_path.as_deref().filter(|s| !s.is_empty())
-                            {
-                                map.insert("agent_path".into(), Value::String(path.to_string()));
-                            }
-                            if agent.stopped_by_user {
-                                map.insert("stopped_by_user".into(), Value::Bool(true));
-                            }
-                            if let Some(progress) = &agent.progress {
-                                let mut prog = json!({
-                                    "tool_steps": progress.tool_steps,
-                                    "elapsed_ms": progress.elapsed_ms,
-                                });
-                                if let Some(last_tool) =
-                                    progress.last_tool.as_deref().filter(|s| !s.is_empty())
-                                    && let Some(prog_map) = prog.as_object_mut()
-                                {
-                                    prog_map.insert(
-                                        "last_tool".into(),
-                                        Value::String(last_tool.to_string()),
-                                    );
-                                }
-                                map.insert("progress".into(), prog);
-                            }
-                        }
-                        item
-                    })
-                    .collect::<Vec<_>>(),
             }),
             Self::Closed {
                 agent_id,
@@ -904,63 +826,6 @@ impl SubagentOutcome {
                 )
                 .unwrap_or(0),
             }),
-            "wait_agent" => {
-                let agents = value.get("agents")?.as_array()?;
-                let mut parsed = Vec::with_capacity(agents.len());
-                for agent in agents {
-                    parsed.push(AgentStatusView {
-                        agent_id: agent.get("agent_id")?.as_str()?.to_string(),
-                        nickname: agent
-                            .get("nickname")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string),
-                        agent_path: agent
-                            .get("agent_path")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string),
-                        title: agent
-                            .get("title")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        role: AgentRole::parse(agent.get("role")?.as_str()?)?,
-                        status: agent.get("status")?.as_str()?.to_string(),
-                        stopped_by_user: agent
-                            .get("stopped_by_user")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false),
-                        report: agent
-                            .get("report")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                        progress: agent.get("progress").and_then(|prog| {
-                            Some(RunningAgentProgress {
-                                tool_steps: usize::try_from(prog.get("tool_steps")?.as_u64()?)
-                                    .ok()?,
-                                last_tool: prog
-                                    .get("last_tool")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.is_empty())
-                                    .map(str::to_string),
-                                elapsed_ms: prog.get("elapsed_ms")?.as_i64()?,
-                            })
-                        }),
-                    });
-                }
-                Some(Self::Waited {
-                    timed_out: value.get("timed_out")?.as_bool()?,
-                    agents: parsed,
-                    all: value.get("all").and_then(Value::as_bool).unwrap_or(false),
-                    mode: WaitMode::parse(
-                        value
-                            .get("wait_for")
-                            .and_then(Value::as_str)
-                            .unwrap_or("all"),
-                    ),
-                })
-            }
             "close_agent" => Some(Self::Closed {
                 agent_id: value.get("agent_id")?.as_str()?.to_string(),
                 previous_status: value.get("previous_status")?.as_str()?.to_string(),

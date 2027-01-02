@@ -354,9 +354,10 @@ fn instance_reference_block(
             "\nguidance: The user explicitly referenced this active subagent in the current session. \
              If the user is asking about this subagent (its role, task, status, or progress), \
              answer directly from the details above (or call `list_agents` to inspect the session tree) \
-             without searching workspace files. If the user is assigning follow-up work or waiting \
-             for completion, prefer interacting with it directly using `send_input` (target=\"{target}\") \
-             or `wait_agent` instead of spawning a duplicate subagent.\n\
+             without searching workspace files. If the user is assigning follow-up work, prefer \
+             interacting with it directly using `send_input` (target=\"{target}\") instead of \
+             spawning a duplicate subagent; completed results arrive automatically via \
+             `<background-result kind=\"subagent\">`.\n\
              </subagent_reference>"
         ));
     } else {
@@ -403,7 +404,7 @@ fn role_reference_block(
         .join(", ");
     if spec.base_role == BaseRole::Executor && max_depth > 1 {
         tools.push_str(
-            " (plus spawn_agent, send_input, interrupt_agent, resume_agent, wait_agent, \
+            " (plus spawn_agent, send_input, interrupt_agent, resume_agent, \
              close_agent, list_agents, cancel_agent_input when spawned below max_depth)",
         );
     }

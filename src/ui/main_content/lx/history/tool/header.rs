@@ -97,10 +97,8 @@ pub(in crate::ui::main_content::lx::history) fn verb_label(call: &ToolCallView) 
             crate::chat::work_mode::ENTER_PLAN_TOOL => a::VERB_ENTER_PLAN.to_string(),
             crate::chat::work_mode::BIND_PLAN_DOCS_TOOL => a::VERB_BIND_PLAN_DOCS.to_string(),
             crate::chat::work_mode::REQUEST_BUILD_TOOL => a::VERB_REQUEST_BUILD.to_string(),
-            "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "wait_agent"
-            | "close_agent" | "list_agents" | "cancel_agent_input" => {
-                subagent::verb(&call.name).to_string()
-            }
+            "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "close_agent"
+            | "list_agents" | "cancel_agent_input" => subagent::verb(&call.name).to_string(),
             crate::chat::hybrid::HYBRID_TOOL_NAME => hybrid::verb_for_call(call).to_string(),
             name if crate::mcp::is_mcp_or_resource_tool(name) => a::VERB_MCP.to_string(),
             _ => single_line(&call.name, TEXT_SAMPLE_CHARS),

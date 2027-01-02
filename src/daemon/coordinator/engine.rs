@@ -1509,33 +1509,6 @@ fn handle_engine_event(
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
         }
-        AppEvent::SubagentWaitReady {
-            key,
-            targets,
-            timed_out,
-            all,
-            mode,
-            timeout_ms,
-            auto_continue,
-            reply,
-        } => {
-            chat::handle_subagent_wait_ready(
-                state,
-                streams,
-                persistence,
-                key,
-                targets,
-                timed_out,
-                all,
-                mode,
-                timeout_ms,
-                auto_continue,
-                reply,
-            );
-            persistence.pump(state);
-            chat::pump_chat_streams(state, streams, ev_tx, persistence);
-            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
-        }
         AppEvent::HybridAcp(event) => {
             let Some(event) = hybrid_attention::intercept_daemon_interaction(
                 state,

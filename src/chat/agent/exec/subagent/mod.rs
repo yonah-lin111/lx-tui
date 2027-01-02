@@ -19,13 +19,12 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::chat::agent::{
     AgentListItemView, AgentRole, INPUT_NOT_FOUND_CODE, LIMIT_REACHED_CODE, NOT_ACTIVE_CODE,
-    NOT_FOUND_CODE, SubagentInputItem, SubagentOp, SubagentOutcome, WaitMode, path_depth,
+    NOT_FOUND_CODE, SubagentInputItem, SubagentOp, SubagentOutcome, path_depth,
 };
 use crate::chat::agent_loop::{AgentHost, AgentHostRequest, HostError, TurnSummary};
 use crate::chat::compact::AutoCompactNotice;
@@ -74,10 +73,6 @@ pub(crate) enum ExecSubagentEvent {
         child_user_message_id: String,
         summary: TurnSummary,
     },
-    WaitReady {
-        wait_id: u64,
-        timed_out: bool,
-    },
 }
 
 struct ChildHandle {
@@ -106,19 +101,6 @@ struct ChildHandle {
     notify_parent: bool,
     /// `close_agent` / 退出关闭：结算时不生成半程汇报。
     closed_without_report: bool,
-}
-
-struct PendingWait {
-    targets: Vec<String>,
-    all: bool,
-    mode: WaitMode,
-    timeout_ms: u64,
-    auto_continue: bool,
-    /// 发起等待的会话：只有它名下的报告可在结算时领取。
-    caller_session: String,
-    parent_cancel: watch::Receiver<bool>,
-    reply: oneshot::Sender<Result<SubagentOutcome, HostError>>,
-    cancelled: Arc<AtomicBool>,
 }
 
 /// 子轮宿主：把 loop 的请求转发到 exec 事件循环。
@@ -211,8 +193,6 @@ pub(crate) struct ExecSubagentPool {
     /// Explorer 子代理三档探索深度（`agent_id -> thoroughness`；队列/恢复轮沿用）。
     agent_thoroughness: HashMap<String, crate::chat::agent::ExplorerThoroughness>,
     subagents_config: crate::config::subagents::SubagentsSection,
-    waits: HashMap<u64, PendingWait>,
-    next_wait_id: u64,
     hooks_engine: Option<crate::chat::hooks::HooksEngine>,
     hook_common: Option<crate::chat::hooks::HookContextCommon>,
     hook_default_model: Option<crate::chat::hooks::HookModelTarget>,
@@ -259,8 +239,6 @@ impl ExecSubagentPool {
             agent_budgets: HashMap::new(),
             agent_thoroughness: HashMap::new(),
             subagents_config,
-            waits: HashMap::new(),
-            next_wait_id: 1,
             hooks_engine: None,
             hook_common: None,
             hook_default_model: None,
@@ -305,7 +283,7 @@ impl ExecSubagentPool {
         parent_assistant_id: &str,
         call_id: Option<&str>,
         op: SubagentOp,
-        parent_cancel: &watch::Receiver<bool>,
+        _parent_cancel: &watch::Receiver<bool>,
         reply: oneshot::Sender<Result<SubagentOutcome, HostError>>,
     ) {
         match op {
@@ -340,11 +318,6 @@ impl ExecSubagentPool {
                 );
                 let _ = reply.send(out);
             }
-            SubagentOp::Wait {
-                targets,
-                mode,
-                timeout_ms,
-            } => self.wait(db, targets, mode, timeout_ms, parent_cancel, reply),
             SubagentOp::SendInput {
                 target,
                 items,
@@ -468,9 +441,6 @@ impl ExecSubagentPool {
                 &child_user_message_id,
                 summary,
             ),
-            ExecSubagentEvent::WaitReady { wait_id, timed_out } => {
-                self.handle_wait_ready(db, wait_id, timed_out)
-            }
         }
     }
 

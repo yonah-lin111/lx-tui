@@ -24,7 +24,6 @@ mod steer_input;
 mod tests;
 mod tools;
 mod tree;
-mod wait;
 
 #[cfg(test)]
 pub(crate) use context::{
@@ -52,9 +51,6 @@ pub(crate) use snapshot::{
     running_subagent_lines,
 };
 pub(crate) use tools::{begin_child_tool, finish_child_tool};
-pub(crate) use wait::handle_subagent_wait_ready;
-#[cfg(test)]
-pub(crate) use wait::settle_wait;
 
 use crate::app::state::RequestKey;
 use crate::chat::agent::{
@@ -296,27 +292,6 @@ pub(crate) fn handle_subagent_op_with_call(
             let changed = result.is_ok();
             let _ = reply.send(result);
             changed
-        }
-        SubagentOp::Wait {
-            targets,
-            mode,
-            timeout_ms,
-        } => {
-            let all = targets.is_empty();
-            let auto_continue = false;
-            wait::wait(
-                state,
-                streams,
-                persistence,
-                key,
-                targets,
-                all,
-                mode,
-                timeout_ms,
-                auto_continue,
-                reply,
-            );
-            false
         }
     }
 }

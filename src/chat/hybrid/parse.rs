@@ -28,15 +28,6 @@ pub fn parse_hybrid_op(args: &Value) -> Result<HybridOp, String> {
         .ok_or_else(|| "`hybrid_agent` arguments must be a JSON object".to_string())?;
 
     let action = required_trimmed_str(object, "action", 32)?;
-    if action == "wait" {
-        return Err(
-            "`hybrid_agent(action=\"wait\")` is no longer available: external agents always run \
-             in the background and deliver `<background-result kind=\"external\">` notifications \
-             automatically when they finish. Continue non-overlapping work or end your response \
-             instead of waiting."
-                .to_string(),
-        );
-    }
 
     for key in object.keys() {
         if !ALL_FIELDS.contains(&key.as_str()) {

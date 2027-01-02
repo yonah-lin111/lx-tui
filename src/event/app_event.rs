@@ -98,19 +98,6 @@ pub enum AppEvent {
         notice: crate::chat::compact::AutoCompactNotice,
         reply: Option<tokio::sync::oneshot::Sender<Result<(), crate::chat::agent_loop::HostError>>>,
     },
-    /// 子 agent `wait_agent` 到期：事件层读库结算并回执。
-    SubagentWaitReady {
-        key: crate::app::state::RequestKey,
-        targets: Vec<String>,
-        timed_out: bool,
-        all: bool,
-        mode: crate::chat::agent::WaitMode,
-        timeout_ms: u64,
-        auto_continue: bool,
-        reply: tokio::sync::oneshot::Sender<
-            Result<crate::chat::agent::SubagentOutcome, crate::chat::agent_loop::HostError>,
-        >,
-    },
     /// 会话运行实例被回收后其进程的终态快照；停止在后台执行，终态必须回投落库。
     ProcessesReaped {
         workspace: PathBuf,

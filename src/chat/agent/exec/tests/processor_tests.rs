@@ -8,7 +8,7 @@ use super::super::events::{ExecUsage, ItemStatus, ThreadEvent, ThreadItemDetails
 use super::super::processor::{
     ExecEventProcessor, HumanOutputProcessor, JsonlOutputProcessor, SessionHeader,
 };
-use crate::chat::agent::{AgentListItemView, AgentRole, AgentStatusView, SubagentOutcome};
+use crate::chat::agent::{AgentListItemView, AgentRole, SubagentOutcome};
 use crate::chat::agent_loop::{ReadyToolCall, ToolOutcome, TurnSummary};
 use crate::chat::process::{ProcessResult, ProcessResultKind, ProcessState};
 use crate::chat::tools::{
@@ -88,25 +88,6 @@ pub(super) fn web_search_result(num_results: usize) -> ToolExecutionResult {
         truncated: false,
         duration_ms: 840,
     }))
-}
-
-pub(super) fn agent_status(
-    agent_id: &str,
-    role: AgentRole,
-    title: &str,
-    status: &str,
-) -> AgentStatusView {
-    AgentStatusView {
-        agent_id: agent_id.to_string(),
-        nickname: None,
-        agent_path: None,
-        title: title.to_string(),
-        role,
-        status: status.to_string(),
-        stopped_by_user: false,
-        report: None,
-        progress: None,
-    }
 }
 
 pub(super) fn agent_list_item(agent_id: &str, role: AgentRole, title: &str) -> AgentListItemView {
