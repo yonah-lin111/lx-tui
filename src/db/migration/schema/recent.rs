@@ -660,20 +660,4 @@ CREATE TABLE IF NOT EXISTS agent_build_review (
 
 CREATE INDEX IF NOT EXISTS idx_agent_build_review_session
     ON agent_build_review(session_id, status, created_at_ms DESC);
-
-CREATE TABLE IF NOT EXISTS agent_turn_compact_cursor (
-    id                   TEXT PRIMARY KEY,
-    session_id           TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
-    assistant_message_id TEXT NOT NULL REFERENCES agent_message(external_id) ON DELETE CASCADE,
-    covered_position     INTEGER NOT NULL CHECK (covered_position >= 0),
-    base_checkpoint_id   TEXT,
-    operation_id         TEXT NOT NULL UNIQUE,
-    summary_text         TEXT NOT NULL,
-    model_label          TEXT NOT NULL,
-    created_at_ms        INTEGER NOT NULL,
-    UNIQUE(session_id, assistant_message_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_agent_turn_compact_cursor_session
-    ON agent_turn_compact_cursor(session_id, assistant_message_id);
 "#;

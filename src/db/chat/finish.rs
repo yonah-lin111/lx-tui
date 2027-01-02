@@ -378,11 +378,6 @@ impl Database {
         // 终态即封口本轮文件 scope：全部 mutation ACK 已在 finish_tool 前结算；
         // 仍有 prepared 记录时保持 capturing，恢复时按“证据不足”拒绝文件动作。
         rewind::seal_turn_scope(transaction, &session_id, assistant_message_id)?;
-        // 活跃助手段结束时清理对应的轮内临时压缩游标，避免已完结段留下孤儿游标。
-        transaction.execute(
-            "DELETE FROM agent_turn_compact_cursor WHERE session_id = ?1 AND assistant_message_id = ?2",
-            params![session_id, assistant_message_id],
-        )?;
         Ok(())
     }
 }

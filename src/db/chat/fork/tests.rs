@@ -969,19 +969,6 @@ fn fork_preserves_plan_work_mode_and_isolates_reviews_and_turn_cursors() {
         },
     );
     database.create_build_review(&review).expect("review");
-    database
-        .upsert_turn_compact_cursor(&crate::db::chat::compact::TurnCompactCursor {
-            id: "cur-1".into(),
-            session_id: t1.session_id.clone(),
-            assistant_message_id: t1.assistant_message_id.clone(),
-            covered_position: 0,
-            base_checkpoint_id: None,
-            operation_id: "cur-op-1".into(),
-            summary_text: "transient".into(),
-            model_label: "M".into(),
-            created_at_ms: 100,
-        })
-        .expect("cursor");
 
     let forked = database
         .fork_chat_session(&workspace, &t1.session_id, None)
@@ -993,16 +980,6 @@ fn fork_preserves_plan_work_mode_and_isolates_reviews_and_turn_cursors() {
     assert_eq!(wm.epoch, 0);
     assert!(wm.bound_docs.is_empty(), "分支不继承源绑定文档授权");
     assert!(wm.pending_review.is_none(), "分支不继承源待批提案");
-
-    let cursor_count: i64 = database
-        .conn
-        .query_row(
-            "SELECT COUNT(*) FROM agent_turn_compact_cursor WHERE session_id = ?1",
-            rusqlite::params![forked.session_id],
-            |r| r.get(0),
-        )
-        .expect("cursor count");
-    assert_eq!(cursor_count, 0, "分支不得复制临时压缩游标");
 }
 
 #[test]

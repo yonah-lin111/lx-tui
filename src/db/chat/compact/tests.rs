@@ -617,26 +617,6 @@ fn persist_auto_compact_boundary_never_marks_active_streaming_assistant_as_compa
         persisted.formal_checkpoint.is_none(),
         "活跃流式段自动压缩不得污染旧完成轮的 formal checkpoint"
     );
-
-    // 活跃流式段必须落在独立临时游标 `agent_turn_compact_cursor`。
-    let cur = persisted
-        .cursor
-        .expect("transient cursor for active turn 2");
-    assert_eq!(cur.assistant_message_id, t2.assistant_message_id);
-    assert_eq!(cur.covered_position, ticket.position);
-    let loaded_cur = database
-        .load_turn_compact_cursor(&t1.session_id, &t2.assistant_message_id)
-        .expect("load cursor")
-        .expect("cursor exists");
-    assert_eq!(loaded_cur.summary_text, "summary up to t2");
-
-    // 清理临时游标后，仍不存在被污染的正式检查点。
-    assert_eq!(
-        database
-            .delete_turn_compact_cursors(&t1.session_id)
-            .expect("delete cursors"),
-        1
-    );
     assert!(
         database
             .active_checkpoint(&workspace, &t1.session_id)
@@ -644,7 +624,7 @@ fn persist_auto_compact_boundary_never_marks_active_streaming_assistant_as_compa
             .is_none()
     );
 
-    // 轮次 2 完结后，再做完成轮边界压缩才允许推进正式检查点（无临时游标）。
+    // 轮次 2 完结后，再做完成轮边界压缩才允许推进正式检查点。
     database
         .finish(
             &workspace,
@@ -663,11 +643,10 @@ fn persist_auto_compact_boundary_never_marks_active_streaming_assistant_as_compa
         .formal_checkpoint
         .expect("formal checkpoint for completed turns");
     assert_eq!(cp.end_sequence, 3);
-    assert!(completed.cursor.is_none());
 }
 
 #[test]
-fn single_long_streaming_turn_auto_compact_writes_only_transient_cursor() {
+fn single_long_streaming_turn_auto_compact_never_writes_formal_checkpoint() {
     let (database, workspace) = temp("single-streaming");
     let t1 = database
         .begin_turn(&workspace, None, "single huge turn", &model())
@@ -685,8 +664,6 @@ fn single_long_streaming_turn_auto_compact_writes_only_transient_cursor() {
             .expect("active")
             .is_none()
     );
-    let cur = persisted.cursor.expect("transient cursor");
-    assert_eq!(cur.assistant_message_id, t1.assistant_message_id);
 }
 
 #[test]
@@ -717,17 +694,6 @@ fn completed_prefix_auto_compact_atomic_commit_idempotency_concurrency_and_curso
         rev_after_begin
     );
 
-    // 预先挂一条旧临时游标，验证正式提交在同一事务内清掉它。
-    let _ = database
-        .persist_auto_compact_boundary(&workspace, &session, "stale cursor", "M")
-        .expect("seed cursor");
-    assert!(
-        database
-            .load_turn_compact_cursor(&session, &t2.assistant_message_id)
-            .expect("load")
-            .is_some()
-    );
-
     let commit = CompletedPrefixCompactCommit {
         session_id: session.clone(),
         active_assistant_id: t2.assistant_message_id.clone(),
@@ -748,13 +714,6 @@ fn completed_prefix_auto_compact_atomic_commit_idempotency_concurrency_and_curso
     assert_eq!(committed.checkpoint.end_sequence, 1);
     let rev_after_commit = database.session_revision(&session).expect("rev bumped");
     assert_eq!(rev_after_commit, rev_after_begin + 1);
-    assert!(
-        database
-            .load_turn_compact_cursor(&session, &t2.assistant_message_id)
-            .expect("cursor cleared")
-            .is_none(),
-        "正式前缀提交必须清掉旧临时游标"
-    );
 
     // 2. 同 operation_id 完全一致重放：幂等返回 created=false，不二次增版。
     let replayed = database
@@ -795,24 +754,11 @@ fn completed_prefix_auto_compact_atomic_commit_idempotency_concurrency_and_curso
         Err(DbError::PositionConflict)
     ));
 
-    // 4. ACK 中断后可按 operation_id 查证已提交的正式检查点。
-    let verified = database
-        .find_active_compact_by_operation(&workspace, &session, "autocompact-op-1")
-        .expect("find op")
-        .expect("found");
-    assert_eq!(verified.id, committed.checkpoint.id);
-
-    // 5. 正式提交后同轮继续增长进入 InTurn：新临时游标 base_checkpoint_id 绑定刚提交的正式 ID，
-    //    finish 只删临时游标，绝不删正式检查点（A-11）。
+    // 4. 正式提交后同轮继续增长进入 InTurn：不污染正式检查点，finish 后正式检查点保留。
     let in_turn = database
         .persist_auto_compact_boundary(&workspace, &session, "later in-turn", "M")
         .expect("later in-turn");
     assert!(in_turn.formal_checkpoint.is_none());
-    let cur = in_turn.cursor.expect("cursor");
-    assert_eq!(
-        cur.base_checkpoint_id.as_deref(),
-        Some(committed.checkpoint.id.as_str())
-    );
     database
         .finish(
             &workspace,
@@ -824,12 +770,6 @@ fn completed_prefix_auto_compact_atomic_commit_idempotency_concurrency_and_curso
             Usage::default(),
         )
         .expect("finish t2");
-    assert!(
-        database
-            .load_turn_compact_cursor(&session, &t2.assistant_message_id)
-            .expect("cursor cleaned on finish")
-            .is_none()
-    );
     let active_after_finish = database
         .active_checkpoint(&workspace, &session)
         .expect("active after finish")

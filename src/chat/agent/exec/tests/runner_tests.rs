@@ -517,12 +517,6 @@ async fn main_turn_auto_compact_persists_a_checkpoint() {
         "内部自动压缩摘要不得落入 assistant 正文 parts: {:?}",
         asst.parts
     );
-    assert!(
-        db.load_turn_compact_cursor(&session_id, &asst.external_id)
-            .expect("load cursor")
-            .is_none(),
-        "轮次正常完结后必须清理对应的轮内临时压缩游标"
-    );
 }
 
 /// P0-3 + P1-5：相对 `-i` 按 `-C` 解析；resume 时历史图片必须回填字节，
