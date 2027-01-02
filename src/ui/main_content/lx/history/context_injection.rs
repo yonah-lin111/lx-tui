@@ -244,7 +244,9 @@ pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) ->
                     )]);
                 }
                 let cleaned = super::system_event::strip_protocol_xml_tags(&section.body);
-                lines.extend(super::tool::muted_markdown_lines(&cleaned, content_w));
+                if !cleaned.trim().is_empty() {
+                    lines.extend(super::tool::muted_markdown_lines(&cleaned, content_w));
+                }
                 Node::block(lines)
             })
             .collect()

@@ -98,8 +98,15 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
     let mut anchored_model_switches: std::collections::HashMap<i64, usize> =
         std::collections::HashMap::new();
     for (idx, sw) in source.switches.iter().enumerate() {
-        if let Some(anchor) = sw.after_user_sequence {
-            anchored_model_switches.insert(anchor, idx);
+        if let Some(anchor) = sw.after_user_sequence
+            && let Some(prev) = anchored_model_switches.insert(anchor, idx)
+        {
+            tracing::warn!(
+                anchor_user_sequence = anchor,
+                prev_index = prev,
+                new_index = idx,
+                "duplicate anchored model switch for same user sequence"
+            );
         }
     }
     while message < source.messages.len()

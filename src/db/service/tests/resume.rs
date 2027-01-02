@@ -386,7 +386,7 @@ fn resume_restores_persisted_model_switches() {
     crate::app::update::apply_slash_enter(&mut state, pane);
     service.pump(&mut state);
 
-    // 切换模型并通过 Persistence::pump 持久化到 agent_model_switch 表
+    // D6/D7：仅切换模型选择（未发送新提示词）只持久化会话选择，不立即写 agent_model_switch。
     crate::app::update::finish_model_selection(
         &mut state,
         pane,
@@ -398,7 +398,77 @@ fn resume_restores_persisted_model_switches() {
     );
     service.pump(&mut state);
 
-    // 开启新会话清空窗格内存，再通过 /resume 重新加载原会话
+    // 未发送前 /resume：恢复已持久化选择，但时间线无模型更新卡。
+    crate::app::update::new_session(&mut state, pane);
+    open_history_list(&mut service, &mut state);
+    crate::app::update::apply_slash_enter(&mut state, pane);
+    service.pump(&mut state);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .model_switch
+            .is_empty(),
+        "未发送新提示词前 /resume 不应出现伪造的模型更新卡"
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .selection
+            .as_ref()
+            .map(|s| (s.provider.as_str(), s.model.as_str(), s.variant.as_deref())),
+        Some(("9router", "deepseek-v4.1-flash", Some("max")))
+    );
+
+    // 以新模型提交下一条真人提示词，原子写入锚定 agent_model_switch 记录。
+    let db = service.db.as_ref().expect("db");
+    let to_model = crate::db::chat::ModelSnapshot {
+        provider: "9router".into(),
+        model: "deepseek-v4.1-flash".into(),
+        variant: Some("max".into()),
+    };
+    let to_identity = crate::chat::agent::ModelIdentity {
+        display_name: "DeepSeek V4.1 Flash".into(),
+        provider_id: "9router".into(),
+        model_id: "deepseek-v4.1-flash".into(),
+        variant: Some("max".into()),
+        supports_image_input: false,
+    };
+    let names = std::collections::HashMap::new();
+    let committed = db
+        .begin_turn_with_context(
+            &cwd,
+            Some(&session_id),
+            "second turn after model switch",
+            &[],
+            &to_model,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: Some(&to_identity),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("begin turn with anchored model switch");
+    assert!(committed.model_switch.is_some());
+    db.finish(
+        &cwd,
+        &committed.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("end_turn".into()),
+        },
+        crate::db::chat::Usage::default(),
+    )
+    .expect("finish second turn");
+
+    // 开启新会话清空窗格内存，再通过 /resume 重新加载原会话，验证持久化的切换记录被完整恢复。
     crate::app::update::new_session(&mut state, pane);
     assert!(
         state
@@ -426,6 +496,10 @@ fn resume_restores_persisted_model_switches() {
     assert_eq!(switches[0].to_provider, "9router");
     assert_eq!(switches[0].to_model, "deepseek-v4.1-flash");
     assert_eq!(switches[0].to_variant.as_deref(), Some("max"));
+    assert_eq!(
+        switches[0].after_user_sequence,
+        Some(committed.user_sequence)
+    );
     assert_eq!(
         state
             .pane_anywhere(pane)

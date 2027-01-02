@@ -270,6 +270,7 @@ pub(super) fn tool_signature(
             hash.write_str(&view.to);
             hash.write_u8(u8::from(view.changed));
             hash.write_str(view.reason.as_deref().unwrap_or(""));
+            hash.write_str(view.context_update_text.as_deref().unwrap_or(""));
         }
         Some(ToolDetailView::WorkMode(view)) => {
             hash.write_u8(14);

@@ -1,19 +1,19 @@
 # `/cd` 目录分组与 Context update 卡片设计
 
-> 2027-01-01 · 第二版（冲突复审） · **等待用户审核，尚未实施**  
-> 配套：[task.md](./task.md) · 行号为调研时的定位提示，实施时以符号为准。
+> 2027-01-02 · 第三版（已实施并完成 Review 修复，待用户实机 `cargo run` 验收及合并）  
+> 配套：[task.md](./task.md) · [review.md](./review.md) · 行号为调研时的定位提示，实施时以符号为准。
 
 ## 1. 用户会看到什么
 
-统一名称：**Context update**（上下文更新卡）。标题说明这是给模型的上下文变化；摘要说明改了什么；点开 `Prompt` 才看传给模型的具体内容。一次变化只出现一张卡。
+统一名称：**Context update**（上下文更新卡），标题统一为 `◆ Context update · <Directory|Model|Reasoning>`。折叠态固定 2 行展示标题与单行摘要，点击卡片任意文字行即可展开查看传给模型的 `prompt inject:` 正文（纯渲染层剥离外层协议 XML 标签）。一次变化只出现一张卡。
 
 | 动作 | 立即反馈 | 何时出现卡片 | 模型从哪里得到变化 |
 | --- | --- | --- | --- |
 | 空消息列表打开 `/cd` | 可浏览、搜索、移动高亮 | 无卡；确认时只弹 Toast，禁止切换 | 无 |
-| 有消息后，用户从 `/repo` 切到 `/repo/api` | 成功后路径与 `@` 根同步更新 | 成功回执处立即显示 `Directory · User` | 保存本次目录提示，按原轮间顺序进入后续请求 |
-| Agent 调用 `change_directory` | 同轮执行根与沙箱更新 | 成功且实际移动时，工具原位变成 `Directory · Agent` | 本次工具结果 |
+| 有消息后，用户从 `/repo` 切到 `/repo/api` | 成功后路径与 `@` 根同步更新 | 成功回执处立即显示 `Context update · Directory` | 保存本次目录提示，按原轮间顺序进入后续请求 |
+| Agent 调用 `change_directory` | 同轮执行根与沙箱更新 | 成功且实际移动时，工具原位变成 `Context update · Directory` | 本次工具结果 |
 | 写入前自动切目录 | 自动切换成功后继续父工具 | 原合成步骤就地更新，最终正文以父工具实际反馈为准 | 父写工具反馈中的目录说明 |
-| 用户选择新模型或思考等级 | 更新选择或显示流中待生效项 | **仅在用户再次发送提示词，且以新配置提交独立轮次后**，紧跟这条用户消息 | 本轮真实 user 内容之后的一条合成更新 |
+| 用户选择新模型或思考等级 | 更新选择或显示流中待生效项 | **仅在用户再次发送提示词，且以新配置提交独立轮次后**，紧跟这条用户消息（`· Model` 或 `· Reasoning`） | 本轮真实 user 内容之后的一条合成更新 |
 | 空闲、轮末、自动续跑、压缩、恢复会话、网络重试 | 遵照各自现有状态 | 都不会触发新的模型切换卡 | 不生成新的切换提示 |
 
 ### 1.1 已确认的决策
@@ -77,26 +77,29 @@
 
 ### 3.1 布局与操作
 
-沿用无边框二级面板。建议按组连续排序，在**每条可选行**左侧使用固定宽度组名列，代替占用行数的分隔标题。滚动到组中间、过滤到一条、低高度仅显示一行时仍能看出归属。`❯` 表示正在使用的目录，键盘高亮沿用原选中样式，两者可以不同行。
+沿用无边框二级面板，与 `/model` 面板对齐使用 `GroupedPanelModel`：**`Project`、`Worktrees`、`External` 作为独立禁用分组头**（`style::panel_section_header()`、`disabled: true`、`pin_first_header: true`），空组自动隐藏，键盘与鼠标导航自动跳过分组头。`❯` 表示正在使用的目录，键盘高亮沿用原选中样式，两者可以不同行。
 
 示例：启动于 `~/code/lx`，当前在 `~/code/lx-fix/src`，最后由 Agent 切入。假设高亮仍在第一项。
 
 ```text
 ──/cd────────────────────────────────────────────────────────────
-  Project     ~/code/lx                                    Start
-  Project     ~/code/lx/docs
-  Worktrees   ~/code/lx-fix                            fix/login
-❯ Worktrees   ~/code/lx-fix/src                            Agent
-  Worktrees   ~/code/lx/.worktrees/docs                     docs
-  External    ~/notes                                      Agent
-  External    ~/sandbox
+Project
+  ~/code/lx                                                Start
+  ~/code/lx/docs
+Worktrees
+  ~/code/lx-fix                                        fix/login
+❯ ~/code/lx-fix/src                                        Agent
+  ~/code/lx/.worktrees/docs                                 docs
+External
+  ~/notes                                                  Agent
+  ~/sandbox
 [select ↑↓] [switch ↵] [close esc]
 > /cd ▏
 ```
 
 - `Start` 只标启动位置；它与 `Agent` 可共存。普通用户切入无需重复显示 `User`。分支名是可选次要信息，仅在有空间时展示，来源优先。展示 `~`，提交始终用候选原始完整路径。
 - 示例只展示内容与列关系，实际保留现有面板标题、footer 及快捷键资源。颜色走现有 `style` 语义；不靠颜色单独区分来源，不加动画。
-- 宽度不足时依次隐藏分支、缩短 `Start`、组名退为 `Proj` / `Tree` / `Ext`，路径中间省略保留尾段，`Agent` 最后退为 `A`。先为滚动条、当前态和可辨识的末段留列；极窄时不得溢出或切半个宽字符。空组自然消失。
+- 宽度不足时依次隐藏分支、缩短 `Start`、去掉 `Start` 保留 `Agent`、路径中间省略保留尾段、`Agent` 最后退为 `A`。先为滚动条、当前态和可辨识的末段留列；极窄时不得溢出或切半个宽字符。空组自然消失。
 - 无查询：启动目录固定第一，随后各组内按最近到访倒序，未访问的树根按显示路径稳定排序。启动目录在仓库子目录时，启动项仍是原路径，不强制改成仓库顶层。已在 linked checkout 启动时，主 checkout 是 `Worktrees` 候选。
 - 有查询：沿用 `fuzzy_score` 对原路径与缩写取较高分；**列表顺序与默认选中分开**。仍按组，组内启动项优先，再按分数、最近访问与原序。完整路径精确命中决定默认选中，不改变分组顺序。分支和标签不参与路径匹配，避免劫持手输新路径。
 - 保留 `/cd`、`/dir`、`/cwd`、无匹配 Enter 手动提交、无匹配 Tab 无动作、Esc 关闭并保留草稿。占位文字建议 `No match · press Enter to use the typed path`。当前项和选中项按路径分别恢复，不保留旧数组下标。
@@ -210,62 +213,59 @@ for change in switches.iter().rev() {
 
 ### 4.1 卡片样例
 
-用户手动切换成功，默认折叠：
+用户手动切换成功，默认 2 行折叠态（超宽单行摘要末尾用 `…` 截断，文字与 `->` 统一压暗 `style::muted()`）：
 
 ```text
-◆ Context update
-  ├─ Directory · User   ~/code/lx -> ~/code/lx/docs
-  └─ Prompt · 8 lines
+◆ Context update · Directory
+  └─ ~/code/lx -> ~/code/lx/docs
 ```
 
-Agent 写前自动切换，展开后示意（正文取实际反馈，行数仅示意）：
+Agent 写前自动切换，展开后示意（正文取实际反馈并剥离外层协议 XML 标签，压暗 Markdown 渲染）：
 
 ```text
-◆ Context update
-  ├─ Directory · Agent   /repo -> /work/fix
-  └─ Prompt · 2 lines
+◆ Context update · Directory
+  ├─ /repo -> /work/fix
+  └─ prompt inject:
      [Working directory automatically switched from "/repo" to "/work/fix" before write.]
      [Note: subsequent relative paths now resolve against "/work/fix".]
 
 ■ Write
 ```
 
-模型和等级同时变化：
+模型与思考等级同时变化（折叠态合并为单行，标题归为 `· Model`；仅思考等级变化时标题为 `· Reasoning`，摘要为 `<from> -> <to>`）：
 
 ```text
 You
 Continue with the failing test.
 
-◆ Context update
-  ├─ Model       A -> B
-  ├─ Reasoning   Low -> High
-  └─ Prompt · 12 lines
+◆ Context update · Model
+  └─ Claude Sonnet 4 (low) -> GPT-5 (high)
 
 ● I found the failing assertion.
 ```
 
-- 只变动一个字段只展示那一行。展示名相同而 provider 不同时补 provider 消歧；缺省等级显示 `Default`。摘要缩写路径，正文不改写；提示行数取冻结文本逻辑行数，不能因调整终端宽度变化。
-- 采用系统事件的菱形、`style::chat_system_event()` 和已有 `SystemCard` 树体。`◆` 仅为示意，代码从统一字形源取值。每张卡独立，默认只显示标题、变更行和 `Prompt` 入口；点击 `Prompt` 文本热区切换正文，不让标题、空白、路径或相邻工具联动。展开内容使用压暗样式、按显示宽度折行，保留换行与原始 XML；末节点续行没有竖线。
-- 复用 `src/ui/main_content/lx/history/system_event.rs:85-250` 的固定节点与点击几何，`snapshot` 统一加空行；宽高计算、绘制、点击、复制使用同一布局。`history/cache/block_signature.rs` 与 `cache/signature.rs` 覆盖 ID、变更摘要、正文和展开状态。折叠不改真实 user 文本、复制按钮内容、历史召回、token 估算或请求。
+- 标题后缀采用首字母大写名词：`Directory`（手动 `/cd`、Agent `change_directory`、`auto-cd:`）、`Model`（仅切模型或模型+思考等级同变）、`Reasoning`（仅切思考等级）。展示名相同而 provider 不同时补 provider 消歧；缺省等级显示 `Default`。
+- 采用系统事件的菱形、`style::chat_system_event()`（标题）与 `style::muted()`（`· <Type>` 及摘要/正文）和已有 `SystemCard` 树体。每张卡独立，当存在非空正文或折叠摘要被截断时，**整卡文字行（含标题行与树体行）均可点击切换展开/收起**；无正文且摘要未截断时（如 `auto-cd:` 阶段一短路径）不可点击。展开正文经 `strip_protocol_xml_tags` 纯渲染层剥离独立协议 XML 标签（保留代码围栏与单行正文，模型实际请求原文不受影响）。
+- `history/cache/block_signature.rs` 与 `cache/signature.rs` 覆盖 ID、锚点、来源模型/等级、摘要、正文和展开状态。折叠不改真实 user 文本、复制按钮内容、历史召回、token 估算或请求。
 - 连续两次实际手动切换各保留一张，不能把 A -> B -> C 画成一条虚构的 A -> C 提示。切模型时连续试选没有提示，提交时才会形成一张净变化卡。`/move` 和**无用户锚点的旧模型记录**保留旧名称、原先的位置和合并规则；已有非空 User 目录记录按单条展示新卡，无需改写旧提示。
+- 附带统一消息卡状态后缀大小写：`You run command · running`、`proc_exit_label`（`exit 0` / `exited` / 小写状态）、`External tool · running`（`in_progress` 映射为 `running`）。
 
-### 4.1.1 不改变其他系统卡的点击规则
+### 4.1.1 卡片点击与布局契约
 
-`SystemCard::new_with_preview` 根据 `content.len() > preview_rows` 决定是否存在点击区，短正文可能没有热区；`collapsible_sections` 在收起时仅留标题，在展开时整卡均可点击。两者都不能直接表达固定摘要 + 始终可用的 `Prompt` 标签。
-
-1. 新卡沿用系统卡树布局，将变更摘要作为固定节点。最后一个节点首行固定为 `Prompt · N lines`（单行 `1 line`）；展开时将正文附到这个节点的续行。文案行数按未折行的冻结片段计算，末尾换行不额外增加空行。无正文时不造 `Prompt · 0 lines`。
-2. 用 `node_click_span(prompt_index)` 取得该节点的物理范围，**只保留标签的物理行和文本列**；展开正文、树连接符和行尾空白不响应。窄屏先省略行数、保留 `Prompt`，标签固定一行。`SystemCard::click_span` 的其他调用者维持原预览逻辑，不能把所有系统卡都改成标签点击。
-3. `history/snapshot/switches.rs` 的模型与目录分支通过各自 `CardTarget` 定位；`history/snapshot/steps.rs` 中成功 Agent 卡仍来自工具步骤，按原工具身份在当前消息内定位，不能复用不存在的 `CwdSwitch` 热区 ID。若改用专用点击种类，须一起接通 `src/app/state/lx/chat/cards.rs`、`history_hit.rs` 和更新分派。
-4. 切换展开状态只使目标块布局及其后偏移失效。实时流、父写工具结算、窗口缩放、重新附着都应以最新快照重算热区，尤其是旧卡一行提示、两张相邻目录卡和长路径跨行。新卡为可读原文，复制时不带 UI 缩进和连接符。
+1. 折叠态固定 2 行：`◆ Context update · <Type>` + `└─ <单行摘要>`（单行超宽截断为 `…`）；展开态为 `◆ Context update · <Type>` + `├─ <完整折行摘要>` + `└─ prompt inject:` 与剥离协议 XML 外壳后的压暗 Markdown 正文。
+2. 当存在非空注入正文或折叠摘要发生截断时，`context_update_card` 通过 `SystemCard::clickable_rows()` 绑定整卡所有文字行为点击热区；无正文且未截断时 `click_span()` 为 `None`。`Context injected` 卡片同步复用 `strip_protocol_xml_tags` 清洗协议 XML 外壳并修复折叠态单行热区。
+3. `history/snapshot/switches.rs` 的模型与目录分支通过各自 `CardTarget` 定位；`history/snapshot/steps.rs` 中成功 Agent 卡仍来自工具步骤，按原工具身份 `(message_id, call_id)` 在当前消息内定位。
+4. 切换展开状态只使目标块布局及其后偏移失效。实时流、父写工具结算、窗口缩放、重新附着都应以最新快照重算热区。
 
 ### 4.2 共用绘制，按实际载体取数据
 
-建议在 `history/` 内提供一个纯构建函数，返回现有 `SystemCard`。上游三种适配各自提供摘要行、已冻结正文和现有点击键，不构建第二套事件表，不把用户输入作为 HTML/XML 解析来判定事件。
+在 `src/ui/main_content/lx/history/system_event.rs` 提供纯构建函数 `context_update_card`，返回现有 `SystemCard`。上游三种适配各自提供类型后缀、摘要文本、已冻结正文和展开态，不构建第二套事件表。
 
 ```rust
-fn context_update_card(
+pub(super) fn context_update_card(
     width: u16,
-    changes: &[ChangeLine<'_>],
+    kind: &str,
+    summary: &str,
     prompt: &str,
     expanded: bool,
 ) -> SystemCard;

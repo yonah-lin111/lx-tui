@@ -669,3 +669,216 @@ fn begin_turn_with_context_writes_anchored_net_change_and_ignores_synthetic_base
         .expect("turn 4");
     assert!(t4.model_switch.is_none());
 }
+
+#[test]
+fn fork_preserves_is_prompt_turn_for_synthetic_turns() {
+    let (db, workspace) = open_test_db("fork-preserves-is-prompt-turn");
+    let model_a = ModelSnapshot {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        variant: Some("low".into()),
+    };
+    let model_b = ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: Some("high".into()),
+    };
+    let mut names = std::collections::HashMap::new();
+    names.insert(
+        ("anthropic".into(), "claude-sonnet-4".into()),
+        "Claude Sonnet 4".into(),
+    );
+    names.insert(("openai".into(), "gpt-5".into()), "GPT-5".into());
+
+    let id_a = identity(&model_a, "Claude Sonnet 4");
+    let id_b = identity(&model_b, "GPT-5");
+
+    // 1. 首条真人提示词建立基线 A/low。
+    let t1 = db
+        .begin_turn_with_context(
+            &workspace,
+            None,
+            "first real prompt",
+            &[],
+            &model_a,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: Some(Path::new("/repo")),
+                to_identity: Some(&id_a),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 1");
+    db.finish(
+        &workspace,
+        &t1.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("end_turn".into()),
+        },
+        crate::db::chat::Usage::default(),
+    )
+    .expect("finish t1");
+
+    // 2. 合成非真人轮（is_prompt_turn = false，无 subagent_report_json）使用 B/high。
+    let t_synth = db
+        .begin_turn_with_context(
+            &workspace,
+            Some(&t1.session_id),
+            "synthetic follow-up",
+            &[],
+            &model_b,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: false,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("synthetic turn");
+    assert!(t_synth.model_switch.is_none());
+    db.finish(
+        &workspace,
+        &t_synth.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("end_turn".into()),
+        },
+        crate::db::chat::Usage::default(),
+    )
+    .expect("finish t_synth");
+
+    // 3. 分叉整个会话：若 fork 丢失 is_prompt_turn，合成轮在旧库兜底查询中会被误当作基线 B/high。
+    let forked = db
+        .fork_chat_session(&workspace, &t1.session_id, None)
+        .expect("fork session");
+
+    // 4. 在分叉会话以 B/high 发送真人提示词：基线仍必须是 A/low，必须生成 A/low -> B/high 切换卡。
+    let t_after_fork = db
+        .begin_turn_with_context(
+            &workspace,
+            Some(&forked.session_id),
+            "prompt after fork",
+            &[],
+            &model_b,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn after fork");
+    let sw = t_after_fork
+        .model_switch
+        .as_ref()
+        .expect("forked session must preserve is_prompt_turn=0 and emit A->B switch");
+    assert_eq!(sw.from_provider.as_deref(), Some("anthropic"));
+    assert_eq!(sw.from_model.as_deref(), Some("claude-sonnet-4"));
+    assert_eq!(sw.to_provider, "openai");
+    assert_eq!(sw.to_model, "gpt-5");
+}
+
+#[test]
+fn take_back_unanswered_turn_deletes_own_anchored_model_switch() {
+    let (db, workspace) = open_test_db("take-back-anchored-model-switch");
+    let model_a = ModelSnapshot {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        variant: Some("low".into()),
+    };
+    let model_b = ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: Some("high".into()),
+    };
+    let mut names = std::collections::HashMap::new();
+    names.insert(
+        ("anthropic".into(), "claude-sonnet-4".into()),
+        "Claude Sonnet 4".into(),
+    );
+    names.insert(("openai".into(), "gpt-5".into()), "GPT-5".into());
+    let id_a = identity(&model_a, "Claude Sonnet 4");
+    let id_b = identity(&model_b, "GPT-5");
+
+    let t1 = db
+        .begin_turn_with_context(
+            &workspace,
+            None,
+            "turn 1",
+            &[],
+            &model_a,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: Some(Path::new("/repo")),
+                to_identity: Some(&id_a),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 1");
+    db.finish(
+        &workspace,
+        &t1.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("end_turn".into()),
+        },
+        crate::db::chat::Usage::default(),
+    )
+    .expect("finish t1");
+
+    // 第 2 轮切换为 B/high（在开轮事务中写入锚定在 t2.user_sequence 的 model_switch），尚未作答即中断。
+    let t2 = db
+        .begin_turn_with_context(
+            &workspace,
+            Some(&t1.session_id),
+            "interrupted draft",
+            &[],
+            &model_b,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 2");
+    assert!(t2.model_switch.is_some());
+    db.finish(
+        &workspace,
+        &t2.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Interrupted,
+        crate::db::chat::Usage::default(),
+    )
+    .expect("cancel t2");
+
+    let taken = db
+        .take_back_unanswered_turn(
+            &workspace,
+            &crate::db::chat::TakeBackUnansweredTurn {
+                session_id: t1.session_id.clone(),
+                user_message_id: t2.user_message_id.clone(),
+                assistant_message_id: t2.assistant_message_id.clone(),
+                expected_revision: t2.revision,
+            },
+        )
+        .expect("unanswered turn with own anchored model switch must be take-backable");
+    assert_eq!(taken.user_text, "interrupted draft");
+    assert!(
+        db.model_switches(&workspace, &t1.session_id)
+            .expect("switches after take-back")
+            .is_empty(),
+        "取回未答末轮必须原子删除其从属的锚定 model_switch"
+    );
+}

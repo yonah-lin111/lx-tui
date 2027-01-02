@@ -294,14 +294,17 @@ impl DeferredToolReplay {
 
 /// 为写前自动切目录尾注预留总预算空间（`MAX_TOOL_RESULT_REPLAY_BYTES`）后再裁剪基础输出，
 /// 计入换行、截断标记与 UTF-8 字符边界；仅当完整尾注确实保留在最终 `model_output` 中时才返回 `Some(note)`。
+/// 第三返回值 `base_truncated` 明确指示基础输出 `base` 本身是否发生过截断（不因追加尾注而失真）。
 pub(super) fn finalize_with_note_budget(
     base: &str,
     auto_switch_note: Option<&str>,
-) -> (String, Option<String>) {
+) -> (String, Option<String>, bool) {
     use crate::chat::context::{MAX_TOOL_RESULT_REPLAY_BYTES, TRUNCATED_MARKER};
 
     let Some(note) = auto_switch_note.map(str::trim).filter(|s| !s.is_empty()) else {
-        return (crate::chat::context::truncate_result_for_replay(base), None);
+        let truncated = crate::chat::context::truncate_result_for_replay(base);
+        let base_truncated = truncated.len() != base.len();
+        return (truncated, None, base_truncated);
     };
     let separator = if base.is_empty() || base.ends_with('\n') {
         ""
@@ -314,18 +317,20 @@ pub(super) fn finalize_with_note_budget(
         combined.push_str(base);
         combined.push_str(separator);
         combined.push_str(note);
-        return (combined, Some(note.to_string()));
+        return (combined, Some(note.to_string()), false);
     }
     // 尾注本身超过总预算：退回普通截断，绝不宣称完整片段已交付。
     if note.len().saturating_add(1) > MAX_TOOL_RESULT_REPLAY_BYTES {
-        return (crate::chat::context::truncate_result_for_replay(base), None);
+        let truncated = crate::chat::context::truncate_result_for_replay(base);
+        let base_truncated = truncated.len() != base.len();
+        return (truncated, None, base_truncated);
     }
     let reserved_for_note = note.len() + 1; // `\n` + note
     let base_budget = MAX_TOOL_RESULT_REPLAY_BYTES.saturating_sub(reserved_for_note);
-    let mut combined = if base_budget == 0 {
-        String::new()
+    let (mut combined, base_truncated) = if base_budget == 0 {
+        (String::new(), !base.is_empty())
     } else if base.len() <= base_budget {
-        base.to_string()
+        (base.to_string(), false)
     } else if base_budget > TRUNCATED_MARKER.len() {
         let mut end = base_budget - TRUNCATED_MARKER.len();
         while end > 0 && !base.is_char_boundary(end) {
@@ -333,13 +338,13 @@ pub(super) fn finalize_with_note_budget(
         }
         let mut out = base[..end].to_string();
         out.push_str(TRUNCATED_MARKER);
-        out
+        (out, true)
     } else {
         let mut end = base_budget.min(base.len());
         while end > 0 && !base.is_char_boundary(end) {
             end -= 1;
         }
-        base[..end].to_string()
+        (base[..end].to_string(), true)
     };
     if !combined.is_empty() && !combined.ends_with('\n') {
         combined.push('\n');
@@ -347,9 +352,11 @@ pub(super) fn finalize_with_note_budget(
     combined.push_str(note);
     // 防御性收口：保证总字节严格不超过 `MAX_TOOL_RESULT_REPLAY_BYTES`。
     if combined.len() <= MAX_TOOL_RESULT_REPLAY_BYTES {
-        (combined, Some(note.to_string()))
+        (combined, Some(note.to_string()), base_truncated)
     } else {
-        (crate::chat::context::truncate_result_for_replay(base), None)
+        let truncated = crate::chat::context::truncate_result_for_replay(base);
+        let fallback_truncated = truncated.len() != base.len();
+        (truncated, None, fallback_truncated)
     }
 }
 
@@ -406,13 +413,14 @@ pub(super) async fn persist_result_with_notes<H: AgentHost>(
         };
     // 同轮采样与后续历史回放共用同一份已截断的模型文本（DB 存 `model_output`）；
     // 写前自动切目录尾注先预留预算再裁剪基础输出，确保确认保留下来的片段才进入卡片。
-    let (model_output, retained_note) = finalize_with_note_budget(&effective, auto_switch_note);
+    let (model_output, retained_note, base_truncated) =
+        finalize_with_note_budget(&effective, auto_switch_note);
     let auto_cwd_update = retained_note.map(|text| super::AutoCwdUpdate {
         synthetic_call_id: crate::chat::tools::cwd::auto_switch_call_id(&call.call_id),
         text,
     });
     // 在结果移交给 `finish_tool` 前提取有效文本文件读取区间（仅真实未截断/未落盘预览样本）。
-    let read_observation = if !was_spilled && model_output.len() == effective.len() {
+    let read_observation = if !was_spilled && !base_truncated {
         extract_read_observation(&result)
     } else {
         None

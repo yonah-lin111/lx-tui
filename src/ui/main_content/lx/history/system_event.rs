@@ -80,6 +80,9 @@ fn truncate_single_line_segments(segments: &[Segment], max_width: usize) -> Vec<
 }
 
 /// 判断某行是否为独立成行的协议外层 XML 标签（仅用于 UI 展示清洗，不影响发给模型的原文）。
+///
+/// 仅匹配纯单标签行（含自闭合如 `<previews/>`），不匹配包含正文的单行开闭标签
+/// （如 `<system-update>text</system-update>`）。
 fn is_protocol_xml_tag_line(trimmed: &str) -> bool {
     const TAGS: &[&str] = &[
         "system-update",
@@ -93,25 +96,63 @@ fn is_protocol_xml_tag_line(trimmed: &str) -> bool {
     let Some(inner) = trimmed.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
         return false;
     };
+    if inner.contains('<') || inner.contains('>') {
+        return false;
+    }
     let name = inner
         .strip_prefix('/')
         .unwrap_or(inner)
         .split_whitespace()
         .next()
-        .unwrap_or("");
+        .unwrap_or("")
+        .trim_end_matches('/');
     TAGS.contains(&name)
 }
 
+/// 识别 Markdown 围栏代码块起始/结束标记（至少 3 个连续 `` ` `` 或 `~`）。
+fn fence_marker(trimmed: &str) -> Option<(char, usize)> {
+    let ch = trimmed.chars().next()?;
+    if ch != '`' && ch != '~' {
+        return None;
+    }
+    let count = trimmed.chars().take_while(|&c| c == ch).count();
+    (count >= 3).then_some((ch, count))
+}
+
 /// 纯渲染层协议 XML 外壳清洗：
-/// - 剥离独立成行的已知协议外层标签（`<system-update>`、`<previews>`、`<subagents>` 等）；
+/// - 剥离独立成行的已知协议外层标签（`<system-update>`、`<previews>`、`<subagents>` 等，含自闭合标签）；
+/// - 跳过 Markdown 围栏代码块内部行，避免误删或误反转义示例代码；
 /// - 还原转义后的 `&lt;/system-update&gt;`；
 /// - 去除首尾多余空行，保留正文 Markdown 与行内代码。
 pub(super) fn strip_protocol_xml_tags(raw: &str) -> String {
-    let cleaned_lines: Vec<String> = raw
-        .lines()
-        .filter(|line| !is_protocol_xml_tag_line(line.trim()))
-        .map(|line| line.replace("&lt;/system-update&gt;", "</system-update>"))
-        .collect();
+    let mut cleaned_lines: Vec<String> = Vec::new();
+    let mut active_fence: Option<(char, usize)> = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some((fence_ch, fence_len)) = active_fence {
+            cleaned_lines.push(line.to_string());
+            if let Some((ch, len)) = fence_marker(trimmed)
+                && ch == fence_ch
+                && len >= fence_len
+                && trimmed.chars().skip(len).all(char::is_whitespace)
+            {
+                active_fence = None;
+            }
+            continue;
+        }
+        if let Some((ch, len)) = fence_marker(trimmed) {
+            // 反引号围栏的 info string 不能含反引号（CommonMark 规则）。
+            if ch != '`' || !trimmed[len..].contains('`') {
+                active_fence = Some((ch, len));
+                cleaned_lines.push(line.to_string());
+                continue;
+            }
+        }
+        if is_protocol_xml_tag_line(trimmed) {
+            continue;
+        }
+        cleaned_lines.push(line.replace("&lt;/system-update&gt;", "</system-update>"));
+    }
     let start = cleaned_lines
         .iter()
         .position(|line| !line.trim().is_empty())

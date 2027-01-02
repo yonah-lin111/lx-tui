@@ -342,9 +342,9 @@ impl Database {
                         model_provider, model_id, variant, stop_reason, error_code,
                         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                         created_at_ms, completed_at_ms, kind, user_shell_json, subagent_report_json,
-                        turn_output_tokens, decode_ms, turn_duration_ms, turn_context)
+                        turn_output_tokens, decode_ms, turn_duration_ms, turn_context, is_prompt_turn)
                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"#,
+                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"#,
                 params![
                     new_id,
                     new_session_id,
@@ -370,6 +370,7 @@ impl Database {
                     message.decode_ms,
                     message.turn_duration_ms,
                     message.turn_context,
+                    message.is_prompt_turn,
                 ],
             )?;
             message_ids.insert(message.external_id.clone(), new_id);
@@ -596,9 +597,9 @@ pub(super) fn copy_completed_history_window_to_child(
                     model_provider, model_id, variant, stop_reason, error_code,
                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                     created_at_ms, completed_at_ms, kind, user_shell_json, subagent_report_json,
-                    turn_output_tokens, decode_ms, turn_duration_ms, turn_context)
+                    turn_output_tokens, decode_ms, turn_duration_ms, turn_context, is_prompt_turn)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"#,
+                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"#,
             params![
                 new_id,
                 child_session_id,
@@ -624,6 +625,7 @@ pub(super) fn copy_completed_history_window_to_child(
                 None::<i64>,
                 None::<i64>,
                 message.turn_context,
+                message.is_prompt_turn,
             ],
         )?;
         max_turn = Some(max_turn.map_or(message.turn_index, |cur| cur.max(message.turn_index)));

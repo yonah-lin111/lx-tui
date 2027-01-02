@@ -186,7 +186,6 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         variant: model.variant.clone(),
         supports_image_input: model.supports_image_input,
     };
-    let empty_names = std::collections::HashMap::new();
     let permission_switches = match existing_session {
         Some(session_id) => db
             .permission_switches(workspace, session_id)
@@ -237,7 +236,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
                 cd_project_cwd: Some(&startup_cwd),
                 to_identity: Some(&to_identity),
                 instruction_sources: &instruction_sources,
-                model_display_names: &empty_names,
+                model_display_names: &model.model_display_names,
             },
         )
         .map_err(|error| format!("failed to start turn: {error}"))?;

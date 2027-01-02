@@ -20,16 +20,9 @@ pub(crate) fn format_selection_label(
     }
 }
 
-/// 立即把 `normalized` 提交到窗格状态、时间线卡片与持久化队列。
-fn commit_model_switch_now(
-    state: &mut AppState,
-    pane: PaneId,
-    models: &ModelsSnapshot,
-    normalized: &ModelSelection,
-    from_override: Option<Option<ModelSelection>>,
-) {
+/// 立即把 `normalized` 提交到窗格状态与持久化队列（D6/D7：不立即生成模型更新卡）。
+fn commit_model_switch_now(state: &mut AppState, pane: PaneId, normalized: &ModelSelection) {
     let workspace = state.chat_session_key_for_pane(pane);
-    let pane_cwd = state.workspace_cwd_for_pane(pane);
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.slash = None;
         target
@@ -59,7 +52,6 @@ fn commit_model_switch_now(
             }
         }
     }
-    let _ = (models, from_override, pane_cwd);
 }
 
 /// 轮次回到 Idle 时一次性提交一条待生效的模型切换（由 `pending_actions::flush_pending_actions` 调用）。
@@ -74,12 +66,8 @@ pub(crate) fn commit_pending_model_switch(
     {
         return false;
     }
-    let models = state.models.clone();
-    let normalized = models.normalize_selection(pending.to_selection);
-    let from_selection = pending
-        .from_selection
-        .map(|sel| models.normalize_selection(sel));
-    commit_model_switch_now(state, pane, &models, &normalized, Some(from_selection));
+    let normalized = state.models.normalize_selection(pending.to_selection);
+    commit_model_switch_now(state, pane, &normalized);
     persist_default_model(state, &normalized);
     super::remember_workspace_model(state, pane, &normalized);
     super::refresh_lx_status(state, pane);
@@ -208,7 +196,7 @@ pub(crate) fn finish_model_selection(
         crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
         return;
     }
-    commit_model_switch_now(state, pane, &models, &normalized, None);
+    commit_model_switch_now(state, pane, &normalized);
     persist_default_model(state, &normalized);
     super::remember_workspace_model(state, pane, &normalized);
     super::refresh_lx_status(state, pane);

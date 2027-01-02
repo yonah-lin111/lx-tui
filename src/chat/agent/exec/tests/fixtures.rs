@@ -65,6 +65,7 @@ pub(super) fn model_target() -> ExecModelTarget {
         variant_params: None,
         idle_timeout_ms: 1_000,
         supports_image_input: false,
+        model_display_names: std::collections::HashMap::new(),
     }
 }
 

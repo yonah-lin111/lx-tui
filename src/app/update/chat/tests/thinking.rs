@@ -164,15 +164,23 @@ fn active_session_cycle_records_mergeable_model_switch_notice() {
             .and_then(|s| s.variant.as_deref()),
         Some("high")
     );
-    // 连续两次切换记录为两条相邻开关事件（时间线渲染层会合并为同一张提示卡）。
-    assert_eq!(lx.model_switch.switches.len(), 2);
-    assert_eq!(
-        lx.model_switch.switches[0].to_variant.as_deref(),
-        Some("medium")
+    // D6/D7：Ctrl+T 连续切换思考等级仅更新当前选择并持久化偏好，不立即写入模型更新卡；
+    // 真正的净变化卡片推迟到用户下一次提交独立提示词时原子生成。
+    assert!(
+        lx.model_switch.switches.is_empty(),
+        "选择阶段不得立即生成模型更新卡"
     );
-    assert_eq!(
-        lx.model_switch.switches[1].to_variant.as_deref(),
-        Some("high")
+    assert!(
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            crate::app::effects::Effect::SetChatSessionModel {
+                session_id,
+                model,
+                commit: None,
+                ..
+            } if session_id == "sess-cycle" && model.variant.as_deref() == Some("high")
+        )),
+        "应派发仅持久化选择的 SetChatSessionModel(commit: None)"
     );
 }
 

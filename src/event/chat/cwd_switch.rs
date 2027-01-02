@@ -211,13 +211,11 @@ pub(crate) fn discover_cd_worktrees_blocking(
                     continue;
                 }
                 let canonical_dir = canonical_or_self(dir);
-                if !path_is_within(&canonical_dir, anchor_root) {
-                    continue;
-                }
-                if other_worktrees
-                    .iter()
-                    .any(|wt| path_is_within(&canonical_dir, &wt.path))
-                {
+                let inside_project_or_worktree = path_is_within(&canonical_dir, anchor_root)
+                    || other_worktrees
+                        .iter()
+                        .any(|wt| path_is_within(&canonical_dir, &wt.path));
+                if !inside_project_or_worktree {
                     continue;
                 }
                 if let WorktreeQuery::Repository(hist_list) = git::query_worktrees(&canonical_dir)

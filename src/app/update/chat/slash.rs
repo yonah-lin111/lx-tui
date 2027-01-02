@@ -677,6 +677,9 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
                 )
             )
         {
+            if matches!(target.lx.slash, Some(crate::app::state::SlashPanel::Cd(_))) {
+                target.lx.cwd_switch.bump_cd_panel_generation();
+            }
             target.lx.slash = None;
         }
         return;

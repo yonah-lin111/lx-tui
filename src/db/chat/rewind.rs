@@ -1211,10 +1211,14 @@ impl Database {
             return Err(DbError::RewindTargetChanged);
         }
 
-        // 核对本轮序列及之后不存在独立切换、检查点或挂起审批。
+        // 核对本轮序列及之后不存在独立切换、更晚锚定切换、检查点或挂起审批；
+        // 锚定在本轮 `u_seq` 上的模型切换属于本轮从属记录，随本轮一并原子删除。
         let extra_events: i64 = transaction.query_row(
             r#"SELECT
-                (SELECT COUNT(*) FROM agent_model_switch WHERE session_id = ?1 AND COALESCE(after_user_sequence, sequence) >= ?2)
+                (SELECT COUNT(*) FROM agent_model_switch
+                 WHERE session_id = ?1
+                   AND ((after_user_sequence IS NULL AND sequence >= ?2)
+                     OR (after_user_sequence IS NOT NULL AND after_user_sequence > ?2)))
               + (SELECT COUNT(*) FROM agent_permission_switch WHERE session_id = ?1 AND sequence >= ?2)
               + (SELECT COUNT(*) FROM agent_compact_checkpoint WHERE session_id = ?1 AND sequence >= ?2)
               + (SELECT COUNT(*) FROM agent_work_mode_switch WHERE session_id = ?1 AND sequence >= ?2)
@@ -1235,7 +1239,11 @@ impl Database {
             .optional()?
             .unwrap_or_default();
 
-        // 只删除该精确消息对及其从属记录，绝不恢复工作区文件或写 Rewind notice。
+        // 只删除该精确消息对及其从属记录（含锚定于本轮的模型切换），绝不恢复工作区文件或写 Rewind notice。
+        transaction.execute(
+            "DELETE FROM agent_model_switch WHERE session_id = ?1 AND after_user_sequence = ?2",
+            params![req.session_id, u_seq],
+        )?;
         transaction.execute(
             "DELETE FROM agent_turn_file_scope WHERE session_id = ?1 AND user_message_id = ?2",
             params![req.session_id, req.user_message_id],

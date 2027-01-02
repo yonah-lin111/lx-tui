@@ -173,7 +173,9 @@ pub(crate) fn model_switch_block_signature(
         hash.write_u8(u8::from(notice.after_user_sequence.is_some()));
         hash.write_i64(notice.after_user_sequence.unwrap_or(-1));
         hash.write_str(notice.from_provider.as_deref().unwrap_or(""));
+        hash.write_str(notice.from_model.as_deref().unwrap_or(""));
         hash.write_str(&notice.to_provider);
+        hash.write_str(&notice.to_model);
         hash.write_str(notice.from_variant.as_deref().unwrap_or(""));
         hash.write_str(notice.from_label.as_deref().unwrap_or(""));
         hash.write_str(&notice.to_label);

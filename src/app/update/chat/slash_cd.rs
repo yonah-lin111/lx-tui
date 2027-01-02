@@ -302,6 +302,7 @@ pub(super) fn apply_cd_panel_enter(state: &mut AppState, pane: PaneId, from_tab:
     if already_in_entry {
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.slash = None;
+            target.lx.cwd_switch.bump_cd_panel_generation();
             target.lx.clear();
         }
         show_lx_hint(
@@ -327,6 +328,7 @@ pub(super) fn apply_cd_panel_enter(state: &mut AppState, pane: PaneId, from_tab:
     };
     let Some((session_id, draft_revision)) = state.pane_mut_anywhere(pane).map(|target| {
         target.lx.slash = None;
+        target.lx.cwd_switch.bump_cd_panel_generation();
         (target.lx.chat.session_id.clone(), target.lx.revision())
     }) else {
         return false;

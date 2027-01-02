@@ -292,6 +292,11 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
     for sw in source.switches {
         hash.write_str(&sw.id);
         hash.write_i64(sw.sequence);
+        hash.write_u8(u8::from(sw.after_user_sequence.is_some()));
+        hash.write_i64(sw.after_user_sequence.unwrap_or(-1));
+        hash.write_str(sw.from_provider.as_deref().unwrap_or(""));
+        hash.write_str(sw.from_model.as_deref().unwrap_or(""));
+        hash.write_str(sw.from_variant.as_deref().unwrap_or(""));
         hash.write_str(sw.from_label.as_deref().unwrap_or(""));
         hash.write_str(&sw.to_provider);
         hash.write_str(&sw.to_model);
