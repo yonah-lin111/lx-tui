@@ -124,13 +124,14 @@ pub(super) fn strip_protocol_xml_tags(raw: &str) -> String {
 }
 
 /// 统一 `Context update` 卡片构建器：
-/// - 标题行固定为 `◆ Context update`（`style::chat_system_event()`）；
-/// - 折叠态：`◆ Context update` + 单个 `└─ <单行摘要>`（超宽末尾 `…` 截断，统一 `style::muted()`）；
-/// - 展开态：`◆ Context update` + `├─ <完整折行摘要>` + `└─ prompt inject:` 与清洗 XML 后的压暗正文；
+/// - 标题行固定为 `◆ Context update · <类型>`（标题 `style::chat_system_event()`，类型后缀 `style::muted()`，首字母大写：`Directory` / `Model` / `Reasoning`）；
+/// - 折叠态：`◆ Context update · <类型>` + 单个 `└─ <单行摘要>`（超宽末尾 `…` 截断，统一 `style::muted()`）；
+/// - 展开态：`◆ Context update · <类型>` + `├─ <完整折行摘要>` + `└─ prompt inject:` 与清洗 XML 后的压暗正文；
 /// - 点击热区：当存在非空注入正文或折叠摘要被截断时，整卡所有文字行（含标题行与树体行）均可点击切换展开/收起；
 ///   无正文且摘要未截断时（如 `auto-cd:` 阶段一短路径）不可点击。
 pub(super) fn context_update_card(
     width: u16,
+    kind: &str,
     summary: &str,
     prompt: Option<&str>,
     expanded: bool,
@@ -140,10 +141,13 @@ pub(super) fn context_update_card(
     use unicode_width::UnicodeWidthStr;
 
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
-    let header_segments = vec![Segment::new(
+    let mut header_segments = vec![Segment::new(
         format!("{mark}{}", text::CONTEXT_UPDATE_TITLE),
         style::chat_system_event(),
     )];
+    if !kind.trim().is_empty() {
+        header_segments.push(Segment::new(format!(" · {}", kind.trim()), style::muted()));
+    }
     let header = wrap_spans(&header_segments, usize::from(width));
 
     let cleaned_prompt = prompt

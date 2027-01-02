@@ -81,9 +81,9 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
     assert_eq!(drawn, layout(area, &lx, &mut pane_cache).total_rows);
     let text = rows_text(&grid, area).join("\n");
     assert_eq!(
-        text.matches("◆ Context update").count(),
+        text.matches("◆ Context update · Directory").count(),
         2,
-        "连续两次真实手动 /cd 各自保留一张 Context update 卡:\n{text}"
+        "连续两次真实手动 /cd 各自保留一张 Context update · Directory 卡:\n{text}"
     );
     assert!(
         text.contains(&format!("└─ {exp_a} -> {exp_b}")),
@@ -96,8 +96,8 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
     assert!(
         !text.contains("Prompt ·")
             && !text.contains("Directory ·")
-            && !text.contains("Directory  "),
-        "不得出现冗余前缀或 · 分类:\n{text}"
+            && !text.contains("└─ Directory"),
+        "└─ 摘要行不得出现冗余前缀或 Prompt · / Directory ·:\n{text}"
     );
     assert!(!text.contains("Step 1"), "折叠态隐藏注入正文: {text}");
     assert!(!text.contains("Step 2"), "折叠态隐藏注入正文: {text}");

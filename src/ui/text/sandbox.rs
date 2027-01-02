@@ -34,8 +34,10 @@ pub const LX_CD_PANEL_CUSTOM_HINT: &str = "No match · press Enter to use the ty
 pub const LX_CD_PANEL_EMPTY: &str = "No directories available";
 pub const LX_CD_EMPTY_MESSAGES: &str = "Send a message before using /cd.";
 
-/// 统一上下文更新卡片（`Context update`）标题、思考等级标签与注入内容首行文案。
+/// 统一上下文更新卡片（`Context update`）标题、类型后缀与注入内容首行文案。
 pub const CONTEXT_UPDATE_TITLE: &str = "Context update";
+pub const CONTEXT_UPDATE_DIR: &str = "Directory";
+pub const CONTEXT_UPDATE_MODEL: &str = "Model";
 pub const CONTEXT_UPDATE_REASONING: &str = "Reasoning";
 pub const CONTEXT_UPDATE_DEFAULT_REASONING: &str = "Default";
 pub const CONTEXT_UPDATE_PROMPT_HEADER: &str = "prompt inject:";

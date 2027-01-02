@@ -59,7 +59,13 @@ pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -
         };
         let raw_prompt = last.injected_prompt.trim();
         let prompt = (!raw_prompt.is_empty()).then_some(raw_prompt);
-        return super::system_event::context_update_card(width, &summary, prompt, expanded);
+        return super::system_event::context_update_card(
+            width,
+            text::CONTEXT_UPDATE_DIR,
+            &summary,
+            prompt,
+            expanded,
+        );
     }
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let mut header = vec![Segment::new(

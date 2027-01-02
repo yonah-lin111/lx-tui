@@ -123,32 +123,35 @@ pub(super) fn build(slice: &[ModelSwitchNoticeView], width: u16, expanded: bool)
             .filter(|v| !v.trim().is_empty())
             .unwrap_or(text::CONTEXT_UPDATE_DEFAULT_REASONING);
 
-        let summary = if model_changed && variant_changed {
+        let (kind, summary) = if model_changed && variant_changed {
             let to_full = format!("{to_model_text} ({to_reasoning})");
-            match from_model_text.as_deref().filter(|s| !s.is_empty()) {
+            let text_line = match from_model_text.as_deref().filter(|s| !s.is_empty()) {
                 Some(prev) => format!("{prev} ({from_reasoning}) -> {to_full}"),
                 None => format!("-> {to_full}"),
-            }
+            };
+            (text::CONTEXT_UPDATE_MODEL, text_line)
         } else if model_changed {
-            match from_model_text.as_deref().filter(|s| !s.is_empty()) {
+            let text_line = match from_model_text.as_deref().filter(|s| !s.is_empty()) {
                 Some(prev) => format!("{prev} -> {to_model_text}"),
                 None => format!("-> {to_model_text}"),
-            }
+            };
+            (text::CONTEXT_UPDATE_MODEL, text_line)
         } else if variant_changed {
-            format!(
-                "{}: {from_reasoning} -> {to_reasoning}",
-                text::CONTEXT_UPDATE_REASONING
+            (
+                text::CONTEXT_UPDATE_REASONING,
+                format!("{from_reasoning} -> {to_reasoning}"),
             )
         } else {
-            match from_model_text.as_deref().filter(|s| !s.is_empty()) {
+            let text_line = match from_model_text.as_deref().filter(|s| !s.is_empty()) {
                 Some(prev) => format!("{prev} -> {to_model_text}"),
                 None => format!("-> {to_model_text}"),
-            }
+            };
+            (text::CONTEXT_UPDATE_MODEL, text_line)
         };
 
         let raw_prompt = notice.injected_prompt.trim();
         let prompt = (!raw_prompt.is_empty()).then_some(raw_prompt);
-        return super::system_event::context_update_card(width, &summary, prompt, expanded);
+        return super::system_event::context_update_card(width, kind, &summary, prompt, expanded);
     }
 
     let mark = StepMark::Done.segment(StepKind::System, 0, false);

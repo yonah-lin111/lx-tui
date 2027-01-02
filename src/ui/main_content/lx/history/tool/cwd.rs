@@ -85,7 +85,13 @@ pub(in crate::ui::main_content::lx::history) fn build_context_update_card(
         format!("{from} -> {to}")
     };
     let prompt = resolve_context_update_prompt(message, call);
-    context_update_card(width, &summary, prompt.as_deref(), expanded)
+    context_update_card(
+        width,
+        text::CONTEXT_UPDATE_DIR,
+        &summary,
+        prompt.as_deref(),
+        expanded,
+    )
 }
 
 fn abbreviate_str(raw: &str) -> String {

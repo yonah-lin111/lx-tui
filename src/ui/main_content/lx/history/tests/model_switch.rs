@@ -585,16 +585,22 @@ fn anchored_model_context_update_renders_all_three_variants_without_xml_tags() {
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let collapsed = rows_text(&grid, area).join("\n");
     assert!(
-        collapsed.contains("└─ Claude Sonnet 4 -> GPT-5"),
+        collapsed.contains("◆ Context update · Model")
+            && collapsed.contains("└─ Claude Sonnet 4 -> GPT-5"),
         "仅切模型:\n{collapsed}"
     );
     assert!(
-        collapsed.contains("└─ Reasoning: low -> high"),
+        collapsed.contains("◆ Context update · Reasoning") && collapsed.contains("└─ low -> high"),
         "仅切思考等级:\n{collapsed}"
     );
     assert!(
         collapsed.contains("└─ Claude Sonnet 4 (low) -> GPT-5 (high)"),
         "同时切模型+思考等级:\n{collapsed}"
+    );
+    assert_eq!(
+        collapsed.matches("◆ Context update · Model").count(),
+        2,
+        "仅切模型与同时切模型+思考等级标题均为 Context update · Model:\n{collapsed}"
     );
 
     // 展开首张，验证 `prompt inject:` 与去 XML 标签。
