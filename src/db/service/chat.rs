@@ -98,41 +98,6 @@ impl Persistence {
         db.commit_mutations(workspace, session_id, ticket, observed)
     }
 
-    /// 开始/读取撤销操作（幂等）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn begin_rewind_operation(
-        &self,
-        workspace: &Path,
-        operation_id: &str,
-        session_id: &str,
-        target_user_message_id: &str,
-        expected_revision: i64,
-        kind: &str,
-        user_text: &str,
-    ) -> crate::db::Result<crate::db::chat::OperationRecord> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.begin_operation(
-            workspace,
-            operation_id,
-            session_id,
-            target_user_message_id,
-            expected_revision,
-            kind,
-            user_text,
-        )
-    }
-
-    /// 推进撤销操作阶段。
-    pub fn set_rewind_phase(
-        &self,
-        operation_id: &str,
-        phase: &str,
-        error_code: Option<&str>,
-    ) -> crate::db::Result<()> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.set_operation_phase(operation_id, phase, error_code)
-    }
-
     /// 会话中尚未完成的撤销操作。
     pub fn unfinished_rewind(
         &self,
@@ -140,26 +105,6 @@ impl Persistence {
     ) -> crate::db::Result<Option<crate::db::chat::OperationRecord>> {
         let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
         db.unfinished_operation(session_id)
-    }
-
-    /// 推进撤销操作阶段（启动恢复/测试使用）。
-    pub fn set_rewind_operation_phase(
-        &self,
-        operation_id: &str,
-        phase: &str,
-        error_code: Option<&str>,
-    ) -> crate::db::Result<()> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.set_operation_phase(operation_id, phase, error_code)
-    }
-
-    /// 撤销操作记录（幂等重放）。
-    pub fn rewind_operation(
-        &self,
-        operation_id: &str,
-    ) -> crate::db::Result<Option<crate::db::chat::OperationRecord>> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.operation(operation_id)
     }
 
     /// 最终事务：删对话 + 提示 + revision + operation committed。
@@ -180,12 +125,6 @@ impl Persistence {
     ) -> crate::db::Result<crate::db::chat::TakeBackCommitted> {
         let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
         db.take_back_unanswered_turn(workspace, req)
-    }
-
-    /// 清理无引用的镜像。
-    pub fn prune_rewind_images(&self, session_id: &str) -> crate::db::Result<usize> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.prune_orphan_images(session_id)
     }
 
     /// 撤销成功后的视图重载：消息、独立提示、compact 检查点、模型/权限/目录切换与会话 revision。

@@ -64,17 +64,22 @@ async fn sse_subscriber_hydrates_active_and_receives_live_deltas() {
         .expect("lock");
     let (_s, _c, _st) = running
         .coordinator
-        .begin_run(
+        .begin_run_with_reports(
             "sess-live".into(),
             "/ws".into(),
             "Live".into(),
             "u1".into(),
             "go".into(),
+            Vec::new(),
+            None,
+            None,
+            None,
             "a1".into(),
             1,
             None,
             1000,
             ClientTurnEnv::default(),
+            Default::default(),
             false,
         )
         .expect("begin");

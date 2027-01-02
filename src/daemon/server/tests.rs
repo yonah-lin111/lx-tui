@@ -115,17 +115,22 @@ async fn dual_sse_clients_receive_live_deltas_snapshot_and_atomic_attention_repl
     // 启动运行态并推流增量。
     let (_start, _cancel, _steer) = running
         .coordinator
-        .begin_run(
+        .begin_run_with_reports(
             sid.clone(),
             ws.to_string_lossy().into_owned(),
             "Shared task".into(),
             "u1".into(),
             "go".into(),
+            Vec::new(),
+            None,
+            None,
+            None,
             "a1".into(),
             1,
             None,
             1_000,
             ClientTurnEnv::default(),
+            Default::default(),
             false,
         )
         .expect("begin");
@@ -257,17 +262,22 @@ async fn drain_and_idle_timeout_exit_cleanly_removing_service_file() {
     let http = reqwest::Client::builder().no_proxy().build().expect("http");
     let (_start, _c, _s) = running2
         .coordinator
-        .begin_run(
+        .begin_run_with_reports(
             "s-drain".into(),
             "/ws".into(),
             "Busy".into(),
             "u".into(),
             "hi".into(),
+            Vec::new(),
+            None,
+            None,
+            None,
             "a".into(),
             1,
             None,
             1000,
             ClientTurnEnv::default(),
+            Default::default(),
             false,
         )
         .expect("begin");
@@ -276,10 +286,12 @@ async fn drain_and_idle_timeout_exit_cleanly_removing_service_file() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!running2.task.is_finished(), "活跃轮次未结束前不得退出");
 
-    running2.coordinator.settle_run(
+    running2.coordinator.settle_run_with_stats(
         "s-drain",
         "complete".into(),
         Some("complete".into()),
+        None,
+        None,
         None,
         None,
         None,
@@ -306,17 +318,22 @@ async fn discover_all_daemons_and_fetch_session_content() {
 
     let (_start, _c, _s) = running
         .coordinator
-        .begin_run(
+        .begin_run_with_reports(
             "sess-inspect-1".into(),
             "/tmp/ws-inspect".into(),
             "Inspect Title".into(),
             "u-1".into(),
             "hello".into(),
+            Vec::new(),
+            None,
+            None,
+            None,
             "a-1".into(),
             1,
             None,
             1000,
             ClientTurnEnv::default(),
+            Default::default(),
             false,
         )
         .expect("begin");

@@ -146,20 +146,25 @@ async fn v1_daemon_live_context_usage_and_snapshot_attach_render_on_first_turn()
     let coord = SessionCoordinator::new(dir.join("lx.db"), bus);
 
     let (started, _cancel, _steer) = coord
-        .begin_run(
+        .begin_run_with_reports(
             "sess-v1".into(),
             dir.to_string_lossy().into_owned(),
             "First turn".into(),
             "u-1".into(),
             "hello".into(),
+            Vec::new(),
+            None,
+            None,
+            None,
             "a-1".into(),
             1,
             None,
             1_000,
             ClientTurnEnv::default(),
+            Default::default(),
             false,
         )
-        .expect("begin_run");
+        .expect("begin_run_with_reports");
     assert_eq!(started.generation, 1);
 
     // 模拟第一轮步骤 1 收到用量，广播 ContextUsageUpdated。
