@@ -52,25 +52,14 @@ pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -
     {
         let from = last.abbreviated_from();
         let to = last.abbreviated_to();
-        let raw_prompt = last.injected_prompt.trim();
-        let wrapped = if raw_prompt.is_empty() {
-            None
-        } else if raw_prompt.starts_with("<system-update>") {
-            Some(raw_prompt.to_string())
+        let summary = if from.trim().is_empty() {
+            format!("-> {to}")
         } else {
-            Some(crate::chat::agent::wrap_system_update(raw_prompt))
+            format!("{from} -> {to}")
         };
-        let changes = [super::system_event::ChangeLine {
-            label: text::CONTEXT_UPDATE_DIR,
-            from: (!from.trim().is_empty()).then_some(from.as_str()),
-            to: to.as_str(),
-        }];
-        return super::system_event::context_update_card(
-            width,
-            &changes,
-            wrapped.as_deref(),
-            expanded,
-        );
+        let raw_prompt = last.injected_prompt.trim();
+        let prompt = (!raw_prompt.is_empty()).then_some(raw_prompt);
+        return super::system_event::context_update_card(width, &summary, prompt, expanded);
     }
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let mut header = vec![Segment::new(

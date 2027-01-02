@@ -79,36 +79,59 @@ fn truncate_single_line_segments(segments: &[Segment], max_width: usize) -> Vec<
     out
 }
 
-/// `Context update` 卡片中的单行变更摘要（如 `Directory`、`Model`、`Reasoning`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ChangeLine<'a> {
-    pub label: &'a str,
-    pub from: Option<&'a str>,
-    pub to: &'a str,
+/// 判断某行是否为独立成行的协议外层 XML 标签（仅用于 UI 展示清洗，不影响发给模型的原文）。
+fn is_protocol_xml_tag_line(trimmed: &str) -> bool {
+    const TAGS: &[&str] = &[
+        "system-update",
+        "turn_context",
+        "runtime_context",
+        "previews",
+        "subagents",
+        "external_agents",
+        "reviews",
+    ];
+    let Some(inner) = trimmed.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    let name = inner
+        .strip_prefix('/')
+        .unwrap_or(inner)
+        .split_whitespace()
+        .next()
+        .unwrap_or("");
+    TAGS.contains(&name)
 }
 
-/// 拼接折叠态单行摘要文本（不带 `·` 分隔符，箭头与正文统一压暗）。
-fn context_update_inline_summary(changes: &[ChangeLine<'_>]) -> String {
-    changes
+/// 纯渲染层协议 XML 外壳清洗：
+/// - 剥离独立成行的已知协议外层标签（`<system-update>`、`<previews>`、`<subagents>` 等）；
+/// - 还原转义后的 `&lt;/system-update&gt;`；
+/// - 去除首尾多余空行，保留正文 Markdown 与行内代码。
+pub(super) fn strip_protocol_xml_tags(raw: &str) -> String {
+    let cleaned_lines: Vec<String> = raw
+        .lines()
+        .filter(|line| !is_protocol_xml_tag_line(line.trim()))
+        .map(|line| line.replace("&lt;/system-update&gt;", "</system-update>"))
+        .collect();
+    let start = cleaned_lines
         .iter()
-        .map(
-            |item| match item.from.map(str::trim).filter(|s| !s.is_empty()) {
-                Some(prev) => format!("{} {} -> {}", item.label, prev, item.to),
-                None => format!("{} -> {}", item.label, item.to),
-            },
-        )
-        .collect::<Vec<_>>()
-        .join(", ")
+        .position(|line| !line.trim().is_empty())
+        .unwrap_or(cleaned_lines.len());
+    let end = cleaned_lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |idx| idx + 1);
+    cleaned_lines[start..end].join("\n")
 }
 
 /// 统一 `Context update` 卡片构建器：
-/// - 折叠态严格占 1 行：`◆ Context update <变更摘要>`（超宽以 `…` 截断，无树体，无 `·` 分类）；
-/// - 点击整卡任意行展开/收起；
-/// - 展开态显示标题 `◆ Context update` + 树体节点（完整变更摘要，箭头统一 `muted` 非蓝色）
-///   + 若存在非空注入提示词，以 `prompt inject:`（`muted`）直接展示压暗 Markdown 内容。
+/// - 标题行固定为 `◆ Context update`（`style::chat_system_event()`）；
+/// - 折叠态：`◆ Context update` + 单个 `└─ <单行摘要>`（超宽末尾 `…` 截断，统一 `style::muted()`）；
+/// - 展开态：`◆ Context update` + `├─ <完整折行摘要>` + `└─ prompt inject:` 与清洗 XML 后的压暗正文；
+/// - 点击热区：当存在非空注入正文或折叠摘要被截断时，整卡所有文字行（含标题行与树体行）均可点击切换展开/收起；
+///   无正文且摘要未截断时（如 `auto-cd:` 阶段一短路径）不可点击。
 pub(super) fn context_update_card(
     width: u16,
-    changes: &[ChangeLine<'_>],
+    summary: &str,
     prompt: Option<&str>,
     expanded: bool,
 ) -> SystemCard {
@@ -117,37 +140,36 @@ pub(super) fn context_update_card(
     use unicode_width::UnicodeWidthStr;
 
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
-    let mut header_segments = vec![Segment::new(
+    let header_segments = vec![Segment::new(
         format!("{mark}{}", text::CONTEXT_UPDATE_TITLE),
         style::chat_system_event(),
     )];
-    if !expanded {
-        let summary = context_update_inline_summary(changes);
-        if !summary.is_empty() {
-            header_segments.push(Segment::new(format!("  {summary}"), style::muted()));
+    let header = wrap_spans(&header_segments, usize::from(width));
+
+    let cleaned_prompt = prompt
+        .map(strip_protocol_xml_tags)
+        .filter(|text| !text.trim().is_empty());
+
+    let avail = usize::from(body_width(width));
+    let summary_trimmed = summary.trim();
+    let summary_truncated = !summary_trimmed.is_empty() && summary_trimmed.width() > avail;
+    let expandable = cleaned_prompt.is_some() || summary_truncated;
+    let effective_expanded = expanded && expandable;
+
+    let mut nodes: Vec<Node> = Vec::with_capacity(2);
+    if !summary_trimmed.is_empty() {
+        if effective_expanded {
+            nodes.push(Node::text(summary_trimmed.to_string(), style::muted()));
+        } else {
+            let single = truncate_single_line_segments(
+                &[Segment::new(summary_trimmed.to_string(), style::muted())],
+                avail,
+            );
+            nodes.push(Node::block(vec![single]));
         }
     }
 
-    let label_col = changes
-        .iter()
-        .map(|item| item.label.width())
-        .max()
-        .unwrap_or(0);
-
-    let mut nodes: Vec<Node> = Vec::with_capacity(changes.len() + 1);
-    for item in changes {
-        let pad = label_col.saturating_sub(item.label.width()) + 3;
-        let text_line = match item.from.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(prev) => format!("{}{}{} -> {}", item.label, " ".repeat(pad), prev, item.to),
-            None => format!("{}{}-> {}", item.label, " ".repeat(pad), item.to),
-        };
-        nodes.push(Node::text(text_line, style::muted()));
-    }
-
-    if let Some(raw) = prompt
-        .map(|p| p.trim_end_matches(['\r', '\n']))
-        .filter(|p| !p.trim().is_empty())
-    {
+    if effective_expanded && let Some(raw) = cleaned_prompt.as_deref() {
         let mut rows = vec![vec![Segment::new(
             text::CONTEXT_UPDATE_PROMPT_HEADER,
             style::muted(),
@@ -157,7 +179,46 @@ pub(super) fn context_update_card(
         nodes.push(Node::block(rows));
     }
 
-    SystemCard::collapsible_sections(width, header_segments, nodes, expanded)
+    let body = if nodes.is_empty() {
+        Layout {
+            rows: Vec::new(),
+            node_rows: Vec::new(),
+            total: 0,
+            hidden: 0,
+        }
+    } else {
+        tree::layout(&[Section::fixed(nodes)], width)
+    };
+
+    let click = if expandable {
+        let mut cols: Vec<Option<(u16, u16)>> = header
+            .iter()
+            .map(|line| {
+                let end = line
+                    .iter()
+                    .map(|seg| seg.text.width())
+                    .sum::<usize>()
+                    .min(usize::from(width)) as u16;
+                (end > 0).then_some((0, end))
+            })
+            .collect();
+        cols.extend(body.row_cols());
+        let rows = header.len() + body.rows.len();
+        (rows > 0).then_some(ClickSpan {
+            offset: 0,
+            rows,
+            cols,
+        })
+    } else {
+        None
+    };
+
+    SystemCard {
+        header,
+        body,
+        click,
+        extra_clicks: Vec::new(),
+    }
 }
 
 impl SystemCard {

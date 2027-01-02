@@ -144,7 +144,10 @@
   - **`/cd [path]` 命令回显与幽灵提示**：从 `/` 命令面板采纳 `/cd` 后在输入框回显 `"/cd "` 并在其右侧以 `style::muted()` 绘制 `[path]` 参数幽灵提示（`active_argument_hint`），不直接发送；退格删掉尾随空格回退 `/cd` 时重新展开候选面板。
   - **外部目录审批面板（`Directory switch approval`）**：模型 `change_directory` 指向启动目录及同仓 sibling worktree 以外路径时弹出 `Directory switch approval` 审批面板，上下文展示 `From:` / `To:`（强调高亮）/ `Reason:`，并同步向会话内通知与 `@` 提及根。
   - **时间线卡片（`◆ Context update` 与 `■ Change directory`）**：
-    - **统一 `Context update` 卡片**（覆盖手动 `/cd`、Agent 成功且真实移动的显式/写前自动切目录、以及带用户锚点的新模型/思考等级净变化）：默认折叠为**单行** `◆ Context update  <摘要>`（标题 `style::chat_system_event()`，摘要与箭头 `->` 统一 `style::muted()`，不带 `·` 分类，超宽以 `…` 截断）；点击整卡任意行展开/收起；展开态展示标题 `◆ Context update` + 树体变更摘要（`Directory` / `Model` / `Reasoning`，箭头统一 `style::muted()`）+ 注入内容（以 `prompt inject:` `style::muted()` 引出压暗 Markdown 正文）。
+    - **统一 `Context update` 卡片**（覆盖手动 `/cd`、Agent 成功且真实移动的显式/写前自动切目录、以及带用户锚点的新模型/思考等级净变化）：
+      - **折叠态**：标题行 `◆ Context update`（`style::chat_system_event()`）+ 单个 `└─ <单行摘要>`（超宽末尾 `…` 截断，正文与箭头 `->` 统一 `style::muted()`，不带 `·` 分类与冗余前缀：目录为 `<from> -> <to>`，仅切模型为 `<from> -> <to>`，仅切思考等级为 `Reasoning: <from> -> <to>`，同时切模型与思考等级为 `<from> (<r1>) -> <to> (<r2>)`）。
+      - **展开态**：`◆ Context update` + `├─ <完整折行摘要>` + `└─ prompt inject:` 与清洗协议 XML 外壳后的压暗 Markdown 正文（不展示 `<system-update>` / `<previews>` / `<subagents>` 等外层协议 XML 标签；该清洗同样应用于 `◆ Context injected` 卡片，不影响实际发给模型的协议正文）。
+      - **点击热区**：存在非空注入正文或折叠摘要被截断时，整卡所有文字行（标题行与树体行）均可点击展开/收起；`auto-cd:` 阶段一短路径且尚无正文时暂不可点击，待阶段二父写工具补齐反馈后可点击展开。
     - **手动 `/cd`（`User`）**：真实移动成功后立即逐条独立显示 `Context update`（不再合并相邻手动切换）；仅对齐 `@` 根的空提示记录不渲染卡片；`/move` 保持独立 `Session moved`。消息列表为空时 `/cd` 面板允许浏览与搜索，禁止执行切换（仅弹当前窗格 `Send a message before using /cd.` Toast）；面板参考 `/model` 分组布局，以 `Project` / `Worktrees` / `External` 独立分组头呈现，主动发现同仓可用其他工作树根，最近由 Agent 实际切入的路径标 `Agent`。
     - **Agent 目录切换（显式与写前自动 `auto-cd:`）**：仅在 `Completed` 且 `changed=true` 时原位替换为 `Context update`（`Directory`，不并入工具大折叠摘要组）；运行中、拒绝、取消、失败或 `changed=false` 保持 `■ Change directory` 工具卡（箭头统一 `style::muted()`）。写前自动切换采用两阶段结算：移动确认后先展示变更摘要，父写工具保存实际反馈后再补齐同卡 `prompt inject:` 内容。
     - **模型与思考等级**：仅选模型/思考等级只更新选择（保留流中 `PendingTurnAction::Model` 合并与撤回），**仅在用户再次提交独立提示词且相对上次真人轮基线发生净变化时**，在开轮事务内原子生成单张锚定 `Context update` 卡片，紧随该用户消息展示并紧随真实用户消息之后注入模型输入；无锚点的旧模型记录继续保留原 `Model switched` 名称、位置与合并规则。

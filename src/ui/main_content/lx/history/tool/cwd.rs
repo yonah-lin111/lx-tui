@@ -22,7 +22,7 @@ use crate::app::state::{
 };
 use crate::ui::{style, text};
 
-use super::super::system_event::{ChangeLine, SystemCard, context_update_card};
+use super::super::system_event::{SystemCard, context_update_card};
 use super::super::{Grid, visible_row};
 use super::tree::{self, Node, Section};
 use super::{
@@ -68,7 +68,7 @@ pub(in crate::ui::main_content::lx::history) fn resolve_context_update_prompt(
     }
 }
 
-/// 构建 Agent 成功切目录的原位 `Context update` 卡片（`Directory · Agent`）。
+/// 构建 Agent 成功切目录的原位 `Context update` 卡片。
 pub(in crate::ui::main_content::lx::history) fn build_context_update_card(
     message: &ChatMessageView,
     call: &ToolCallView,
@@ -79,13 +79,13 @@ pub(in crate::ui::main_content::lx::history) fn build_context_update_card(
         Some(ToolDetailView::Cwd(view)) => (abbreviate_str(&view.from), abbreviate_str(&view.to)),
         _ => (String::new(), target_fallback(call).unwrap_or_default()),
     };
+    let summary = if from.trim().is_empty() {
+        format!("-> {to}")
+    } else {
+        format!("{from} -> {to}")
+    };
     let prompt = resolve_context_update_prompt(message, call);
-    let changes = [ChangeLine {
-        label: text::CONTEXT_UPDATE_DIR,
-        from: (!from.trim().is_empty()).then_some(from.as_str()),
-        to: to.as_str(),
-    }];
-    context_update_card(width, &changes, prompt.as_deref(), expanded)
+    context_update_card(width, &summary, prompt.as_deref(), expanded)
 }
 
 fn abbreviate_str(raw: &str) -> String {

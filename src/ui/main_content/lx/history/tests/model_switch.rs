@@ -523,3 +523,93 @@ fn model_switch_variant_only_and_missing_from_render_cleanly() {
         style::chat_notice_connector()
     );
 }
+
+#[test]
+fn anchored_model_context_update_renders_all_three_variants_without_xml_tags() {
+    let mut u0 = message("user", "complete", vec![text_part("turn 1")]);
+    u0.id = "u0".into();
+    u0.sequence = 0;
+    let mut u1 = message("user", "complete", vec![text_part("turn 2")]);
+    u1.id = "u1".into();
+    u1.sequence = 3;
+    let mut u2 = message("user", "complete", vec![text_part("turn 3")]);
+    u2.id = "u2".into();
+    u2.sequence = 6;
+
+    // 1) 仅切模型
+    let mut model_only = switch_view(
+        2,
+        "Claude Sonnet 4",
+        "openai",
+        "gpt-5",
+        Some("high"),
+        "GPT-5",
+    );
+    model_only.id = "msw-m".into();
+    model_only.after_user_sequence = Some(0);
+    model_only.injected_prompt =
+        "<system-update>\nModel switched cleanly.\n</system-update>".into();
+
+    // 2) 仅切思考等级
+    let mut reasoning_only =
+        switch_view(5, "GPT-5 (low)", "openai", "gpt-5", Some("high"), "GPT-5");
+    reasoning_only.id = "msw-r".into();
+    reasoning_only.after_user_sequence = Some(3);
+    reasoning_only.from_provider = Some("openai".into());
+    reasoning_only.from_model = Some("gpt-5".into());
+    reasoning_only.from_variant = Some("low".into());
+    reasoning_only.injected_prompt = "Reasoning effort changed from low to high.".into();
+
+    // 3) 同时切模型 + 思考等级
+    let mut both = switch_view(
+        8,
+        "Claude Sonnet 4 (low)",
+        "openai",
+        "gpt-5",
+        Some("high"),
+        "GPT-5",
+    );
+    both.id = "msw-b".into();
+    both.after_user_sequence = Some(6);
+    both.from_variant = Some("low".into());
+    both.injected_prompt = "<system-update>\nBoth changed.\n</system-update>".into();
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![u0, u1, u2];
+    lx.model_switch
+        .replace(vec![model_only, reasoning_only, both]);
+
+    let area = Rect::new(0, 0, 96, 32);
+    let mut pane_cache = cache();
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut pane_cache);
+    let collapsed = rows_text(&grid, area).join("\n");
+    assert!(
+        collapsed.contains("└─ Claude Sonnet 4 -> GPT-5"),
+        "仅切模型:\n{collapsed}"
+    );
+    assert!(
+        collapsed.contains("└─ Reasoning: low -> high"),
+        "仅切思考等级:\n{collapsed}"
+    );
+    assert!(
+        collapsed.contains("└─ Claude Sonnet 4 (low) -> GPT-5 (high)"),
+        "同时切模型+思考等级:\n{collapsed}"
+    );
+
+    // 展开首张，验证 `prompt inject:` 与去 XML 标签。
+    assert!(lx.model_switch.toggle("msw-m"));
+    let mut grid_exp = Grid::new(area);
+    render(&mut grid_exp, area, &lx, 0, &mut pane_cache);
+    let expanded = rows_text(&grid_exp, area).join("\n");
+    assert!(
+        expanded.contains("├─ Claude Sonnet 4 -> GPT-5")
+            && expanded.contains("└─ prompt inject:")
+            && expanded.contains("Model switched cleanly."),
+        "展开态应展示完整摘要与 prompt inject:\n{expanded}"
+    );
+    assert!(
+        !expanded.contains("<system-update>") && !expanded.contains("</system-update>"),
+        "展开态不得泄露 XML 标签:\n{expanded}"
+    );
+}

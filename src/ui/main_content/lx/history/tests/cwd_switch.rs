@@ -86,16 +86,18 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
         "连续两次真实手动 /cd 各自保留一张 Context update 卡:\n{text}"
     );
     assert!(
-        text.contains(&format!("◆ Context update  Directory {exp_a} -> {exp_b}")),
-        "折叠态单行显示摘要且不带 · 分类:\n{text}"
+        text.contains(&format!("└─ {exp_a} -> {exp_b}")),
+        "折叠态 `└─` 单行显示去前缀摘要:\n{text}"
     );
     assert!(
-        text.contains(&format!("◆ Context update  Directory {exp_b} -> {exp_c}")),
-        "折叠态单行显示摘要且不带 · 分类:\n{text}"
+        text.contains(&format!("└─ {exp_b} -> {exp_c}")),
+        "折叠态 `└─` 单行显示去前缀摘要:\n{text}"
     );
     assert!(
-        !text.contains("Prompt ·") && !text.contains("Directory ·"),
-        "不得再出现 Prompt · 或 Directory · 文案:\n{text}"
+        !text.contains("Prompt ·")
+            && !text.contains("Directory ·")
+            && !text.contains("Directory  "),
+        "不得出现冗余前缀或 · 分类:\n{text}"
     );
     assert!(!text.contains("Step 1"), "折叠态隐藏注入正文: {text}");
     assert!(!text.contains("Step 2"), "折叠态隐藏注入正文: {text}");
@@ -108,29 +110,45 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
                 .starts_with("◆ Context update")
         })
         .collect();
-    assert_eq!(card_rows.len(), 2, "两张折叠卡各占一行");
+    assert_eq!(card_rows.len(), 2, "两张折叠卡各有一个标题行");
     let first_y = card_rows[0];
     let second_y = card_rows[1];
     assert_eq!(grid.cell(area.x, first_y).style, style::chat_system_event());
-    // 确认 `->` 使用 muted 而非蓝色 chat_system_event。
-    let first_line: String = (area.x..area.right())
-        .map(|x| grid.cell(x, first_y).ch)
+    // 确认 `└─` 行的 `->` 使用 muted 而非蓝色 chat_system_event。
+    let first_body_y = first_y + 1;
+    let first_body_line: String = (area.x..area.right())
+        .map(|x| grid.cell(x, first_body_y).ch)
         .collect();
-    let arrow_col = first_line.find("->").expect("arrow in collapsed summary") as u16;
+    let arrow_col = first_body_line
+        .find("->")
+        .expect("arrow in collapsed summary") as u16;
     assert_eq!(
-        grid.cell(area.x + arrow_col, first_y).style,
+        grid.cell(area.x + arrow_col, first_body_y).style,
         style::muted(),
         "切换目录箭头 -> 必须为 muted 而非蓝色"
     );
 
-    // 点击第二张折叠卡（单行整行可点，独立展开，不影响第一张）。
+    // 点击第二张折叠卡标题行或 `└─` 行均可展开（整卡可点，独立展开，不影响第一张）。
     let hit = super::super::super::card_target_at(area, &lx, area.x + 6, second_y, &mut pane_cache);
     assert!(
         matches!(
             hit,
             Some(crate::app::state::CardTarget::CwdSwitch { ref switch_id }) if switch_id == "csw-2"
         ),
-        "点击第二张卡应命中 csw-2: {hit:?}"
+        "点击第二张卡标题行应命中 csw-2: {hit:?}"
+    );
+    assert!(
+        matches!(
+            super::super::super::card_target_at(
+                area,
+                &lx,
+                area.x + 6,
+                second_y + 1,
+                &mut pane_cache
+            ),
+            Some(crate::app::state::CardTarget::CwdSwitch { ref switch_id }) if switch_id == "csw-2"
+        ),
+        "点击第二张卡 `└─` 行同样应命中 csw-2"
     );
 
     let mut state = crate::app::state::AppState::demo();
@@ -167,6 +185,10 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
             && expanded.contains("Step 2")
             && expanded.contains("line 5"),
         "展开第二张后直接以 prompt inject: 显示完整提示词:\n{expanded}"
+    );
+    assert!(
+        !expanded.contains("<system-update>") && !expanded.contains("</system-update>"),
+        "消息卡片展开态不得显示 XML 协议标签:\n{expanded}"
     );
     assert!(
         !expanded.contains("Step 1"),
@@ -243,14 +265,8 @@ fn tool_source_cwd_switches_are_skipped_and_split_user_coalescing() {
         2,
         "中间夹有 Tool 切换时必须拆为两条独立 Context update 卡: {text}"
     );
-    assert!(
-        text.contains("◆ Context update  Directory /ws/a -> /ws/b"),
-        "{text}"
-    );
-    assert!(
-        text.contains("◆ Context update  Directory /ws/c -> /ws/d"),
-        "{text}"
-    );
+    assert!(text.contains("└─ /ws/a -> /ws/b"), "{text}");
+    assert!(text.contains("└─ /ws/c -> /ws/d"), "{text}");
     assert!(
         !text.contains("Tool secret"),
         "Tool 记录正文不得泄露到系统卡: {text}"
@@ -499,15 +515,25 @@ fn agent_explicit_and_auto_cwd_switch_replace_in_place_with_two_stage_prompt() {
         2,
         "显式成功与 auto-cd 成功均原位替换为 Context update:\n{stage1}"
     );
+    assert!(stage1.contains("└─ /ws/a -> /ws/b"), "{stage1}");
+    assert!(stage1.contains("└─ /ws/b -> /ws/c"), "{stage1}");
+    // 阶段一短路径且尚无 prompt 时，auto-cd 卡暂不可点击。
+    let auto_cd_row = rows_text(&grid, area)
+        .iter()
+        .position(|line| line.contains("└─ /ws/b -> /ws/c"))
+        .expect("auto-cd row") as u16;
     assert!(
-        stage1.contains("◆ Context update  Directory /ws/a -> /ws/b"),
-        "{stage1}"
+        super::super::super::card_target_at(
+            area,
+            &lx,
+            area.x + 6,
+            area.y + auto_cd_row,
+            &mut pane_cache,
+        )
+        .is_none(),
+        "阶段一无正文且短路径未截断时暂不可点击"
     );
-    assert!(
-        stage1.contains("◆ Context update  Directory /ws/b -> /ws/c"),
-        "{stage1}"
-    );
-    // 阶段一展开 auto-cd 尚无 prompt inject 内容。
+    // 阶段一即使预置 expanded 也无 prompt inject 内容。
     lx.chat.toggle_detail("a-agent-cd", "auto-cd:call-w");
     let mut grid_stage1_exp = Grid::new(area);
     render(&mut grid_stage1_exp, area, &lx, 0, &mut pane_cache);

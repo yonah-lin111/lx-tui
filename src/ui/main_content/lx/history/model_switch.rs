@@ -123,43 +123,32 @@ pub(super) fn build(slice: &[ModelSwitchNoticeView], width: u16, expanded: bool)
             .filter(|v| !v.trim().is_empty())
             .unwrap_or(text::CONTEXT_UPDATE_DEFAULT_REASONING);
 
-        let mut changes: Vec<super::system_event::ChangeLine<'_>> = Vec::new();
-        if model_changed {
-            changes.push(super::system_event::ChangeLine {
-                label: text::CONTEXT_UPDATE_MODEL,
-                from: from_model_text.as_deref(),
-                to: to_model_text.as_str(),
-            });
-        }
-        if variant_changed {
-            changes.push(super::system_event::ChangeLine {
-                label: text::CONTEXT_UPDATE_REASONING,
-                from: Some(from_reasoning),
-                to: to_reasoning,
-            });
-        }
-        if changes.is_empty() {
-            changes.push(super::system_event::ChangeLine {
-                label: text::CONTEXT_UPDATE_MODEL,
-                from: from_model_text.as_deref(),
-                to: to_model_text.as_str(),
-            });
-        }
+        let summary = if model_changed && variant_changed {
+            let to_full = format!("{to_model_text} ({to_reasoning})");
+            match from_model_text.as_deref().filter(|s| !s.is_empty()) {
+                Some(prev) => format!("{prev} ({from_reasoning}) -> {to_full}"),
+                None => format!("-> {to_full}"),
+            }
+        } else if model_changed {
+            match from_model_text.as_deref().filter(|s| !s.is_empty()) {
+                Some(prev) => format!("{prev} -> {to_model_text}"),
+                None => format!("-> {to_model_text}"),
+            }
+        } else if variant_changed {
+            format!(
+                "{}: {from_reasoning} -> {to_reasoning}",
+                text::CONTEXT_UPDATE_REASONING
+            )
+        } else {
+            match from_model_text.as_deref().filter(|s| !s.is_empty()) {
+                Some(prev) => format!("{prev} -> {to_model_text}"),
+                None => format!("-> {to_model_text}"),
+            }
+        };
 
         let raw_prompt = notice.injected_prompt.trim();
-        let wrapped = if raw_prompt.is_empty() {
-            None
-        } else if raw_prompt.starts_with("<system-update>") {
-            Some(raw_prompt.to_string())
-        } else {
-            Some(crate::chat::agent::wrap_system_update(raw_prompt))
-        };
-        return super::system_event::context_update_card(
-            width,
-            &changes,
-            wrapped.as_deref(),
-            expanded,
-        );
+        let prompt = (!raw_prompt.is_empty()).then_some(raw_prompt);
+        return super::system_event::context_update_card(width, &summary, prompt, expanded);
     }
 
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
