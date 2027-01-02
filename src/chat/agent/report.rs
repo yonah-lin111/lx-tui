@@ -104,22 +104,13 @@ pub struct SubagentReportView {
 impl SubagentReportView {
     /// 判断该汇报属于 subagent / external / shell 中的哪一类（基于稳定 ID 前缀，向后兼容旧记录）。
     pub fn background_kind(&self) -> crate::chat::background_result::BackgroundResultKind {
-        if self.agent_id.starts_with("preview_") {
-            crate::chat::background_result::BackgroundResultKind::Preview
-        } else if self.agent_id.starts_with("sh_") {
+        if self.agent_id.starts_with("sh_") {
             crate::chat::background_result::BackgroundResultKind::Shell
         } else if self.agent_id.starts_with("ext-") || self.agent_id.starts_with("hybrid_") {
             crate::chat::background_result::BackgroundResultKind::External
         } else {
             crate::chat::background_result::BackgroundResultKind::Subagent
         }
-    }
-
-    /// 若为右侧 Preview 提交汇报，解析其对应的轮次号（`preview_r<N>` → `Some(N)`）。
-    pub fn preview_round_index(&self) -> Option<u32> {
-        self.agent_id
-            .strip_prefix("preview_r")
-            .and_then(|s| s.parse::<u32>().ok())
     }
 
     /// 构造一条后台 Shell 完成汇报视图（复用 `subagent_report_json` 持久化，无表结构变更）。

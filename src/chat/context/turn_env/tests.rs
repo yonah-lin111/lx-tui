@@ -47,10 +47,11 @@ fn legacy_unwrapped_environment_context_is_recognized_as_baseline() {
 }
 
 #[test]
-fn preview_and_subagent_runtime_delta_emits_only_on_change_with_latest_snapshot() {
+fn subagent_runtime_delta_emits_only_on_change_with_latest_snapshot() {
     let env = "<environment_context><cwd>/w</cwd></environment_context>";
-    let rt_pending = "<previews>\n- round=1 format=grill_me status=pending note=\"awaiting user submission\"\n</previews>";
-    let t1 = build_turn_context_delta(None, Some(env), None, Some(rt_pending)).expect("t1");
+    let rt_running =
+        "<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=running\n</subagents>";
+    let t1 = build_turn_context_delta(None, Some(env), None, Some(rt_running)).expect("t1");
     let (p_env, p_rt) = latest_turn_context_baseline([t1.as_str()]);
     // Unchanged state produces no delta.
     assert!(
@@ -58,19 +59,19 @@ fn preview_and_subagent_runtime_delta_emits_only_on_change_with_latest_snapshot(
             p_env.as_deref(),
             Some(env),
             p_rt.as_deref(),
-            Some(rt_pending)
+            Some(rt_running)
         )
         .is_none()
     );
-    // State transition to cancelled emits one updated snapshot replacing old state.
-    let rt_cancelled = "<previews>\n- round=1 format=grill_me status=cancelled note=\"cancelled; do not wait for submission\"\n</previews>";
+    // State transition to stopped emits one updated snapshot replacing old state.
+    let rt_stopped = "<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=stopped stopped_by_user=true\n</subagents>";
     let t2 = build_turn_context_delta(
         p_env.as_deref(),
         Some(env),
         p_rt.as_deref(),
-        Some(rt_cancelled),
+        Some(rt_stopped),
     )
     .expect("t2");
-    assert!(t2.contains("status=cancelled"));
-    assert!(!t2.contains("status=pending"));
+    assert!(t2.contains("status=stopped"));
+    assert!(!t2.contains("status=running"));
 }

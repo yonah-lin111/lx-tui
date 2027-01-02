@@ -60,13 +60,12 @@ pub(crate) fn group_mode(call: &ToolCallView) -> GroupMode {
     }
 }
 
-/// `ask` 是阻塞交互；`preview` 独立渲染且携带右侧跳转链接；`wait_agent` 每次等待的目标集合独立；`change_directory` 每次路径切换独立成卡。
+/// `ask` 是阻塞交互；`wait_agent` 每次等待的目标集合独立；`change_directory` 每次路径切换独立成卡。
 pub(crate) fn is_groupable(call: &ToolCallView) -> bool {
     !(matches!(
         call.name.as_str(),
         "ask"
             | "ask_async"
-            | "preview"
             | "wait_agent"
             | "change_directory"
             | crate::chat::work_mode::ENTER_PLAN_TOOL

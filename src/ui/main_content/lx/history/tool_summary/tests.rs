@@ -190,7 +190,6 @@ fn is_collapsible_tool_matches_inclusion_and_exclusion_lists() {
         "close_agent",
         "interrupt_agent",
         "cancel_agent_input",
-        "preview",
         "mcp__codegraph__codegraph_explore",
         "list_resources",
         "list_resource_templates",

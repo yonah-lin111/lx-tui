@@ -92,7 +92,6 @@ pub(in crate::ui::main_content::lx::history) fn verb_label(call: &ToolCallView) 
             name if crate::chat::plan::is_todo_tool_name(name) => a::VERB_UPDATE_TODO.to_string(),
             "ask" => a::VERB_TOOL_ASK.to_string(),
             "ask_async" => a::VERB_TOOL_ASK.to_string(),
-            "preview" => a::VERB_TOOL_PREVIEW.to_string(),
             "web_search" => a::VERB_TOOL_WEB_SEARCH.to_string(),
             "change_directory" => a::VERB_CHANGE_DIR.to_string(),
             crate::chat::work_mode::ENTER_PLAN_TOOL => a::VERB_ENTER_PLAN.to_string(),

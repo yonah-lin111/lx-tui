@@ -369,26 +369,3 @@ async fn start_server_retries_lock_when_predecessor_is_finishing_shutdown() {
     assert!(read_service_info(&cfg.daemon_dir).is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
-
-#[tokio::test]
-async fn legacy_preview_reply_route_returns_410_gone() {
-    let (cfg, root) = test_config("legacy-preview-gone", Duration::from_secs(60));
-    let running = start_server(cfg).await.expect("start").expect("locked");
-    let http = reqwest::Client::builder().no_proxy().build().expect("http");
-
-    let resp = http
-        .post(format!(
-            "{}/api/sessions/sess-legacy/preview/call-1/reply",
-            base_url(&running.info)
-        ))
-        .bearer_auth(&running.info.token)
-        .json(&serde_json::json!({ "kind": "preview", "cancelled": true }))
-        .send()
-        .await
-        .expect("send legacy preview reply");
-    assert_eq!(resp.status(), reqwest::StatusCode::GONE);
-
-    let _ = running.shutdown_tx.send(true);
-    let _ = running.task.await;
-    let _ = std::fs::remove_dir_all(&root);
-}
