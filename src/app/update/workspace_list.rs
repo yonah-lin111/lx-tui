@@ -75,19 +75,6 @@ pub fn scroll_agent_list(state: &mut AppState, delta: isize, list_height: usize)
     true
 }
 
-/// 直接设置 Agents 条目滚动偏移；越界钳制；返回是否变化。
-#[allow(dead_code)]
-pub fn set_agent_scroll(state: &mut AppState, offset: usize, list_height: usize) -> bool {
-    let heights = agent_heights(state);
-    let offset = offset.min(max_agent_scroll(&heights, list_height));
-    if offset == state.agent_scroll {
-        return false;
-    }
-    state.agent_scroll = offset;
-    state.agent_row_click = None;
-    true
-}
-
 /// 按视觉行偏移设置 Agents 滚动条目起点（滚动条点击/拖拽用）；越界钳制；返回是否变化。
 pub fn set_agent_scroll_by_row(
     state: &mut AppState,

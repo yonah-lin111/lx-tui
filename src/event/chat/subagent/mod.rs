@@ -45,11 +45,7 @@ pub(crate) use settle::drain_reports;
 #[cfg(test)]
 pub(crate) use settle::finish_subagent;
 pub(crate) use settle::{finish_subagent_with_billing, handle_subagent_auto_compact};
-#[allow(unused_imports)]
-pub(crate) use snapshot::{
-    MAX_SNAPSHOT_SUBAGENT_BYTES, MAX_SNAPSHOT_SUBAGENTS, known_subagent_lines,
-    running_subagent_lines,
-};
+pub(crate) use snapshot::known_subagent_lines;
 pub(crate) use tools::{begin_child_tool, finish_child_tool};
 
 use crate::app::state::RequestKey;

@@ -158,12 +158,6 @@ pub(crate) fn known_subagent_lines(
     lines
 }
 
-/// 兼容旧入口：仅基于内存句柄的环境快照。
-#[allow(dead_code)]
-pub(crate) fn running_subagent_lines(streams: &ChatStreams, parent_session: &str) -> Vec<String> {
-    known_subagent_lines(streams, None, None, parent_session)
-}
-
 /// 最新一条非 shell 用户消息是否来自合成轮次（subagent 汇报轮或 `<build_approved>` 系统审批交接轮）：
 /// 此时消息正文是系统注入文本而非普通人类用户输入，应跳过 `UserPromptSubmit` Hook 与 `@` 引用块解析。
 pub(crate) fn is_synthetic_report_turn(messages: &[crate::app::state::ChatMessageView]) -> bool {

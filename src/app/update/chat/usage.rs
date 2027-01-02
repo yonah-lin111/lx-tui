@@ -7,8 +7,8 @@ use std::time::Instant;
 use crate::app::effects::{Effect, UsageDeleteRequest, UsageSnapshotRequest};
 use crate::app::state::lx::MessageUsageCardView;
 use crate::app::state::{
-    AppState, CardSection, ChatMessageView, LxEntry, PaneView, RewindAction, RewindExecution,
-    RewindTarget, RewindTargetKind, SnapshotState,
+    AppState, CardSection, ChatMessageView, PaneView, RewindAction, RewindExecution, RewindTarget,
+    RewindTargetKind, SnapshotState,
 };
 use crate::app::toast::{Toast, ToastKind};
 use crate::db::chat::MessageUsageCard;
@@ -274,10 +274,4 @@ pub(super) fn apply_usage_enter(
             operation_id,
         }));
     true
-}
-
-/// 判断某入口是否允许 `/usage`。
-#[allow(dead_code)]
-pub(crate) fn entry_supports_usage(entry: LxEntry) -> bool {
-    entry.uses_local_chat()
 }
