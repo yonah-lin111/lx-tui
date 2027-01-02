@@ -2,6 +2,7 @@
 
 > 2027-01-02 · 审查范围：`db45276a..ac281a19`（T1–T7 共 7 个提交）与 `docs/feature/lx-dead-feature-and-legacy-cleanup/{design.md,task.md}`  
 > 状态：**P0–P3 全部修复并验证完成**  
+> 合并：已随 `chore/lx-dead-feature-and-legacy-cleanup` 于 2027-01-02 合并至 `dev`（merge `005b2d02`），并同步移除 worktree `.worktrees/lx-dead-feature-and-legacy-cleanup` 与分支。  
 > 审查方式：3 路并行只读 `explore` 审查（分组 A/B、分组 C/D/F、分组 E 与文档对齐）+ 实测定向集成/单元测试
 
 ---
