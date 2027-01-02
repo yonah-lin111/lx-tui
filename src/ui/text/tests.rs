@@ -547,13 +547,6 @@ fn workspace_path_label_single_segment_and_root() {
 fn tool_verb_and_icon_constants_are_single_width_and_non_empty() {
     use super::agent as a;
 
-    // 工具图标各有一个单宽符号（真实工具行自 G11 起改用统一步骤方块，
-    // 不再按工具区分类型图标；图标仍供步骤分类与测试基线使用）。
-    for icon in [a::ICON_READ, a::ICON_SEARCH, a::ICON_EDIT, a::ICON_WRITE] {
-        assert!(!icon.is_empty());
-        assert_eq!(icon.width(), 1, "工具图标必须严格 1 列宽: {icon:?}");
-    }
-
     // 动词常量非空，且 `read` 只写一份（工具行复用同一常量）。
     assert_eq!(a::VERB_TOOL_READ, a::VERB_READ);
     for verb in [
@@ -596,9 +589,9 @@ fn tool_count_labels_use_shared_prefixes() {
     use super::agent as a;
 
     // `+N` / `-N` 前缀与常量同源（不各写一份）。
-    assert_eq!(a::added_label(12), a::EDIT_DIFF_ADD);
-    assert_eq!(a::added_label(18), a::WRITE_ADD);
-    assert_eq!(a::removed_label(4), a::EDIT_DIFF_DEL);
+    assert_eq!(a::added_label(12), "+12");
+    assert_eq!(a::added_label(18), "+18");
+    assert_eq!(a::removed_label(4), "-4");
     // 行范围与命中数（含单复数）。
     assert_eq!(a::matches_label(0), "0 matches");
     assert_eq!(a::matches_label(1), "1 match");

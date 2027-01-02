@@ -67,15 +67,12 @@ pub use brand::InventoryHit;
 pub use brand::OpenClawGuideAction;
 #[allow(unused_imports)]
 pub use brand::OpenClawGuideHit;
+#[cfg(test)]
+pub(crate) use openclaw_hit::openclaw_notice_rect;
 pub(crate) use openclaw_hit::{
     OpenClawUiContext, current_epoch_ms, openclaw_agent_pill_hit_with_ctx, openclaw_guide_hit,
     openclaw_notice_hit_with_ctx, openclaw_queue_strip_hit, openclaw_send_mode_hit,
     openclaw_status_indicator_hit_with_ctx,
-};
-#[cfg(test)]
-pub(crate) use openclaw_hit::{
-    openclaw_agent_pill_hit, openclaw_notice_hit, openclaw_notice_rect,
-    openclaw_status_indicator_hit,
 };
 use page_layout::{Layout, history_bottom, layout, layout_with_openclaw};
 #[allow(unused_imports)] // 供上层任务区布局查询复用。
@@ -399,13 +396,6 @@ pub(crate) fn ask_wheel_zone(
 
 /// 命中测试：坐标落在某个入口标签内则返回该入口。
 ///
-/// 入口区在后台任务面板打开时由 [`layout_with_openclaw`] 置空（面板接管了那块区域），
-/// 因此这里自然拿不到命中——点击不会再穿透到 agent 切换。
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn entry_hit(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<LxEntry> {
-    entry_hit_with_openclaw(area, lx, None, column, row)
-}
-
 /// 携带 OpenClaw 运行态上下文的入口标签命中测试（避免未连接引导卡高度差导致小屏坐标漂移）。
 pub fn entry_hit_with_openclaw(
     area: Rect,

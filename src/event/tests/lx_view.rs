@@ -350,7 +350,7 @@ fn lx_entry_click_switches_selection() {
     let mut target = None;
     for row in area.y..area.bottom() {
         for col in area.x..area.right() {
-            if crate::ui::main_content::lx::entry_hit(area, lx, col, row)
+            if crate::ui::main_content::lx::entry_hit_with_openclaw(area, lx, None, col, row)
                 == Some(LxEntry::Automation)
             {
                 target = Some((col, row));

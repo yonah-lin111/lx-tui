@@ -19,8 +19,8 @@ use crate::openclaw::{
 };
 use crate::tiling::PaneId;
 use crate::ui::main_content::lx::{
-    OpenClawGuideAction, OpenClawUiContext, PaneCache, brand, entry_hit, entry_hit_with_openclaw,
-    layout_with_openclaw, openclaw_agent_pill_hit, openclaw_guide_hit, openclaw_notice_hit,
+    OpenClawGuideAction, OpenClawUiContext, PaneCache, brand, entry_hit_with_openclaw,
+    layout_with_openclaw, openclaw_agent_pill_hit_with_ctx, openclaw_guide_hit,
     openclaw_notice_hit_with_ctx, openclaw_notice_rect, openclaw_queue_strip_hit,
     openclaw_send_mode_hit, openclaw_status_indicator_hit_with_ctx, render_with_openclaw,
     slash_item_at, status,
@@ -551,8 +551,8 @@ fn status_bar_notice_badge_renders_styles_degrades_and_hit_tests() {
     let lay_zero = status::layout_openclaw(bar, &lx, ctx_zero);
     assert!(lay_zero.openclaw_notice.is_empty());
     assert!(openclaw_notice_rect(area, &lx, ctx_zero).is_none());
-    assert!(!openclaw_notice_hit(
-        area, &lx, &rt, &cfg, 0, false, bar.x, bar.y
+    assert!(!openclaw_notice_hit_with_ctx(
+        area, &lx, ctx_zero, bar.x, bar.y
     ));
 
     // 2. 3 条普通通知（无失败）：Cyan BOLD，`3 notice · ● OpenClaw · cron 8m`，精确命中。
@@ -775,7 +775,10 @@ fn entry_hit_with_openclaw_tracks_rendered_tabs_on_short_connected_automation_pa
             Some(*entry)
         );
         // 缺少 OpenClaw 上下文时会按未连接引导卡预留高度上移入口行，导致同坐标无法命中。
-        assert_eq!(entry_hit(area, &lx, rect.x + 1, rect.y), None);
+        assert_eq!(
+            entry_hit_with_openclaw(area, &lx, None, rect.x + 1, rect.y),
+            None
+        );
     }
     assert_eq!(
         entry_hit_with_openclaw(area, &lx, Some(ctx), area.x, area.y),
@@ -873,11 +876,10 @@ fn multi_host_status_pill_grouped_agent_headers_and_pairing_guide_render() {
     let bar = Rect::new(1, area.bottom() - 1, area.width - 2, 1);
     let pill_lay = status::layout_openclaw(bar, &lx, ctx);
     assert!(!pill_lay.openclaw_agent_pill.is_empty());
-    assert!(openclaw_agent_pill_hit(
+    assert!(openclaw_agent_pill_hit_with_ctx(
         area,
         &lx,
-        &rt,
-        &cfg,
+        ctx,
         pill_lay.openclaw_agent_pill.x,
         bar.y
     ));

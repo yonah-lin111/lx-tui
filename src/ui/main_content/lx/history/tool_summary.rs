@@ -81,24 +81,6 @@ pub(crate) fn scan_group_in_range(
     })
 }
 
-/// 从 `start` 位置扫描一段摘要组；若该位置不构成摘要组则返回 `None`。
-#[allow(dead_code)]
-pub(crate) fn scan_group(
-    source: HistorySource<'_>,
-    message_index: usize,
-    message: &ChatMessageView,
-    start: usize,
-) -> Option<SummaryGroup> {
-    scan_group_in_range(
-        source,
-        message_index,
-        message,
-        start,
-        0,
-        message.steps.len(),
-    )
-}
-
 /// 从 MCP 工具调用中提取用于摘要展示的 server 名（缺失或泛指 `"all servers"` 时归一化为 `"mcp"`）。
 pub(crate) fn mcp_server_name(call: &ToolCallView) -> String {
     if let Some(ToolDetailView::Mcp(view)) = call.detail.as_deref() {

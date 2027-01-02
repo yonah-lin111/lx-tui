@@ -558,15 +558,15 @@ fn status_indicator_click_opens_tasks_when_connected_and_settings_when_offline()
 
     let ind_pt = {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        let ctx = ui::main_content::lx::OpenClawUiContext {
+            runtime: &state.openclaw,
+            config: &state.openclaw_config,
+            now_ms: ui::main_content::lx::current_epoch_ms(),
+            notice_count: 0,
+            notice_has_failure: false,
+        };
         find_point(inner, |col, row| {
-            ui::main_content::lx::openclaw_status_indicator_hit(
-                inner,
-                lx,
-                &state.openclaw,
-                &state.openclaw_config,
-                col,
-                row,
-            )
+            ui::main_content::lx::openclaw_status_indicator_hit_with_ctx(inner, lx, ctx, col, row)
         })
     };
     assert!(click_at(&mut state, &geo, &config, ind_pt.0, ind_pt.1));
@@ -583,15 +583,15 @@ fn status_indicator_click_opens_tasks_when_connected_and_settings_when_offline()
     state.effects.clear();
     let offline_pt = {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        let ctx = ui::main_content::lx::OpenClawUiContext {
+            runtime: &state.openclaw,
+            config: &state.openclaw_config,
+            now_ms: ui::main_content::lx::current_epoch_ms(),
+            notice_count: 0,
+            notice_has_failure: false,
+        };
         find_point(inner, |col, row| {
-            ui::main_content::lx::openclaw_status_indicator_hit(
-                inner,
-                lx,
-                &state.openclaw,
-                &state.openclaw_config,
-                col,
-                row,
-            )
+            ui::main_content::lx::openclaw_status_indicator_hit_with_ctx(inner, lx, ctx, col, row)
         })
     };
     assert!(click_at(
@@ -933,15 +933,15 @@ fn openclaw_agent_pill_click_toggles_grouped_picker_and_remote_retry_targets_gat
     // 1. 单击底栏左侧 Host / Agent 胶囊 -> 打开 /agent 分组面板，再单击收起
     let pill_pt = {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        let ctx = ui::main_content::lx::OpenClawUiContext {
+            runtime: &state.openclaw,
+            config: &state.openclaw_config,
+            now_ms: ui::main_content::lx::current_epoch_ms(),
+            notice_count: 0,
+            notice_has_failure: false,
+        };
         find_point(inner, |col, row| {
-            ui::main_content::lx::openclaw_agent_pill_hit(
-                inner,
-                lx,
-                &state.openclaw,
-                &state.openclaw_config,
-                col,
-                row,
-            )
+            ui::main_content::lx::openclaw_agent_pill_hit_with_ctx(inner, lx, ctx, col, row)
         })
     };
     assert!(click_at(&mut state, &geo, &config, pill_pt.0, pill_pt.1));
@@ -1183,7 +1183,8 @@ fn clicking_web_site_enters_secondary_focus_and_primary_click_exits() {
         for row in inner.y..inner.bottom() {
             for col in inner.x..inner.right() {
                 if web_pos.is_none()
-                    && ui::main_content::lx::entry_hit(inner, lx, col, row) == Some(LxEntry::AiWeb)
+                    && ui::main_content::lx::entry_hit_with_openclaw(inner, lx, None, col, row)
+                        == Some(LxEntry::AiWeb)
                 {
                     web_pos = Some((col, row));
                 }

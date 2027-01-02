@@ -69,26 +69,6 @@ pub(crate) fn openclaw_guide_hit(
         .map(|hit| hit.action)
 }
 
-/// 命中测试：Automation 底栏左侧 `Host / Agent` 标签。
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn openclaw_agent_pill_hit(
-    area: Rect,
-    lx: &Lx,
-    openclaw: &OpenClawRuntimeState,
-    config: &OpenClawSettings,
-    column: u16,
-    row: u16,
-) -> bool {
-    let ctx = OpenClawUiContext {
-        runtime: openclaw,
-        config,
-        now_ms: current_epoch_ms(),
-        notice_count: 0,
-        notice_has_failure: false,
-    };
-    openclaw_agent_pill_hit_with_ctx(area, lx, ctx, column, row)
-}
-
 /// 携带显式上下文的底栏 `Host / Agent` 标签命中测试（供事件层与单测共用）。
 pub(crate) fn openclaw_agent_pill_hit_with_ctx(
     area: Rect,
@@ -108,7 +88,6 @@ pub(crate) fn openclaw_agent_pill_hit_with_ctx(
 }
 
 /// 返回 Automation 底栏右侧 `n notice` 徽标的命中矩形（0 条或非 Automation 态返回 None）。
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn openclaw_notice_rect(
     area: Rect,
     lx: &Lx,
@@ -125,29 +104,6 @@ pub(crate) fn openclaw_notice_rect(
     status::openclaw_notice_rect(bar, lx, Some(ctx))
 }
 
-/// 命中测试：Automation 底栏右侧 `n notice` 徽标。
-#[cfg_attr(not(test), allow(dead_code))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn openclaw_notice_hit(
-    area: Rect,
-    lx: &Lx,
-    openclaw: &OpenClawRuntimeState,
-    config: &OpenClawSettings,
-    notice_count: usize,
-    notice_has_failure: bool,
-    column: u16,
-    row: u16,
-) -> bool {
-    let ctx = OpenClawUiContext {
-        runtime: openclaw,
-        config,
-        now_ms: current_epoch_ms(),
-        notice_count,
-        notice_has_failure,
-    };
-    openclaw_notice_hit_with_ctx(area, lx, ctx, column, row)
-}
-
 /// 携带显式上下文的底栏 `n notice` 徽标命中测试（供事件层与单测共用）。
 pub(crate) fn openclaw_notice_hit_with_ctx(
     area: Rect,
@@ -157,26 +113,6 @@ pub(crate) fn openclaw_notice_hit_with_ctx(
     row: u16,
 ) -> bool {
     openclaw_notice_rect(area, lx, ctx).is_some_and(|rect| rect.contains((column, row).into()))
-}
-
-/// 命中测试：Automation 底栏右侧心跳/活动指示器。
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn openclaw_status_indicator_hit(
-    area: Rect,
-    lx: &Lx,
-    openclaw: &OpenClawRuntimeState,
-    config: &OpenClawSettings,
-    column: u16,
-    row: u16,
-) -> bool {
-    let ctx = OpenClawUiContext {
-        runtime: openclaw,
-        config,
-        now_ms: current_epoch_ms(),
-        notice_count: 0,
-        notice_has_failure: false,
-    };
-    openclaw_status_indicator_hit_with_ctx(area, lx, ctx, column, row)
 }
 
 /// 携带显式时间戳与通知状态的底栏指示器命中测试（供事件层与单测共用）。

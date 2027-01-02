@@ -318,7 +318,7 @@ fn search_shows_matches_in_body_not_title_and_omits_truncation_outside_more_line
     let header = header_text(&call, 90);
     assert_eq!(header, "■ Search");
     assert!(
-        !header.contains(text::agent::SEARCH_TRUNCATED),
+        !header.contains("results truncated"),
         "标题不再显示 results truncated：{header}"
     );
     let detail = expanded_detail(&call, 90);

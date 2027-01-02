@@ -1,4 +1,20 @@
 use super::*;
+
+fn scan_group(
+    source: HistorySource<'_>,
+    message_index: usize,
+    message: &ChatMessageView,
+    start: usize,
+) -> Option<SummaryGroup> {
+    scan_group_in_range(
+        source,
+        message_index,
+        message,
+        start,
+        0,
+        message.steps.len(),
+    )
+}
 use crate::app::state::{
     ChatPartView, CommandView, LxChat, LxCompact, McpDetailView, ProcessStateView, ToolSummary,
 };

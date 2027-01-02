@@ -5,15 +5,6 @@
 //! 文案仍集中在 `text` 模块；拆到此子模块只为把 `text.rs` 控制在单文件行数上限内。
 //! 本模块只放字符串，行结构与着色由渲染层负责。
 
-/// 步骤图标（全部为单一显示宽度、跨平台可打印字符）。
-///
-/// 避免 emoji 与东亚宽字符（如 `☰`），防止在部分终端占两列破坏对齐；偏向几何符号。
-pub const ICON_READ: &str = "≣";
-pub const ICON_WRITE: &str = "+";
-pub const ICON_EDIT: &str = "±";
-pub const ICON_SEARCH: &str = "∇";
-pub const ICON_WEB: &str = "⌘";
-
 /// 直角树体的收口连接符（最后一行）。
 pub const MARKER_TREE_LEAF: &str = "└─";
 /// 树体中间行的连接符（`│`）：与 [`MARKER_TREE_LEAF`] 的 `└` 同列，连成一条树干。
@@ -58,11 +49,6 @@ pub const TREE_NESTED_LEAF_PAD: &str = "        ";
 
 /// 步骤动词的固定形式（`Read`）。工具行叙述**这次调用本身**，用现在式。
 pub const VERB_READ: &str = "Read";
-
-/// edit / write 标题里的增删行计数（紧跟文件名后，分色、颜色不由可变参数覆盖）。
-pub const EDIT_DIFF_ADD: &str = "+12";
-pub const EDIT_DIFF_DEL: &str = "-4";
-pub const WRITE_ADD: &str = "+18";
 
 // ===== 真实工具步骤行的方块标记 / 动词 / 计数标记 =====
 //
@@ -114,9 +100,6 @@ pub const TOOL_DIFF_REMOVE_PREFIX: &str = "-";
 
 /// 工具输出/搜索结果行内与块尾统一的截断标记（不带省略号）。
 pub const INLINE_TRUNCATED: &str = "[truncated]";
-
-/// `search` 截断提示（旧常量保留给非工具卡片或测试引用）。
-pub const SEARCH_TRUNCATED: &str = "results truncated";
 
 /// `web_search` 运行中的标题状态（多条查询时前面再拼 `N queries`）。
 pub const WEB_SEARCHING: &str = "Searching…";
@@ -428,14 +411,6 @@ pub const WORK_MODE_DOCS_LABEL: &str = "docs:";
 pub const WORK_MODE_REASON_LABEL: &str = "reason:";
 pub const WORK_MODE_READ_ONLY: &str = "read-only";
 
-/// 历史内**行内动作文字**（常态次要色、悬停默认前景，见 `style::chat_action_label`）。
-///
-/// 文件差异卡片的展开/收起入口：折叠态是树体末尾的常驻一行（有省略时 `… more changes`，
-/// 没有省略时 `Show full diff`），展开态同一行变成 `collapse`。点击展开、点正文或
-/// 这一行收起；正文保留聊天选区，**拖拽选中不折叠**。
-pub const FILE_DIFF_OMITTED: &str = "… more changes";
-/// 折叠态没有省略时仍可展开：入口文案换成明确的动作。
-pub const FILE_DIFF_SHOW_ALL: &str = "Show full diff";
 /// 折叠态被省略的行数：`… 421 more lines` / `… 1 more line`。
 ///
 /// 取代原先的 `… more changes`：用户要求「把折叠文案换成剩余行数」——数字直接
@@ -627,10 +602,6 @@ pub const SPAWN_ROLE_SEP: &str = " · ";
 pub const FORKED_CONTEXT_TAG: &str = "forked";
 /// 目标计数单位。
 pub const AGENTS_LABEL: &str = "agents";
-/// 全部等待时的单行标签。
-pub const WAIT_ALL: &str = "All";
-/// 展开态报告正文段落标签。
-pub const WAIT_REPORT: &str = "Report";
 /// 汇报块正文标题（工具卡片语法，单独一条 `└─`）。
 pub const REPORT_LABEL: &str = "Report:";
 pub const REPORT_OUTPUT_TRUNCATED: &str = "Output truncated";
@@ -641,7 +612,6 @@ pub const REPORT_SHELL_PROCESS_ERROR: &str = "process error";
 /// 展开态报告里的变更文件列表前缀。
 pub const CHANGED_FILES_LABEL: &str = "Changed files:";
 pub const AGENT_ID_LABEL: &str = "agent_id:";
-pub const PREVIOUS_STATUS_LABEL: &str = "previous:";
 /// 面板顶线标题与预览区标题（全英文）。
 pub const ASK_TITLE: &str = "Ask";
 pub const ASK_TITLE_REVIEW: &str = "Review";
