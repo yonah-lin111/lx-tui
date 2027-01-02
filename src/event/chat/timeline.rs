@@ -211,6 +211,7 @@ pub(crate) fn assemble_turn_request_with_context(
         skill_blocks,
         runtime_summary: None,
         supports_image_input: frozen.supports_image_input,
+        current_user_sequence: None,
     });
     AssembledTurn {
         request: ChatRequest {

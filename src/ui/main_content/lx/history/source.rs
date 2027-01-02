@@ -229,10 +229,9 @@ impl<'a> HistorySource<'a> {
             || !self.model_switch.is_empty()
             || !self.permission_switch.is_empty()
             || self.cwd_switches.iter().any(|sw| {
-                matches!(
-                    sw.source,
-                    crate::db::chat::CwdSwitchSource::User | crate::db::chat::CwdSwitchSource::Move
-                )
+                sw.source == crate::db::chat::CwdSwitchSource::Move
+                    || (sw.source == crate::db::chat::CwdSwitchSource::User
+                        && !sw.injected_prompt.trim().is_empty())
             })
             || self.recap.is_some_and(|recap| !recap.is_empty())
             || self.usage_cards.is_some_and(|cards| !cards.is_empty())

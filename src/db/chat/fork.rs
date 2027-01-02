@@ -253,8 +253,8 @@ impl Database {
                 .query_row(
                     r#"SELECT to_provider, to_model, to_variant
                        FROM agent_model_switch
-                       WHERE session_id = ?1 AND sequence < ?2
-                       ORDER BY sequence DESC, id DESC
+                       WHERE session_id = ?1 AND COALESCE(after_user_sequence, sequence) < ?2
+                       ORDER BY COALESCE(after_user_sequence, sequence) DESC, sequence DESC, id DESC
                        LIMIT 1"#,
                     params![source_session, boundary],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -267,8 +267,8 @@ impl Database {
                     .query_row(
                         r#"SELECT from_provider, from_model, from_variant
                            FROM agent_model_switch
-                           WHERE session_id = ?1 AND sequence >= ?2
-                           ORDER BY sequence ASC, id ASC
+                           WHERE session_id = ?1 AND COALESCE(after_user_sequence, sequence) >= ?2
+                           ORDER BY COALESCE(after_user_sequence, sequence) ASC, sequence ASC, id ASC
                            LIMIT 1"#,
                         params![source_session, boundary],
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -293,16 +293,25 @@ impl Database {
                 None
             },
         )?;
+        let source_cd_project_cwd: Option<String> = transaction
+            .query_row(
+                "SELECT cd_project_cwd FROM agent_session WHERE external_id = ?1",
+                params![source_session],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|s| !s.trim().is_empty());
         transaction.execute(
             r#"INSERT INTO agent_session
                    (external_id, workspace_id, source, entry_mode, title, first_user_message,
-                    model_provider, model_id, variant, sandbox_mode, cwd, work_mode,
-                    work_mode_epoch, plan_bound_docs_json, status, archived,
+                    model_provider, model_id, variant, sandbox_mode, cwd, cd_project_cwd,
+                    work_mode, work_mode_epoch, plan_bound_docs_json, status, archived,
                     created_at_ms, updated_at_ms, last_message_at_ms,
                     total_input_tokens, total_output_tokens, revision)
-               VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+               VALUES (?1, ?2, 'native', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
                        0, NULL, 'active', 0,
-                       ?12, ?12, ?13, ?14, ?15, 0)"#,
+                       ?13, ?13, ?14, ?15, ?16, 0)"#,
             params![
                 new_session_id,
                 workspace_external,
@@ -314,6 +323,7 @@ impl Database {
                 effective_variant,
                 effective_sandbox_mode,
                 effective_cwd,
+                source_cd_project_cwd,
                 effective_work_mode.as_str(),
                 now,
                 last_message_at_ms.unwrap_or(now),
@@ -332,9 +342,9 @@ impl Database {
                         model_provider, model_id, variant, stop_reason, error_code,
                         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                         created_at_ms, completed_at_ms, kind, user_shell_json, subagent_report_json,
-                        turn_output_tokens, decode_ms, turn_duration_ms, turn_context)
+                        turn_output_tokens, decode_ms, turn_duration_ms, turn_context, is_prompt_turn)
                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"#,
+                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"#,
                 params![
                     new_id,
                     new_session_id,
@@ -360,6 +370,7 @@ impl Database {
                     message.decode_ms,
                     message.turn_duration_ms,
                     message.turn_context,
+                    message.is_prompt_turn,
                 ],
             )?;
             message_ids.insert(message.external_id.clone(), new_id);
@@ -586,9 +597,9 @@ pub(super) fn copy_completed_history_window_to_child(
                     model_provider, model_id, variant, stop_reason, error_code,
                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                     created_at_ms, completed_at_ms, kind, user_shell_json, subagent_report_json,
-                    turn_output_tokens, decode_ms, turn_duration_ms, turn_context)
+                    turn_output_tokens, decode_ms, turn_duration_ms, turn_context, is_prompt_turn)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"#,
+                       ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"#,
             params![
                 new_id,
                 child_session_id,
@@ -614,6 +625,7 @@ pub(super) fn copy_completed_history_window_to_child(
                 None::<i64>,
                 None::<i64>,
                 message.turn_context,
+                message.is_prompt_turn,
             ],
         )?;
         max_turn = Some(max_turn.map_or(message.turn_index, |cur| cur.max(message.turn_index)));

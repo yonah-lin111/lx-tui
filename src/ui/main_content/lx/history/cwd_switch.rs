@@ -23,13 +23,13 @@ fn transition_node(slice: &[CwdSwitchNoticeView]) -> Option<Node> {
     let to = last.abbreviated_to();
     if from.trim().is_empty() {
         Some(Node::new(vec![
-            Segment::new("→ ", style::chat_system_event()),
+            Segment::new("→ ", style::muted()),
             Segment::new(to, style::muted()),
         ]))
     } else {
         Some(Node::new(vec![
             Segment::new(from, style::muted()),
-            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::chat_system_event()),
+            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::muted()),
             Segment::new(to, style::muted()),
         ]))
     }
@@ -43,8 +43,30 @@ fn injected_prompt(slice: &[CwdSwitchNoticeView]) -> &str {
         .unwrap_or("")
 }
 
-/// 卡片（折叠 / 展开同一构造器）。
+/// 卡片（折叠 / 展开同一构造器）：
+/// - `/move` 保持独立 `Session moved` 系统卡；
+/// - 手动 `/cd`（`User`）采用统一 `Context update` 卡片（`Directory · User` + 可点击 `Prompt`）。
 pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -> SystemCard {
+    if let Some(last) = slice.last()
+        && last.source == crate::db::chat::CwdSwitchSource::User
+    {
+        let from = last.abbreviated_from();
+        let to = last.abbreviated_to();
+        let summary = if from.trim().is_empty() {
+            format!("-> {to}")
+        } else {
+            format!("{from} -> {to}")
+        };
+        let raw_prompt = last.injected_prompt.trim();
+        let prompt = (!raw_prompt.is_empty()).then_some(raw_prompt);
+        return super::system_event::context_update_card(
+            width,
+            text::CONTEXT_UPDATE_DIR,
+            &summary,
+            prompt,
+            expanded,
+        );
+    }
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let mut header = vec![Segment::new(
         format!("{mark}{}", title_for(slice)),

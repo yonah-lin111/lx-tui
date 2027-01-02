@@ -34,7 +34,8 @@ pub use instructions::{
 };
 pub use model_switch::{
     ModelIdentity, SOURCE_CORE_AGENTS_MD, SOURCE_CORE_MODEL, SOURCE_CORE_REASONING_EFFORT,
-    compute_updated_sources, render_model_switch_update, wrap_system_update,
+    compute_updated_sources, render_anchored_model_update, render_model_switch_update,
+    wrap_system_update,
 };
 pub use nickname::{DEFAULT_NICKNAME_CANDIDATES, allocate_nickname, format_agent_identity};
 pub use parse::parse_control;

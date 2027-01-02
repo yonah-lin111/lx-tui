@@ -460,6 +460,7 @@ fn verify_v7_db_replay_heals_legacy_sess_18eccea8fc8da878_0_shape() {
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
 

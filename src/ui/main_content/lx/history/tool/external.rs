@@ -37,7 +37,7 @@ fn status_label(call: &ToolCallView, view: &ExternalToolDetailView) -> Option<St
         | ToolStatus::Cancelled => None,
         ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running => {
             let status = view.status.trim();
-            if status.is_empty() || status == "completed" {
+            if status.is_empty() || status == "completed" || status == "in_progress" {
                 Some(text::tool_status_label(call.status).to_string())
             } else {
                 Some(single_line(status, TEXT_SAMPLE_CHARS))

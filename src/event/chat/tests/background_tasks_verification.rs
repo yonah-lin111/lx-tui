@@ -732,6 +732,7 @@ fn verify_v11_daemon_turn_segment_started_projects_steer_immediately_without_pos
                     model: None,
                     started_at_ms: 100,
                     turn_context: None,
+                    model_switch: None,
                 },
             },
             EventEnvelope {
@@ -901,6 +902,7 @@ fn verify_v12_daemon_background_report_renders_as_card_immediately_and_subagent_
                 model: None,
                 started_at_ms: 100,
                 turn_context: None,
+                model_switch: None,
             },
         }])
     ));

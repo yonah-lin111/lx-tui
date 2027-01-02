@@ -121,6 +121,159 @@ pub(crate) fn handle_host_event(
     }
 }
 
+/// 在后台阻塞线程探测指定项目起点的同仓可用工作树与嵌套独立仓库（不修改任何 UI 状态）。
+pub(crate) fn discover_cd_worktrees_blocking(
+    startup_cwd: &std::path::Path,
+    history_paths: &[PathBuf],
+) -> crate::app::state::lx::slash::CdDiscoveryOutcome {
+    use crate::app::state::lx::slash::{
+        CdDiscoveryOutcome, CdDiscoverySnapshot, CdWorktreeItem, path_is_within,
+    };
+    use crate::chat::tools::cwd::{canonical_or_self, paths_same};
+    use crate::git::{self, WorktreeQuery};
+
+    if !startup_cwd.is_dir() {
+        return CdDiscoveryOutcome::Resolved(CdDiscoverySnapshot {
+            startup_cwd: startup_cwd.to_path_buf(),
+            is_git_repo: false,
+            project_checkout_root: None,
+            other_worktrees: Vec::new(),
+            independent_git_roots: Vec::new(),
+        });
+    }
+
+    let canonical_startup = canonical_or_self(startup_cwd);
+    match git::query_worktrees(&canonical_startup) {
+        WorktreeQuery::Failed => CdDiscoveryOutcome::Failed,
+        WorktreeQuery::NotRepository => {
+            let mut independent_git_roots: Vec<PathBuf> = Vec::new();
+            for dir in history_paths {
+                if !dir.is_dir() {
+                    continue;
+                }
+                let canonical_dir = canonical_or_self(dir);
+                if paths_same(&canonical_dir, &canonical_startup)
+                    || !path_is_within(&canonical_dir, &canonical_startup)
+                {
+                    continue;
+                }
+                if let WorktreeQuery::Repository(list) = git::query_worktrees(&canonical_dir)
+                    && let Some(co) = git::checkout(&list, &canonical_dir)
+                    && path_is_within(&co.checkout_path, &canonical_startup)
+                    && !paths_same(&co.checkout_path, &canonical_startup)
+                    && !independent_git_roots
+                        .iter()
+                        .any(|r| paths_same(r, &co.checkout_path))
+                {
+                    independent_git_roots.push(co.checkout_path);
+                }
+            }
+            CdDiscoveryOutcome::Resolved(CdDiscoverySnapshot {
+                startup_cwd: startup_cwd.to_path_buf(),
+                is_git_repo: false,
+                project_checkout_root: None,
+                other_worktrees: Vec::new(),
+                independent_git_roots,
+            })
+        }
+        WorktreeQuery::Repository(list) => {
+            let project_checkout_root =
+                git::checkout(&list, &canonical_startup).map(|co| co.checkout_path);
+            let mut other_worktrees: Vec<CdWorktreeItem> = Vec::new();
+            for entry in &list.entries {
+                if entry.is_bare || !entry.path.is_dir() {
+                    continue;
+                }
+                if project_checkout_root
+                    .as_deref()
+                    .is_some_and(|root| paths_same(&entry.path, root))
+                {
+                    continue;
+                }
+                if other_worktrees
+                    .iter()
+                    .any(|item| paths_same(&item.path, &entry.path))
+                {
+                    continue;
+                }
+                other_worktrees.push(CdWorktreeItem {
+                    path: entry.path.clone(),
+                    branch: entry.branch.clone(),
+                });
+            }
+
+            let mut independent_git_roots: Vec<PathBuf> = Vec::new();
+            let anchor_root = project_checkout_root
+                .as_deref()
+                .unwrap_or(&canonical_startup);
+            for dir in history_paths {
+                if !dir.is_dir() {
+                    continue;
+                }
+                let canonical_dir = canonical_or_self(dir);
+                let inside_project_or_worktree = path_is_within(&canonical_dir, anchor_root)
+                    || other_worktrees
+                        .iter()
+                        .any(|wt| path_is_within(&canonical_dir, &wt.path));
+                if !inside_project_or_worktree {
+                    continue;
+                }
+                if let WorktreeQuery::Repository(hist_list) = git::query_worktrees(&canonical_dir)
+                    && !paths_same(&hist_list.repo_root, &list.repo_root)
+                    && let Some(co) = git::checkout(&hist_list, &canonical_dir)
+                    && !independent_git_roots
+                        .iter()
+                        .any(|r| paths_same(r, &co.checkout_path))
+                {
+                    independent_git_roots.push(co.checkout_path);
+                }
+            }
+
+            CdDiscoveryOutcome::Resolved(CdDiscoverySnapshot {
+                startup_cwd: startup_cwd.to_path_buf(),
+                is_git_repo: true,
+                project_checkout_root,
+                other_worktrees,
+                independent_git_roots,
+            })
+        }
+    }
+}
+
+/// 分派 `/cd` 面板异步工作树探测效应：在后台阻塞线程查询并回投主事件循环。
+pub(crate) fn handle_discover_cd_worktrees_effect(
+    sender: &mpsc::UnboundedSender<AppEvent>,
+    effect: Effect,
+) -> bool {
+    let Effect::DiscoverCdWorktrees {
+        pane,
+        session_id,
+        startup_cwd,
+        history_paths,
+        generation,
+    } = effect
+    else {
+        return false;
+    };
+    let sender = sender.clone();
+    let task = move || {
+        let outcome = discover_cd_worktrees_blocking(&startup_cwd, &history_paths);
+        let _ = sender.send(AppEvent::CdWorktreesDiscovered {
+            pane,
+            session_id,
+            startup_cwd,
+            generation,
+            outcome,
+        });
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(task);
+    } else {
+        std::thread::spawn(task);
+    }
+    true
+}
+
 /// 分派手动 `/cd` 效应：在后台阻塞线程池解析并校验目标目录，再回投主事件循环。
 pub(crate) fn handle_manual_cd_effect(
     sender: &mpsc::UnboundedSender<AppEvent>,
@@ -528,12 +681,13 @@ fn finish_manual_cd(
     draft_revision: u64,
     resolved: Result<PathBuf, String>,
 ) -> bool {
-    let Some((is_lx, uses_local, current_session, can_send, compact_running)) =
+    let Some((is_lx, uses_local, current_session, messages_empty, can_send, compact_running)) =
         state.pane_anywhere(pane).map(|target| {
             (
                 target.view == PaneView::Lx,
                 target.lx.entry.uses_local_chat(),
                 target.lx.chat.session_id.clone(),
+                target.lx.chat.messages.is_empty(),
                 target.lx.chat.request.can_send(),
                 target.lx.compact.is_running(),
             )
@@ -543,6 +697,19 @@ fn finish_manual_cd(
     };
     if !is_lx || !uses_local || current_session != session_id {
         return false;
+    }
+    if messages_empty {
+        update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(
+                ToastKind::Warning,
+                text::LX_CD_EMPTY_MESSAGES,
+                Some(pane),
+                Instant::now(),
+            ),
+        );
+        return true;
     }
     let session_busy = session_id.as_deref().is_some_and(|sid| {
         state.all_pane_ids().into_iter().any(|other| {

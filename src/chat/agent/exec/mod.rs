@@ -13,7 +13,7 @@ use crate::chat::agent_loop::{ModelContext, TurnOutcome};
 use crate::chat::events::RequestPurpose;
 use crate::chat::{DraftImageAttachment, ModelImage, ModelItem, context};
 use crate::db::Database;
-use crate::db::chat::{ModelSnapshot, ModelSwitchCommit};
+use crate::db::chat::ModelSnapshot;
 
 pub mod cli;
 mod cwd_switch;
@@ -171,22 +171,20 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         ),
     );
     let instructions = load_instructions(workspace, &startup_cwd);
-    if let Some(session_id) = existing_session {
-        record_model_switch_if_changed(
-            db,
-            workspace,
-            &effective_cwd,
-            session_id,
-            model,
-            &messages,
-            instructions.is_some(),
-        )?;
-    }
-    let model_switches = match existing_session {
-        Some(session_id) => db
-            .model_switches(workspace, session_id)
-            .map_err(|error| format!("database error: {error}"))?,
-        None => Vec::new(),
+    let user_root = crate::config::user_data_root().ok();
+    let instruction_sources = super::load_instructions(
+        user_root.as_deref(),
+        Some(workspace),
+        Some(&effective_cwd),
+        true,
+    )
+    .source_labels();
+    let to_identity = super::ModelIdentity {
+        display_name: model.display_name.clone(),
+        provider_id: model.provider.clone(),
+        model_id: model.model.clone(),
+        variant: model.variant.clone(),
+        supports_image_input: model.supports_image_input,
     };
     let permission_switches = match existing_session {
         Some(session_id) => db
@@ -226,14 +224,25 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     };
 
     let committed = db
-        .begin_turn_with_attachments(
+        .begin_turn_with_context(
             workspace,
             existing_session,
             &prepared.raw_text,
             &prepared.attachments,
             &model.snapshot(),
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: Some(&startup_cwd),
+                to_identity: Some(&to_identity),
+                instruction_sources: &instruction_sources,
+                model_display_names: &model.model_display_names,
+            },
         )
         .map_err(|error| format!("failed to start turn: {error}"))?;
+    let model_switches = db
+        .model_switches(workspace, &committed.session_id)
+        .map_err(|error| format!("database error: {error}"))?;
 
     let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
         &crate::platform::EnvironmentFacts::capture(),
@@ -296,6 +305,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         skill_blocks: &skill_blocks,
         runtime_summary: runtime_summary.as_deref(),
         supports_image_input: model.supports_image_input,
+        current_user_sequence: Some(committed.user_sequence),
     });
     // 冻结本轮增量上下文：exec resume 续轮时按同一份字节回放。
     if let Err(error) = db.set_user_message_turn_context(
@@ -644,73 +654,6 @@ fn last_assistant_model(
                 })
             })
     }))
-}
-
-/// 恢复会话时模型发生变化则写入切换时间线（先于新 user 消息落库）。
-#[allow(clippy::too_many_arguments)]
-fn record_model_switch_if_changed(
-    db: &Database,
-    workspace: &Path,
-    cwd: &Path,
-    session_id: &str,
-    model: &ExecModelTarget,
-    messages: &[crate::db::chat::ChatMessage],
-    has_instructions: bool,
-) -> Result<(), String> {
-    let Some(from) = messages
-        .iter()
-        .rev()
-        .find(|message| message.role == "assistant")
-        .and_then(previous_snapshot)
-    else {
-        return Ok(());
-    };
-    let to = model.snapshot();
-    if from == to {
-        return Ok(());
-    }
-    let from_label = snapshot_label(&from);
-    let identity = model_identity(model);
-    let updated_sources =
-        crate::chat::agent::compute_updated_sources(Some(&from), &to, has_instructions);
-    let injected_prompt = crate::chat::agent::render_model_switch_update(
-        Some(&from_label),
-        &identity,
-        &updated_sources,
-        &[],
-    );
-    db.record_model_switch(
-        workspace,
-        &ModelSwitchCommit {
-            session_id: session_id.to_string(),
-            model: to,
-            from_label: Some(from_label),
-            to_label: identity.label_with_variant(),
-            updated_sources,
-            injected_prompt,
-            cwd: Some(cwd.to_path_buf()),
-            to_identity: identity,
-        },
-    )
-    .map_err(|error| format!("database error: {error}"))?;
-    Ok(())
-}
-
-fn previous_snapshot(message: &crate::db::chat::ChatMessage) -> Option<ModelSnapshot> {
-    Some(ModelSnapshot {
-        provider: message.model_provider.clone()?,
-        model: message.model_id.clone()?,
-        variant: message.variant.clone(),
-    })
-}
-
-/// 历史模型没有展示名：用 `provider/model (variant)` 作为稳定标签。
-fn snapshot_label(snapshot: &ModelSnapshot) -> String {
-    let base = format!("{}/{}", snapshot.provider, snapshot.model);
-    match snapshot.variant.as_deref().filter(|v| !v.is_empty()) {
-        Some(variant) => format!("{base} ({variant})"),
-        None => base,
-    }
 }
 
 fn model_identity(model: &ExecModelTarget) -> crate::chat::agent::ModelIdentity {

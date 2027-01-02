@@ -30,6 +30,7 @@ pub(super) struct MessageRow {
     pub(super) decode_ms: Option<i64>,
     pub(super) turn_duration_ms: Option<i64>,
     pub(super) turn_context: Option<String>,
+    pub(super) is_prompt_turn: Option<i64>,
 }
 
 struct PartRow {
@@ -98,7 +99,7 @@ pub(super) fn load_messages(
                   variant, stop_reason, error_code, input_tokens, output_tokens,
                   cache_read_tokens, cache_write_tokens, created_at_ms, completed_at_ms,
                   kind, user_shell_json, subagent_report_json,
-                  turn_output_tokens, decode_ms, turn_duration_ms, turn_context
+                  turn_output_tokens, decode_ms, turn_duration_ms, turn_context, is_prompt_turn
            FROM agent_message
            WHERE session_id = ?1 AND sequence >= ?2 AND sequence < ?3
            ORDER BY sequence"#,
@@ -128,6 +129,7 @@ pub(super) fn load_messages(
             decode_ms: row.get(20)?,
             turn_duration_ms: row.get(21)?,
             turn_context: row.get(22)?,
+            is_prompt_turn: row.get(23)?,
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, _>>()

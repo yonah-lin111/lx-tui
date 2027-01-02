@@ -384,6 +384,9 @@ pub fn apply_session_moved(
             } else {
                 target.lx.session_workspace_override = Some(new_workspace.to_path_buf());
             }
+            target.lx.cwd_switch.cd_project_cwd = Some(new_cwd.to_path_buf());
+            target.lx.cwd_switch.cd_discovery_cache = None;
+            target.lx.cwd_switch.bump_cd_panel_generation();
         }
     }
     let changed = super::cwd_switch::apply_session_cwd_switched(

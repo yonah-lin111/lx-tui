@@ -965,6 +965,7 @@ async fn run_a0_cross_turn_scenario(
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
 
     let completed_prefix_plan = if with_completed_prefix_plan {
@@ -1192,6 +1193,7 @@ async fn run_a0_cross_turn_scenario(
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
 
     // 销毁内存状态，重新打开测试 DB 恢复。
@@ -1235,6 +1237,7 @@ async fn run_a0_cross_turn_scenario(
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
 
     // 第二轮模拟用量由“实际请求是否重新回放了 OLD_PREFIX”动态决定，不硬塞 388,537。
@@ -3206,6 +3209,7 @@ async fn c2_strategy_matrix_trajectories_independent_rollback_and_post_defer_bud
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
     let plan = crate::chat::context::plan_completed_prefix(
         &crate::chat::context::CompletedPrefixPlanInput {
@@ -3325,6 +3329,7 @@ async fn c2_strategy_matrix_trajectories_independent_rollback_and_post_defer_bud
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
     assert!(!request_contains_marker(
         &next_asm.request,

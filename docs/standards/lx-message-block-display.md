@@ -594,8 +594,9 @@ MCP 卡片是**纯身份卡**：只回答“哪个 server、调了哪个 tool、
 | 子 agent 汇报块 | `▲ Subagent report · completed` | 不合并 |
 | `Rewind` | `◆ Rewind` + 描述 | 已有 `xN` 合并 |
 | `Context compacted` | `◆ Context compacted` + 元信息 + 摘要 | 不合并 |
-| `Model switched` | `◆ Model switched` + 元信息 + 跃迁链 + 提示词 | 已有 `xN` 合并 |
-| `Working directory` | `◆ Working directory` + 元信息 + 跃迁链 + 提示词 | 已有 `xN` 合并（仅 `User` 来源） |
+| `Context update` | 折叠态 `◆ Context update · Directory/Model/Reasoning` + `└─ <单行摘要>`；整卡可点展开 `├─ <完整摘要>` + `└─ prompt inject:`（去 XML 外壳压暗正文） | 不合并（逐条独立；锚定模型卡紧随宿主用户消息，Agent 成功切目录原位替换） |
+| `Model switched`（旧无锚点记录） | `◆ Model switched` + 元信息 + 跃迁链 + 提示词 | 兼容旧会话 `xN` 合并 |
+| `Session moved` | `◆ Session moved` + 跃迁链 + 提示词 | 仅 `Move` 来源 |
 | `Recap` | `◆ Recap` + 元信息 + 摘要 | 不合并 |
 | 运行中 compact | `◇ Compacting context... · 3s` | 唯一 |
 | 运行中 recap | `◇ Generating recap... · 3s` | 唯一 |

@@ -86,6 +86,59 @@ pub fn compute_updated_sources(
     sources
 }
 
+/// 构造用户锚定模型/思考等级变更的英文 `<system-update>` 注入正文（design §5.2）：
+/// - 同模型仅变更思考等级时明确写出 `Reasoning effort changed from ... to ...`，不误称整个模型已换；
+/// - 模型变更时把范围限定为上一独立用户轮（而非模糊的“Earlier assistant turns”）。
+pub fn render_anchored_model_update(
+    from_snapshot: &ModelSnapshot,
+    from_label: Option<&str>,
+    to_identity: &ModelIdentity,
+    updated_sources: &[String],
+    instruction_sources: &[String],
+) -> String {
+    let mut lines = Vec::new();
+    let variant_only = from_snapshot.provider == to_identity.provider_id
+        && from_snapshot.model == to_identity.model_id;
+    if variant_only {
+        let from_eff = from_snapshot
+            .variant
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or("Default");
+        let to_eff = to_identity
+            .variant
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or("Default");
+        lines.push(format!(
+            "Reasoning effort changed from {from_eff} to {to_eff}."
+        ));
+    } else {
+        let target_label = to_identity.label_with_variant();
+        match from_label.filter(|label| !label.trim().is_empty()) {
+            Some(prev) => lines.push(format!(
+                "Model switched from {prev} to {target_label}. The previous user turn in this conversation was handled by {prev}; continue the conversation seamlessly as `lx` using your current model."
+            )),
+            None => lines.push(format!("Active model set to {target_label}.")),
+        }
+    }
+    if !updated_sources.is_empty() {
+        lines.push(format!(
+            "Instructions updated: {}",
+            updated_sources.join(", ")
+        ));
+    }
+    if !instruction_sources.is_empty() {
+        lines.push(format!(
+            "Active instruction files: {}",
+            instruction_sources.join(", ")
+        ));
+    }
+    lines.push(String::new());
+    lines.push(to_identity.render_prompt_section());
+    lines.join("\n")
+}
+
 /// 构造切换模型时注入对话流（以及在时间线卡片展开展示）的英文提示词更新文本。
 pub fn render_model_switch_update(
     from_label: Option<&str>,

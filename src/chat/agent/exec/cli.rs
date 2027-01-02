@@ -136,6 +136,8 @@ pub struct ExecModelTarget {
     pub variant_params: Option<serde_json::Value>,
     pub idle_timeout_ms: u64,
     pub supports_image_input: bool,
+    /// `(provider_id, model_id) -> display_name` 查找表，供锚定模型切换生成一致的 `from_label`。
+    pub model_display_names: std::collections::HashMap<(String, String), String>,
 }
 
 impl ExecModelTarget {
@@ -883,6 +885,14 @@ fn build_target(
     };
     let api_key = api_key_of(provider)
         .ok_or_else(|| format!("provider '{provider_id}' has no API key configured"))?;
+    let mut model_display_names = std::collections::HashMap::new();
+    for (pid, p) in &settings.providers {
+        for (mid, m) in &p.models {
+            if !m.name.trim().is_empty() {
+                model_display_names.insert((pid.clone(), mid.clone()), m.name.clone());
+            }
+        }
+    }
     Ok(ExecModelTarget {
         provider: provider.id.clone(),
         model: model.id.clone(),
@@ -906,5 +916,6 @@ fn build_target(
             .and_then(|variant| model.variants.get(variant).cloned()),
         idle_timeout_ms: settings.idle_timeout_ms(),
         supports_image_input: model.supports_image_input(),
+        model_display_names,
     })
 }

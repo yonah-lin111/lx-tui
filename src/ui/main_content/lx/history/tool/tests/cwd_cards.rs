@@ -78,6 +78,7 @@ fn completed_change_directory_is_one_line_when_collapsed_and_expands_tree() {
             to: to_path,
             changed: true,
             reason: Some("fix backend".into()),
+            context_update_text: None,
         }),
         None,
     );
@@ -106,8 +107,8 @@ fn completed_change_directory_is_one_line_when_collapsed_and_expands_tree() {
         .expect("arrow cell") as u16;
     assert_eq!(
         grid.cell(arrow_x, 1).style,
-        style::chat_system_event(),
-        "路径切换箭头 → 使用柔化系统青蓝区别于路径本身"
+        style::muted(),
+        "路径切换箭头 → 统一使用压暗 muted 样式"
     );
     assert_eq!(grid.cell(5, 2).style, style::muted(), "reason 行保持 muted");
     assert_eq!(
@@ -127,6 +128,7 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
             to: "/tmp/work".into(),
             changed: false,
             reason: None,
+            context_update_text: None,
         }),
         None,
     );
@@ -145,6 +147,7 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
             to: "/tmp/work".into(),
             changed: false,
             reason: Some("stay here".into()),
+            context_update_text: None,
         }),
         None,
     );
@@ -166,6 +169,7 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
             to: "/tmp/next".into(),
             changed: true,
             reason: None,
+            context_update_text: None,
         }),
         None,
     );
@@ -194,7 +198,7 @@ fn running_failed_and_cancelled_change_directory_states() {
     assert_eq!(filled_lines[0].trim_end(), "■ Change directory · running");
     assert_eq!(filled_lines[1].trim_end(), "  ├─ → ../opencode-v2");
     assert_eq!(filled_lines[2].trim_end(), "  └─ reason: switch target");
-    assert_eq!(filled_grid.cell(5, 1).style, style::chat_system_event());
+    assert_eq!(filled_grid.cell(5, 1).style, style::muted());
     assert_eq!(filled_grid.cell(7, 1).style, style::chat_tool_param());
     assert_eq!(filled_grid.cell(5, 2).style, style::muted());
     assert_eq!(hollow_lines[0].trim_end(), "□ Change directory · running");
@@ -260,6 +264,7 @@ fn cwd_rows_and_draw_agree_across_narrow_and_wide_widths() {
             to: "/ws/very/long/repository/subpath/target".into(),
             changed: true,
             reason: Some("inspect and patch nested workspace files with long reason text".into()),
+            context_update_text: None,
         }),
         None,
     );
@@ -291,6 +296,7 @@ fn change_directory_never_collapses_into_summary_or_groups() {
             to: "/ws/b".into(),
             changed: true,
             reason: None,
+            context_update_text: None,
         }),
         None,
     );
@@ -303,6 +309,7 @@ fn change_directory_never_collapses_into_summary_or_groups() {
             to: "/ws/c".into(),
             changed: true,
             reason: None,
+            context_update_text: None,
         }),
         None,
     );

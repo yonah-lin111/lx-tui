@@ -13,6 +13,7 @@ fn switch_view(
     crate::app::state::ModelSwitchNoticeView {
         id: format!("msw-{sequence}"),
         sequence,
+        after_user_sequence: None,
         from_provider: Some("anthropic".into()),
         from_model: Some("claude-sonnet-4".into()),
         from_variant: Some("high".into()),
@@ -520,5 +521,194 @@ fn model_switch_variant_only_and_missing_from_render_cleanly() {
     assert_eq!(
         grid.cell(2, area.y + 1).style,
         style::chat_notice_connector()
+    );
+}
+
+#[test]
+fn anchored_model_context_update_renders_all_three_variants_without_xml_tags() {
+    let mut u0 = message("user", "complete", vec![text_part("turn 1")]);
+    u0.id = "u0".into();
+    u0.sequence = 0;
+    let mut u1 = message("user", "complete", vec![text_part("turn 2")]);
+    u1.id = "u1".into();
+    u1.sequence = 3;
+    let mut u2 = message("user", "complete", vec![text_part("turn 3")]);
+    u2.id = "u2".into();
+    u2.sequence = 6;
+
+    // 1) 仅切模型
+    let mut model_only = switch_view(
+        2,
+        "Claude Sonnet 4",
+        "openai",
+        "gpt-5",
+        Some("high"),
+        "GPT-5",
+    );
+    model_only.id = "msw-m".into();
+    model_only.after_user_sequence = Some(0);
+    model_only.injected_prompt =
+        "<system-update>\nModel switched cleanly.\n</system-update>".into();
+
+    // 2) 仅切思考等级
+    let mut reasoning_only =
+        switch_view(5, "GPT-5 (low)", "openai", "gpt-5", Some("high"), "GPT-5");
+    reasoning_only.id = "msw-r".into();
+    reasoning_only.after_user_sequence = Some(3);
+    reasoning_only.from_provider = Some("openai".into());
+    reasoning_only.from_model = Some("gpt-5".into());
+    reasoning_only.from_variant = Some("low".into());
+    reasoning_only.injected_prompt = "Reasoning effort changed from low to high.".into();
+
+    // 3) 同时切模型 + 思考等级
+    let mut both = switch_view(
+        8,
+        "Claude Sonnet 4 (low)",
+        "openai",
+        "gpt-5",
+        Some("high"),
+        "GPT-5",
+    );
+    both.id = "msw-b".into();
+    both.after_user_sequence = Some(6);
+    both.from_variant = Some("low".into());
+    both.injected_prompt = "<system-update>\nBoth changed.\n</system-update>".into();
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![u0, u1, u2];
+    lx.model_switch
+        .replace(vec![model_only, reasoning_only, both]);
+
+    let area = Rect::new(0, 0, 96, 32);
+    let mut pane_cache = cache();
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut pane_cache);
+    let collapsed = rows_text(&grid, area).join("\n");
+    assert!(
+        collapsed.contains("◆ Context update · Model")
+            && collapsed.contains("└─ Claude Sonnet 4 -> GPT-5"),
+        "仅切模型:\n{collapsed}"
+    );
+    assert!(
+        collapsed.contains("◆ Context update · Reasoning") && collapsed.contains("└─ low -> high"),
+        "仅切思考等级:\n{collapsed}"
+    );
+    assert!(
+        collapsed.contains("└─ Claude Sonnet 4 (low) -> GPT-5 (high)"),
+        "同时切模型+思考等级:\n{collapsed}"
+    );
+    assert_eq!(
+        collapsed.matches("◆ Context update · Model").count(),
+        2,
+        "仅切模型与同时切模型+思考等级标题均为 Context update · Model:\n{collapsed}"
+    );
+
+    // 展开首张，验证 `prompt inject:` 与去 XML 标签。
+    assert!(lx.model_switch.toggle("msw-m"));
+    let mut grid_exp = Grid::new(area);
+    render(&mut grid_exp, area, &lx, 0, &mut pane_cache);
+    let expanded = rows_text(&grid_exp, area).join("\n");
+    assert!(
+        expanded.contains("├─ Claude Sonnet 4 -> GPT-5")
+            && expanded.contains("└─ prompt inject:")
+            && expanded.contains("Model switched cleanly."),
+        "展开态应展示完整摘要与 prompt inject:\n{expanded}"
+    );
+    assert!(
+        !expanded.contains("<system-update>") && !expanded.contains("</system-update>"),
+        "展开态不得泄露 XML 标签:\n{expanded}"
+    );
+}
+
+#[test]
+fn history_signature_invalidates_when_anchored_model_switch_fields_change() {
+    let mut u0 = message("user", "complete", vec![text_part("turn 1")]);
+    u0.id = "u0".into();
+    u0.sequence = 0;
+
+    let mut sw = switch_view(2, "", "openai", "gpt-5", Some("high"), "GPT-5");
+    sw.id = "msw-cache".into();
+    sw.after_user_sequence = Some(0);
+    sw.from_label = None;
+    sw.from_provider = Some("anthropic".into());
+    sw.from_model = Some("claude-sonnet-4".into());
+    sw.from_variant = Some("low".into());
+    sw.injected_prompt = "Model updated.".into();
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![u0];
+    lx.model_switch.replace(vec![sw]);
+
+    let area = Rect::new(0, 0, 96, 16);
+    let mut shared_cache = cache();
+    let mut grid1 = Grid::new(area);
+    render(&mut grid1, area, &lx, 0, &mut shared_cache);
+    let first = rows_text(&grid1, area).join("\n");
+    assert!(
+        first.contains("claude-sonnet-4 (low) -> GPT-5 (high)"),
+        "初始应显示 from_model + from_variant:\n{first}"
+    );
+
+    // 仅更新 from_variant 与 from_model，复用同一 shared_cache 验证外层签名与块指纹都失效。
+    lx.model_switch.switches[0].from_model = Some("claude-opus-4".into());
+    lx.model_switch.switches[0].from_variant = Some("medium".into());
+    let mut grid2 = Grid::new(area);
+    render(&mut grid2, area, &lx, 0, &mut shared_cache);
+    let second = rows_text(&grid2, area).join("\n");
+    assert!(
+        second.contains("claude-opus-4 (medium) -> GPT-5 (high)"),
+        "变更 from_model/from_variant 后必须触发缓存失效并刷新渲染:\n{second}"
+    );
+}
+
+#[test]
+fn strip_protocol_xml_tags_preserves_inline_text_and_fenced_code_blocks() {
+    let mut u0 = message("user", "complete", vec![text_part("turn 1")]);
+    u0.id = "u0".into();
+    u0.sequence = 0;
+
+    let mut sw = switch_view(
+        2,
+        "Claude Sonnet 4",
+        "openai",
+        "gpt-5",
+        Some("high"),
+        "GPT-5",
+    );
+    sw.id = "msw-xml".into();
+    sw.after_user_sequence = Some(0);
+    sw.injected_prompt = [
+        "<system-update>",
+        "<previews/>",
+        "<system-update id=\"1\">inline kept</system-update>",
+        "```xml",
+        "<system-update>",
+        "inside fence",
+        "</system-update>",
+        "```",
+        "</system-update>",
+    ]
+    .join("\n");
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![u0];
+    lx.model_switch.replace(vec![sw]);
+    assert!(lx.model_switch.toggle("msw-xml"));
+
+    let area = Rect::new(0, 0, 96, 20);
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut cache());
+    let text = rows_text(&grid, area).join("\n");
+    assert!(
+        !text.contains("<previews/>"),
+        "自闭合协议标签应被剥离:\n{text}"
+    );
+    assert!(
+        text.contains("inline kept"),
+        "含正文的单行开闭标签不得整行误删:\n{text}"
+    );
+    assert!(
+        text.contains("inside fence") && text.contains("<system-update>"),
+        "Markdown 代码围栏内的示例标签必须保留:\n{text}"
     );
 }

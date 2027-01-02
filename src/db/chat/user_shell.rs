@@ -192,8 +192,8 @@ impl super::Database {
         transaction.execute(
             r#"INSERT INTO agent_message
                    (external_id, session_id, sequence, turn_index, role, status, kind,
-                    user_shell_json, created_at_ms)
-               VALUES (?1, ?2, ?3, ?4, 'user', 'streaming', 'user_shell', ?5, ?6)"#,
+                    is_prompt_turn, user_shell_json, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, 'user', 'streaming', 'user_shell', 0, ?5, ?6)"#,
             params![
                 message_id,
                 session_id,

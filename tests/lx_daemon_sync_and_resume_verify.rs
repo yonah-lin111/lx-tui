@@ -67,6 +67,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
             title: "Explain ownership".into(),
             record_history: true,
             turn_context: None,
+            model_switch: None,
         },
     ));
     term_b
@@ -133,6 +134,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                     user_attachments: Vec::new(),
                     subagent_report_json: None,
                     turn_context: Some("<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled\n</previews>\n</runtime_context>\n</turn_context>".into()),
+                    model_switch: None,
                     is_steered: false,
                     title: "Explain ownership".into(),
                     model: None,

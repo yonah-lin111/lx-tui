@@ -12,7 +12,10 @@ pub mod openclaw;
 mod parse;
 mod permission;
 
-pub use cd::{CdCandidate, CdPanel};
+pub(crate) use cd::path_is_within;
+pub use cd::{
+    CdCandidate, CdDiscoveryOutcome, CdDiscoverySnapshot, CdGroup, CdPanel, CdWorktreeItem,
+};
 pub use composer::{DetailCommand, DetailContext};
 #[cfg(test)]
 use history::format_date;
@@ -991,6 +994,14 @@ impl SlashPanel {
             Self::Stop(panel) => return panel.move_active(delta),
             Self::Report(panel) => return panel.move_active(delta),
             Self::WebReport(panel) => return panel.move_active(delta),
+            Self::Cd(panel) if panel.selection_cleared => {
+                panel.selection_cleared = false;
+                let target = if delta >= 0 { 0 } else { len.saturating_sub(1) };
+                panel.window.active = target;
+                panel.window.anchor = target;
+                panel.window.viewport = None;
+                return true;
+            }
             _ => {}
         }
         let mut window = self.window();
@@ -1009,6 +1020,11 @@ impl SlashPanel {
             Self::Stop(panel) => return panel.set_active(index),
             Self::Report(panel) => return panel.set_active(index),
             Self::WebReport(panel) => return panel.set_active(index),
+            Self::Cd(panel) if panel.selection_cleared => {
+                panel.selection_cleared = false;
+                panel.window.set_active(index);
+                return true;
+            }
             _ => {}
         }
         let mut window = self.window();

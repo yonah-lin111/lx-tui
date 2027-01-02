@@ -15,11 +15,13 @@ use super::{Database, DbError, ModelSnapshot, Result, new_external_id, now_ms};
 /// 切换记录的源模型行：`(sequence, provider, model, variant)`。
 type SwitchOrigin = (i64, Option<String>, Option<String>, Option<String>);
 
-/// 一条已持久化的模型切换时间线记录（供时间线渲染与上下文 `<system-update>` 注入读取）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 一条已持久化的模型切换时间线记录（供时间线渲染、Daemon 投影与上下文 `<system-update>` 注入读取）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelSwitchRecord {
     pub id: String,
     pub sequence: i64,
+    /// 锚定的宿主用户消息序号；`Some(seq)` 为新契约（展示在该用户消息正下方），`None` 为旧独立轮间切换记录。
+    pub after_user_sequence: Option<i64>,
     pub from_provider: Option<String>,
     pub from_model: Option<String>,
     pub from_variant: Option<String>,
@@ -38,6 +40,11 @@ impl ModelSwitchRecord {
     pub fn is_variant_only(&self) -> bool {
         self.from_provider.as_deref() == Some(self.to_provider.as_str())
             && self.from_model.as_deref() == Some(self.to_model.as_str())
+    }
+
+    /// 按时间线归属解释的逻辑序号：锚定记录归属其宿主用户消息，旧独立记录使用物理序号。
+    pub fn logical_sequence(&self) -> i64 {
+        self.after_user_sequence.unwrap_or(self.sequence)
     }
 }
 
@@ -78,8 +85,8 @@ impl Database {
             return Ok(Vec::new());
         }
         let mut statement = self.conn.prepare(
-            r#"SELECT external_id, sequence, from_provider, from_model, from_variant,
-                      to_provider, to_model, to_variant, from_label, to_label,
+            r#"SELECT external_id, sequence, after_user_sequence, from_provider, from_model,
+                      from_variant, to_provider, to_model, to_variant, from_label, to_label,
                       updated_sources_json, injected_prompt, created_at_ms
                FROM agent_model_switch
                WHERE session_id = ?1
@@ -168,6 +175,7 @@ impl Database {
         Ok(Some(ModelSwitchRecord {
             id,
             sequence,
+            after_user_sequence: None,
             from_provider,
             from_model,
             from_variant,
@@ -215,18 +223,29 @@ impl Database {
         if revision != expected_revision {
             return Err(DbError::RewindTargetChanged);
         }
-        let switch: Option<SwitchOrigin> = transaction
+        let switch: Option<(Option<i64>, SwitchOrigin)> = transaction
             .query_row(
-                r#"SELECT sequence, from_provider, from_model, from_variant
+                r#"SELECT after_user_sequence, sequence, from_provider, from_model, from_variant
                    FROM agent_model_switch
                    WHERE external_id = ?1 AND session_id = ?2"#,
                 params![switch_id, session_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
+                    ))
+                },
             )
             .optional()?;
-        let Some((sequence, from_provider, from_model, from_variant)) = switch else {
+        let Some((after_user_sequence, (sequence, from_provider, from_model, from_variant))) =
+            switch
+        else {
             return Err(DbError::RewindTargetChanged);
         };
+        // 带用户锚点的新模型更新从属于该用户轮，禁止走独立模型切换撤销（design §5.4.1）。
+        if after_user_sequence.is_some() {
+            return Err(DbError::RewindTargetChanged);
+        }
         // 只能撤销最新一条：更晚的切换存在时目标已过期。
         let later: Option<String> = transaction
             .query_row(
@@ -279,27 +298,193 @@ impl Database {
 }
 
 fn read_model_switch(row: &Row<'_>) -> rusqlite::Result<ModelSwitchRecord> {
-    let sources_json: String = row.get(10)?;
+    let sources_json: String = row.get(11)?;
     let updated_sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
     Ok(ModelSwitchRecord {
         id: row.get(0)?,
         sequence: row.get(1)?,
-        from_provider: row.get(2)?,
-        from_model: row.get(3)?,
-        from_variant: row.get(4)?,
-        to_provider: row.get(5)?,
-        to_model: row.get(6)?,
-        to_variant: row.get(7)?,
-        from_label: row.get(8)?,
-        to_label: row.get(9)?,
+        after_user_sequence: row.get(2)?,
+        from_provider: row.get(3)?,
+        from_model: row.get(4)?,
+        from_variant: row.get(5)?,
+        to_provider: row.get(6)?,
+        to_model: row.get(7)?,
+        to_variant: row.get(8)?,
+        from_label: row.get(9)?,
+        to_label: row.get(10)?,
         updated_sources,
-        injected_prompt: row.get(11)?,
-        created_at_ms: row.get(12)?,
+        injected_prompt: row.get(12)?,
+        created_at_ms: row.get(13)?,
     })
 }
 
 #[cfg(test)]
 mod tests;
+
+/// 查询会话中最近一次独立用户提示词轮所绑定的助手模型基线（design §5.3 / §5.3.2）：
+/// 1. 优先查 `is_prompt_turn = 1` 的最新 user 消息与同 `turn_index` assistant 配对的模型快照；
+/// 2. 若尚无新格式 `1` 行，仅兼容旧库 `is_prompt_turn IS NULL`（显式 `0` 永远排除）：
+///    结合最近旧独立切换（`after_user_sequence IS NULL`）与最新旧普通 user/assistant 对，
+///    避免升级后重复注入已记录过的旧切换；
+/// 3. 均不存在时返回 `None`（首条真人提示词仅建立基线）。
+pub(super) fn last_prompt_model_in_session(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+) -> Result<Option<ModelSnapshot>> {
+    let explicit: Option<(String, String, Option<String>)> = conn
+        .query_row(
+            r#"SELECT a.model_provider, a.model_id, a.variant
+               FROM agent_message u
+               JOIN agent_message a
+                 ON a.session_id = u.session_id
+                AND a.turn_index = u.turn_index
+                AND a.role = 'assistant'
+               WHERE u.session_id = ?1
+                 AND u.role = 'user'
+                 AND u.kind = 'chat'
+                 AND u.is_prompt_turn = 1
+                 AND a.model_provider IS NOT NULL
+                 AND a.model_id IS NOT NULL
+               ORDER BY u.sequence DESC, u.id DESC
+               LIMIT 1"#,
+            params![session_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    if let Some((provider, model, variant)) = explicit {
+        return Ok(Some(ModelSnapshot {
+            provider,
+            model,
+            variant,
+        }));
+    }
+
+    // 兼容旧库 `NULL` 行（显式 `0` 绝不视为真人轮）。
+    let legacy_turn: Option<(i64, String, String, Option<String>)> = conn
+        .query_row(
+            r#"SELECT u.sequence, a.model_provider, a.model_id, a.variant
+               FROM agent_message u
+               JOIN agent_message a
+                 ON a.session_id = u.session_id
+                AND a.turn_index = u.turn_index
+                AND a.role = 'assistant'
+               WHERE u.session_id = ?1
+                 AND u.role = 'user'
+                 AND u.kind = 'chat'
+                 AND u.is_prompt_turn IS NULL
+                 AND (u.stop_reason IS NULL OR u.stop_reason != 'steer')
+                 AND u.subagent_report_json IS NULL
+                 AND a.model_provider IS NOT NULL
+                 AND a.model_id IS NOT NULL
+               ORDER BY u.sequence DESC, u.id DESC
+               LIMIT 1"#,
+            params![session_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+
+    let legacy_switch: Option<(i64, String, String, Option<String>)> = conn
+        .query_row(
+            r#"SELECT sequence, to_provider, to_model, to_variant
+               FROM agent_model_switch
+               WHERE session_id = ?1
+                 AND after_user_sequence IS NULL
+               ORDER BY sequence DESC, id DESC
+               LIMIT 1"#,
+            params![session_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+
+    match (legacy_turn, legacy_switch) {
+        (Some((u_seq, up, um, uv)), Some((s_seq, sp, sm, sv))) => {
+            if s_seq >= u_seq {
+                Ok(Some(ModelSnapshot {
+                    provider: sp,
+                    model: sm,
+                    variant: sv,
+                }))
+            } else {
+                Ok(Some(ModelSnapshot {
+                    provider: up,
+                    model: um,
+                    variant: uv,
+                }))
+            }
+        }
+        (None, Some((_, sp, sm, sv))) => Ok(Some(ModelSnapshot {
+            provider: sp,
+            model: sm,
+            variant: sv,
+        })),
+        (Some((_, up, um, uv)), None) => Ok(Some(ModelSnapshot {
+            provider: up,
+            model: um,
+            variant: uv,
+        })),
+        (None, None) => Ok(None),
+    }
+}
+
+/// 在开轮事务内原子写入一条锚定到 `after_user_sequence` 的模型/思考等级更新记录（design §5.3）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn insert_anchored_model_switch_in_tx(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    sequence: i64,
+    after_user_sequence: i64,
+    from: &ModelSnapshot,
+    to: &ModelSnapshot,
+    from_label: Option<String>,
+    to_label: String,
+    updated_sources: Vec<String>,
+    injected_prompt: String,
+    created_at_ms: i64,
+) -> Result<ModelSwitchRecord> {
+    let id = new_external_id("msw");
+    let sources_json = serde_json::to_string(&updated_sources)
+        .map_err(|err| DbError::Io(std::io::Error::other(err.to_string())))?;
+    conn.execute(
+        r#"INSERT INTO agent_model_switch
+               (external_id, session_id, sequence, after_user_sequence, from_provider, from_model,
+                from_variant, to_provider, to_model, to_variant, from_label, to_label,
+                updated_sources_json, injected_prompt, created_at_ms)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"#,
+        params![
+            id,
+            session_id,
+            sequence,
+            after_user_sequence,
+            from.provider,
+            from.model,
+            from.variant,
+            to.provider,
+            to.model,
+            to.variant,
+            from_label,
+            to_label,
+            sources_json,
+            injected_prompt,
+            created_at_ms,
+        ],
+    )?;
+    Ok(ModelSwitchRecord {
+        id,
+        sequence,
+        after_user_sequence: Some(after_user_sequence),
+        from_provider: Some(from.provider.clone()),
+        from_model: Some(from.model.clone()),
+        from_variant: from.variant.clone(),
+        to_provider: to.provider.clone(),
+        to_model: to.model.clone(),
+        to_variant: to.variant.clone(),
+        from_label,
+        to_label,
+        updated_sources,
+        injected_prompt,
+        created_at_ms,
+    })
+}
 
 /// 分叉会话时复制边界之前的模型切换记录。
 pub(super) fn copy_model_switches_for_fork(
@@ -310,11 +495,13 @@ pub(super) fn copy_model_switches_for_fork(
     boundary: i64,
 ) -> Result<()> {
     let mut statement = conn.prepare(
-        r#"SELECT sequence, from_provider, from_model, from_variant, to_provider, to_model,
-                  to_variant, from_label, to_label, updated_sources_json, injected_prompt,
-                  created_at_ms
+        r#"SELECT sequence, after_user_sequence, from_provider, from_model, from_variant,
+                  to_provider, to_model, to_variant, from_label, to_label,
+                  updated_sources_json, injected_prompt, created_at_ms
            FROM agent_model_switch
-           WHERE session_id = ?1 AND sequence >= ?2 AND sequence < ?3
+           WHERE session_id = ?1
+             AND COALESCE(after_user_sequence, sequence) >= ?2
+             AND COALESCE(after_user_sequence, sequence) < ?3
            ORDER BY sequence"#,
     )?;
     #[allow(clippy::type_complexity)]
@@ -322,22 +509,24 @@ pub(super) fn copy_model_switches_for_fork(
         .query_map(params![source_session, start_seq, boundary], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
-                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<i64>>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, Option<String>>(3)?,
-                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(4)?,
                 row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
+                row.get::<_, String>(6)?,
                 row.get::<_, Option<String>>(7)?,
-                row.get::<_, String>(8)?,
+                row.get::<_, Option<String>>(8)?,
                 row.get::<_, String>(9)?,
                 row.get::<_, String>(10)?,
-                row.get::<_, i64>(11)?,
+                row.get::<_, String>(11)?,
+                row.get::<_, i64>(12)?,
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for (
         sequence,
+        after_user_sequence,
         from_provider,
         from_model,
         from_variant,
@@ -353,14 +542,15 @@ pub(super) fn copy_model_switches_for_fork(
     {
         conn.execute(
             r#"INSERT INTO agent_model_switch
-                   (external_id, session_id, sequence, from_provider, from_model, from_variant,
-                    to_provider, to_model, to_variant, from_label, to_label,
-                    updated_sources_json, injected_prompt, created_at_ms)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"#,
+                   (external_id, session_id, sequence, after_user_sequence, from_provider,
+                    from_model, from_variant, to_provider, to_model, to_variant, from_label,
+                    to_label, updated_sources_json, injected_prompt, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"#,
             params![
                 new_external_id("msw"),
                 new_session_id,
                 sequence,
+                after_user_sequence,
                 from_provider,
                 from_model,
                 from_variant,

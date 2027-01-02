@@ -165,6 +165,15 @@ pub enum RequestBuildOutcome {
     },
 }
 
+/// 写前自动切目录确认随父工具模型反馈送达后的结构化展示关联（持久化到父工具 `result_json`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoCwdUpdate {
+    /// 对应合成 `auto-cd:<parent_call_id>` 工具调用 ID。
+    pub synthetic_call_id: String,
+    /// 确认保留在父工具最终 `model_output` 中的目录变更说明片段。
+    pub text: String,
+}
+
 /// loop 发往事件层的持久化请求；每个请求都带一个 ack 通道。
 ///
 /// 事件层实现 [`AgentHost::send`] 只需把请求转投唯一事件循环；[`AgentHost`] 的
@@ -186,6 +195,8 @@ pub enum AgentHostRequest {
         outcome: ToolOutcome,
         /// 同轮模型可见文本（已截断）；与历史回放共用同一份字节。
         model_output: Option<String>,
+        /// 父写工具最终 `model_output` 实际保留的自动切目录说明（供 `auto-cd:` 卡片二阶段补齐 Prompt）。
+        auto_cwd_update: Option<AutoCwdUpdate>,
         reply: oneshot::Sender<Result<(), HostError>>,
     },
     /// 把沙箱提权申请交给 UI；回执丢失（窗格关闭）等价于取消。
@@ -306,12 +317,27 @@ pub trait AgentHost: Send {
     where
         Self: Sized,
     {
+        self.finish_tool_with_auto_cwd(ticket, outcome, model_output, None)
+    }
+
+    /// 结果落库并可选附带父写工具确认保留的自动切目录反馈片段（design §4.3）。
+    fn finish_tool_with_auto_cwd(
+        &mut self,
+        ticket: ToolCallTicket,
+        outcome: ToolOutcome,
+        model_output: Option<String>,
+        auto_cwd_update: Option<AutoCwdUpdate>,
+    ) -> impl Future<Output = Result<(), HostError>> + Send
+    where
+        Self: Sized,
+    {
         async move {
             let (reply, receiver) = oneshot::channel();
             self.send(AgentHostRequest::FinishTool {
                 ticket,
                 outcome,
                 model_output,
+                auto_cwd_update,
                 reply,
             });
             recv_or_cancel(receiver).await

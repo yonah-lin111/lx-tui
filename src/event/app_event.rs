@@ -253,6 +253,14 @@ pub enum AppEvent {
         switched: Vec<crate::app::state::MoveCandidate>,
         workspaces: Vec<crate::app::state::MoveCandidate>,
     },
+    /// `/cd` 面板后台工作树与嵌套仓库探测完成回投。
+    CdWorktreesDiscovered {
+        pane: PaneId,
+        session_id: Option<String>,
+        startup_cwd: PathBuf,
+        generation: u64,
+        outcome: crate::app::state::lx::slash::CdDiscoveryOutcome,
+    },
     /// `/move` 目标目录存在性与 git 归属准备完成（进入信任判定或直接提交）。
     MoveSessionPrepared {
         pane: PaneId,

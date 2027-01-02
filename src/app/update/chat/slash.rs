@@ -567,11 +567,14 @@ pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool 
     if super::session::block_if_session_loading(state, pane, true) {
         return true;
     }
+    if super::slash_cd::block_empty_cd_execution(state, pane) {
+        return true;
+    }
     if busy {
         show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_CD_BUSY);
         return true;
     }
-    let startup_cwd = state.workspace_cwd_for_pane(pane);
+    let startup_cwd = state.cd_project_cwd_for_pane(pane);
     let target_path = if raw_path.is_empty() {
         if has_switched_cwd {
             let Some(startup) = startup_cwd.as_ref() else {
@@ -674,6 +677,9 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
                 )
             )
         {
+            if matches!(target.lx.slash, Some(crate::app::state::SlashPanel::Cd(_))) {
+                target.lx.cwd_switch.bump_cd_panel_generation();
+            }
             target.lx.slash = None;
         }
         return;

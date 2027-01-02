@@ -231,6 +231,7 @@ fn verify_v1_db_multi_turn_failure_crash_and_transport_wire_roundtrip() {
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
 
     let items = &assembly.request.items;
@@ -515,6 +516,7 @@ fn verify_v2_db_compact_pipeline_with_failed_interrupted_and_next_turn_assemble(
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
     let joined: String = next
         .request
@@ -858,6 +860,7 @@ fn verify_v4_db_subagent_failed_turn_and_xml_escaped_marker_roundtrip() {
         skill_blocks: &[],
         runtime_summary: None,
         supports_image_input: true,
+        current_user_sequence: None,
     });
     let marker = format_turn_failed_marker(Some("rate_limit <429> & \"retry\"\nnow"));
     assert!(marker.contains("reason=\"rate_limit &lt;429&gt; &amp; &quot;retry&quot; now\""));

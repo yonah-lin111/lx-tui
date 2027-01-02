@@ -386,9 +386,17 @@ impl ExecRunner<'_> {
                 ticket,
                 outcome,
                 model_output,
+                auto_cwd_update,
                 reply,
             } => {
-                self.finish_tool(ticket, outcome, model_output, reply, processor);
+                self.finish_tool(
+                    ticket,
+                    outcome,
+                    model_output,
+                    auto_cwd_update.as_ref(),
+                    reply,
+                    processor,
+                );
                 None
             }
             AgentHostRequest::ApproveSandbox { reply, .. } => {
@@ -539,10 +547,16 @@ impl ExecRunner<'_> {
         ticket: crate::db::chat::ToolCallTicket,
         outcome: ToolOutcome,
         model_output: Option<String>,
+        auto_cwd_update: Option<&crate::chat::agent_loop::AutoCwdUpdate>,
         reply: oneshot::Sender<Result<(), HostError>>,
         processor: &mut dyn ExecEventProcessor,
     ) {
-        let result = db_result_of(&outcome, model_output);
+        let result = crate::event::chat::db_result_of_with_context(
+            &ticket.call_id,
+            &outcome,
+            model_output,
+            auto_cwd_update,
+        );
         match self.db.finish_tool_call(&self.workspace, &ticket, &result) {
             Ok(()) => {
                 let duration_ms = crate::db::now_ms()

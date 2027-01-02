@@ -78,6 +78,31 @@ fn collapsed_shows_single_header_line_without_tree_and_expands_on_click() {
         Some((0, expanded.rows())),
         "展开态整卡任意行均可点击收起"
     );
+    let mut grid = crate::ui::main_content::lx::history::Grid::new(ratatui::layout::Rect::new(
+        0,
+        0,
+        80,
+        expanded.rows() as u16,
+    ));
+    let mut row = 0;
+    expanded.draw(
+        &mut grid,
+        ratatui::layout::Rect::new(0, 0, 80, expanded.rows() as u16),
+        0,
+        &mut row,
+    );
+    let rendered: String = (0..expanded.rows() as u16)
+        .map(|y| (0..80u16).map(|x| grid.cell(x, y).ch).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("round=1 format=grill_me status=cancelled"),
+        "展开态保留实际条目:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("<previews>") && !rendered.contains("</previews>"),
+        "展开态不得显示 XML 标签:\n{rendered}"
+    );
 }
 
 #[test]

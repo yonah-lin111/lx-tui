@@ -371,6 +371,22 @@ pub(crate) fn handle_app_event(
         } => {
             update::apply_move_candidates(state, pane, switched, workspaces);
         }
+        AppEvent::CdWorktreesDiscovered {
+            pane,
+            session_id,
+            startup_cwd,
+            generation,
+            outcome,
+        } => {
+            update::apply_cd_discovery_result(
+                state,
+                pane,
+                session_id.as_deref(),
+                &startup_cwd,
+                generation,
+                outcome,
+            );
+        }
         AppEvent::MoveSessionPrepared {
             pane,
             session_id,

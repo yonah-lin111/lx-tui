@@ -292,6 +292,11 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
     for sw in source.switches {
         hash.write_str(&sw.id);
         hash.write_i64(sw.sequence);
+        hash.write_u8(u8::from(sw.after_user_sequence.is_some()));
+        hash.write_i64(sw.after_user_sequence.unwrap_or(-1));
+        hash.write_str(sw.from_provider.as_deref().unwrap_or(""));
+        hash.write_str(sw.from_model.as_deref().unwrap_or(""));
+        hash.write_str(sw.from_variant.as_deref().unwrap_or(""));
         hash.write_str(sw.from_label.as_deref().unwrap_or(""));
         hash.write_str(&sw.to_provider);
         hash.write_str(&sw.to_model);
@@ -469,6 +474,14 @@ fn step_signature(
         AssistantStepView::Tool { call, .. } => {
             hash.write_u8(1);
             tool_signature(hash, source, message, call);
+            if super::super::tool::cwd::is_context_update_card(call) {
+                hash.write_u8(1);
+                let prompt = super::super::tool::cwd::resolve_context_update_prompt(message, call);
+                hash.write_str(prompt.as_deref().unwrap_or(""));
+                hash.write_u8(u8::from(
+                    source.chat.detail_is_expanded(&message.id, &call.call_id),
+                ));
+            }
             if super::super::tool_summary::is_collapsible_tool(call)
                 && !message.has_anomalous_tool_hooks(&call.call_id)
             {

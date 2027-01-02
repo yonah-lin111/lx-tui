@@ -20,13 +20,23 @@ pub(super) fn latest_recap(
 }
 
 /// 选中最新模型切换条目（只回滚模型，不碰消息与文件）。
+/// 提取最近一条可独立撤销的旧式无锚点模型切换记录（锚定记录随宿主轮整轮撤销，不参与独立撤销）。
+pub(super) fn latest_legacy_model_switch(
+    switches: &[crate::app::state::ModelSwitchNoticeView],
+) -> Option<&crate::app::state::ModelSwitchNoticeView> {
+    switches
+        .iter()
+        .rev()
+        .find(|switch| switch.after_user_sequence.is_none())
+}
+
 pub(super) fn select_model_switch(
     state: &mut AppState,
     pane: PaneId,
     session_id: &str,
 ) -> Option<()> {
     let target = state.pane_anywhere(pane)?;
-    let switch = target.lx.model_switch.switches.last()?;
+    let switch = latest_legacy_model_switch(&target.lx.model_switch.switches)?;
     let switch_id = switch.id.clone();
     let revision = target.lx.chat.revision;
     let input_at_open = target.lx.input.clone();

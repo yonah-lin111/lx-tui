@@ -503,3 +503,382 @@ fn v21_upgrade_creates_agent_model_switch_table_and_cascades() {
         .expect("count switches");
     assert_eq!(remaining, 0, "删除会话必须级联删除切换记录");
 }
+
+#[test]
+fn begin_turn_with_context_writes_anchored_net_change_and_ignores_synthetic_baseline() {
+    let (database, workspace) = open_test_db("anchored-tx");
+    let model_a_low = ModelSnapshot {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        variant: Some("low".into()),
+    };
+    let model_b_high = ModelSnapshot {
+        provider: "9router".into(),
+        model: "deepseek-v4.1-flash".into(),
+        variant: Some("high".into()),
+    };
+    let model_b_max = ModelSnapshot {
+        provider: "9router".into(),
+        model: "deepseek-v4.1-flash".into(),
+        variant: Some("max".into()),
+    };
+    let mut names = std::collections::HashMap::new();
+    names.insert(
+        ("anthropic".into(), "claude-sonnet-4".into()),
+        "Claude Sonnet 4".into(),
+    );
+    names.insert(
+        ("9router".into(), "deepseek-v4.1-flash".into()),
+        "DeepSeek V4.1 Flash".into(),
+    );
+
+    // 1. 首条真人提示词：仅建立基线 A/low，不生成切换记录（M01）。
+    let id_a = identity(&model_a_low, "Claude Sonnet 4");
+    let t1 = database
+        .begin_turn_with_context(
+            &workspace,
+            None,
+            "first question",
+            &[],
+            &model_a_low,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: Some(Path::new("/repo/linked")),
+                to_identity: Some(&id_a),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 1");
+    assert!(t1.model_switch.is_none());
+    assert_eq!(t1.user_sequence, 0);
+    assert_eq!(t1.assistant_sequence, 1);
+    assert_eq!(
+        database
+            .session_cd_project_cwd(&workspace, &t1.session_id)
+            .expect("cd_project_cwd"),
+        Some(std::path::PathBuf::from("/repo/linked"))
+    );
+
+    // 2. 合成后台轮使用 B/high（is_prompt_turn = false）：不生成卡，也不消费基线 A/low（M07）。
+    let id_b_high = identity(&model_b_high, "DeepSeek V4.1 Flash");
+    let t_synth = database
+        .begin_turn_with_context(
+            &workspace,
+            Some(&t1.session_id),
+            "background report",
+            &[],
+            &model_b_high,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: false,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b_high),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("synthetic turn");
+    assert!(t_synth.model_switch.is_none());
+
+    // 3. 下一条真人提示词使用 B/high：基线仍是 A/low，原子写入 N+2 且 after_user_sequence = N（M03/M07）。
+    let t2 = database
+        .begin_turn_with_context(
+            &workspace,
+            Some(&t1.session_id),
+            "second question",
+            &[],
+            &model_b_high,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b_high),
+                instruction_sources: &["AGENTS.md".into()],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 2");
+    let sw = t2.model_switch.as_ref().expect("anchored switch created");
+    assert_eq!(sw.after_user_sequence, Some(t2.user_sequence));
+    assert_eq!(sw.sequence, t2.user_sequence + 2);
+    assert_eq!(sw.from_provider.as_deref(), Some("anthropic"));
+    assert_eq!(sw.from_model.as_deref(), Some("claude-sonnet-4"));
+    assert_eq!(sw.from_variant.as_deref(), Some("low"));
+    assert_eq!(sw.to_provider, "9router");
+    assert_eq!(sw.to_model, "deepseek-v4.1-flash");
+    assert_eq!(sw.to_variant.as_deref(), Some("high"));
+    assert!(sw.injected_prompt.contains("Claude Sonnet 4 (low)"));
+    assert!(sw.injected_prompt.contains("DeepSeek V4.1 Flash (high)"));
+    assert!(
+        sw.injected_prompt
+            .contains("Active instruction files: AGENTS.md")
+    );
+
+    // 4. 仅变更思考等级（B/high -> B/max）：使用 Reasoning effort changed 文案（M04）。
+    let id_b_max = identity(&model_b_max, "DeepSeek V4.1 Flash");
+    let t3 = database
+        .begin_turn_with_context(
+            &workspace,
+            Some(&t1.session_id),
+            "third question",
+            &[],
+            &model_b_max,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b_max),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 3");
+    assert_eq!(
+        t3.user_sequence,
+        sw.sequence + 1,
+        "后续物理序号紧跟 N+2 之后的 N+3"
+    );
+    let sw2 = t3.model_switch.as_ref().expect("variant-only switch");
+    assert_eq!(sw2.after_user_sequence, Some(t3.user_sequence));
+    assert!(
+        sw2.injected_prompt
+            .contains("Reasoning effort changed from high to max."),
+        "仅思考等级变化不应误称模型切换: {}",
+        sw2.injected_prompt
+    );
+
+    // 5. 同配置再发一条真人提示词：无新切换记录（M04）。
+    let t4 = database
+        .begin_turn_with_context(
+            &workspace,
+            Some(&t1.session_id),
+            "fourth question",
+            &[],
+            &model_b_max,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b_max),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 4");
+    assert!(t4.model_switch.is_none());
+}
+
+#[test]
+fn fork_preserves_is_prompt_turn_for_synthetic_turns() {
+    let (db, workspace) = open_test_db("fork-preserves-is-prompt-turn");
+    let model_a = ModelSnapshot {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        variant: Some("low".into()),
+    };
+    let model_b = ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: Some("high".into()),
+    };
+    let mut names = std::collections::HashMap::new();
+    names.insert(
+        ("anthropic".into(), "claude-sonnet-4".into()),
+        "Claude Sonnet 4".into(),
+    );
+    names.insert(("openai".into(), "gpt-5".into()), "GPT-5".into());
+
+    let id_a = identity(&model_a, "Claude Sonnet 4");
+    let id_b = identity(&model_b, "GPT-5");
+
+    // 1. 首条真人提示词建立基线 A/low。
+    let t1 = db
+        .begin_turn_with_context(
+            &workspace,
+            None,
+            "first real prompt",
+            &[],
+            &model_a,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: Some(Path::new("/repo")),
+                to_identity: Some(&id_a),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 1");
+    db.finish(
+        &workspace,
+        &t1.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("end_turn".into()),
+        },
+        crate::db::chat::Usage::default(),
+    )
+    .expect("finish t1");
+
+    // 2. 合成非真人轮（is_prompt_turn = false，无 subagent_report_json）使用 B/high。
+    let t_synth = db
+        .begin_turn_with_context(
+            &workspace,
+            Some(&t1.session_id),
+            "synthetic follow-up",
+            &[],
+            &model_b,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: false,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("synthetic turn");
+    assert!(t_synth.model_switch.is_none());
+    db.finish(
+        &workspace,
+        &t_synth.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("end_turn".into()),
+        },
+        crate::db::chat::Usage::default(),
+    )
+    .expect("finish t_synth");
+
+    // 3. 分叉整个会话：若 fork 丢失 is_prompt_turn，合成轮在旧库兜底查询中会被误当作基线 B/high。
+    let forked = db
+        .fork_chat_session(&workspace, &t1.session_id, None)
+        .expect("fork session");
+
+    // 4. 在分叉会话以 B/high 发送真人提示词：基线仍必须是 A/low，必须生成 A/low -> B/high 切换卡。
+    let t_after_fork = db
+        .begin_turn_with_context(
+            &workspace,
+            Some(&forked.session_id),
+            "prompt after fork",
+            &[],
+            &model_b,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn after fork");
+    let sw = t_after_fork
+        .model_switch
+        .as_ref()
+        .expect("forked session must preserve is_prompt_turn=0 and emit A->B switch");
+    assert_eq!(sw.from_provider.as_deref(), Some("anthropic"));
+    assert_eq!(sw.from_model.as_deref(), Some("claude-sonnet-4"));
+    assert_eq!(sw.to_provider, "openai");
+    assert_eq!(sw.to_model, "gpt-5");
+}
+
+#[test]
+fn take_back_unanswered_turn_deletes_own_anchored_model_switch() {
+    let (db, workspace) = open_test_db("take-back-anchored-model-switch");
+    let model_a = ModelSnapshot {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        variant: Some("low".into()),
+    };
+    let model_b = ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: Some("high".into()),
+    };
+    let mut names = std::collections::HashMap::new();
+    names.insert(
+        ("anthropic".into(), "claude-sonnet-4".into()),
+        "Claude Sonnet 4".into(),
+    );
+    names.insert(("openai".into(), "gpt-5".into()), "GPT-5".into());
+    let id_a = identity(&model_a, "Claude Sonnet 4");
+    let id_b = identity(&model_b, "GPT-5");
+
+    let t1 = db
+        .begin_turn_with_context(
+            &workspace,
+            None,
+            "turn 1",
+            &[],
+            &model_a,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: Some(Path::new("/repo")),
+                to_identity: Some(&id_a),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 1");
+    db.finish(
+        &workspace,
+        &t1.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("end_turn".into()),
+        },
+        crate::db::chat::Usage::default(),
+    )
+    .expect("finish t1");
+
+    // 第 2 轮切换为 B/high（在开轮事务中写入锚定在 t2.user_sequence 的 model_switch），尚未作答即中断。
+    let t2 = db
+        .begin_turn_with_context(
+            &workspace,
+            Some(&t1.session_id),
+            "interrupted draft",
+            &[],
+            &model_b,
+            "native",
+            &crate::db::chat::BeginTurnContext {
+                is_prompt_turn: true,
+                cd_project_cwd: None,
+                to_identity: Some(&id_b),
+                instruction_sources: &[],
+                model_display_names: &names,
+            },
+        )
+        .expect("turn 2");
+    assert!(t2.model_switch.is_some());
+    db.finish(
+        &workspace,
+        &t2.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Interrupted,
+        crate::db::chat::Usage::default(),
+    )
+    .expect("cancel t2");
+
+    let taken = db
+        .take_back_unanswered_turn(
+            &workspace,
+            &crate::db::chat::TakeBackUnansweredTurn {
+                session_id: t1.session_id.clone(),
+                user_message_id: t2.user_message_id.clone(),
+                assistant_message_id: t2.assistant_message_id.clone(),
+                expected_revision: t2.revision,
+            },
+        )
+        .expect("unanswered turn with own anchored model switch must be take-backable");
+    assert_eq!(taken.user_text, "interrupted draft");
+    assert!(
+        db.model_switches(&workspace, &t1.session_id)
+            .expect("switches after take-back")
+            .is_empty(),
+        "取回未答末轮必须原子删除其从属的锚定 model_switch"
+    );
+}

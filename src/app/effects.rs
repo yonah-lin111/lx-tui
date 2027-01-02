@@ -182,6 +182,8 @@ pub enum Effect {
         draft: String,
         attachments: Vec<crate::db::chat::MessageAttachmentInput>,
         model: crate::db::chat::ModelSnapshot,
+        /// 是否为真实独立用户提示词（仅 `true` 时参与模型净变化基线判定与锚定更新生成）。
+        is_prompt_turn: bool,
     },
     /// 启动网络流：按冻结模型快照与装配上下文执行，结果按 key 回投。
     StartChatStream {
@@ -347,6 +349,14 @@ pub enum Effect {
         raw_path: String,
         /// 发起时的输入框修订号：只有回投时仍匹配才允许清空草稿。
         draft_revision: u64,
+    },
+    /// 打开 `/cd` 面板时在后台探测同仓可用工作树与嵌套独立仓库（一次打开仅查询一次）。
+    DiscoverCdWorktrees {
+        pane: crate::tiling::PaneId,
+        session_id: Option<String>,
+        startup_cwd: PathBuf,
+        history_paths: Vec<PathBuf>,
+        generation: u64,
     },
     /// 提交一次沙箱审批裁决；事件层据此唤醒 agent loop。
     AnswerApproval {

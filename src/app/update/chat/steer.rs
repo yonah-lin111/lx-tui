@@ -361,6 +361,7 @@ pub fn promote_after_finish(state: &mut AppState, pane: PaneId) -> bool {
             draft: batch.text,
             attachments: batch.attachments,
             model,
+            is_prompt_turn: true,
         });
     // 提升后的轮次实际使用该模型：记入 recentModels（不改 defaultModel）。
     super::remember_workspace_model(state, pane, &used_selection);

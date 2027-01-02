@@ -185,6 +185,7 @@ pub use slash::{
     toggle_model_picker_favorite, toggle_model_picker_favorite_at,
 };
 pub(crate) use slash::{apply_slash_tab, refresh_slash_panel};
+pub use slash_cd::apply_cd_discovery_result;
 pub use slash_move::{
     apply_move_candidates, apply_session_moved, begin_move_session_trust_prompt, open_move_panel,
     open_workspace_in_background, select_move_tab, switch_move_tab,
@@ -250,6 +251,16 @@ enum SendOrigin {
     Queued,
     DaemonPrebuilt,
     Synthetic,
+}
+
+impl SendOrigin {
+    /// 是否属于真实独立用户提示词提交（design §5.2）。
+    const fn is_user_prompt(self) -> bool {
+        matches!(
+            self,
+            Self::DirectComposer | Self::PlanCommand | Self::Queued | Self::DaemonPrebuilt
+        )
+    }
 }
 
 /// 尝试发送：校验 Native 入口、非空草稿、请求空闲与有效模型后冻结快照并入队效应。
@@ -570,6 +581,7 @@ fn try_send_internal(
                 model: frozen.model.clone(),
                 variant: frozen.variant.clone(),
             },
+            is_prompt_turn: origin.is_user_prompt(),
         });
     // 实际发送过的模型记入全局最近使用（只改 recentModels，不改 defaultModel）。
     remember_workspace_model(state, pane, &selection);
@@ -658,6 +670,24 @@ pub fn on_turn_committed(
     target.lx.chat.reset_loading_display();
     target.lx.chat.main_stopped = false;
     target.lx.chat.clear_retry();
+    // 本轮原子提交生成的锚定模型更新卡：在 StartChatStream 之前入列，保证首请求与 UI 同步可见。
+    if let Some(switch) = committed.model_switch.as_ref()
+        && !target
+            .lx
+            .model_switch
+            .switches
+            .iter()
+            .any(|existing| existing.id == switch.id)
+    {
+        target.lx.model_switch.switches.push(
+            crate::app::state::ModelSwitchNoticeView::from_record(switch),
+        );
+        target
+            .lx
+            .model_switch
+            .switches
+            .sort_by_key(|item| item.sequence);
+    }
     // 本轮模型展示名：发送时冻结的选择（设置页缺失时回退 provider/model）。
     let model_label = target
         .lx

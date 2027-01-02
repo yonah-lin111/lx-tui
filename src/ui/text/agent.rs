@@ -566,15 +566,14 @@ pub fn proc_state_label(state: ProcessStateView) -> &'static str {
     }
 }
 
-/// 退出状态标签：`Exited 0` / `exit 2`。
+/// 退出状态标签：`exit 0` / `exit 2` / `exited`（统一小写，对齐工具卡状态风格）。
 pub fn proc_exit_label(state: ProcessStateView) -> String {
     match state {
         ProcessStateView::Exited { code } => match code {
-            Some(0) => "Exited 0".to_string(),
             Some(code) => format!("exit {code}"),
-            None => "Exited".to_string(),
+            None => "exited".to_string(),
         },
-        other => proc_state_label(other).to_string(),
+        other => proc_state_label(other).to_ascii_lowercase(),
     }
 }
 

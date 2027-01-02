@@ -466,6 +466,7 @@ fn cross_provider_history_replays_normalized_fields_only() {
         hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
+        current_user_sequence: None,
         runtime_summary: None,
     });
     assert_eq!(

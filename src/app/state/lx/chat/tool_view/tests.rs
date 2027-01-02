@@ -313,6 +313,7 @@ fn change_directory_result_json_round_trip_matches_live_view() {
             to: "/ws/b".into(),
             changed: true,
             reason: Some("work on backend".into()),
+            context_update_text: None,
         }
     );
     assert!(!ToolDetailView::Cwd(view).preserves_on_empty_settle());
@@ -336,6 +337,7 @@ fn change_directory_result_json_round_trip_matches_live_view() {
             to: "/ws/b".into(),
             changed: false,
             reason: None,
+            context_update_text: None,
         }
     );
 }
@@ -374,6 +376,7 @@ fn change_directory_paths_are_not_relativized_to_dot_and_have_no_process_id() {
             to: "/ws/b".into(),
             changed: true,
             reason: None,
+            context_update_text: None,
         }))),
         model_output: None,
     };

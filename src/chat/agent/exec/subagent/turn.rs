@@ -447,6 +447,7 @@ impl ExecSubagentPool {
                 ticket,
                 outcome,
                 model_output,
+                auto_cwd_update: _,
                 reply,
             } => {
                 let result = db_result_of(&outcome, model_output);

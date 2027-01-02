@@ -137,6 +137,7 @@ fn hybrid_entry_enables_send_thinking_steer_btw_recap_and_rewind() {
             created_at_ms: 1_000,
             revision: 0,
             attachments: Vec::new(),
+            model_switch: None,
         },
     );
     state.pane_mut_anywhere(pane).unwrap().lx.input = "steer input".into();

@@ -44,8 +44,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// 当前 Schema 版本；v60 为 `agent_session` 新增 `plan_doc_review_started` 显式持久化本段 Plan 文档审批状态。
-pub const SCHEMA_VERSION: i64 = 60;
+/// 当前 Schema 版本；v61 增量新增 `agent_session.cd_project_cwd`、
+/// `agent_message.is_prompt_turn` 与 `agent_model_switch.after_user_sequence` 及其唯一锚点索引。
+pub const SCHEMA_VERSION: i64 = 61;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]

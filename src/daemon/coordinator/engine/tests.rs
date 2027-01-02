@@ -22,6 +22,8 @@ fn allocate_virtual_pane_isolates_distinct_workspaces_without_clobbering_cwd() {
         attachments: Vec::new(),
         subagent_report_json: None,
         superseded_build_review_title: None,
+        is_prompt_turn: Some(true),
+        cd_project_cwd: None,
     };
     let req_b = StartTurnRequest {
         prompt: "beta".into(),
@@ -35,6 +37,8 @@ fn allocate_virtual_pane_isolates_distinct_workspaces_without_clobbering_cwd() {
         attachments: Vec::new(),
         subagent_report_json: None,
         superseded_build_review_title: None,
+        is_prompt_turn: Some(true),
+        cd_project_cwd: None,
     };
 
     let pane_a =
@@ -82,6 +86,8 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
         attachments: Vec::new(),
         subagent_report_json: None,
         superseded_build_review_title: None,
+        is_prompt_turn: Some(true),
+        cd_project_cwd: None,
     };
     let pane =
         allocate_virtual_pane(&mut state, &mut session_panes, Some("s-bg"), &req).expect("pane");
@@ -175,6 +181,8 @@ fn cleanup_idle_virtual_panes_retains_session_with_pending_async_ask_until_resol
         attachments: Vec::new(),
         subagent_report_json: None,
         superseded_build_review_title: None,
+        is_prompt_turn: Some(true),
+        cd_project_cwd: None,
     };
     let pane =
         allocate_virtual_pane(&mut state, &mut session_panes, Some("s-async"), &req).expect("pane");

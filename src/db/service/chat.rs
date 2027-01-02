@@ -243,6 +243,17 @@ impl Persistence {
         db.set_session_cwd(workspace, session_id, cwd)
     }
 
+    /// 仅当 `agent_session.cd_project_cwd` 缺失时写入精确项目起点。
+    pub fn set_session_cd_project_cwd_if_missing(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        project_cwd: &Path,
+    ) -> crate::db::Result<()> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.set_session_cd_project_cwd_if_missing(workspace, session_id, project_cwd)
+    }
+
     /// 同事务更新会话生效工作目录，并在满足记录条件时追加目录切换时间线记录。
     pub fn record_cwd_switch(
         &self,
@@ -656,6 +667,7 @@ impl Persistence {
                 draft,
                 attachments,
                 model,
+                is_prompt_turn,
             } => {
                 // 未完成的撤销（尤其 recovery_required）必须先处理，否则新轮次会叠在
                 // 一半恢复的文件状态上。检查放在 begin_turn 之前，避免先加一条 user 消息。
@@ -692,14 +704,64 @@ impl Persistence {
                 } else {
                     None
                 };
+                let project_cwd = if session_id.is_none() {
+                    state.cd_project_cwd_for_pane(pane)
+                } else {
+                    None
+                };
+                // 事务外准备本轮一致的模型身份、可信指令来源与基线展示名映射（design §5.3.1）。
+                let to_selection = crate::config::ai::ModelSelection {
+                    provider: model.provider.clone(),
+                    model: model.model.clone(),
+                    variant: model.variant.clone(),
+                };
+                let to_identity = crate::chat::agent::ModelIdentity {
+                    display_name: state
+                        .models
+                        .model_display_name(&model.provider, &model.model),
+                    provider_id: model.provider.clone(),
+                    model_id: model.model.clone(),
+                    variant: model.variant.clone(),
+                    supports_image_input: state.models.supports_image_input_of(&to_selection),
+                };
+                let effective_cwd = state
+                    .session_cwd_for_pane(pane)
+                    .or_else(|| state.workspace_cwd_for_pane(pane))
+                    .unwrap_or_else(|| workspace.clone());
+                let project_root = super::prompt_key_for(state, &workspace);
+                let workspace_trusted = self.is_trusted(&effective_cwd)
+                    || self.is_trusted(&workspace)
+                    || self.is_trusted(&project_root);
+                let user_root = crate::config::user_data_root().ok();
+                let instruction_sources = crate::chat::agent::load_instructions(
+                    user_root.as_deref(),
+                    Some(&project_root),
+                    Some(&effective_cwd),
+                    workspace_trusted,
+                )
+                .source_labels();
+                let mut model_display_names = std::collections::HashMap::new();
+                for (provider_id, provider) in &state.models.settings.providers {
+                    for (model_id, m) in &provider.models {
+                        model_display_names
+                            .insert((provider_id.clone(), model_id.clone()), m.name.clone());
+                    }
+                }
                 let committed = self.with_db(|db| {
-                    db.begin_turn_with_attachments_and_mode(
+                    db.begin_turn_with_context(
                         &workspace,
                         session_id.as_deref(),
                         &draft,
                         &attachments,
                         &model,
                         entry_mode,
+                        &crate::db::chat::BeginTurnContext {
+                            is_prompt_turn,
+                            cd_project_cwd: project_cwd.as_deref(),
+                            to_identity: Some(&to_identity),
+                            instruction_sources: &instruction_sources,
+                            model_display_names: &model_display_names,
+                        },
                     )
                 });
                 match committed {
@@ -707,6 +769,12 @@ impl Persistence {
                         state
                             .run_stats
                             .record_touched_session(committed.session_id.clone());
+                        if session_id.is_none()
+                            && let Some(project) = project_cwd.as_deref()
+                            && let Some(target) = state.pane_mut_anywhere(pane)
+                        {
+                            target.lx.cwd_switch.cd_project_cwd = Some(project.to_path_buf());
+                        }
                         if session_id.is_none()
                             && let Some(cwd) = draft_cwd.as_deref()
                             && let Err(error) =

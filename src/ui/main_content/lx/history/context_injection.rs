@@ -243,10 +243,15 @@ pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) ->
                         style::chat_tool_param(),
                     )]);
                 }
-                lines.extend(super::tool::muted_markdown_lines(&section.body, content_w));
+                let cleaned = super::system_event::strip_protocol_xml_tags(&section.body);
+                if !cleaned.trim().is_empty() {
+                    lines.extend(super::tool::muted_markdown_lines(&cleaned, content_w));
+                }
                 Node::block(lines)
             })
             .collect()
+    } else if !sections.is_empty() {
+        vec![Node::text("", style::muted())]
     } else {
         Vec::new()
     };

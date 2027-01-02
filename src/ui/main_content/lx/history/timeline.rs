@@ -93,6 +93,22 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
     let mut cwd_idx = 0usize;
     let mut hook_idx = 0usize;
     let mut announced_events = std::collections::HashSet::new();
+    // 提前分离锚定模型更新（`after_user_sequence.is_some()`）：仅紧随宿主 user 消息渲染一次，
+    // 不参与常规 `min(sequence)` 外层游标与旧卡合并（design §5.4 / §5.4.1）。
+    let mut anchored_model_switches: std::collections::HashMap<i64, usize> =
+        std::collections::HashMap::new();
+    for (idx, sw) in source.switches.iter().enumerate() {
+        if let Some(anchor) = sw.after_user_sequence
+            && let Some(prev) = anchored_model_switches.insert(anchor, idx)
+        {
+            tracing::warn!(
+                anchor_user_sequence = anchor,
+                prev_index = prev,
+                new_index = idx,
+                "duplicate anchored model switch for same user sequence"
+            );
+        }
+    }
     while message < source.messages.len()
         || notice < source.notices.len()
         || standalone_inj < source.standalone_context_injections.len()
@@ -106,13 +122,15 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         while message < source.messages.len() && is_legacy_report_row(source.messages, message) {
             message += 1;
         }
-        // Tool 来源目录切换由工具调用卡片自己渲染，系统卡片仅消费 User（`/cd`）与 Move（`/move`）。
-        while cwd_idx < source.cwd_switches.len()
-            && !matches!(
-                source.cwd_switches[cwd_idx].source,
-                crate::db::chat::CwdSwitchSource::User | crate::db::chat::CwdSwitchSource::Move
-            )
-        {
+        // Tool 来源目录切换由工具调用卡片自己渲染；仅对齐 `@` 根的空提示 User 记录不渲染独立卡。
+        while cwd_idx < source.cwd_switches.len() {
+            let sw = &source.cwd_switches[cwd_idx];
+            let visible = sw.source == crate::db::chat::CwdSwitchSource::Move
+                || (sw.source == crate::db::chat::CwdSwitchSource::User
+                    && !sw.injected_prompt.trim().is_empty());
+            if visible {
+                break;
+            }
             cwd_idx += 1;
         }
         while hook_idx < hook_events.len()
@@ -146,6 +164,12 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             && source.checkpoints[checkpoint].trim_anchor.is_some()
         {
             checkpoint += 1;
+        }
+        // 锚定模型更新已由宿主 user 消息正下方接管，外层游标直接跳过。
+        while switch_idx < source.switches.len()
+            && source.switches[switch_idx].after_user_sequence.is_some()
+        {
+            switch_idx += 1;
         }
         let next_message = source.messages.get(message).map(|item| item.sequence);
         let next_notice = source.notices.get(notice).map(|item| item.sequence);
@@ -200,6 +224,15 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 }
             }
             out.push(TimelineEntry::Message(message));
+            if msg.role == "user"
+                && let Some(&sw_idx) = anchored_model_switches.get(&msg.sequence)
+            {
+                out.push(TimelineEntry::ModelSwitch {
+                    first: sw_idx,
+                    last: sw_idx,
+                    count: 1,
+                });
+            }
             message += 1;
             continue;
         }
@@ -261,6 +294,9 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             switch_idx += 1;
             let mut count = 1;
             while switch_idx < source.switches.len() {
+                if source.switches[switch_idx].after_user_sequence.is_some() {
+                    break;
+                }
                 let next = source.switches[switch_idx].sequence;
                 let blocked = [
                     next_message,
@@ -322,38 +358,40 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             });
             continue;
         }
-        // 连续同来源手动工作目录切换合并为一条 `xN`：仅合并索引紧邻且同来源的 `User` 或 `Move` 条目，
-        // 遇到跨来源（`/cd` vs `/move`）、`Tool` 切换或其它时间线条目立即停止，避免标题或区间混杂。
+        // 手动 `/cd`（`User`）逐条独立展示为 `Context update`，不合并相邻手动切换；
+        // `/move` 保持原有独立合并规则。
         if next_cwd == Some(smallest) {
             let first = cwd_idx;
             let first_source = source.cwd_switches[first].source;
             let mut last = cwd_idx;
             cwd_idx += 1;
             let mut count = 1;
-            while cwd_idx < source.cwd_switches.len() {
-                let item = &source.cwd_switches[cwd_idx];
-                if item.source != first_source || last + 1 != cwd_idx {
-                    break;
+            if first_source == crate::db::chat::CwdSwitchSource::Move {
+                while cwd_idx < source.cwd_switches.len() {
+                    let item = &source.cwd_switches[cwd_idx];
+                    if item.source != first_source || last + 1 != cwd_idx {
+                        break;
+                    }
+                    let next = item.sequence;
+                    let blocked = [
+                        next_message,
+                        next_notice,
+                        next_standalone_inj,
+                        next_checkpoint,
+                        next_switch,
+                        next_perm,
+                        next_hook,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|sequence| sequence <= next);
+                    if blocked {
+                        break;
+                    }
+                    last = cwd_idx;
+                    cwd_idx += 1;
+                    count += 1;
                 }
-                let next = item.sequence;
-                let blocked = [
-                    next_message,
-                    next_notice,
-                    next_standalone_inj,
-                    next_checkpoint,
-                    next_switch,
-                    next_perm,
-                    next_hook,
-                ]
-                .into_iter()
-                .flatten()
-                .any(|sequence| sequence <= next);
-                if blocked {
-                    break;
-                }
-                last = cwd_idx;
-                cwd_idx += 1;
-                count += 1;
             }
             out.push(TimelineEntry::CwdSwitch { first, last, count });
             continue;

@@ -34,7 +34,7 @@ use super::visible_row;
 
 mod ask;
 mod command;
-mod cwd;
+pub(super) mod cwd;
 mod external;
 mod file_diff;
 mod file_summary;

@@ -1107,6 +1107,14 @@ impl Builder<'_> {
                     },
                 },
                 AssistantStepView::Tool { call, .. } => {
+                    if tool::cwd::is_context_update_card(call) {
+                        let expanded = history.chat.detail_is_expanded(&message.id, &call.call_id);
+                        let card =
+                            tool::cwd::build_context_update_card(message, call, width, expanded);
+                        return BlockPaint::SystemEvent {
+                            card: Arc::new(card),
+                        };
+                    }
                     let folds = folds_of(history, &message.id, call);
                     let tool_hooks = message.visible_tool_hooks(&call.call_id);
                     let hooks_expanded = history

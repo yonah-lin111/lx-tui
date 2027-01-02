@@ -20,27 +20,10 @@ pub(crate) fn format_selection_label(
     }
 }
 
-/// 立即把 `normalized` 提交到窗格状态、时间线卡片与持久化队列。
-fn commit_model_switch_now(
-    state: &mut AppState,
-    pane: PaneId,
-    models: &ModelsSnapshot,
-    normalized: &ModelSelection,
-    from_override: Option<Option<ModelSelection>>,
-) {
+/// 立即把 `normalized` 提交到窗格状态与持久化队列（D6/D7：不立即生成模型更新卡）。
+fn commit_model_switch_now(state: &mut AppState, pane: PaneId, normalized: &ModelSelection) {
     let workspace = state.chat_session_key_for_pane(pane);
-    let pane_cwd = state.workspace_cwd_for_pane(pane);
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        let previous = from_override.unwrap_or_else(|| {
-            target.lx.chat.effective_selection(models).or_else(|| {
-                target
-                    .lx
-                    .chat
-                    .selection
-                    .as_ref()
-                    .map(|sel| models.normalize_selection(sel.clone()))
-            })
-        });
         target.lx.slash = None;
         target
             .lx
@@ -55,72 +38,8 @@ fn commit_model_switch_now(
                 model: normalized.model.clone(),
                 variant: normalized.variant.clone(),
             };
-            let has_messages = !target.lx.chat.messages.is_empty();
-            let changed = previous.as_ref() != Some(normalized);
-            let commit = if has_messages && changed {
-                let from_snapshot = previous.as_ref().map(|prev| ModelSnapshot {
-                    provider: prev.provider.clone(),
-                    model: prev.model.clone(),
-                    variant: prev.variant.clone(),
-                });
-                let from_label = previous
-                    .as_ref()
-                    .map(|prev| format_selection_label(models, prev));
-                let to_label = models.model_display_name(&normalized.provider, &normalized.model);
-                let supports_image_input =
-                    crate::app::state::FrozenModel::resolve(models, normalized)
-                        .is_some_and(|frozen| frozen.supports_image_input);
-                let to_identity = crate::chat::agent::ModelIdentity {
-                    display_name: to_label.clone(),
-                    provider_id: normalized.provider.clone(),
-                    model_id: normalized.model.clone(),
-                    variant: normalized.variant.clone(),
-                    supports_image_input,
-                };
-                let updated_sources = crate::chat::agent::compute_updated_sources(
-                    from_snapshot.as_ref(),
-                    &model_snapshot,
-                    false,
-                );
-                let injected_prompt = crate::chat::agent::render_model_switch_update(
-                    from_label.as_deref(),
-                    &to_identity,
-                    &updated_sources,
-                    &[],
-                );
-                let next_seq = next_pane_sequence(&target.lx);
-                target
-                    .lx
-                    .model_switch
-                    .switches
-                    .push(crate::app::state::ModelSwitchNoticeView {
-                        id: crate::db::new_external_id("msw"),
-                        sequence: next_seq,
-                        from_provider: from_snapshot.as_ref().map(|s| s.provider.clone()),
-                        from_model: from_snapshot.as_ref().map(|s| s.model.clone()),
-                        from_variant: from_snapshot.as_ref().and_then(|s| s.variant.clone()),
-                        to_provider: model_snapshot.provider.clone(),
-                        to_model: model_snapshot.model.clone(),
-                        to_variant: model_snapshot.variant.clone(),
-                        from_label: from_label.clone(),
-                        to_label: to_label.clone(),
-                        updated_sources: updated_sources.clone(),
-                        injected_prompt: injected_prompt.clone(),
-                        created_at_ms: crate::db::now_ms(),
-                    });
-                Some(crate::db::chat::ModelSwitchCommit {
-                    session_id: session_id.clone(),
-                    model: model_snapshot.clone(),
-                    from_label,
-                    to_label,
-                    updated_sources,
-                    injected_prompt,
-                    cwd: pane_cwd,
-                    to_identity,
-                })
-            } else {
-                None
-            };
+            // D6/D7：选择模型或思考等级仅持久化当前选择，绝不在选择瞬间生成模型更新卡或提示词；
+            // 真正的净变化注入推迟到用户下一次提交独立提示词的开轮事务内原子生成。
             if let Some(workspace) = workspace {
                 state
                     .effects
@@ -128,7 +47,7 @@ fn commit_model_switch_now(
                         workspace,
                         session_id,
                         model: model_snapshot,
-                        commit,
+                        commit: None,
                     });
             }
         }
@@ -147,12 +66,8 @@ pub(crate) fn commit_pending_model_switch(
     {
         return false;
     }
-    let models = state.models.clone();
-    let normalized = models.normalize_selection(pending.to_selection);
-    let from_selection = pending
-        .from_selection
-        .map(|sel| models.normalize_selection(sel));
-    commit_model_switch_now(state, pane, &models, &normalized, Some(from_selection));
+    let normalized = state.models.normalize_selection(pending.to_selection);
+    commit_model_switch_now(state, pane, &normalized);
     persist_default_model(state, &normalized);
     super::remember_workspace_model(state, pane, &normalized);
     super::refresh_lx_status(state, pane);
@@ -281,7 +196,7 @@ pub(crate) fn finish_model_selection(
         crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
         return;
     }
-    commit_model_switch_now(state, pane, &models, &normalized, None);
+    commit_model_switch_now(state, pane, &normalized);
     persist_default_model(state, &normalized);
     super::remember_workspace_model(state, pane, &normalized);
     super::refresh_lx_status(state, pane);

@@ -33,6 +33,7 @@ pub(crate) mod subagent;
 mod timeline;
 pub mod title;
 mod tool_calls;
+pub(crate) use tool_calls::db_result_of_with_context;
 pub mod usage;
 pub mod user_shell;
 pub mod web;
@@ -657,6 +658,7 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::SetExternalAgentModel { .. }
                 | Effect::SetExternalDefaultModel { .. }
                 | Effect::ChangeSessionCwd { .. }
+                | Effect::DiscoverCdWorktrees { .. }
                 | Effect::LoadMoveCandidates { .. }
                 | Effect::PrepareMoveSessionWorkspace { .. }
                 | Effect::CommitMoveSessionWorkspace { .. }
@@ -1160,6 +1162,9 @@ pub fn pump_chat_streams(
             }
             effect @ Effect::ChangeSessionCwd { .. } => {
                 changed |= cwd_switch::handle_manual_cd_effect(sender, effect);
+            }
+            effect @ Effect::DiscoverCdWorktrees { .. } => {
+                changed |= cwd_switch::handle_discover_cd_worktrees_effect(sender, effect);
             }
             effect @ (Effect::LoadMoveCandidates { .. }
             | Effect::PrepareMoveSessionWorkspace { .. }

@@ -79,6 +79,193 @@ fn truncate_single_line_segments(segments: &[Segment], max_width: usize) -> Vec<
     out
 }
 
+/// 判断某行是否为独立成行的协议外层 XML 标签（仅用于 UI 展示清洗，不影响发给模型的原文）。
+///
+/// 仅匹配纯单标签行（含自闭合如 `<previews/>`），不匹配包含正文的单行开闭标签
+/// （如 `<system-update>text</system-update>`）。
+fn is_protocol_xml_tag_line(trimmed: &str) -> bool {
+    const TAGS: &[&str] = &[
+        "system-update",
+        "turn_context",
+        "runtime_context",
+        "previews",
+        "subagents",
+        "external_agents",
+        "reviews",
+    ];
+    let Some(inner) = trimmed.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    if inner.contains('<') || inner.contains('>') {
+        return false;
+    }
+    let name = inner
+        .strip_prefix('/')
+        .unwrap_or(inner)
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('/');
+    TAGS.contains(&name)
+}
+
+/// 识别 Markdown 围栏代码块起始/结束标记（至少 3 个连续 `` ` `` 或 `~`）。
+fn fence_marker(trimmed: &str) -> Option<(char, usize)> {
+    let ch = trimmed.chars().next()?;
+    if ch != '`' && ch != '~' {
+        return None;
+    }
+    let count = trimmed.chars().take_while(|&c| c == ch).count();
+    (count >= 3).then_some((ch, count))
+}
+
+/// 纯渲染层协议 XML 外壳清洗：
+/// - 剥离独立成行的已知协议外层标签（`<system-update>`、`<previews>`、`<subagents>` 等，含自闭合标签）；
+/// - 跳过 Markdown 围栏代码块内部行，避免误删或误反转义示例代码；
+/// - 还原转义后的 `&lt;/system-update&gt;`；
+/// - 去除首尾多余空行，保留正文 Markdown 与行内代码。
+pub(super) fn strip_protocol_xml_tags(raw: &str) -> String {
+    let mut cleaned_lines: Vec<String> = Vec::new();
+    let mut active_fence: Option<(char, usize)> = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some((fence_ch, fence_len)) = active_fence {
+            cleaned_lines.push(line.to_string());
+            if let Some((ch, len)) = fence_marker(trimmed)
+                && ch == fence_ch
+                && len >= fence_len
+                && trimmed.chars().skip(len).all(char::is_whitespace)
+            {
+                active_fence = None;
+            }
+            continue;
+        }
+        if let Some((ch, len)) = fence_marker(trimmed) {
+            // 反引号围栏的 info string 不能含反引号（CommonMark 规则）。
+            if ch != '`' || !trimmed[len..].contains('`') {
+                active_fence = Some((ch, len));
+                cleaned_lines.push(line.to_string());
+                continue;
+            }
+        }
+        if is_protocol_xml_tag_line(trimmed) {
+            continue;
+        }
+        cleaned_lines.push(line.replace("&lt;/system-update&gt;", "</system-update>"));
+    }
+    let start = cleaned_lines
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .unwrap_or(cleaned_lines.len());
+    let end = cleaned_lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |idx| idx + 1);
+    cleaned_lines[start..end].join("\n")
+}
+
+/// 统一 `Context update` 卡片构建器：
+/// - 标题行固定为 `◆ Context update · <类型>`（标题 `style::chat_system_event()`，类型后缀 `style::muted()`，首字母大写：`Directory` / `Model` / `Reasoning`）；
+/// - 折叠态：`◆ Context update · <类型>` + 单个 `└─ <单行摘要>`（超宽末尾 `…` 截断，统一 `style::muted()`）；
+/// - 展开态：`◆ Context update · <类型>` + `├─ <完整折行摘要>` + `└─ prompt inject:` 与清洗 XML 后的压暗正文；
+/// - 点击热区：当存在非空注入正文或折叠摘要被截断时，整卡所有文字行（含标题行与树体行）均可点击切换展开/收起；
+///   无正文且摘要未截断时（如 `auto-cd:` 阶段一短路径）不可点击。
+pub(super) fn context_update_card(
+    width: u16,
+    kind: &str,
+    summary: &str,
+    prompt: Option<&str>,
+    expanded: bool,
+) -> SystemCard {
+    use crate::ui::main_content::lx::history::{StepKind, StepMark};
+    use crate::ui::{style, text};
+    use unicode_width::UnicodeWidthStr;
+
+    let mark = StepMark::Done.segment(StepKind::System, 0, false);
+    let mut header_segments = vec![Segment::new(
+        format!("{mark}{}", text::CONTEXT_UPDATE_TITLE),
+        style::chat_system_event(),
+    )];
+    if !kind.trim().is_empty() {
+        header_segments.push(Segment::new(format!(" · {}", kind.trim()), style::muted()));
+    }
+    let header = wrap_spans(&header_segments, usize::from(width));
+
+    let cleaned_prompt = prompt
+        .map(strip_protocol_xml_tags)
+        .filter(|text| !text.trim().is_empty());
+
+    let avail = usize::from(body_width(width));
+    let summary_trimmed = summary.trim();
+    let summary_truncated = !summary_trimmed.is_empty() && summary_trimmed.width() > avail;
+    let expandable = cleaned_prompt.is_some() || summary_truncated;
+    let effective_expanded = expanded && expandable;
+
+    let mut nodes: Vec<Node> = Vec::with_capacity(2);
+    if !summary_trimmed.is_empty() {
+        if effective_expanded {
+            nodes.push(Node::text(summary_trimmed.to_string(), style::muted()));
+        } else {
+            let single = truncate_single_line_segments(
+                &[Segment::new(summary_trimmed.to_string(), style::muted())],
+                avail,
+            );
+            nodes.push(Node::block(vec![single]));
+        }
+    }
+
+    if effective_expanded && let Some(raw) = cleaned_prompt.as_deref() {
+        let mut rows = vec![vec![Segment::new(
+            text::CONTEXT_UPDATE_PROMPT_HEADER,
+            style::muted(),
+        )]];
+        let body_lines = super::tool::muted_markdown_lines(raw, body_width(width));
+        rows.extend(body_lines);
+        nodes.push(Node::block(rows));
+    }
+
+    let body = if nodes.is_empty() {
+        Layout {
+            rows: Vec::new(),
+            node_rows: Vec::new(),
+            total: 0,
+            hidden: 0,
+        }
+    } else {
+        tree::layout(&[Section::fixed(nodes)], width)
+    };
+
+    let click = if expandable {
+        let mut cols: Vec<Option<(u16, u16)>> = header
+            .iter()
+            .map(|line| {
+                let end = line
+                    .iter()
+                    .map(|seg| seg.text.width())
+                    .sum::<usize>()
+                    .min(usize::from(width)) as u16;
+                (end > 0).then_some((0, end))
+            })
+            .collect();
+        cols.extend(body.row_cols());
+        let rows = header.len() + body.rows.len();
+        (rows > 0).then_some(ClickSpan {
+            offset: 0,
+            rows,
+            cols,
+        })
+    } else {
+        None
+    };
+
+    SystemCard {
+        header,
+        body,
+        click,
+        extra_clicks: Vec::new(),
+    }
+}
+
 impl SystemCard {
     /// 按宽度排版标题与树体分块；`fixed` 是常显元信息，`content` 是可折叠正文
     /// （已按 [`tree::content_width`] 折好的物理行，空表示没有正文）。

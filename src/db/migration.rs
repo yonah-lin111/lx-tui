@@ -17,6 +17,7 @@ mod v57_tool_call_context_cleared;
 mod v58_usage_external_agents;
 mod v59_context_feedback;
 mod v60_plan_doc_review;
+mod v61_cd_project_and_model_anchor;
 
 use rusqlite::{Connection, params};
 use schema::*;
@@ -387,6 +388,9 @@ impl Database {
         }
         if version < 60 {
             self.migrate_v60_plan_doc_review()?;
+        }
+        if version < 61 {
+            self.migrate_v61_cd_project_and_model_anchor()?;
         }
         self.ensure_cwd_switch_allows_move()?;
         self.ensure_preview_submit_message_column()?;

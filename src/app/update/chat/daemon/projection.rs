@@ -424,6 +424,33 @@ pub(super) fn live_tool_to_view(tool: &LiveToolSnapshot) -> ToolCallView {
     }
 }
 
+/// 幂等合并 Daemon 投递的锚定模型更新投影（保留已有展开状态，按 `sequence` 升序）。
+pub(super) fn merge_model_switch_projection(
+    target: &mut crate::app::state::Pane,
+    record: Option<&crate::db::chat::ModelSwitchRecord>,
+) {
+    let Some(sw) = record else {
+        return;
+    };
+    let view = crate::app::state::ModelSwitchNoticeView::from_record(sw);
+    if let Some(existing) = target
+        .lx
+        .model_switch
+        .switches
+        .iter_mut()
+        .find(|item| item.id == view.id)
+    {
+        *existing = view;
+    } else {
+        target.lx.model_switch.switches.push(view);
+        target
+            .lx
+            .model_switch
+            .switches
+            .sort_by_key(|item| item.sequence);
+    }
+}
+
 /// 将 Daemon 返回的 [`LiveTurnSnapshot`] 挂载到指定窗格（用于 `/resume` 切入运行中会话或重连水合）。
 pub fn attach_live_turn_snapshot(
     state: &mut AppState,
@@ -487,6 +514,7 @@ pub fn attach_live_turn_snapshot(
             .chat
             .mark_steered_user_message(&live.user_message_id);
     }
+    merge_model_switch_projection(target, live.model_switch.as_ref());
     let msg = ensure_turn_messages_ordered(
         &mut target.lx.chat.messages,
         &live.user_message_id,

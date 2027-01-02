@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::slash::CdDiscoverySnapshot;
 use crate::db::chat::{CwdSwitchRecord, CwdSwitchSource};
 
 /// 一条工作目录切换提示的展示视图（独立时间线条目，模型上下文中以 `<system-update>` 注入）。
@@ -98,6 +99,12 @@ pub struct LxCwdSwitch {
     pub mention_cwd: Option<PathBuf>,
     /// 窗格启动目录镜像（由状态同步填充，供纯渲染层在 `active_cwd == None` 时显示真实启动路径）。
     pub startup_cwd: Option<PathBuf>,
+    /// 本会话 `/cd` 固定项目起点（来自 `agent_session.cd_project_cwd` 或兼容回退；普通 `/cd` 不改变，仅 `/move` 更新）。
+    pub cd_project_cwd: Option<PathBuf>,
+    /// `/cd` 面板异步工作树发现代次（打开、关闭、重置、`/move` 时递增；过滤词变化不递增）。
+    pub cd_panel_generation: u64,
+    /// 最近一次有效的同起点工作树发现快照（用于 Git 查询失败时的保守降级）。
+    pub cd_discovery_cache: Option<CdDiscoverySnapshot>,
     /// 本会话已批准自动放行的外部目录列表（按规范化路径语义去重；切档/重置时清空）。
     pub approved_external_dirs: Vec<PathBuf>,
     /// 按 `sequence` 升序排列的工作目录切换记录。
@@ -115,11 +122,69 @@ impl LxCwdSwitch {
         active_cwd: None,
         mention_cwd: None,
         startup_cwd: None,
+        cd_project_cwd: None,
+        cd_panel_generation: 0,
+        cd_discovery_cache: None,
         approved_external_dirs: Vec::new(),
         switches: Vec::new(),
         expanded: Vec::new(),
         draft_history: Vec::new(),
     };
+
+    /// 旧库缺少 `cd_project_cwd` 时的兼容推导（design §3.2.1）：
+    /// 1. 最近一次有效 `Move.to_cwd`；
+    /// 2. 其次最早一条切换记录的可证实 `from_cwd`；
+    /// 3. 最后回退恢复窗格的启动路径（绝不从最后一次 `Tool.to_cwd` 猜起点）。
+    pub fn fallback_legacy_project_cwd(
+        records: &[CwdSwitchRecord],
+        pane_startup_cwd: Option<&Path>,
+    ) -> Option<PathBuf> {
+        if let Some(moved) = records
+            .iter()
+            .rev()
+            .find(|r| r.source == CwdSwitchSource::Move && !r.to_cwd.trim().is_empty())
+        {
+            return Some(PathBuf::from(&moved.to_cwd));
+        }
+        if let Some(first_from) = records
+            .iter()
+            .find(|r| !r.from_cwd.trim().is_empty())
+            .map(|r| PathBuf::from(&r.from_cwd))
+        {
+            return Some(first_from);
+        }
+        pane_startup_cwd
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    }
+
+    /// 逆序提取每个目标目录最近一次**实际切入**（`from != to`）的操作来源。
+    ///
+    /// 只把 `source` 赋给 `to_cwd`；`from_cwd`、启动项、单纯发现的工作树根与 `mention_cwd` 不凭空获得来源；
+    /// 仅对齐 `@` 根（`from == to`）的空切换不覆盖先前的真实来源。
+    pub fn last_arrival_sources(&self) -> Vec<(PathBuf, CwdSwitchSource)> {
+        let mut arrivals: Vec<(PathBuf, CwdSwitchSource)> = Vec::new();
+        for notice in self.switches.iter().rev() {
+            let from = Path::new(&notice.from_cwd);
+            let to = Path::new(&notice.to_cwd);
+            if to.as_os_str().is_empty() || crate::chat::tools::cwd::paths_same(from, to) {
+                continue;
+            }
+            if !arrivals
+                .iter()
+                .any(|(existing, _)| crate::chat::tools::cwd::paths_same(existing, to))
+            {
+                arrivals.push((to.to_path_buf(), notice.source));
+            }
+        }
+        arrivals
+    }
+
+    /// 递增 `/cd` 面板发现代次并返回新代次。
+    pub fn bump_cd_panel_generation(&mut self) -> u64 {
+        self.cd_panel_generation = self.cd_panel_generation.wrapping_add(1);
+        self.cd_panel_generation
+    }
 
     /// 从持久化切换记录中提取最近一次用户手动 `/cd` 或 `/move` 设定的目标目录。
     pub fn latest_user_switch_cwd(records: &[CwdSwitchRecord]) -> Option<PathBuf> {
@@ -285,6 +350,9 @@ impl LxCwdSwitch {
     pub fn reset(&mut self) {
         self.active_cwd = None;
         self.mention_cwd = None;
+        self.cd_project_cwd = None;
+        self.cd_discovery_cache = None;
+        self.bump_cd_panel_generation();
         self.approved_external_dirs.clear();
         self.switches.clear();
         self.expanded.clear();
