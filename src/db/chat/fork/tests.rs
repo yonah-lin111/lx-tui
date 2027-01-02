@@ -948,7 +948,7 @@ fn fork_excludes_late_checkpoint_created_after_boundary_even_when_end_seq_is_ear
 }
 
 #[test]
-fn fork_preserves_plan_work_mode_and_isolates_reviews_and_turn_cursors() {
+fn fork_preserves_plan_work_mode_and_isolates_reviews() {
     let (database, workspace) = database("plan-mode-fork");
     let t1 = complete_turn(&database, &workspace, None, "q1", "a1", Usage::default());
     let snap = database

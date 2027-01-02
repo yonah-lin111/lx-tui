@@ -77,7 +77,7 @@
 - 同一条 assistant 消息内、相邻的 `Tool` 步骤。
 - 精确工具名相同（`call.name`）才合并；`edit` 与 `write` 不合并，`read` 与 `search` 不合并。
 - **MCP 例外**：所有相邻 MCP 工具与 resources 桥接工具统一按常量键 `mcp` 合并，不区分 server / tool。
-- `ask` / `change_directory` 不合并：每次调用独立成卡。
+- `ask` 不合并：每次问答独立成卡。
 - `change_directory` 不合并：每次工作目录切换都有独立的原因与起止路径，各自成卡。
 - `write_stdin` 额外按**显示动词**区分：`Send input` / `Read command output` / `Stop command` 不同动词不合并。
 - 正文、思考、消息结束打断分组；跨消息不合并。

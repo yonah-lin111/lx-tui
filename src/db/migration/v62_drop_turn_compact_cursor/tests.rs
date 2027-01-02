@@ -81,6 +81,15 @@ fn fresh_db_omits_turn_compact_cursor_and_v61_upgrade_drops_it_cleanly() {
             .expect("user_version");
         assert_eq!(version, SCHEMA_VERSION_FOR_TESTS);
         assert!(!table_exists(&upgraded.conn, "agent_turn_compact_cursor"));
+        let index_count: i64 = upgraded
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_agent_turn_compact_cursor_session'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("index lookup");
+        assert_eq!(index_count, 0);
         let integrity: String = upgraded
             .conn
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))

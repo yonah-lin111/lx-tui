@@ -489,7 +489,7 @@ pub(crate) fn apply_group_connector(rows: &mut [Row], last: bool) {
     apply_group_connector_with_roots(rows, last, 1);
 }
 
-/// 组内调用体（支持前 `root_nodes` 个节点同属一级分支，如多目标 `wait_agent`）。
+/// 组内调用体（支持前 `root_nodes` 个节点同属一级分支）。
 pub(crate) fn apply_group_connector_with_roots(rows: &mut [Row], last: bool, root_nodes: usize) {
     // `0` 表示整块都在二级子树里（命令输出单独排版时就是这样）。
     let roots = root_nodes;

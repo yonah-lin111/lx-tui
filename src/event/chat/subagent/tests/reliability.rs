@@ -210,7 +210,7 @@ async fn drain_reports_includes_still_running_siblings_only_when_active() {
         "missing sibling details:\n{first_envelope}"
     );
     assert!(
-        first_envelope.contains("do NOT call `wait_agent`")
+        first_envelope.contains("do not poll or block")
             && first_envelope.contains("you will be woken automatically when they finish"),
         "missing pause-and-wait note:\n{first_envelope}"
     );

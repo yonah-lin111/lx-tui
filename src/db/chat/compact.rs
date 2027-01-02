@@ -330,7 +330,7 @@ impl Database {
     /// - `active_assistant_id` 仍为当前流式段且位于 `end_sequence` 之后；
     /// - `end_assistant_id` 处于可回放终态且 `sequence == end_sequence`；
     /// - `(base_end_sequence, end_sequence]` 内无任何 `streaming` 消息或 `pending/running` 工具；
-    /// - 写入正式检查点、推进 revision 并清理该会话旧 `agent_turn_compact_cursor`。
+    /// - 写入正式检查点并推进 revision。
     pub fn commit_completed_prefix_auto_compact(
         &self,
         workspace: &Path,

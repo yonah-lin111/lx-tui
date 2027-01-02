@@ -12,10 +12,10 @@
 | 编号 | 清理分组 | 结论与边界 |
 | --- | --- | --- |
 | **A** | `preview` 工具与 `<previews>` 注入 | **彻底移除，不做旧历史兼容**。保留 `ask` 工具选项的 `preview` 草图字段（现役功能，与已下线的 `preview` 工具无关） |
-| **B** | `wait_agent` 与 `hybrid_agent(action="wait")` | **彻底移除，不做旧历史兼容**。同步清理模型提示词与工具输出中残留的 `wait_agent` 文案，并清理/重写依赖已删工具的 12 个历史失败单测 |
-| **C** | `agent_turn_compact_cursor` 死表 | 生产代码只写删不读（`load_turn_compact_cursor` 仅测试调用）。通过增量数据库迁移 `DROP TABLE IF EXISTS agent_turn_compact_cursor`，移除全部读写删代码 |
+| **B** | `wait_agent` 与 `hybrid_agent(action="wait")` | **彻底移除 `wait_agent` 与模型侧 `hybrid_agent(action="wait")` 入口/UI**。同步清理模型提示词、运行时注入文案与工具输出中残留的 `wait_agent` 引用，并收口受影响单测与集成测试；内部 `WaitMode` / `HybridOp::Wait` / `hybrid/wait.rs` 暂留作 hybrid 异步测试夹具（外部解析已拒绝） |
+| **C** | `agent_turn_compact_cursor` 死表 | 生产代码只写删不读（`load_turn_compact_cursor` 仅测试调用）。通过 `v62` 增量数据库迁移 `DROP TABLE IF EXISTS agent_turn_compact_cursor`，移除全部读写删代码 |
 | **D** | `src/event/` 与 `src/app/` 零调用遗留函数 | 删除全部 7 处靠 `#[allow(dead_code)]` 压着的过时包装与零调用函数 |
-| **E** | `src/ui/` 死常量与旧包装 | 删除 `src/ui/text/agent.rs` 中 13 个零生产调用常量及 `src/ui/` 中 6 处被新版替代的 `#[allow(dead_code)]` 包装 |
+| **E** | `src/ui/` 死常量与旧包装 | 删除 `src/ui/text/agent.rs` 中 14 个零生产调用常量及 `src/ui/` 中 6 处被新版替代的 `#[allow(dead_code)]` 包装 |
 | **F** | `src/db/` 与 `src/daemon/` 重复/过时包装 | 删除 `db::service::chat` 重复/无调用 rewind 转发与 `daemon/coordinator.rs` 被 `_with_*` 替代的旧版 `begin_run` / `settle_run` 等 |
 
 ### 1.2 明确不动的现役能力（防止误删）
@@ -48,8 +48,8 @@
 1. **执行与事件链路**
    - 删除整文件 `src/event/chat/subagent/wait.rs` 及其在 `subagent/mod.rs` 的模块声明与 `SubagentOp::Wait` 分发。
    - 删除 `AppEvent::SubagentWaitReady`（`src/event/app_event.rs`）及其主事件循环匹配分支。
-   - `src/chat/agent/parse.rs` 与 `src/chat/agent/mod.rs`：移除 `SubagentOp::Wait`、`WaitMode`（如仅被 wait 使用）与 `"wait_agent"` 解析分支。
-   - `src/chat/hybrid/parse.rs`：移除对 `action == "wait"` 的特殊兼容/拒绝分支（交由通用未知 action 报错处理即可）。
+   - `src/chat/agent/parse.rs` 与 `src/chat/agent/mod.rs`：移除 `SubagentOp::Wait` 与 `"wait_agent"` 解析分支（`WaitMode` 仍被 hybrid 内部测试夹具引用，暂留待后续 hybrid 测试重构一并移除）。
+   - `src/chat/hybrid/parse.rs`：移除 `action == "wait"` 的执行解析分支，对误调 `"wait"` 返回明确英文引导错误（告知外部代理自动通过 `<background-result kind="external">` 回传，无需主动等待）。
    - `src/event/chat/subagent/tools.rs` 与 `src/event/chat/tool_calls.rs`：从 `is_mutating_tool` 移除 `"wait_agent"`。
 2. **修正误导模型的提示词与工具输出**
    - `src/event/chat/subagent/snapshot.rs`（约 L359、L406）与 `src/chat/tools/output/subagent.rs`（约 L116、L122）：删除或改写对 `wait_agent` 的引用，确保模型看到的 `<subagent_reference>` 与工具返回只引导使用现役自动 `<background-result kind="subagent">` / `list_agents` / `send_input` / `close_agent`。
@@ -64,8 +64,8 @@
 ### 2.3 分组 C：移除 `agent_turn_compact_cursor` 死表
 
 1. **数据库增量迁移**
-   - 核对实施时的最新 `SCHEMA_VERSION`（注意若 `feat/lx-cd-and-context-update` 已占用 `v61`，则本迁移顺延为 `v62`；严禁版本号冲突）。
-   - 新增增量迁移文件 `src/db/migration/vXX_drop_turn_compact_cursor.rs`：执行 `DROP TABLE IF EXISTS agent_turn_compact_cursor;`（不涉及外键重建，幂等安全）。
+   - 实施前核对 `src/db/mod.rs` 最新 `SCHEMA_VERSION` 为 `61`（`feat/lx-cd-and-context-update` 已占用 `v61`），本迁移顺延为 `v62`。
+   - 新增增量迁移文件 `src/db/migration/v62_drop_turn_compact_cursor.rs`：执行 `DROP INDEX IF EXISTS idx_agent_turn_compact_cursor_session;` 与 `DROP TABLE IF EXISTS agent_turn_compact_cursor;`（不涉及外键重建，幂等安全）。
    - 从 `src/db/migration/schema/recent.rs`（新库建表 DDL）移除 `agent_turn_compact_cursor` 建表语句，保证新库与旧库升级后 schema 一致。
 2. **DB 读写代码清理**
    - `src/db/chat/compact.rs`：移除 `upsert_turn_compact_cursor`、`load_turn_compact_cursor`、`delete_turn_compact_cursors`、`find_active_compact_by_operation` 以及 `persist_auto_compact_boundary` 中写 cursor 表的语句。
@@ -76,8 +76,8 @@
 
 - **D（`src/event/` & `src/app/`）**：删除 `_legacy_drain_external_reports_unused`、`try_cancel_external_ask_by_key`、`running_subagent_lines`、`persist_hook_summary`、`report_needs_review`、`set_agent_scroll`、`entry_supports_usage`（及其无用 `#[allow(dead_code)]`）。
 - **E（`src/ui/`）**：
-  - 删除 `src/ui/text/agent.rs` 中 13 个零生产调用常量：`ICON_READ`、`ICON_WRITE`、`ICON_EDIT`、`ICON_SEARCH`、`ICON_WEB`、`EDIT_DIFF_ADD`、`EDIT_DIFF_DEL`、`WRITE_ADD`、`SEARCH_TRUNCATED`、`FILE_DIFF_OMITTED`、`FILE_DIFF_SHOW_ALL`、`WAIT_ALL`、`WAIT_REPORT`、`PREVIOUS_STATUS_LABEL`（同步清理仅测这些常量的过时测试）。
-  - 删除 6 处被新版替代的 `#[allow(dead_code)]` 包装：`panels.rs::render_slash_panel`、`slash.rs::render`、`tool_summary.rs::scan_group`、`openclaw_hit.rs` 4 个非 `_with_ctx` 包装、`lx.rs::entry_hit`、`left_panel/agents.rs::agent_content_rect`（测试改调现役 `*_with_openclaw` / `*_with_ctx` / `scan_group_in_range`）。
+  - 删除 `src/ui/text/agent.rs` 中 14 个零生产调用常量：`ICON_READ`、`ICON_WRITE`、`ICON_EDIT`、`ICON_SEARCH`、`ICON_WEB`、`EDIT_DIFF_ADD`、`EDIT_DIFF_DEL`、`WRITE_ADD`、`SEARCH_TRUNCATED`、`FILE_DIFF_OMITTED`、`FILE_DIFF_SHOW_ALL`、`WAIT_ALL`、`WAIT_REPORT`、`PREVIOUS_STATUS_LABEL`（同步清理仅测这些常量的过时测试）。
+  - 删除 6 处被新版替代的 `#[allow(dead_code)]` 包装：`panels.rs::render_slash_panel`、`slash.rs::render`、`tool_summary.rs::scan_group`（测试侧在 `tool_summary/tests.rs` 内保留私有委托辅助调用 `scan_group_in_range`）、`openclaw_hit.rs` 3 个非 `_with_ctx` 包装（`openclaw_notice_rect` 仍被 `openclaw_notice_hit_with_ctx` 调用，仅移除冗余 `allow(dead_code)`）、`lx.rs::entry_hit`、`left_panel/agents.rs::agent_content_rect`。
 - **F（`src/db/` & `src/daemon/`）**：
   - `src/db/service/chat.rs`：移除重复的 `set_rewind_phase` / `set_rewind_operation_phase` 及零调用的 `begin_rewind_operation` / `rewind_operation` / `prune_rewind_images`。
   - `src/daemon/coordinator.rs`：移除已被替代的 `begin_run`、`settle_run` 及零调用的 `sync_live_work_mode`、`active_turn_count`（测试改用现役 `begin_run_with_reports` / `settle_run_with_stats`）。
@@ -86,6 +86,6 @@
 
 ## 3. 风险与回滚
 
-- **Schema 版本号冲突风险**：实施前必须先检查 `dev` 主分支当前 `SCHEMA_VERSION`，若 `feat/lx-cd-and-context-update`（v61）先合入，本特性必须使用 `v62`；并在库副本上验证旧库升级与 `PRAGMA integrity_check`。
+- **Schema 版本号冲突风险**：已核对 `dev` 当前 `SCHEMA_VERSION` 为 `61` 并顺延本特性至 `v62`，已通过 `v62_drop_turn_compact_cursor::tests` 验证新库、v61→v62 升级、索引删除、幂等重开与 `PRAGMA integrity_check`。
 - **测试替身迁移风险**：分组 E/F 中部分死包装函数可能仍被单元测试直接调用；删除包装前须先将对应单元测试迁移到现役入口，不得通过删业务测试来凑通过率。
 - **提示词回归风险**：分组 B 清理 `snapshot.rs` 与 `output/subagent.rs` 中的 `wait_agent` 引用后，须确认现役自动回传提示词测试全部通过。

@@ -17,7 +17,7 @@ This reference is the authoritative map of the tools `lx` exposes to the model. 
 
 The 7 subagent control tools are `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `close_agent`, `list_agents`, and `cancel_agent_input`.
 
-- `ExecMain` omits the interactive `ask` tool. Calling `ask` in exec mode fails with the stable code `ask is not supported in exec mode; proceed with best-effort assumptions`.
+- `ExecMain` omits interactive tools (`ask`, `ask_async`) and plan-mode tools (`enter_plan`, `bind_plan_docs`, `request_build`). Calling `ask` in exec mode fails with the stable code `ask is not supported in exec mode; proceed with best-effort assumptions`.
 - An `executor`-based role gains `ExecutorCoordinator` only while `depth < max_depth`; at the depth limit it is a leaf `Executor`. `explorer` and `monitor` are always leaves at any depth.
 - `Monitor` never receives `edit`, `write`, `web_search`, `ask`, plan tools, or subagent control tools. It can run commands and inspect output, but cannot edit files or delegate.
 - `Explorer` never receives write, process, plan, `ask`, or delegation tools.

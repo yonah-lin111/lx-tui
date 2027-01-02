@@ -45,7 +45,7 @@ pub(crate) fn group_key(call: &ToolCallView) -> String {
     }
 }
 
-/// 分组形态。`ask` / `wait_agent` 由 `is_groupable` 排除，不会走到这里。
+/// 分组形态。`ask` / `change_directory` 由 `is_groupable` 排除，不会走到这里。
 pub(crate) fn group_mode(call: &ToolCallView) -> GroupMode {
     match call.name.as_str() {
         name if crate::chat::plan::is_todo_tool_name(name) || name == "list_agents" => {

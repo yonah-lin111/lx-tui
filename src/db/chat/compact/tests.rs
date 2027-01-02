@@ -667,7 +667,7 @@ fn single_long_streaming_turn_auto_compact_never_writes_formal_checkpoint() {
 }
 
 #[test]
-fn completed_prefix_auto_compact_atomic_commit_idempotency_concurrency_and_cursor_chaining() {
+fn completed_prefix_auto_compact_atomic_commit_idempotency_and_concurrency() {
     let (database, workspace) = temp("completed-prefix-a2");
     let t1 = turn(&database, &workspace, None, "q1", "a1");
     let session = t1.session_id.clone();

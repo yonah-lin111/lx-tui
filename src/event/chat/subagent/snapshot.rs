@@ -191,7 +191,7 @@ pub(crate) fn subagent_reference_blocks(
 }
 
 /// 按当前工作模式与 Plan 配置生成子代理实例/角色引用规格块：
-/// Plan 模式下不推荐 `resume_agent` / `send_input` / `wait_agent` 或派发可写角色，
+/// Plan 模式下不推荐 `resume_agent` / `send_input` 或派发可写角色，
 /// 关闭 `spawn_agent` 时也不推荐派发或 `list_agents`。
 pub(crate) fn subagent_reference_blocks_for_mode(
     draft_text: &str,

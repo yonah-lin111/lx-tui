@@ -58,21 +58,21 @@ mod tests;
 /// 工具面：决定一次请求声明哪些工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSurface {
-    /// 主 agent：内置工具 + 7 个子代理控制工具（22 项）。
+    /// 主 agent：内置工具 + 7 个子代理控制工具（24 项）。
     Main,
-    /// Hybrid 主 agent：22 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（23 项）。
+    /// Hybrid 主 agent：24 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（25 项）。
     HybridMain,
-    /// 只读调查。
+    /// 只读调查（5 项）。
     Explorer,
-    /// 有边界的实现（叶节点或已达 `max_depth`）。
+    /// 有边界的实现（叶节点或已达 `max_depth`，8 项）。
     Executor,
-    /// 未达 `max_depth` 的实现者：7 项实现工具 + 8 项子 agent 控制工具（共 15 项）。
+    /// 未达 `max_depth` 的实现者：8 项实现工具 + 7 项子 agent 控制工具（共 15 项）。
     ExecutorCoordinator,
-    /// 专职监控子 agent：4 项工具（`read`, `search`, `exec_command`, `write_stdin`），任何深度均不含写文件与控制工具。
+    /// 专职监控子 agent：5 项工具（`read`, `search`, `glob`, `exec_command`, `write_stdin`），任何深度均不含写文件与控制工具。
     Monitor,
     /// 只读代码评审子 agent：`explorer` 只读工具集 + 7 个子 agent 控制工具（硬限制仅可派发 `explorer`）。
     Reviewer,
-    /// CLI exec 无头主 agent：剔除交互式 ask/ask_async + 计划审批后的全部主工具（18 项）。
+    /// CLI exec 无头主 agent：剔除交互式 ask/ask_async + 计划审批后的全部主工具（19 项）。
     ExecMain,
     /// 旁路问答（`/btw`）：只读文件检索与时间，不暴露进程、写入或控制工具。
     Btw,
@@ -135,7 +135,7 @@ const HYBRID_MAIN_TOOLS: [&str; 25] = [
     crate::chat::work_mode::REQUEST_BUILD_TOOL,
 ];
 
-/// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`/`ask_async` 与 `enter_plan`/`request_build`，
+/// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`/`ask_async` 与 `enter_plan`/`bind_plan_docs`/`request_build`，
 /// 保持 19 项（顺序与 `MAIN_TOOLS` 一致）。
 const EXEC_MAIN_TOOLS: [&str; 19] = [
     "read",

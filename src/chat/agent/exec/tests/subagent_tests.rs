@@ -66,7 +66,6 @@ async fn send_input_with_trigger_turn_false_queues_without_waking_idle_subagent(
     let db = Database::open_in_memory().expect("in-memory db");
     let spawn_args =
         r#"{"role":"explorer","title":"reader","task":"read the notes","task_name":"reader"}"#;
-    let wait_args = r#"{"timeout_ms":10000}"#;
     let resume_args = r#"{"id":"/root/reader"}"#;
     let send_args =
         r#"{"target":"/root/reader","message":"queued follow-up","trigger_turn":false}"#;
@@ -74,7 +73,7 @@ async fn send_input_with_trigger_turn_false_queues_without_waking_idle_subagent(
     let factory = ScriptedFactory::new(
         vec![
             tool_step(&[("call-spawn", "spawn_agent", spawn_args)]),
-            tool_step(&[("call-wait", "wait_agent", wait_args)]),
+            tool_step(&[("call-list-before", "list_agents", "{}")]),
             tool_step(&[("call-resume", "resume_agent", resume_args)]),
             tool_step(&[("call-send", "send_input", send_args)]),
             tool_step(&[("call-list", "list_agents", "{}")]),
@@ -137,7 +136,7 @@ async fn new_subagent_inherits_cwd_after_change_directory() {
                 "spawn_agent",
                 r#"{"role":"explorer","title":"read relative","task":"read sub-note.txt"}"#,
             )]),
-            tool_step(&[("call-wait", "wait_agent", r#"{"timeout_ms":10000}"#)]),
+            tool_step(&[("call-list", "list_agents", "{}")]),
             text_step("done"),
         ],
         vec![
@@ -266,7 +265,7 @@ async fn subagent_pool_preserves_startup_cwd_for_roles_and_instructions_while_us
                     r#"{"role":"switched_scout","title":"should fail","task":"nope"}"#,
                 ),
             ]),
-            tool_step(&[("call-wait", "wait_agent", r#"{"timeout_ms":10000}"#)]),
+            tool_step(&[("call-list", "list_agents", "{}")]),
             text_step("done"),
         ],
         vec![
@@ -341,17 +340,16 @@ async fn failed_subagent_turn_is_replayed_with_turn_failed_marker_after_resume()
     let db = Database::open_in_memory().expect("in-memory db");
     let spawn_args =
         r#"{"role":"explorer","title":"flaky","task":"initial failed task","task_name":"flaky"}"#;
-    let wait_args = r#"{"timeout_ms":10000}"#;
     let resume_args = r#"{"id":"/root/flaky"}"#;
     let send_args = r#"{"target":"/root/flaky","message":"continue after timeout"}"#;
     let config = assemble(&db, &dir, "spawn flaky child then resume", None);
     let factory = ScriptedFactory::new(
         vec![
             tool_step(&[("call-spawn", "spawn_agent", spawn_args)]),
-            tool_step(&[("call-wait", "wait_agent", wait_args)]),
+            tool_step(&[("call-list-1", "list_agents", "{}")]),
             tool_step(&[("call-resume", "resume_agent", resume_args)]),
             tool_step(&[("call-send", "send_input", send_args)]),
-            tool_step(&[("call-wait-2", "wait_agent", wait_args)]),
+            tool_step(&[("call-list-2", "list_agents", "{}")]),
             text_step("parent finished"),
         ],
         vec![

@@ -45,6 +45,10 @@ pub fn parse_hybrid_op(args: &Value) -> Result<HybridOp, String> {
         "close" => parse_target_action(object, "close").map(|target| HybridOp::Close { target }),
         "set_model" => parse_set_model(object),
         "list" => parse_list(object),
+        "wait" => Err(
+            "action `wait` is not supported; external agents report back automatically via `<background-result kind=\"external\">` once they finish. End your turn to wait."
+                .to_string(),
+        ),
         other => Err(format!(
             "unknown `action` `{other}`; expected one of: spawn, send, interrupt, resume, close, set_model, list"
         )),

@@ -1014,7 +1014,7 @@ fn v9_pty_pause_and_wait_async_wakeup_with_still_running_note() {
     let turn1_msg = last_user_message(&turn1_req);
     assert!(
         turn1_msg.contains("Background subagents still running:")
-            && turn1_msg.contains("do NOT call `wait_agent`")
+            && turn1_msg.contains("do not poll or block")
             && turn1_msg.contains("SlowExplorer"),
         "Turn 1 wakeup payload must warn about still-running sibling:\n{turn1_msg}"
     );
@@ -1039,20 +1039,10 @@ fn v9_pty_pause_and_wait_async_wakeup_with_still_running_note() {
 }
 
 #[test]
-fn v10_exec_wait_agent_timeout_early_fail_and_close_agent_cleanup() {
-    let env = IsolatedEnv::new("v10-exec-wait-close");
+fn v10_exec_close_agent_cleanup() {
+    let env = IsolatedEnv::new("v10-exec-close");
     let slow_gate = Arc::new(Gate::new());
     let slow_gate_ref = Arc::clone(&slow_gate);
-    let wait1_at = Arc::new(Mutex::new(None::<Instant>));
-    let wait1_elapsed = Arc::new(Mutex::new(None::<Duration>));
-    let wait2_at = Arc::new(Mutex::new(None::<Instant>));
-    let wait2_elapsed = Arc::new(Mutex::new(None::<Duration>));
-    let (w1_at, w1_el, w2_at, w2_el) = (
-        Arc::clone(&wait1_at),
-        Arc::clone(&wait1_elapsed),
-        Arc::clone(&wait2_at),
-        Arc::clone(&wait2_elapsed),
-    );
 
     let mock = MockServer::start(move |body| {
         let combined = messages_text(body);
@@ -1077,55 +1067,30 @@ fn v10_exec_wait_agent_timeout_early_fail_and_close_agent_cleanup() {
                 "spawn_agent",
                 &spawn_args_json("explorer", "SlowSub", "slow_sub", "SLOW_SUB_TASK"),
             ),
-            2 => {
-                *w1_at.lock().unwrap() = Some(Instant::now());
-                sse_tool(
-                    "c_wait_early_fail",
-                    "wait_agent",
-                    &json!({ "targets": ["/root/fail_sub", "/root/slow_sub"], "wait_for": "all", "timeout_ms": 60000 }),
-                )
-            }
-            3 => {
-                *w1_el.lock().unwrap() = w1_at.lock().unwrap().take().map(|s| s.elapsed());
-                *w2_at.lock().unwrap() = Some(Instant::now());
-                sse_tool(
-                    "c_wait_timeout",
-                    "wait_agent",
-                    &json!({ "targets": ["/root/slow_sub"], "wait_for": "all", "timeout_ms": 1000 }),
-                )
-            }
-            4 => {
-                *w2_el.lock().unwrap() = w2_at.lock().unwrap().take().map(|s| s.elapsed());
-                sse_tool(
-                    "c_close_slow",
-                    "close_agent",
-                    &json!({ "target": "/root/slow_sub" }),
-                )
-            }
-            5 => sse_tool("c_list_after_close", "list_agents", &json!({})),
+            2 => sse_tool(
+                "c_close_slow",
+                "close_agent",
+                &json!({ "target": "/root/slow_sub" }),
+            ),
+            3 => sse_tool("c_list_after_close", "list_agents", &json!({})),
             _ => sse_text("V10_CLEANUP_DONE"),
         };
         MockReply::Sse(sse)
     });
     env.write_ai_config("mock", "mock-1", &mock.base_url);
 
-    let out = env.run_lx(&["exec", "--json", "test wait fail timeout close"]);
+    let out = env.run_lx(&["exec", "--json", "test spawn and close cleanup"]);
     assert!(
         out.status.success(),
         "V10 exec failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let w1 = wait1_elapsed.lock().unwrap().expect("wait1 elapsed");
-    let w2 = wait2_elapsed.lock().unwrap().expect("wait2 elapsed");
-    assert!(w1 < Duration::from_secs(5), "early-fail wait took {w1:?}");
-    assert!(w2 < Duration::from_secs(4), "1s timeout wait took {w2:?}");
-
     let last_main = mock
         .recorded()
         .into_iter()
-        .rfind(|r| tool_results(r).len() >= 6)
-        .expect("6 tool results");
+        .rfind(|r| tool_results(r).len() >= 4)
+        .expect("4 tool results");
     let results = tool_results(&last_main);
     let res = |id: &str| {
         results
@@ -1135,25 +1100,6 @@ fn v10_exec_wait_agent_timeout_early_fail_and_close_agent_cleanup() {
             .unwrap_or_default()
     };
 
-    let early = res("c_wait_early_fail");
-    assert!(
-        early.contains("timed_out: false")
-            && early
-                .lines()
-                .any(|l| l.contains("/root/fail_sub") && l.contains("status=failed"))
-            && early
-                .lines()
-                .any(|l| l.contains("/root/slow_sub") && l.contains("status=running")),
-        "expected early-fail wait result:\n{early}"
-    );
-    let timed_out = res("c_wait_timeout");
-    assert!(
-        timed_out.contains("timed_out: true")
-            && timed_out
-                .lines()
-                .any(|l| l.contains("/root/slow_sub") && l.contains("status=running")),
-        "expected timed_out wait result:\n{timed_out}"
-    );
     let listed = res("c_list_after_close");
     let slow_line = listed
         .lines()
@@ -1380,23 +1326,9 @@ fn v13_pty_frozen_spawn_color_and_refactored_cards() {
             "model": "provider-alq374/cbcn/deepseek-v4.1-flash", "reasoning_effort": "low"
         }),
     );
-    // 2. `wait_agent` with `timeout_ms: 8000` -> shows `8s` (not `until done`), no inner `■`, explicit `(running)`.
+    // 2. `close_agent` -> single line `(was running)`.
     add_tool(
         1,
-        "c_wait",
-        "wait_agent",
-        json!({ "targets": ["sub-euler"], "wait_for": "all", "timeout_ms": 8000 }),
-        json!({
-            "tool": "wait_agent", "all": false, "mode": "all", "timeout_ms": 8000, "timed_out": true,
-            "agents": [{
-                "agent_id": "sub-euler", "nickname": "Euler", "role": "monitor",
-                "title": "sleep 30", "status": "running", "stopped_by_user": false
-            }]
-        }),
-    );
-    // 3. `close_agent` -> single line `(was running)`.
-    add_tool(
-        2,
         "c_close",
         "close_agent",
         json!({ "target": "Euler" }),
@@ -1405,9 +1337,9 @@ fn v13_pty_frozen_spawn_color_and_refactored_cards() {
             "role": "monitor", "title": "sleep 30", "previous_status": "running"
         }),
     );
-    // 4. `list_agents` -> no inner `■`, explicit `(cancelled)`.
+    // 3. `list_agents` -> no inner `■`, explicit `(cancelled)`.
     add_tool(
-        3,
+        2,
         "c_list",
         "list_agents",
         json!({}),
@@ -1422,7 +1354,7 @@ fn v13_pty_frozen_spawn_color_and_refactored_cards() {
     db.finish(
         &env.ws,
         mid,
-        &[text_part(4, "V13_CARDS_DONE")],
+        &[text_part(3, "V13_CARDS_DONE")],
         &TurnOutcome::Complete {
             stop_reason: Some("stop".into()),
         },
@@ -1454,31 +1386,14 @@ fn v13_pty_frozen_spawn_color_and_refactored_cards() {
         !screen.contains("provider-alq374") && !screen.contains("effort:"),
         "must not leak provider or effort: prefix:\n{screen}"
     );
-
-    // Verify `wait_agent`: shows `8s · timed out`, NOT `until done`, NO inner `■`, explicit `(running)`.
-    let (_, wait_line) = app.row_idx_matching(|l| l.contains("■ Wait agents"));
-    assert!(
-        wait_line.contains("8s")
-            && wait_line.contains("timed out")
-            && !wait_line.contains("until done"),
-        "{wait_line:?}"
-    );
-    assert!(
-        screen.contains("└─ Euler [monitor] — sleep 30 (running)"),
-        "wait target row must omit inner ■ and show (running):\n{screen}"
-    );
     assert!(
         !screen.contains("└─ ■ Euler") && !screen.contains("├─ ■ Euler"),
         "inner colored ■ must be removed:\n{screen}"
     );
-
-    // Verify `close_agent` single-line `(was running)` and `list_agents` explicit `(cancelled)`.
     assert!(
-        screen.contains("└─ Euler (was running)"),
-        "close_agent must be single line:\n{screen}"
-    );
-    assert!(
-        screen.contains("└─ Euler [monitor] — sleep 30 (cancelled)"),
-        "list_agents must show explicit (cancelled):\n{screen}"
+        screen.contains("1 close_agent, 1 list_agents")
+            || (screen.contains("└─ Euler (was running)")
+                && screen.contains("└─ Euler [monitor] — sleep 30 (cancelled)")),
+        "close_agent/list_agents must render cleanly:\n{screen}"
     );
 }

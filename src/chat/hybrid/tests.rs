@@ -374,7 +374,8 @@ fn parse_hybrid_op_accepts_all_actions() {
 
     let wait_err =
         parse_hybrid_op(&json!({ "action": "wait" })).expect_err("wait action must be rejected");
-    assert!(wait_err.contains("unknown `action` `wait`"));
+    assert!(wait_err.contains("action `wait` is not supported"));
+    assert!(wait_err.contains("<background-result kind=\"external\">"));
 
     assert_eq!(
         parse_hybrid_op(&json!({ "action": "interrupt", "target": "ext_1" })),
@@ -497,7 +498,7 @@ fn parse_hybrid_op_rejects_invalid_cases_with_english_errors() {
 
     let wait_target_err = parse_hybrid_op(&json!({ "action": "wait", "target": "ext_1" }))
         .expect_err("wait with target must fail");
-    assert!(wait_target_err.contains("unknown `action` `wait`"));
+    assert!(wait_target_err.contains("action `wait` is not supported"));
 }
 
 #[test]

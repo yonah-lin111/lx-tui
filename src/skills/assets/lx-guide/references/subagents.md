@@ -27,9 +27,9 @@ Referencing a subagent does not bypass the main agent and does not send a privat
 
 | Role | Purpose | Tools |
 | --- | --- | --- |
-| `explorer` | Read-only codebase and web investigator. | `read`, `search`, `web_search` (3) |
-| `executor` | Bounded implementation worker. | `read`, `search`, `web_search`, `edit`, `write`, `exec_command`, `write_stdin` (7); plus the 8 subagent control tools when spawned below `maxDepth` (`ExecutorCoordinator`, 15 total) |
-| `monitor` | Long-running command and process watcher. | `read`, `search`, `exec_command`, `write_stdin` (4) |
+| `explorer` | Read-only codebase and web investigator. | `read`, `search`, `glob`, `web_search`, `inspect_command` (5) |
+| `executor` | Bounded implementation worker. | `read`, `search`, `glob`, `web_search`, `edit`, `write`, `exec_command`, `write_stdin` (8); plus the 7 subagent control tools when spawned below `maxDepth` (`ExecutorCoordinator`, 15 total) |
+| `monitor` | Long-running command and process watcher. | `read`, `search`, `glob`, `exec_command`, `write_stdin` (5) |
 
 - `explorer` has zero write, process, or delegation permissions and is always a leaf node at any depth.
 - `executor` has no `ask` and no `update_todo`. It only gains delegation tools when its depth is below `maxDepth`; at the depth limit it is a leaf.

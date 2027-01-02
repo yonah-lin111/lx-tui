@@ -1,4 +1,9 @@
 use super::*;
+use crate::app::state::{
+    ChatPartView, CommandView, LxChat, LxCompact, McpDetailView, ProcessStateView, ToolSummary,
+};
+use crate::ui::main_content::lx::grid::CONTINUATION;
+use unicode_width::UnicodeWidthStr;
 
 fn scan_group(
     source: HistorySource<'_>,
@@ -15,11 +20,6 @@ fn scan_group(
         message.steps.len(),
     )
 }
-use crate::app::state::{
-    ChatPartView, CommandView, LxChat, LxCompact, McpDetailView, ProcessStateView, ToolSummary,
-};
-use crate::ui::main_content::lx::grid::CONTINUATION;
-use unicode_width::UnicodeWidthStr;
 
 fn make_part(
     kind: PartKind,
