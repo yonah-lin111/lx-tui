@@ -1,5 +1,5 @@
 //! 连续同种工具调用合并与二级子树测试：组头聚合、二级缩进折行、异常语义色、
-//! MCP 身份组、`wait_agent` 独立成卡、组内分隔行、快照合并与动态追加。
+//! MCP 身份组、组内分隔行、快照合并与动态追加。
 
 use ratatui::layout::Rect;
 
@@ -7,10 +7,8 @@ use super::*;
 use crate::app::state::{
     AskAnsweredView, AskDetailView, AssistantStepView, CommandView, InteractionAction,
     McpDetailView, PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView,
-    SearchDetailView, SubagentDetailView, ToolCallView, ToolDetailView, ToolStatus, ToolSummary,
-    WebSearchDetailView,
+    SearchDetailView, ToolCallView, ToolDetailView, ToolStatus, ToolSummary, WebSearchDetailView,
 };
-use crate::chat::agent::{AgentRole, AgentStatusView, WaitMode};
 
 fn cache() -> PaneCache {
     PaneCache::default()
@@ -1113,97 +1111,6 @@ fn adjacent_mcp_calls_merge_into_one_identity_group() {
     assert!(
         !text.contains("{\"count\""),
         "MCP 身份卡不得显示结果正文：{text}"
-    );
-}
-
-/// `wait_agent` 不合并：连续等待各自成卡，目标行在卡内保持一级平级分支。
-#[test]
-fn consecutive_wait_agent_calls_stay_as_separate_cards() {
-    fn wait_step(position: i64, targets: &[(&str, &str)]) -> AssistantStepView {
-        let agents: Vec<AgentStatusView> = targets
-            .iter()
-            .map(|(id, nick)| AgentStatusView {
-                agent_id: (*id).into(),
-                nickname: Some((*nick).into()),
-                agent_path: None,
-                role: AgentRole::Explorer,
-                title: "task".into(),
-                status: "completed".into(),
-                stopped_by_user: false,
-                report: None,
-                progress: None,
-            })
-            .collect();
-        AssistantStepView::Tool {
-            position,
-            call: ToolCallView {
-                call_id: format!("call-wait-{position}"),
-                name: "wait_agent".into(),
-                position,
-                arguments_json: String::new(),
-                status: ToolStatus::Completed,
-                summary: None,
-                error: None,
-                result_json: None,
-                detail: Some(Box::new(ToolDetailView::Subagent(SubagentDetailView {
-                    role: None,
-                    nickname: None,
-                    title: None,
-                    task: None,
-                    agent_id: None,
-                    agent_path: None,
-                    live_activity: None,
-                    agent_status: None,
-                    model_label: None,
-                    fork_context: false,
-                    targets: targets.iter().map(|(id, _)| (*id).into()).collect(),
-                    all: false,
-                    mode: WaitMode::All,
-                    timeout_ms: None,
-                    timed_out: false,
-                    agents,
-                    report: None,
-                    closed_status: None,
-                    unchanged_note: None,
-                }))),
-                model_output: None,
-            },
-        }
-    }
-
-    let mut message = message("assistant", "complete", Vec::new());
-    message
-        .steps
-        .push(wait_step(1, &[("a1", "Alpha"), ("a2", "Beta")]));
-    message.steps.push(wait_step(2, &[("a3", "Gamma")]));
-    let lx = lx_with(vec![message]);
-    let area = Rect::new(0, 0, 80, 10);
-    let text = rendered_text(&lx, area);
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(
-        text.matches("Wait agents").count(),
-        2,
-        "连续 wait_agent 必须各自成卡：{lines:?}"
-    );
-    assert!(
-        !text.contains("2 calls"),
-        "wait_agent 不得进入合并组：{lines:?}"
-    );
-    assert!(
-        lines[1].starts_with(text::agent::TREE_BRANCH) && lines[1].contains("Alpha"),
-        "首调用第 1 个目标为一级 ├─：{lines:?}"
-    );
-    assert!(
-        lines[2].starts_with(text::agent::TREE_LEAF) && lines[2].contains("Beta"),
-        "首调用最后一个目标用一级 └─ 收口：{lines:?}"
-    );
-    assert!(
-        lines[4].contains("Wait agents") && lines[4].contains("1 target"),
-        "第二个 wait_agent 是独立卡片：{lines:?}"
-    );
-    assert!(
-        lines[5].starts_with(text::agent::TREE_LEAF) && lines[5].contains("Gamma"),
-        "第二张卡的目标仍是一级平级分支：{lines:?}"
     );
 }
 

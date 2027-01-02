@@ -6,8 +6,7 @@
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -78,27 +77,6 @@ impl IsolatedEnv {
         }
     }
 
-    fn write_ai_config(&self, base_url: &str) {
-        let dir = self.home.join(".lx-t-dev/config");
-        std::fs::create_dir_all(&dir).expect("create ai config dir");
-        let cfg = serde_json::to_string_pretty(&json!({
-            "ai": {
-                "enabled_providers": ["mock"],
-                "providers": {
-                    "mock": {
-                        "id": "mock", "type": "openai-compatible", "name": "Mock",
-                        "options": { "apiKey": "mock-key", "baseURL": format!("{base_url}/v1") },
-                        "models": { "mock-1": { "id": "mock-1", "name": "mock-1" } }
-                    }
-                },
-                "defaultModel": { "provider": "mock", "model": "mock-1" }
-            }
-        }))
-        .expect("serialize ai.json");
-        lx_tui::config::ai::parse_ai(&cfg).expect("valid ai.json");
-        std::fs::write(dir.join("ai.json"), cfg).expect("write ai.json");
-    }
-
     fn write_ai_config_with_variants(&self, base_url: &str) {
         let dir = self.home.join(".lx-t-dev/config");
         std::fs::create_dir_all(&dir).expect("create ai config dir");
@@ -147,18 +125,6 @@ impl IsolatedEnv {
             ("LX_TUI_ENV", PathBuf::from("dev")),
             ("NO_PROXY", PathBuf::from("127.0.0.1,localhost")),
         ]
-    }
-
-    fn run_lx(&self, args: &[&str]) -> std::process::Output {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_lx"));
-        cmd.args(args).current_dir(&self.ws);
-        for (k, v) in self.env_pairs() {
-            cmd.env(k, v);
-        }
-        for var in STRIPPED_ENV {
-            cmd.env_remove(var);
-        }
-        cmd.output().expect("spawn lx cli")
     }
 }
 
@@ -348,85 +314,6 @@ impl Drop for PtyApp {
     }
 }
 
-type ChatHandler = Arc<dyn Fn(&Value) -> String + Send + Sync>;
-
-struct MockServer {
-    base_url: String,
-    stop: Arc<AtomicBool>,
-    accept_thread: Option<JoinHandle<()>>,
-}
-
-impl MockServer {
-    fn start(handler: impl Fn(&Value) -> String + Send + Sync + 'static) -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind mock server");
-        listener.set_nonblocking(true).expect("nonblocking");
-        let base_url = format!(
-            "http://127.0.0.1:{}",
-            listener.local_addr().expect("addr").port()
-        );
-        let (stop, handler): (_, ChatHandler) =
-            (Arc::new(AtomicBool::new(false)), Arc::new(handler));
-        let stop_ref = Arc::clone(&stop);
-        let accept_thread = std::thread::spawn(move || {
-            while !stop_ref.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        let handler = Arc::clone(&handler);
-                        std::thread::spawn(move || handle_http_connection(stream, &handler));
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        Self {
-            base_url,
-            stop,
-            accept_thread: Some(accept_thread),
-        }
-    }
-}
-
-impl Drop for MockServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(handle) = self.accept_thread.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-fn handle_http_connection(mut stream: TcpStream, handler: &ChatHandler) {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let Some((method, target, body)) = read_http_request(&mut stream) else {
-        return;
-    };
-    let (status, ct, payload) = if method == "GET" && target.ends_with("/models") {
-        ("200 OK", "application/json", r#"{"object":"list","data":[{"id":"mock-1","object":"model","created":0,"owned_by":"mock"}]}"#.to_string())
-    } else if method == "POST" && target.ends_with("/chat/completions") {
-        let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        let sse = if parsed.get("tools").is_none() {
-            sse_text_response("cannot generate title")
-        } else {
-            handler(&parsed)
-        };
-        ("200 OK", "text/event-stream", sse)
-    } else {
-        ("404 Not Found", "text/plain", "not found".to_string())
-    };
-    let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
-        payload.len()
-    );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(payload.as_bytes());
-    let _ = stream.flush();
-    let _ = stream.shutdown(Shutdown::Both);
-}
-
 fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
     let (mut buf, mut tmp) = (Vec::new(), [0u8; 4096]);
     let header_end = loop {
@@ -474,15 +361,6 @@ fn sse_text_response(content: &str) -> String {
     let c1 = json!({ "choices": [{ "delta": { "content": content } }] });
     let c2 = json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 10, "completion_tokens": 5 } });
     format!("data: {c1}\n\ndata: {c2}\n\ndata: [DONE]\n\n")
-}
-
-fn sse_tool_call_response(call_id: &str, name: &str, arguments_json: &str) -> String {
-    let (p1, p2) = arguments_json.split_at(arguments_json.len() / 2);
-    let c1 = json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": call_id, "type": "function", "function": { "name": name, "arguments": p1 } }] }, "finish_reason": null }] });
-    let c2 = json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "function": { "arguments": p2 } }] }, "finish_reason": null }] });
-    let c3 = json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] });
-    let c4 = json!({ "choices": [], "usage": { "prompt_tokens": 12, "completion_tokens": 8 } });
-    format!("data: {c1}\n\ndata: {c2}\n\ndata: {c3}\n\ndata: {c4}\n\ndata: [DONE]\n\n")
 }
 
 fn char_col(line: &str, needle: &str) -> usize {
@@ -808,244 +686,6 @@ fn v4_pty_merged_switch_cards_show_single_hop_without_xn_count() {
     assert!(screen.contains("~/ws → ~/ws/sub2"), "{screen}");
     assert!(!screen.contains("sub1"), "{screen}");
 }
-
-#[test]
-fn v5_pty_real_session_snapshot_with_wait_agent_and_external_wait_cards() {
-    let env = IsolatedEnv::new("v5");
-    let parent_step = Arc::new(AtomicUsize::new(0));
-    let step_ref = Arc::clone(&parent_step);
-
-    let mock = MockServer::start(move |body| {
-        let messages = body["messages"].as_array().map_or(&[][..], Vec::as_slice);
-        let has_text = |needle: &str| {
-            messages.iter().any(|m| {
-                m.get("content")
-                    .and_then(Value::as_str)
-                    .is_some_and(|c| c.contains(needle))
-            })
-        };
-        if has_text("CHILD_TASK_ROUND_1") || has_text("CHILD_TASK_ROUND_2") {
-            return sse_text_response(if has_text("CHILD_TASK_ROUND_2") {
-                "CHILD_REPORT_ROUND_2"
-            } else {
-                "CHILD_REPORT_ROUND_1"
-            });
-        }
-        match step_ref.fetch_add(1, Ordering::SeqCst) {
-            0 => sse_tool_call_response(
-                "call_spawn_1",
-                "spawn_agent",
-                &json!({ "role": "explorer", "title": "RoundOneWorker", "task_name": "round_one_worker", "task": "CHILD_TASK_ROUND_1" }).to_string(),
-            ),
-            1 => sse_tool_call_response("call_wait_1", "wait_agent", "{}"),
-            2 => sse_tool_call_response("call_wait_2_empty", "wait_agent", "{}"),
-            3 => sse_tool_call_response(
-                "call_resume_1",
-                "resume_agent",
-                &json!({ "id": "/root/round_one_worker" }).to_string(),
-            ),
-            4 => sse_tool_call_response("call_wait_3_idle_empty", "wait_agent", "{}"),
-            5 => sse_tool_call_response(
-                "call_send_1",
-                "send_input",
-                &json!({ "target": "/root/round_one_worker", "message": "CHILD_TASK_ROUND_2" }).to_string(),
-            ),
-            6 => sse_tool_call_response("call_wait_4_rewoken", "wait_agent", "{}"),
-            _ => sse_text_response("WAIT_FILTER_FLOW_COMPLETE"),
-        }
-    });
-    env.write_ai_config(&mock.base_url);
-
-    let exec_out = env.run_lx(&["exec", "run wait filtering flow"]);
-    assert!(
-        exec_out.status.success(),
-        "lx exec failed: {}",
-        String::from_utf8_lossy(&exec_out.stderr)
-    );
-    let show_out = env.run_lx(&["session", "show", "--last", "--tools", "--json"]);
-    assert!(
-        show_out.status.success(),
-        "session show failed: {}",
-        String::from_utf8_lossy(&show_out.stderr)
-    );
-    let payload: Value = serde_json::from_slice(&show_out.stdout).expect("parse session json");
-    let session_id = payload["session_id"]
-        .as_str()
-        .expect("session_id")
-        .to_string();
-
-    let wait_results: Vec<(String, Vec<Value>)> = payload["messages"]
-        .as_array()
-        .expect("messages array")
-        .iter()
-        .flat_map(|m| m["tools"].as_array().into_iter().flatten())
-        .filter(|t| t["name"].as_str() == Some("wait_agent"))
-        .map(|t| {
-            let parsed: Value =
-                serde_json::from_str(t["result"].as_str().unwrap_or("{}")).unwrap_or(Value::Null);
-            (
-                t["call_id"].as_str().unwrap_or_default().to_string(),
-                parsed["agents"].as_array().cloned().unwrap_or_default(),
-            )
-        })
-        .collect();
-
-    assert_eq!(
-        wait_results.len(),
-        4,
-        "expected 4 wait_agent calls: {wait_results:?}"
-    );
-    assert_eq!(
-        (wait_results[0].0.as_str(), wait_results[0].1.len()),
-        ("call_wait_1", 1)
-    );
-    assert_eq!(wait_results[1].0, "call_wait_2_empty");
-    assert!(
-        wait_results[1].1.is_empty(),
-        "second wait must be empty: {:?}",
-        wait_results[1].1
-    );
-    assert_eq!(wait_results[2].0, "call_wait_3_idle_empty");
-    assert!(
-        wait_results[2].1.is_empty(),
-        "wait after resume (idle) must be empty: {:?}",
-        wait_results[2].1
-    );
-    assert_eq!(
-        (wait_results[3].0.as_str(), wait_results[3].1.len()),
-        ("call_wait_4_rewoken", 1)
-    );
-    assert!(
-        wait_results[3].1[0]["report"]
-            .as_str()
-            .is_some_and(|r| r.contains("CHILD_REPORT_ROUND_2")),
-        "{:?}",
-        wait_results[3].1
-    );
-
-    let app = PtyApp::spawn_session(&env, &session_id, 100, 38);
-    app.must_wait("WAIT_FILTER_FLOW_COMPLETE");
-    app.must_wait(text::agent::VERB_TOOL_WAIT_AGENTS);
-    let screen = app.screen();
-    let worker_lines: Vec<&str> = screen
-        .lines()
-        .filter(|l| l.contains("RoundOneWorker"))
-        .collect();
-    assert!(
-        screen.contains("All subagents") && !screen.contains("■ All") && worker_lines.len() <= 5,
-        "unexpected worker lines:\n{screen}"
-    );
-}
-
-#[test]
-fn v6_pty_hybrid_external_wait_cards_render_filtered_empty_and_reused_states() {
-    let env = IsolatedEnv::new("v6-hybrid");
-    let db = env.open_db();
-    let model = ModelSnapshot {
-        provider: "mock".into(),
-        model: "model-a".into(),
-        variant: None,
-    };
-    let turn = db
-        .begin_turn(&env.ws, None, "Verify external wait cards", &model)
-        .expect("begin turn");
-    let session_id = turn.session_id.clone();
-    let assistant_id = turn.assistant_message_id.clone();
-
-    let wait_1_args = json!({ "action": "wait", "targets": [] }).to_string();
-    let wait_1_res = json!({
-        "tool": "hybrid_agent",
-        "action": "wait",
-        "all": true,
-        "mode": "all",
-        "timed_out": false,
-        "agents": [{
-            "agent_id": "ext-alpha",
-            "provider": "codex",
-            "title": "ExternalAlpha",
-            "status": "idle",
-            "cwd": env.ws.display().to_string(),
-            "report": "ALPHA_TURN_1_DONE",
-            "stopped_by_user": false
-        }]
-    })
-    .to_string();
-    let wait_2_res = json!({
-        "tool": "hybrid_agent",
-        "action": "wait",
-        "all": true,
-        "mode": "all",
-        "timed_out": false,
-        "agents": []
-    })
-    .to_string();
-    let wait_3_res = json!({
-        "tool": "hybrid_agent",
-        "action": "wait",
-        "all": true,
-        "mode": "all",
-        "timed_out": false,
-        "agents": [{
-            "agent_id": "ext-alpha",
-            "provider": "codex",
-            "title": "ExternalAlpha",
-            "status": "idle",
-            "cwd": env.ws.display().to_string(),
-            "report": "ALPHA_TURN_2_REUSED",
-            "stopped_by_user": false
-        }]
-    })
-    .to_string();
-    for (call_id, res_json) in [
-        ("call_ext_w1", wait_1_res),
-        ("call_ext_w2", wait_2_res),
-        ("call_ext_w3", wait_3_res),
-    ] {
-        let ticket = db
-            .begin_tool_call(
-                &env.ws,
-                &session_id,
-                &assistant_id,
-                call_id,
-                "hybrid_agent",
-                &wait_1_args,
-            )
-            .expect("begin ext wait");
-        db.mark_tool_running(&env.ws, &ticket)
-            .expect("running ext wait");
-        db.finish_tool_call(&env.ws, &ticket, &ToolCallResult::completed(Some(res_json)))
-            .expect("finish ext wait");
-    }
-
-    db.finish(
-        &env.ws,
-        &assistant_id,
-        &[text_part(3, "HYBRID_WAIT_CARDS_RENDERED")],
-        &TurnOutcome::Complete {
-            stop_reason: Some("stop".into()),
-        },
-        Usage::default(),
-    )
-    .expect("finish turn");
-    drop(db);
-
-    let app = PtyApp::spawn_session(&env, &session_id, 100, 34);
-    app.must_wait("HYBRID_WAIT_CARDS_RENDERED");
-    let screen = app.screen();
-    assert!(
-        screen.contains("All external agents") && !screen.contains("■ All"),
-        "filtered empty external wait card must render All external agents placeholder:\n{screen}"
-    );
-    let alpha_rows = screen
-        .lines()
-        .filter(|l| l.contains("ExternalAlpha"))
-        .count();
-    assert_eq!(
-        alpha_rows, 2,
-        "ExternalAlpha must appear exactly twice (initial + reused), not in filtered wait:\n{screen}"
-    );
-}
-
 /// Controlled streaming Mock OpenAI SSE server: flushes an initial SSE delta immediately
 /// upon receiving a chat completion request, then blocks on `release` until the test
 /// signals the stream to emit its tail chunk and `[DONE]`.

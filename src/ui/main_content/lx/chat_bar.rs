@@ -10,8 +10,7 @@
 //!
 //! **loading 文案**：由 [`activity_label`] 只读派生——会话计划有 `in_progress` 步骤时
 //! 显示该步骤原文；否则按当前 assistant 的真实阶段显示 `Thinking...` /
-//! `Running tools...` / `Waiting for agents...` / `Working...`。`wait_agent` 的
-//! Pending/Running 工具优先显示等待子 agent，而不是泛化的 Running tools。
+//! `Running tools...` / `Working...`。
 //! 文案带**从左到右的扫描高亮**：窗口外的字符用次要色（dim），3 字符宽的窗口内
 //! 用当前帧色（按 Native 标签的 4 档渐变 `218 → 182 → 153 → 117` 循环，每
 //! `LOADING_FRAME_INTERVAL` 换一档），走出末尾后从左侧重新进入。

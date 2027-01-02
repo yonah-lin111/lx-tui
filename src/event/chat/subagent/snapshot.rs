@@ -158,12 +158,6 @@ pub(crate) fn known_subagent_lines(
     lines
 }
 
-/// 兼容旧入口：仅基于内存句柄的环境快照。
-#[allow(dead_code)]
-pub(crate) fn running_subagent_lines(streams: &ChatStreams, parent_session: &str) -> Vec<String> {
-    known_subagent_lines(streams, None, None, parent_session)
-}
-
 /// 最新一条非 shell 用户消息是否来自合成轮次（subagent 汇报轮或 `<build_approved>` 系统审批交接轮）：
 /// 此时消息正文是系统注入文本而非普通人类用户输入，应跳过 `UserPromptSubmit` Hook 与 `@` 引用块解析。
 pub(crate) fn is_synthetic_report_turn(messages: &[crate::app::state::ChatMessageView]) -> bool {
@@ -197,7 +191,7 @@ pub(crate) fn subagent_reference_blocks(
 }
 
 /// 按当前工作模式与 Plan 配置生成子代理实例/角色引用规格块：
-/// Plan 模式下不推荐 `resume_agent` / `send_input` / `wait_agent` 或派发可写角色，
+/// Plan 模式下不推荐 `resume_agent` / `send_input` 或派发可写角色，
 /// 关闭 `spawn_agent` 时也不推荐派发或 `list_agents`。
 pub(crate) fn subagent_reference_blocks_for_mode(
     draft_text: &str,
@@ -354,9 +348,10 @@ fn instance_reference_block(
             "\nguidance: The user explicitly referenced this active subagent in the current session. \
              If the user is asking about this subagent (its role, task, status, or progress), \
              answer directly from the details above (or call `list_agents` to inspect the session tree) \
-             without searching workspace files. If the user is assigning follow-up work or waiting \
-             for completion, prefer interacting with it directly using `send_input` (target=\"{target}\") \
-             or `wait_agent` instead of spawning a duplicate subagent.\n\
+             without searching workspace files. If the user is assigning follow-up work, prefer \
+             interacting with it directly using `send_input` (target=\"{target}\") instead of \
+             spawning a duplicate subagent; completed results arrive automatically via \
+             `<background-result kind=\"subagent\">`.\n\
              </subagent_reference>"
         ));
     } else {
@@ -403,7 +398,7 @@ fn role_reference_block(
         .join(", ");
     if spec.base_role == BaseRole::Executor && max_depth > 1 {
         tools.push_str(
-            " (plus spawn_agent, send_input, interrupt_agent, resume_agent, wait_agent, \
+            " (plus spawn_agent, send_input, interrupt_agent, resume_agent, \
              close_agent, list_agents, cancel_agent_input when spawned below max_depth)",
         );
     }

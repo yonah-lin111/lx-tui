@@ -10,7 +10,6 @@ use super::*;
 use crate::app::state::{AppState, RequestKey};
 use crate::chat::agent::{
     AgentRole, IMAGE_MISSING_CODE, NOT_ACTIVE_CODE, SubagentInputItem, SubagentOp, SubagentOutcome,
-    WaitMode,
 };
 use crate::chat::compact::AutoCompactNotice;
 use crate::chat::events::{ModelItem, StopReason};
@@ -1159,99 +1158,6 @@ async fn main_completed_prefix_auto_compact_separates_db_commit_from_ui_and_pres
 }
 
 #[tokio::test]
-async fn wait_agent_does_not_mistake_previous_completed_turn_for_current_running_turn() {
-    let (_fixture, mut state, key, persistence, mut streams, _parent) = setup_parent();
-    let SubagentOutcome::Spawned { agent_id, .. } = run_op(
-        &mut state,
-        &mut streams,
-        &persistence,
-        &key,
-        Some("c-spawn"),
-        spawn_op(AgentRole::Explorer, "Two turns", "turn 1"),
-    )
-    .await
-    .expect("spawn") else {
-        panic!("expected spawned");
-    };
-    let child_session = child_of(&streams, &agent_id);
-
-    // 第 1 轮完成并领取第 1 轮报告
-    finish(
-        &mut state,
-        &mut streams,
-        &persistence,
-        &key,
-        &child_session,
-        StopReason::Complete,
-    );
-    let waited_1 = settle_wait(
-        &mut streams,
-        &persistence,
-        &key,
-        std::slice::from_ref(&agent_id),
-        false,
-        false,
-        WaitMode::All,
-    )
-    .expect("settle 1");
-    if let SubagentOutcome::Waited { agents, .. } = waited_1 {
-        assert_eq!(agents[0].status, "completed");
-        assert!(agents[0].report.is_some());
-    }
-
-    // resume 并发送第 2 轮输入（使该 agent 再次处于 running）
-    run_op(
-        &mut state,
-        &mut streams,
-        &persistence,
-        &key,
-        Some("c-resume"),
-        SubagentOp::Resume {
-            id: agent_id.clone(),
-        },
-    )
-    .await
-    .expect("resume");
-    run_op(
-        &mut state,
-        &mut streams,
-        &persistence,
-        &key,
-        Some("c-send-2"),
-        SubagentOp::SendInput {
-            target: agent_id.clone(),
-            items: vec![SubagentInputItem::Text {
-                text: "turn 2".into(),
-            }],
-            interrupt: false,
-            trigger_turn: true,
-        },
-    )
-    .await
-    .expect("send 2");
-
-    // 第 2 轮仍在运行时，wait_for=any 不得因为历史曾完成而立即把该 agent 当成已完成返回
-    let (reply, mut receiver) = tokio::sync::oneshot::channel();
-    handle_subagent_op_with_call(
-        &mut state,
-        &mut streams,
-        &persistence,
-        key.clone(),
-        Some("c-wait-2"),
-        SubagentOp::Wait {
-            targets: vec![agent_id.clone()],
-            mode: WaitMode::Any,
-            timeout_ms: 5_000,
-        },
-        reply,
-    );
-    assert!(
-        receiver.try_recv().is_err(),
-        "第 2 轮仍在运行时，wait_agent 必须等待当前活动轮而非立即返回上一轮完成"
-    );
-}
-
-#[tokio::test]
 async fn p0_wait_any_does_not_wake_early_between_queued_turns_and_p1_cancel_unblocks_next_item() {
     let (_fixture, mut state, key, persistence, mut streams, _parent) = setup_parent();
     let SubagentOutcome::Spawned { agent_id, .. } = run_op(
@@ -1563,12 +1469,6 @@ async fn nicknames_are_unique_and_address_control_tools_case_insensitively() {
     ctx.finish(&second_child, StopReason::Cancelled);
     ctx.finish(&first_child, StopReason::Complete);
     ctx.finish(&first_child, StopReason::Complete);
-    let waited = ctx.run("c6", SubagentOp::Wait { targets: vec![first_nick.to_uppercase()], mode: WaitMode::All, timeout_ms: 1_000 }).await;
-    assert!(matches!(
-        waited,
-        SubagentOutcome::Waited { agents, .. }
-            if agents[0].agent_id == first_id && agents[0].nickname.as_deref() == Some(first_nick)
-    ));
     let resumed = ctx.run("c7", SubagentOp::Resume { id: first_nick.to_lowercase() }).await;
     assert_eq!(resumed, SubagentOutcome::Resumed { agent_id: first_id.into(), status: "idle".into(), queued_count: 0 });
 }
@@ -1757,4 +1657,3 @@ fn event_last_text_segment_merges_post_tool_text_and_skips_interstitial_reasonin
 }
 mod reliability;
 mod sandbox;
-mod wait_filter;

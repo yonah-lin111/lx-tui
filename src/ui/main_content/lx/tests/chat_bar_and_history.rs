@@ -817,13 +817,13 @@ fn entry_tabs_are_not_hittable_once_history_exists() {
     let (entry, rect) = *lay.entries.first().expect("homepage entries");
     let (x, y) = (rect.x + 1, rect.y);
     assert_eq!(
-        entry_hit(area, &homepage, x, y),
+        entry_hit_with_openclaw(area, &homepage, None, x, y),
         Some(entry),
         "首页仍可切换入口"
     );
     let history = streaming_lx(false, true);
     assert_eq!(
-        entry_hit(area, &history, x, y),
+        entry_hit_with_openclaw(area, &history, None, x, y),
         None,
         "有历史时入口不得参与命中"
     );

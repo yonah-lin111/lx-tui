@@ -295,11 +295,6 @@ pub fn item_details_for_finish(call: &ReadyToolCall, outcome: &ToolOutcome) -> T
                     _ => None,
                 })
                 .unwrap_or_else(|| collab_start_identity(name, &arguments));
-            let status = if collab_wait_failed(result) {
-                ItemStatus::Failed
-            } else {
-                status
-            };
             ThreadItemDetails::CollabToolCall {
                 tool: name.to_string(),
                 agent_id: identity.agent_id,
@@ -402,8 +397,6 @@ pub fn format_tool_header(call: &ReadyToolCall) -> String {
                 header
             } else if let Some(target) = identity.agent_id {
                 format!("{name} {target}")
-            } else if name == "wait_agent" {
-                "wait_agent (all)".to_string()
             } else {
                 name.to_string()
             }
@@ -438,7 +431,7 @@ pub fn format_tool_outcome_line(
     match outcome {
         ToolOutcome::Cancelled => ("cancelled".to_string(), false),
         ToolOutcome::Executed(result) => {
-            let is_error = result.is_failure() || collab_wait_failed(Some(result));
+            let is_error = result.is_failure();
             let line = match result {
                 // `write_stdin` 只读回后台进程的一段输出：耗时属于本次交互，
                 // 而不是进程自启动以来的总生存时间。
@@ -619,15 +612,6 @@ fn collab_summary(outcome: &SubagentOutcome) -> String {
             line
         }
         SubagentOutcome::Resumed { agent_id, .. } => format!("resumed {agent_id}"),
-        SubagentOutcome::Waited {
-            timed_out, agents, ..
-        } => {
-            if *timed_out {
-                "wait timed out".to_string()
-            } else {
-                format!("{} agent(s) settled", agents.len())
-            }
-        }
         SubagentOutcome::Closed { agent_id, .. } => format!("closed {agent_id}"),
         SubagentOutcome::Listed { agents } => format!("{} agent(s)", agents.len()),
         SubagentOutcome::ListedUnchanged { .. } => "unchanged".to_string(),
@@ -681,41 +665,6 @@ fn collab_identity(outcome: &SubagentOutcome) -> CollabIdentity {
             agent_id: Some(agent_id.clone()),
             ..CollabIdentity::default()
         },
-        SubagentOutcome::Waited { agents, .. } => match agents.as_slice() {
-            [] => CollabIdentity::default(),
-            [agent] => CollabIdentity {
-                agent_id: Some(agent.agent_id.clone()),
-                role: Some(agent.role.as_str().to_string()),
-                title: Some(agent.title.clone()),
-                nickname: clean_optional(agent.nickname.as_deref()),
-                ..CollabIdentity::default()
-            },
-            agents => {
-                let ids: Vec<&str> = agents.iter().map(|agent| agent.agent_id.as_str()).collect();
-                // 角色只在全体一致时才有意义，否则留空避免误导。
-                let role = agents
-                    .first()
-                    .map(|agent| agent.role)
-                    .filter(|role| agents.iter().all(|agent| agent.role == *role))
-                    .map(|role| role.as_str().to_string());
-                let titles: Vec<&str> = agents
-                    .iter()
-                    .map(|agent| agent.title.as_str())
-                    .filter(|title| !title.is_empty())
-                    .collect();
-                let title = if titles.is_empty() {
-                    None
-                } else {
-                    Some(titles.join(", "))
-                };
-                CollabIdentity {
-                    agent_id: Some(ids.join(", ")),
-                    role,
-                    title,
-                    ..CollabIdentity::default()
-                }
-            }
-        },
         SubagentOutcome::Listed { agents } => {
             let ids: Vec<&str> = agents.iter().map(|agent| agent.agent_id.as_str()).collect();
             CollabIdentity {
@@ -732,13 +681,12 @@ fn collab_identity(outcome: &SubagentOutcome) -> CollabIdentity {
 }
 
 /// 子 agent 控制工具的起始标识：各工具 schema 的目标字段名并不统一。
-fn collab_start_identity(name: &str, arguments: &Value) -> CollabIdentity {
+fn collab_start_identity(_name: &str, arguments: &Value) -> CollabIdentity {
     let agent_id = arg_str(arguments, "agent_id")
         .or_else(|| arg_str(arguments, "target"))
         .or_else(|| arg_str(arguments, "id"))
         .or_else(|| arg_str(arguments, "submission_id"))
-        .map(str::to_string)
-        .or_else(|| wait_targets(name, arguments));
+        .map(str::to_string);
     CollabIdentity {
         agent_id,
         role: arg_str(arguments, "role").map(str::to_string),
@@ -764,41 +712,6 @@ fn clean_optional(value: Option<&str>) -> Option<String> {
 /// `model` + `reasoning_effort` → 紧凑展示标签（`model#effort` 或 `model`，不含供应商）。
 fn collab_model_label(model: Option<&str>, reasoning_effort: Option<&str>) -> Option<String> {
     crate::app::state::lx::chat::subagent_view::format_spawn_model_label(model, reasoning_effort)
-}
-
-/// `wait_agent` 的 `targets` 数组；空数组代表「全部」，不产生目标标识。
-fn wait_targets(name: &str, arguments: &Value) -> Option<String> {
-    if name != "wait_agent" {
-        return None;
-    }
-    let targets: Vec<&str> = arguments
-        .get("targets")
-        .and_then(Value::as_array)?
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|target| !target.is_empty())
-        .collect();
-    if targets.is_empty() {
-        None
-    } else {
-        Some(targets.join(", "))
-    }
-}
-
-/// `wait_agent` 超时且没有任何子 agent 结束：按失败处理。
-fn collab_wait_failed(result: Option<&ToolExecutionResult>) -> bool {
-    matches!(
-        result,
-        Some(ToolExecutionResult::Subagent(outcome))
-            if matches!(
-                outcome.as_ref(),
-                SubagentOutcome::Waited {
-                    timed_out: true,
-                    agents,
-                    ..
-                } if agents.is_empty()
-            )
-    )
 }
 
 /// `web_search` 命中数文案。

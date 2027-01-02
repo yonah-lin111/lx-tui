@@ -786,7 +786,11 @@ fn subagent_reference_blocks_render_active_instance_and_role_guidance() {
     );
     assert!(active.contains("`list_agents`"), "{active}");
     assert!(active.contains("`send_input`"), "{active}");
-    assert!(active.contains("`wait_agent`"), "{active}");
+    assert!(
+        active.contains("<background-result kind=\"subagent\">"),
+        "{active}"
+    );
+    assert!(!active.contains("`wait_agent`"), "{active}");
     assert!(!active.contains("spawn_agent"), "{active}");
 
     let role = &blocks[1];
@@ -795,7 +799,7 @@ fn subagent_reference_blocks_render_active_instance_and_role_guidance() {
     assert!(role.contains("base_role: monitor"), "{role}");
     assert!(role.contains("scope: built-in"), "{role}");
     assert!(
-        role.contains("tools: read, search, exec_command, write_stdin\ncapabilities:"),
+        role.contains("tools: read, search, glob, exec_command, write_stdin\ncapabilities:"),
         "{role}"
     );
     assert!(
@@ -828,7 +832,7 @@ fn subagent_reference_blocks_render_builtin_role_full_spec() {
     assert!(explorer.contains("role: explorer"), "{explorer}");
     assert!(explorer.contains("base_role: explorer"), "{explorer}");
     assert!(
-        explorer.contains("tools: read, search, web_search\ncapabilities:"),
+        explorer.contains("tools: read, search, glob, web_search, inspect_command\ncapabilities:"),
         "{explorer}"
     );
     assert!(
@@ -856,7 +860,7 @@ fn subagent_reference_blocks_render_builtin_role_full_spec() {
     assert!(monitor.contains("role: monitor"), "{monitor}");
     assert!(monitor.contains("base_role: monitor"), "{monitor}");
     assert!(
-        monitor.contains("tools: read, search, exec_command, write_stdin\ncapabilities:"),
+        monitor.contains("tools: read, search, glob, exec_command, write_stdin\ncapabilities:"),
         "{monitor}"
     );
     assert!(
@@ -909,7 +913,7 @@ fn subagent_reference_blocks_render_custom_role_effective_spec() {
         "{block}"
     );
     assert!(
-        block.contains("tools: read, search\ncapabilities:"),
+        block.contains("tools: read, search, glob, inspect_command\ncapabilities:"),
         "web_search must be stripped: {block}"
     );
     assert!(
@@ -999,8 +1003,8 @@ fn subagent_reference_blocks_list_executor_control_tools_below_max_depth() {
     assert!(block.contains("base_role: executor"), "{block}");
     assert!(
         block.contains(
-            "tools: read, search, web_search, edit, write, exec_command, write_stdin \
-             (plus spawn_agent, send_input, interrupt_agent, resume_agent, wait_agent, \
+            "tools: read, search, glob, web_search, edit, write, exec_command, write_stdin \
+             (plus spawn_agent, send_input, interrupt_agent, resume_agent, \
              close_agent, list_agents, cancel_agent_input when spawned below max_depth)\n\
              capabilities:"
         ),

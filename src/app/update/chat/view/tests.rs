@@ -820,17 +820,14 @@ fn view_map_roundtrip_preserves_turn_context_and_model_output() {
     );
 }
 
-/// P2-1：失败的 `wait_agent` / `list_agents` / `web_search` 带 `{"tool":"error",...}` 时，
+/// P2-1：失败的 `list_agents` / `web_search` 带 `{"tool":"error",...}` 时，
 /// `/resume` 不得回退 `from_arguments("{}")` 生成虚假默认详情树（与实时失败卡片一致）。
 #[test]
 fn failed_subagent_and_web_search_error_records_do_not_synthesize_argument_details() {
     let models = ModelsSnapshot::default();
     let error_json =
         r#"{"tool":"error","code":"invalid_arguments","message":"Malformed JSON","changes":[]}"#;
-    for (idx, name) in ["wait_agent", "list_agents", "web_search"]
-        .into_iter()
-        .enumerate()
-    {
+    for (idx, name) in ["list_agents", "web_search"].into_iter().enumerate() {
         let mut record = tool(idx as i64, &format!("c-{idx}"), name, "failed");
         record.arguments_json = "{}".into();
         record.result_json = Some(error_json.into());

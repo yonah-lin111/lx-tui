@@ -15,17 +15,22 @@ async fn concurrent_attention_reply_is_atomic_first_wins() {
     let db_path = temp_db_path("attention");
     let coord = SessionCoordinator::new(db_path.clone(), EventFeed::default());
     let (_resp, _cancel, _steer) = coord
-        .begin_run(
+        .begin_run_with_reports(
             "s1".into(),
             "/ws".into(),
             "Work".into(),
             "u1".into(),
             "hi".into(),
+            Vec::new(),
+            None,
+            None,
+            None,
             "a1".into(),
             1,
             None,
             1000,
             ClientTurnEnv::default(),
+            LiveWorkModeSnapshot::default(),
             false,
         )
         .expect("begin");
@@ -88,32 +93,42 @@ async fn begin_run_rejects_duplicate_and_delete_rejects_busy() {
     }
     let coord = SessionCoordinator::new(db_path.clone(), EventFeed::default());
     let (_r1, mut cancel_rx, _steer) = coord
-        .begin_run(
+        .begin_run_with_reports(
             "s-busy".into(),
             ws.to_string_lossy().into_owned(),
             "Title".into(),
             "u1".into(),
             "hi".into(),
+            Vec::new(),
+            None,
+            None,
+            None,
             "a1".into(),
             1,
             None,
             1000,
             ClientTurnEnv::default(),
+            LiveWorkModeSnapshot::default(),
             false,
         )
         .expect("begin 1");
 
-    let dup = coord.begin_run(
+    let dup = coord.begin_run_with_reports(
         "s-busy".into(),
         ws.to_string_lossy().into_owned(),
         "Title".into(),
         "u2".into(),
         "hi2".into(),
+        Vec::new(),
+        None,
+        None,
+        None,
         "a2".into(),
         2,
         None,
         1001,
         ClientTurnEnv::default(),
+        LiveWorkModeSnapshot::default(),
         false,
     );
     assert!(matches!(dup, Err(CoordinatorError::Busy(_))));
@@ -150,10 +165,12 @@ async fn begin_run_rejects_duplicate_and_delete_rejects_busy() {
         }
     );
 
-    coord.settle_run(
+    coord.settle_run_with_stats(
         "s-busy",
         "interrupted".into(),
         Some("cancelled".into()),
+        None,
+        None,
         None,
         None,
         None,

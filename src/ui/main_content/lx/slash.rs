@@ -1189,12 +1189,6 @@ pub(crate) fn model_hit_at(
     }
 }
 
-/// 绘制 `/` 命令面板（复用 `layout` 的矩形口径）。
-#[allow(dead_code)]
-pub(super) fn render(area: Rect, buf: &mut ratatui::buffer::Buffer, lx: &Lx) {
-    render_with_openclaw(area, buf, lx, None);
-}
-
 /// 携带 OpenClaw 运行态绘制 `/` 命令面板。
 pub(super) fn render_with_openclaw(
     area: Rect,

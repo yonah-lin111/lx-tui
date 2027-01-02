@@ -14,12 +14,6 @@ use super::{
     slash_layout,
 };
 
-/// 绘制 `/` 命令面板（几何/条目见 `slash` 子模块）。
-#[allow(dead_code)]
-pub(super) fn render_slash_panel(area: Rect, buf: &mut Buffer, lx: &Lx) {
-    render_slash_panel_with_openclaw(area, buf, lx, None);
-}
-
 /// 携带 OpenClaw 运行态绘制 `/` 命令面板。
 pub(super) fn render_slash_panel_with_openclaw(
     area: Rect,

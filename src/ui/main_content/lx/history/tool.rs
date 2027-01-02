@@ -44,7 +44,6 @@ mod hooks;
 mod hybrid;
 mod mcp;
 mod plan;
-mod preview;
 mod search;
 mod skill;
 mod subagent;
@@ -196,7 +195,6 @@ pub(super) fn rows_with_group(
         None if crate::chat::plan::is_todo_tool_name(&call.name) => {
             plan::rows(call, width, folds.body)
         }
-        None if call.name == "preview" => preview::rows(width),
         None if matches!(
             call.name.as_str(),
             crate::chat::tools::ask::ASK_TOOL | crate::chat::tools::ask::ASK_ASYNC_TOOL
@@ -591,18 +589,6 @@ pub(super) fn draw_animated(
             );
             return;
         }
-        None if call.name == "preview" => {
-            preview::draw(
-                grid,
-                rect,
-                scroll,
-                row_index,
-                call,
-                loading_frame,
-                animating,
-            );
-            return;
-        }
         None if call.name == "change_directory" => {
             cwd::draw(
                 grid,
@@ -737,8 +723,7 @@ pub(super) fn has_expandable_content_with_group(
         | Some(crate::app::state::ToolDetailView::Skill(_)) => false,
         None if crate::chat::plan::is_todo_tool_name(&call.name)
             || call.name == crate::chat::tools::ask::ASK_TOOL
-            || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL
-            || call.name == "preview" =>
+            || call.name == crate::chat::tools::ask::ASK_ASYNC_TOOL =>
         {
             false
         }

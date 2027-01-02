@@ -31,8 +31,7 @@ fn mcp_and_resource_bridge_tools_share_one_group_key() {
 }
 
 #[test]
-fn wait_agent_is_never_groupable() {
-    assert!(!is_groupable(&call_named("wait_agent")));
+fn ask_is_never_groupable() {
     assert!(!is_groupable(&call_named("ask")));
     assert!(is_groupable(&call_named("spawn_agent")));
     assert!(is_groupable(&call_named("read")));
@@ -139,11 +138,6 @@ fn effective_status_freezes_completed_tools_despite_post_hoc_child_or_process_st
             live_activity: None,
             model_label: None,
             fork_context: false,
-            targets: Vec::new(),
-            all: false,
-            mode: crate::chat::agent::WaitMode::All,
-            timeout_ms: None,
-            timed_out: false,
             agents: Vec::new(),
             report: None,
             closed_status: None,

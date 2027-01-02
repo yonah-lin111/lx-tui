@@ -177,15 +177,6 @@ impl SessionCoordinator {
         self.inner.draining.load(Ordering::SeqCst)
     }
 
-    /// 活跃轮次计数。
-    pub fn active_turn_count(&self) -> usize {
-        self.inner
-            .state
-            .lock()
-            .map(|st| st.active.len())
-            .unwrap_or(0)
-    }
-
     /// 检查指定会话当前是否已有登记在册的活跃轮次。
     pub fn has_active_run(&self, session_id: &str) -> bool {
         self.inner
@@ -288,53 +279,6 @@ impl SessionCoordinator {
         reply_rx
             .await
             .map_err(|_| CoordinatorError::Internal("daemon engine dropped reply".into()))?
-    }
-
-    /// 登记一轮新的活跃执行，返回 `(StartTurnResponse, cancel_rx, steer_rx)`。
-    #[allow(clippy::too_many_arguments)]
-    pub fn begin_run(
-        &self,
-        session_id: String,
-        workspace: String,
-        title: String,
-        user_message_id: String,
-        user_text: String,
-        assistant_message_id: String,
-        assistant_sequence: i64,
-        model: Option<ModelSelection>,
-        started_at_ms: i64,
-        env: ClientTurnEnv,
-        acquire_file_lock: bool,
-    ) -> Result<
-        (
-            StartTurnResponse,
-            watch::Receiver<bool>,
-            mpsc::UnboundedReceiver<SteerCommand>,
-        ),
-        CoordinatorError,
-    > {
-        let initial_work_mode = LiveWorkModeSnapshot {
-            work_mode: env.work_mode,
-            ..Default::default()
-        };
-        self.begin_run_with_reports(
-            session_id,
-            workspace,
-            title,
-            user_message_id,
-            user_text,
-            Vec::new(),
-            None,
-            None,
-            None,
-            assistant_message_id,
-            assistant_sequence,
-            model,
-            started_at_ms,
-            env,
-            initial_work_mode,
-            acquire_file_lock,
-        )
     }
 
     /// 登记一轮新的活跃执行（可选携带 `user_attachments`、`subagent_report_json`、`turn_context`
@@ -669,24 +613,6 @@ impl SessionCoordinator {
             parent_session_id: parent_session_id.to_string(),
             agent_id: agent_id.to_string(),
         });
-    }
-
-    /// 仅更新内存实时投影中的工作模式快照（不广播 SSE，供轮次初始化对齐）。
-    pub fn sync_live_work_mode(
-        &self,
-        session_id: &str,
-        work_mode: crate::chat::work_mode::WorkMode,
-        work_mode_epoch: u64,
-        bound_docs: Vec<String>,
-        pending_build_review: Option<crate::chat::work_mode::BuildReviewRequest>,
-    ) {
-        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(run) = st.active.get_mut(session_id) {
-            run.live.work_mode = work_mode;
-            run.live.work_mode_epoch = work_mode_epoch;
-            run.live.plan_bound_docs = bound_docs;
-            run.live.pending_build_review = pending_build_review;
-        }
     }
 
     /// 后台自动标题落库成功后同步活跃 run 的内存标题并广播 `SessionMetadataChanged`（不刷新 `updated_at_ms`）。
@@ -1268,33 +1194,6 @@ impl SessionCoordinator {
             });
         }
         true
-    }
-
-    /// 结算并释放活跃轮次（释放内存投影与跨进程锁，广播 `SessionExecutionSettled`）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn settle_run(
-        &self,
-        session_id: &str,
-        status: String,
-        stop_reason: Option<String>,
-        error_code: Option<String>,
-        input_tokens: Option<i64>,
-        output_tokens: Option<i64>,
-        cost_usd: Option<f64>,
-        revision: i64,
-    ) {
-        self.settle_run_with_stats(
-            session_id,
-            status,
-            stop_reason,
-            error_code,
-            input_tokens,
-            output_tokens,
-            None,
-            None,
-            cost_usd,
-            revision,
-        );
     }
 
     /// 结算并释放活跃轮次（附加 `cache_read_tokens` 与 `duration_ms` 避免统计条闪跳或缺失）。

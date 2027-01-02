@@ -385,13 +385,8 @@ fn completed_tool_has_square_and_verb() {
                 "search 把命中数放树体首行"
             );
         }
-        // 不再有步骤图标：方块后直接是动词（类型图标只在 `[UI]` 查看器样例里）。
-        for icon in [
-            text::agent::ICON_READ,
-            text::agent::ICON_SEARCH,
-            text::agent::ICON_EDIT,
-            text::agent::ICON_WRITE,
-        ] {
+        // 不再有步骤图标：方块后直接是动词。
+        for icon in ["≣", "∇", "±", "+"] {
             assert!(
                 !header_line.contains(icon),
                 "{name} 不再画步骤图标 {icon:?}：{header_line:?}"

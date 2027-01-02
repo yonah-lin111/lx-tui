@@ -90,11 +90,11 @@ fn consecutive_idle_standalone_injections_merge_into_one_card_until_next_message
     };
     let t1 = db.begin_turn(&ws, None, "turn 1", &model).expect("turn 1");
 
-    let preview_xml = "<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled note=\"cancelled; do not wait for submission\"\n</previews>\n</runtime_context>\n</turn_context>";
+    let ext_xml = "<turn_context>\n<runtime_context>\n<external_agents>\n- id=ext-0 provider=opencode status=stopped stopped_by_user=true\n</external_agents>\n</runtime_context>\n</turn_context>";
     let sub_xml = "<turn_context>\n<runtime_context>\n<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=stopped stopped_by_user=true\n</subagents>\n</runtime_context>\n</turn_context>";
 
     let first = db
-        .upsert_standalone_context_injection(&ws, &t1.session_id, preview_xml)
+        .upsert_standalone_context_injection(&ws, &t1.session_id, ext_xml)
         .expect("first idle injection");
     let second = db
         .upsert_standalone_context_injection(&ws, &t1.session_id, sub_xml)
@@ -104,7 +104,7 @@ fn consecutive_idle_standalone_injections_merge_into_one_card_until_next_message
         "未发新消息前的连续空闲注入应合并到同一条记录"
     );
     assert_eq!(first.sequence, second.sequence);
-    assert!(second.content.contains("<previews>"));
+    assert!(second.content.contains("<external_agents>"));
     assert!(second.content.contains("<subagents>"));
 
     let loaded = db

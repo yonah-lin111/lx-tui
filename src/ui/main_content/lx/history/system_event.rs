@@ -81,14 +81,13 @@ fn truncate_single_line_segments(segments: &[Segment], max_width: usize) -> Vec<
 
 /// 判断某行是否为独立成行的协议外层 XML 标签（仅用于 UI 展示清洗，不影响发给模型的原文）。
 ///
-/// 仅匹配纯单标签行（含自闭合如 `<previews/>`），不匹配包含正文的单行开闭标签
+/// 仅匹配纯单标签行（含自闭合如 `<subagents/>`），不匹配包含正文的单行开闭标签
 /// （如 `<system-update>text</system-update>`）。
 fn is_protocol_xml_tag_line(trimmed: &str) -> bool {
     const TAGS: &[&str] = &[
         "system-update",
         "turn_context",
         "runtime_context",
-        "previews",
         "subagents",
         "external_agents",
         "reviews",
@@ -120,7 +119,7 @@ fn fence_marker(trimmed: &str) -> Option<(char, usize)> {
 }
 
 /// 纯渲染层协议 XML 外壳清洗：
-/// - 剥离独立成行的已知协议外层标签（`<system-update>`、`<previews>`、`<subagents>` 等，含自闭合标签）；
+/// - 剥离独立成行的已知协议外层标签（`<system-update>`、`<subagents>` 等，含自闭合标签）；
 /// - 跳过 Markdown 围栏代码块内部行，避免误删或误反转义示例代码；
 /// - 还原转义后的 `&lt;/system-update&gt;`；
 /// - 去除首尾多余空行，保留正文 Markdown 与行内代码。

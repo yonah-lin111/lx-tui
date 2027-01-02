@@ -1,14 +1,7 @@
-//! 委派卡片：`spawn_agent` / `wait_agent` / `close_agent` 等工具行。
-//!
-//! ```text
-//! ■ Wait agents · 2 targets · all · 8s
-//!   ├─ Turing [explorer] — 调查事件流 (completed)
-//!   └─ Curie [explorer] — 检查存储层 (running)
-//! ```
+//! 委派卡片：`spawn_agent` / `close_agent` / `list_agents` 等工具行。
 //!
 //! - 颜色严格冻结到本次 `call.status`：一旦工具结算完成（如 `spawn_agent`），标题与方块
 //!   永久保持完成态绿色，不随子代理事后状态回写变色；
-//! - `wait_agent` 调用条件（目标数、等待模式、超时）在标题右侧，用 ` · ` 分隔；
 //! - 目标行不再画行内彩色 `■`，改用纯文本 `Nickname [role] — title (status)`；
 //! - 目标行是链接，点击打开 Agents 面板并定位；行偏移由同一份树体布局给出；
 //! - `send_input` 折叠态附一行引号压暗预览，展开态渲染完整压暗 Markdown 指令；
@@ -18,7 +11,6 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{SubagentDetailView, ToolCallView, ToolDetailView, ToolStatus};
-use crate::chat::agent::WaitMode;
 use crate::ui::{style, text};
 
 use super::super::{Grid, visible_row};
@@ -29,7 +21,6 @@ use super::{
 };
 
 const TITLE_SEP: &str = " — ";
-const WAIT_ALL_SUBAGENTS: &str = "All subagents";
 
 /// 标题动词（按工具名）。
 pub(super) fn verb(name: &str) -> &'static str {
@@ -38,7 +29,6 @@ pub(super) fn verb(name: &str) -> &'static str {
         "send_input" => text::agent::VERB_TOOL_SEND_INPUT,
         "interrupt_agent" => text::agent::VERB_TOOL_INTERRUPT_AGENT,
         "resume_agent" => text::agent::VERB_TOOL_RESUME_AGENT,
-        "wait_agent" => text::agent::VERB_TOOL_WAIT_AGENTS,
         "close_agent" => text::agent::VERB_TOOL_CLOSE_AGENT,
         "list_agents" => text::agent::VERB_TOOL_LIST_AGENTS,
         "cancel_agent_input" => text::agent::VERB_TOOL_CANCEL_AGENT_INPUT,
@@ -120,13 +110,13 @@ fn agent_status_suffix(status: &str, stopped_by_user: bool) -> Option<String> {
     let normalized = clean.trim().replace(text::agent::SPAWN_ROLE_SEP, ", ");
     let label = match (normalized.is_empty(), stopped_by_user) {
         (true, false) => return None,
-        (true, true) => text::agent::WAIT_STOPPED.to_string(),
+        (true, true) => "stopped".to_string(),
         (false, false) => normalized,
         (false, true) => {
-            if normalized == text::agent::WAIT_STOPPED || normalized.starts_with("stopped,") {
+            if normalized == "stopped" || normalized.starts_with("stopped,") {
                 normalized
             } else {
-                format!("{normalized}, {}", text::agent::WAIT_STOPPED)
+                format!("{normalized}, stopped")
             }
         }
     };
@@ -180,62 +170,6 @@ fn instruction_preview_node(instruction: &str, width: u16, expanded: bool, in_gr
         format!("\"{}\"", text::truncate_to_width(&flat, inner_budget))
     };
     Node::text(quoted, style::muted())
-}
-
-/// wait 头部展示的停止参数：范围 + 模式 + 超时时间（仅无显式 timeout 且 all 模式时显示 until done）。
-fn wait_condition(view: &SubagentDetailView) -> String {
-    let explicit = !view.all && !view.targets.is_empty();
-    let mut parts = Vec::new();
-    if explicit {
-        let count = view.targets.len();
-        parts.push(if count == 1 {
-            text::agent::WAIT_TARGET_ONE.to_string()
-        } else {
-            format!("{count} {}", text::agent::WAIT_TARGETS_SUFFIX)
-        });
-        parts.push(view.mode.as_str().to_string());
-    } else {
-        parts.push(match view.mode {
-            WaitMode::All => text::agent::WAIT_SCOPE_ALL.to_string(),
-            WaitMode::Any => text::agent::WAIT_SCOPE_ANY.to_string(),
-        });
-    }
-    if let Some(timeout) = view.timeout_ms {
-        parts.push(timeout_label(timeout));
-    } else if view.mode == WaitMode::All {
-        parts.push(text::agent::WAIT_UNTIL_DONE.to_string());
-    }
-    if view.timed_out {
-        parts.push(text::agent::WAIT_TIMED_OUT.to_string());
-    }
-    if view.agents.iter().any(|agent| agent.stopped_by_user) {
-        parts.push(text::agent::WAIT_STOPPED.to_string());
-    }
-    parts.join(text::agent::SPAWN_ROLE_SEP)
-}
-
-/// wait 超时参数的短格式：`30s` / `5m` / `1h 30m`。
-fn timeout_label(ms: u64) -> String {
-    let seconds = ms / 1_000;
-    let minutes = seconds / 60;
-    let rest = seconds % 60;
-    if minutes >= 60 {
-        let hours = minutes / 60;
-        let minutes = minutes % 60;
-        if minutes == 0 {
-            format!("{hours}h")
-        } else {
-            format!("{hours}h {minutes}m")
-        }
-    } else if minutes > 0 && rest == 0 {
-        format!("{minutes}m")
-    } else if minutes > 0 {
-        format!("{minutes}m {rest}s")
-    } else if seconds > 0 {
-        format!("{seconds}s")
-    } else {
-        format!("{ms}ms")
-    }
 }
 
 /// 目标行节点：`Turing [explorer] — 排查事件流 (completed)`，不含行内彩色 `■`。
@@ -343,48 +277,6 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
                     width,
                     in_group,
                 ));
-            }
-        }
-        "wait_agent" => {
-            let display_ids: Vec<String> = if !view.all && !view.targets.is_empty() {
-                view.targets.clone()
-            } else {
-                view.agents
-                    .iter()
-                    .map(|agent| agent.agent_id.clone())
-                    .collect()
-            };
-            if display_ids.is_empty() {
-                if let Some(err) = non_empty_error(call) {
-                    built.nodes.push(Node::text(err, style::md_read_body()));
-                } else {
-                    built
-                        .nodes
-                        .push(Node::text(WAIT_ALL_SUBAGENTS, style::md_read_body()));
-                }
-            } else {
-                for target in &display_ids {
-                    let index = built.nodes.len();
-                    let (node, link_id) = target_node(view, target);
-                    built.nodes.push(node);
-                    built.links.push((index, link_id));
-                }
-                if let Some(err) = non_empty_error(call) {
-                    built.nodes.push(Node::text(err, style::md_read_body()));
-                }
-            }
-            built.root_nodes = built.nodes.len().max(1);
-            if expanded {
-                for agent in view.agents.iter().filter(|agent| {
-                    agent
-                        .report
-                        .as_deref()
-                        .is_some_and(|b| !b.trim().is_empty())
-                }) {
-                    if let Some(body) = agent.report.as_deref() {
-                        built.nodes.push(report_node(body, &[], width, in_group));
-                    }
-                }
             }
         }
         "list_agents" => {
@@ -598,19 +490,9 @@ pub(super) fn agent_links_with_group(
     layout_with_group(call, width, false, in_group, false).1
 }
 
-/// 标题状态：仅 `wait_agent` 在非失败/中断/取消态显示调用条件；其余全部交由 `header_with_verb` 按 `call.status` 统一着色。
-pub(super) fn header_status(call: &ToolCallView, view: &SubagentDetailView) -> Option<String> {
-    match call.name.as_str() {
-        "wait_agent"
-            if !matches!(
-                call.status,
-                ToolStatus::Failed | ToolStatus::Interrupted | ToolStatus::Cancelled
-            ) =>
-        {
-            Some(wait_condition(view))
-        }
-        _ => None,
-    }
+/// 标题状态：全部交由 `header_with_verb` 按 `call.status` 统一着色。
+pub(super) fn header_status(_call: &ToolCallView, _view: &SubagentDetailView) -> Option<String> {
+    None
 }
 
 /// 绘制标题与树体。
@@ -630,13 +512,11 @@ pub(super) fn draw(
     }
     let status = view(call).and_then(|view| header_status(call, view));
     if let Some(y) = visible_row(rect, scroll, *row_index) {
-        // wait 卡片不走呼吸动画：保留静态方块。
-        let header_animating = animating && call.name != "wait_agent";
         let segments = header_with_verb(
             call,
             rect.width,
             loading_frame,
-            header_animating,
+            animating,
             verb(&call.name),
             status,
         );

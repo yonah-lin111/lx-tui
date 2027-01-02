@@ -102,7 +102,7 @@ fn folded_search_shows_match_lines_and_more_hint() {
     let lines: Vec<&str> = folded.lines().collect();
     let header = lines.first().copied().unwrap_or("");
     assert_eq!(header.trim_end(), "■ Search");
-    assert!(!header.contains(text::agent::SEARCH_TRUNCATED), "{header}");
+    assert!(!header.contains("results truncated"), "{header}");
     assert!(
         lines[1].contains("\"fn render\" in src (3 matches)"),
         "{lines:?}"
@@ -125,7 +125,7 @@ fn expanded_search_shows_all_matches_without_inline_truncated_noise() {
     let view = view();
     let expanded = text_of(&call, &view, 100, true);
     let header = expanded.lines().next().unwrap_or("");
-    assert!(!header.contains(text::agent::SEARCH_TRUNCATED), "{header}");
+    assert!(!header.contains("results truncated"), "{header}");
     assert!(expanded.contains("src/baz.rs:3: render…"), "{expanded}");
     assert!(
         !expanded.contains(text::agent::INLINE_TRUNCATED),

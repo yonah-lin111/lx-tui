@@ -19,8 +19,7 @@ use crate::db::chat::{ModelSnapshot, PersistedInputItem, SubagentRecord};
 use crate::db::new_external_id;
 
 pub(super) use super::tree::{
-    SubagentTree, load_subagent_tree, resolve_tree_target, running_in_tree, subtree_paths,
-    tree_queue_states,
+    load_subagent_tree, resolve_tree_target, running_in_tree, subtree_paths, tree_queue_states,
 };
 
 /// spawn：角色与模型校验 → 树深度/整树并发检查 → 图片严格归档 → 事务落库 → 注册句柄并标记活动 → 启动首轮 → 回执。

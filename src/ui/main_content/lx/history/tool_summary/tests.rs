@@ -5,6 +5,22 @@ use crate::app::state::{
 use crate::ui::main_content::lx::grid::CONTINUATION;
 use unicode_width::UnicodeWidthStr;
 
+fn scan_group(
+    source: HistorySource<'_>,
+    message_index: usize,
+    message: &ChatMessageView,
+    start: usize,
+) -> Option<SummaryGroup> {
+    scan_group_in_range(
+        source,
+        message_index,
+        message,
+        start,
+        0,
+        message.steps.len(),
+    )
+}
+
 fn make_part(
     kind: PartKind,
     started_at_ms: Option<i64>,
@@ -186,11 +202,9 @@ fn is_collapsible_tool_matches_inclusion_and_exclusion_lists() {
         "inspect_command",
         "change_directory",
         "list_agents",
-        "wait_agent",
         "close_agent",
         "interrupt_agent",
         "cancel_agent_input",
-        "preview",
         "mcp__codegraph__codegraph_explore",
         "list_resources",
         "list_resource_templates",

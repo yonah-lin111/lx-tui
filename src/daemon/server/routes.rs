@@ -231,9 +231,6 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
                 Err(e) => JsonResponse::err(e.status_code(), e.message()),
             }
         }
-        ("POST", ["api", "sessions", _, "preview", _, "reply"]) => {
-            JsonResponse::err(410, "preview tab and tool are no longer supported")
-        }
         ("POST", ["api", "sessions", sid, "ask-async", call_id, "answer"]) => {
             let payload: AsyncAskAnswerRequest = match serde_json::from_slice(&req.body) {
                 Ok(p) => p,

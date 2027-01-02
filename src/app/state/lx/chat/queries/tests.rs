@@ -558,8 +558,6 @@ fn b1_auxiliary_tools_are_included_in_summary_collapsible_tools() {
         "close_agent",
         "interrupt_agent",
         "cancel_agent_input",
-        "wait_agent",
-        "preview",
         "inspect_command",
         "read",
         "exec_command",

@@ -214,9 +214,15 @@ fn entry_hit_matches_labels_and_ignores_blank() {
     let lx = Lx::new();
     let lay = layout(area, &lx);
     for (entry, rect) in &lay.entries {
-        assert_eq!(entry_hit(area, &lx, rect.x + 1, rect.y), Some(*entry));
+        assert_eq!(
+            entry_hit_with_openclaw(area, &lx, None, rect.x + 1, rect.y),
+            Some(*entry)
+        );
     }
-    assert_eq!(entry_hit(area, &lx, area.x, area.y), None);
+    assert_eq!(
+        entry_hit_with_openclaw(area, &lx, None, area.x, area.y),
+        None
+    );
 }
 
 #[test]

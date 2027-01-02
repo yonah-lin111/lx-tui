@@ -5,6 +5,8 @@ pub mod history;
 
 #[cfg(test)]
 pub use agents::agent_item_at;
+#[cfg(test)]
+use agents::agent_scrollbar_for;
 pub(super) use agents::agents_button_area;
 use agents::render_agents_header;
 pub use agents::{
@@ -12,8 +14,6 @@ pub use agents::{
     agent_list_rows, agent_scrollbar, agent_target_at, agents_blank_at, agents_list_height,
     agents_section_at, render_agents, visible_agent_slots,
 };
-#[cfg(test)]
-use agents::{agent_content_rect, agent_scrollbar_for};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;

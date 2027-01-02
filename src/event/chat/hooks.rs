@@ -575,26 +575,6 @@ pub(crate) fn active_streaming_anchor(
     Some((key.clone(), assistant_id.clone(), next_pos))
 }
 
-/// 把满足留卡或带 `additionalContext` 的 Hook 摘要写入 SQLite `agent_hook_event`。
-#[allow(dead_code)]
-pub(crate) fn persist_hook_summary(
-    persistence: &Persistence,
-    workspace: &Path,
-    session_id: &str,
-    summary: &HookRunSummary,
-    extra_contexts: &[HookContextPayload],
-) -> Option<crate::db::chat::HookEventRecord> {
-    persist_hook_summary_at(
-        persistence,
-        workspace,
-        session_id,
-        summary,
-        extra_contexts,
-        None,
-        None,
-    )
-}
-
 /// 把满足留卡或带 `additionalContext` 的 Hook 摘要写入 SQLite `agent_hook_event`（支持消息内锚定）。
 pub(crate) fn persist_hook_summary_at(
     persistence: &Persistence,
@@ -773,12 +753,6 @@ pub(crate) async fn shutdown_for_exit(streams: &mut ChatStreams) -> (usize, usiz
         .await;
     }
     (session_count, engine_count)
-}
-
-/// 判断当前 `DiscoveryReport` 是否包含需要审查的新增/变更仓库 Hook。
-#[allow(dead_code)]
-pub(crate) fn report_needs_review(report: &DiscoveryReport) -> bool {
-    report.pending_review_count > 0
 }
 
 fn snapshot_from_report(report: &DiscoveryReport) -> crate::app::state::HooksCatalogSnapshot {

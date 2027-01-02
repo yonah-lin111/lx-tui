@@ -909,8 +909,6 @@ fn sidebar_title_status_follows_live_edited_page() {
 
 #[test]
 fn one_row_agents_area_has_no_hit_slot() {
-    assert_eq!(agent_content_rect(Rect::new(0, 0, 20, 1)).height, 0);
-    assert_eq!(agent_content_rect(Rect::new(0, 0, 20, 2)).height, 2);
     let state = AppState::demo();
     assert_eq!(
         agent_scrollbar_for(Rect::new(0, 0, 20, 1), &state, &[2, 2, 2]),

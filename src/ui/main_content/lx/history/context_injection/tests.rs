@@ -34,38 +34,38 @@ fn ignores_system_environment_and_runtime_only_turn_context() {
 }
 
 #[test]
-fn extracts_only_preview_subagent_and_external_blocks_and_formats_header_suffix() {
+fn extracts_only_subagent_and_external_blocks_and_formats_header_suffix() {
     let single_msg = user_msg(Some(
-        "<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled\n</previews>\n</runtime_context>\n</turn_context>",
+        "<turn_context>\n<runtime_context>\n<subagents>\n- id=a1 status=cancelled stopped_by_user=true\n</subagents>\n</runtime_context>\n</turn_context>",
     ));
     let single = collect_sections(&single_msg);
-    assert_eq!(header_suffix(&single), "Preview");
+    assert_eq!(header_suffix(&single), "Subagent");
 
     let multi_msg = user_msg(Some(
-        "<turn_context>\n<environment_context><cwd>/repo</cwd></environment_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled\n</previews>\n<subagents>\n- id=a1 status=cancelled stopped_by_user=true\n</subagents>\n<external_agents>\n- id=e1 status=cancelled stopped_by_user=true\n</external_agents>\n</runtime_context>\n</turn_context>",
+        "<turn_context>\n<environment_context><cwd>/repo</cwd></environment_context>\n<runtime_context>\n<subagents>\n- id=a1 status=cancelled stopped_by_user=true\n</subagents>\n<external_agents>\n- id=e1 status=cancelled stopped_by_user=true\n</external_agents>\n</runtime_context>\n</turn_context>",
     ));
     let multi = collect_sections(&multi_msg);
     let labels: Vec<&str> = multi.iter().map(|s| s.label).collect();
-    assert_eq!(labels, vec!["Preview", "Subagent", "External"]);
-    assert_eq!(header_suffix(&multi), "3 updates");
+    assert_eq!(labels, vec!["Subagent", "External"]);
+    assert_eq!(header_suffix(&multi), "2 updates");
 }
 
 #[test]
-fn ignores_routine_roster_and_submitted_preview_in_ui_card() {
+fn ignores_routine_roster_in_ui_card() {
     let msg = user_msg(Some(
-        "<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=submitted\n</previews>\n<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=completed\n</subagents>\n<external_agents>\n- id=e1 provider=opencode status=running cwd=/repo\n</external_agents>\n</runtime_context>\n</turn_context>",
+        "<turn_context>\n<runtime_context>\n<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=completed\n</subagents>\n<external_agents>\n- id=e1 provider=opencode status=running cwd=/repo\n</external_agents>\n</runtime_context>\n</turn_context>",
     ));
     assert!(
         collect_sections(&msg).is_empty(),
-        "常规名册与已提交 Preview 不应弹出 ◆ Context injected 卡片"
+        "常规名册不应弹出 ◆ Context injected 卡片"
     );
 }
 
 #[test]
 fn collapsed_shows_single_header_line_without_tree_and_expands_on_click() {
     let sections = vec![InjectedSection {
-        label: "Preview",
-        body: "<previews>\n- round=1 format=grill_me status=cancelled\n</previews>".into(),
+        label: "Subagent",
+        body: "<subagents>\n- id=a1 status=stopped stopped_by_user=true\n</subagents>".into(),
     }];
     let collapsed = build(&sections, 80, false);
     assert_eq!(collapsed.rows(), 1, "默认折叠仅显示单行标题，不显示 ├─/└─");
@@ -96,18 +96,18 @@ fn collapsed_shows_single_header_line_without_tree_and_expands_on_click() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        rendered.contains("round=1 format=grill_me status=cancelled"),
+        rendered.contains("id=a1 status=stopped stopped_by_user=true"),
         "展开态保留实际条目:\n{rendered}"
     );
     assert!(
-        !rendered.contains("<previews>") && !rendered.contains("</previews>"),
+        !rendered.contains("<subagents>") && !rendered.contains("</subagents>"),
         "展开态不得显示 XML 标签:\n{rendered}"
     );
 }
 
 #[test]
-fn mid_turn_xml_extracts_multiple_user_stopped_and_preview_cancelled() {
-    let xml = "<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled note=\"cancelled; do not wait for submission\"\n</previews>\n<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=stopped stopped_by_user=true\n- path=/root/a2 id=a2 nickname=a2 role=executor status=stopped stopped_by_user=true\n</subagents>\n</runtime_context>\n</turn_context>";
+fn mid_turn_xml_extracts_multiple_user_stopped_blocks() {
+    let xml = "<turn_context>\n<runtime_context>\n<external_agents>\n- id=ext-1 provider=opencode status=stopped stopped_by_user=true\n</external_agents>\n<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=stopped stopped_by_user=true\n- path=/root/a2 id=a2 nickname=a2 role=executor status=stopped stopped_by_user=true\n</subagents>\n</runtime_context>\n</turn_context>";
     let sections = collect_sections_from_text(xml);
     assert_eq!(sections.len(), 2);
     assert_eq!(header_suffix(&sections), "2 updates");

@@ -76,7 +76,7 @@ use stream_start::start_stream;
 pub(crate) use subagent::finish_subagent;
 pub(crate) use subagent::{
     apply_subagent_effects, finish_subagent_with_billing, handle_subagent_auto_compact,
-    handle_subagent_net_event, handle_subagent_wait_ready,
+    handle_subagent_net_event,
 };
 pub use title::{
     TitleGeneratedEvent, apply_title_effects, handle_session_title_generated_persisted,

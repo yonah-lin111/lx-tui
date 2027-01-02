@@ -1376,37 +1376,6 @@ fn lx_ask_answered(
     }
 }
 
-/// 用户停止的等待目标：结果必须明确告知模型不要再等，而不是让它反复重试。
-#[test]
-fn subagent_wait_marks_user_stopped_targets_and_skips_retry() {
-    use crate::chat::agent::{AgentRole, AgentStatusView, SubagentOutcome, WaitMode};
-
-    let waited = ToolExecutionResult::Subagent(Box::new(SubagentOutcome::Waited {
-        timed_out: false,
-        agents: vec![AgentStatusView {
-            agent_id: "sub-a".into(),
-            nickname: Some("Turing".into()),
-            agent_path: Some("/root/turing".into()),
-            title: "inspect".into(),
-            role: AgentRole::Explorer,
-            status: "stopped".into(),
-            stopped_by_user: true,
-            report: None,
-            progress: None,
-        }],
-        all: true,
-        mode: WaitMode::All,
-    }));
-    let text = format_for_model(&waited);
-    assert!(
-        text.contains("note: 1 agent(s) were stopped by the user"),
-        "{text}"
-    );
-    assert!(text.contains("do not wait for them again"), "{text}");
-    assert!(text.contains("status=stopped"), "{text}");
-    assert!(text.contains("stopped_by_user=true"), "{text}");
-}
-
 /// `list_agents(include_private=true)` 的私聊转录必须进入模型可见文本。
 #[test]
 fn subagent_list_renders_private_tail_only_when_present() {
@@ -1641,89 +1610,6 @@ fn change_directory_text_summary_and_json() {
         })
     );
     assert!(parsed_unchanged.get("reason").is_none());
-}
-
-#[test]
-fn subagent_wait_formats_early_fail_and_timeout_action_hints() {
-    use crate::chat::agent::{AgentRole, AgentStatusView, SubagentOutcome, WaitMode};
-
-    let early_fail = ToolExecutionResult::Subagent(Box::new(SubagentOutcome::Waited {
-        timed_out: false,
-        agents: vec![
-            AgentStatusView {
-                agent_id: "sub-fail".into(),
-                nickname: Some("Archimedes".into()),
-                agent_path: Some("/root/archimedes".into()),
-                title: "scan A".into(),
-                role: AgentRole::Explorer,
-                status: "failed".into(),
-                stopped_by_user: false,
-                report: Some("[Partial report (failed)] http 429".into()),
-                progress: None,
-            },
-            AgentStatusView {
-                agent_id: "sub-run".into(),
-                nickname: Some("Ramanujan".into()),
-                agent_path: Some("/root/ramanujan".into()),
-                title: "scan B".into(),
-                role: AgentRole::Explorer,
-                status: "running".into(),
-                stopped_by_user: false,
-                report: None,
-                progress: Some(crate::chat::agent::RunningAgentProgress {
-                    tool_steps: 3,
-                    last_tool: Some("read".into()),
-                    elapsed_ms: 14_000,
-                }),
-            },
-        ],
-        all: false,
-        mode: WaitMode::All,
-    }));
-    let early_text = format_for_model(&early_fail);
-    assert!(early_text.contains("timed_out: false"), "{early_text}");
-    assert!(
-        early_text.contains(
-            "Wait returned early because 1 target(s) failed while 1 target(s) are still running"
-        ),
-        "{early_text}"
-    );
-    assert!(
-        early_text.contains("progress=(3 tool steps, last: read, 14s elapsed)"),
-        "{early_text}"
-    );
-    assert!(early_text.contains("resume_agent"), "{early_text}");
-
-    let timed_out = ToolExecutionResult::Subagent(Box::new(SubagentOutcome::Waited {
-        timed_out: true,
-        agents: vec![AgentStatusView {
-            agent_id: "sub-run".into(),
-            nickname: Some("Ramanujan".into()),
-            agent_path: Some("/root/ramanujan".into()),
-            title: "scan B".into(),
-            role: AgentRole::Explorer,
-            status: "running".into(),
-            stopped_by_user: false,
-            report: None,
-            progress: Some(crate::chat::agent::RunningAgentProgress {
-                tool_steps: 5,
-                last_tool: None,
-                elapsed_ms: 30_000,
-            }),
-        }],
-        all: true,
-        mode: WaitMode::All,
-    }));
-    let timeout_text = format_for_model(&timed_out);
-    assert!(timeout_text.contains("timed_out: true"), "{timeout_text}");
-    assert!(
-        timeout_text.contains("progress=(5 tool steps, 30s elapsed)"),
-        "{timeout_text}"
-    );
-    assert!(
-        timeout_text.contains("Wait timed out with 1 target(s) still running"),
-        "{timeout_text}"
-    );
 }
 
 /// `read` 命中已注册 Skill 时仅在 `result_json` 中写入可选 `skill` 字段，普通文件零变化，且 `format_for_model` 完全不变。

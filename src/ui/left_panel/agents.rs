@@ -244,19 +244,6 @@ fn agent_visible_items(list: Rect) -> usize {
     (usize::from(list.height) / 2).max(1)
 }
 
-/// Agents 实际渲染区（向后兼容 2 行固定高度假设的测试用辅助）。
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn agent_content_rect(list: Rect) -> Rect {
-    let height = if list.height < 2 {
-        0
-    } else {
-        u16::try_from(agent_visible_items(list).saturating_mul(2))
-            .unwrap_or(u16::MAX)
-            .min(list.height)
-    };
-    Rect { height, ..list }
-}
-
 /// Agents 列表当前可见完整条目数；分区缺失或折叠时为 None。
 pub fn agent_list_rows(view: &layout::ViewLayout, state: &AppState) -> Option<usize> {
     let list = agents_list_rect(view, state)?;

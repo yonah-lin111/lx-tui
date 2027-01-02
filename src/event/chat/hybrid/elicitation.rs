@@ -311,51 +311,6 @@ pub(crate) fn try_cancel_external_ask(
     true
 }
 
-/// 按 `RequestKey`（如 `ext:<agent_id>`）取消匹配的外部 Form 提问。
-#[allow(dead_code)]
-pub(crate) fn try_cancel_external_ask_by_key(
-    state: &mut AppState,
-    streams: &mut ChatStreams,
-    key: &RequestKey,
-) -> bool {
-    let mut call_ids: Vec<String> = state
-        .pane_anywhere(key.pane)
-        .map(|target| {
-            let mut ids = Vec::new();
-            if let Some(ask) = target.lx.ask.as_ref()
-                && ask.key == *key
-                && ask.call_id.starts_with(EXTERNAL_ASK_PREFIX)
-            {
-                ids.push(ask.call_id.clone());
-            }
-            for ask in &target.lx.ask_queue {
-                if ask.key == *key && ask.call_id.starts_with(EXTERNAL_ASK_PREFIX) {
-                    ids.push(ask.call_id.clone());
-                }
-            }
-            ids
-        })
-        .unwrap_or_default();
-
-    if call_ids.is_empty()
-        && let Some(agent_id) = key.session.strip_prefix("ext:")
-    {
-        call_ids = streams
-            .hybrid
-            .elicitations
-            .iter()
-            .filter(|((pane, _), pending)| *pane == key.pane && pending.agent_id == agent_id)
-            .map(|((_, cid), _)| cid.clone())
-            .collect();
-    }
-
-    let mut changed = false;
-    for call_id in call_ids {
-        changed |= try_cancel_external_ask(state, streams, key.pane, &call_id);
-    }
-    changed
-}
-
 /// 响应外部 URL 确认（`Accept` 打开浏览器并回 `accept`；`Decline`/`Cancel` 原样回传）。
 pub(crate) fn try_answer_external_url(
     state: &mut AppState,

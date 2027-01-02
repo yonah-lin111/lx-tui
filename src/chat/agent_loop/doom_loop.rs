@@ -559,11 +559,8 @@ pub(super) fn union_overlap_lines(prior: &[(u64, u64)], start: u64, end: u64) ->
     total.saturating_add(cur_e.saturating_sub(cur_s).saturating_add(1))
 }
 
-/// 豁免合法轮询等待调用：`wait_agent` 与空 `chars` 的 `write_stdin`。
+/// 豁免合法轮询等待调用：空 `chars` 的 `write_stdin`。
 fn is_exempt_call(name: &str, arguments_json: &str) -> bool {
-    if name == "wait_agent" {
-        return true;
-    }
     if name == "write_stdin"
         && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(arguments_json)
     {

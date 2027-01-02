@@ -165,12 +165,14 @@ async fn event_hooks_runtime_dispatches_sync_async_persists_and_fires_session_en
                 saw_completed = true;
                 assert_eq!(summary.status, HookRunStatus::Completed);
                 assert!(persist);
-                let rec = crate::event::chat::hooks::persist_hook_summary(
+                let rec = crate::event::chat::hooks::persist_hook_summary_at(
                     &persistence,
                     &ws,
                     &turn.session_id,
                     &summary,
                     &contexts,
+                    None,
+                    None,
                 );
                 assert!(rec.is_some());
             }

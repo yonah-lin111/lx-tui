@@ -113,14 +113,10 @@ fn cyclic_loops_of_period_two_three_and_four_warn_then_break() {
 }
 
 #[test]
-fn polling_wait_agent_and_empty_write_stdin_are_exempt() {
+fn polling_empty_write_stdin_is_exempt() {
     let mut detector = DoomLoopDetector::new();
 
     for _ in 0..10 {
-        assert_eq!(
-            detector.record_call("wait_agent", r#"{"targets":["sub-1"],"timeout_ms":1000}"#),
-            LoopAction::Continue
-        );
         assert_eq!(
             detector.record_call("write_stdin", r#"{"session_id":7}"#),
             LoopAction::Continue

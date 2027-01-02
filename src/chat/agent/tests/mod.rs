@@ -84,10 +84,11 @@ fn tool_surfaces_are_exact() {
             "list_agents",
             "cancel_agent_input",
             "enter_plan",
+            "bind_plan_docs",
             "request_build",
         ]
     );
-    assert_eq!(ToolSurface::HybridMain.names().len(), 24);
+    assert_eq!(ToolSurface::HybridMain.names().len(), 25);
     assert!(!ToolSurface::Main.names().contains(&"preview"));
     assert!(!ToolSurface::HybridMain.names().contains(&"preview"));
     assert!(
@@ -169,7 +170,7 @@ fn monitor_role_is_a_leaf_at_every_depth() {
 #[test]
 fn exec_main_surface_drops_only_ask() {
     let names = ToolSurface::ExecMain.names();
-    assert_eq!(names.len(), 18);
+    assert_eq!(names.len(), 19);
     assert!(!names.contains(&"ask"));
     assert!(!names.contains(&"ask_async"));
     assert!(!names.contains(&"preview"));
@@ -183,6 +184,7 @@ fn exec_main_surface_drops_only_ask() {
                 && *name != "ask_async"
                 && *name != "preview"
                 && *name != "enter_plan"
+                && *name != "bind_plan_docs"
                 && *name != "request_build"
         })
         .collect();
@@ -227,11 +229,7 @@ fn parse_control_accepts_valid_arguments() {
     );
     assert_eq!(
         parse_control("wait_agent", r#"{"targets":["sub-1","sub-2"]}"#),
-        Some(Ok(SubagentOp::Wait {
-            targets: vec!["sub-1".into(), "sub-2".into()],
-            mode: WaitMode::All,
-            timeout_ms: DEFAULT_WAIT_TIMEOUT_MS,
-        }))
+        None
     );
     assert_eq!(
         parse_control("close_agent", r#"{"target":"sub-1"}"#),
@@ -241,34 +239,6 @@ fn parse_control_accepts_valid_arguments() {
     );
     // 非控制工具一律 None（主工具照旧走原有执行层）。
     assert_eq!(parse_control("read", r#"{"path":"a"}"#), None);
-}
-
-#[test]
-fn parse_wait_supports_all_and_any_modes() {
-    assert_eq!(
-        parse_control("wait_agent", "{}"),
-        Some(Ok(SubagentOp::Wait {
-            targets: Vec::new(),
-            mode: WaitMode::All,
-            timeout_ms: DEFAULT_WAIT_TIMEOUT_MS,
-        }))
-    );
-    assert_eq!(
-        parse_control("wait_agent", r#"{"wait_for":"any"}"#),
-        Some(Ok(SubagentOp::Wait {
-            targets: Vec::new(),
-            mode: WaitMode::Any,
-            timeout_ms: DEFAULT_WAIT_TIMEOUT_MS,
-        }))
-    );
-    assert_eq!(
-        parse_control("wait_agent", r#"{"targets":["sub-1"],"wait_for":"any"}"#),
-        Some(Ok(SubagentOp::Wait {
-            targets: vec!["sub-1".into()],
-            mode: WaitMode::Any,
-            timeout_ms: DEFAULT_WAIT_TIMEOUT_MS,
-        }))
-    );
 }
 
 #[test]
@@ -300,7 +270,6 @@ fn parse_control_accepts_custom_role_and_spawn_overrides() {
 fn parse_control_rejects_bad_arguments() {
     // 缺字段。
     assert!(parse_control("spawn_agent", r#"{"role":"explorer"}"#).is_some_and(|r| r.is_err()));
-    assert!(parse_control("wait_agent", r#"{"wait_for":"some"}"#).is_some_and(|r| r.is_err()));
     // 多余字段。
     assert!(
         parse_control("spawn_agent", r#"{"role":"explorer","task":"x","extra":1}"#)
@@ -317,41 +286,6 @@ fn parse_control_rejects_bad_arguments() {
     let task = "x".repeat(MAX_TASK_CHARS + 1);
     let arguments = json!({ "role": "executor", "task": task }).to_string();
     assert!(parse_control("spawn_agent", &arguments).is_some_and(|r| r.is_err()));
-    // targets 超上限。
-    let targets: Vec<String> = (0..=MAX_WAIT_TARGETS)
-        .map(|index| format!("a{index}"))
-        .collect();
-    let arguments = json!({ "targets": targets }).to_string();
-    assert!(parse_control("wait_agent", &arguments).is_some_and(|r| r.is_err()));
-    // timeout 钳制：0、负数与超大值。
-    assert_eq!(
-        parse_control("wait_agent", r#"{"targets":["a"],"timeout_ms":0}"#),
-        Some(Ok(SubagentOp::Wait {
-            targets: vec!["a".into()],
-            mode: WaitMode::All,
-            timeout_ms: 1,
-        }))
-    );
-    assert_eq!(
-        parse_control("wait_agent", r#"{"targets":["a"],"timeout_ms":-5}"#),
-        Some(Ok(SubagentOp::Wait {
-            targets: vec!["a".into()],
-            mode: WaitMode::All,
-            timeout_ms: 1,
-        }))
-    );
-    let oversized = format!(
-        r#"{{"targets":["a"],"timeout_ms":{}}}"#,
-        MAX_WAIT_TIMEOUT_MS + 1
-    );
-    assert_eq!(
-        parse_control("wait_agent", &oversized),
-        Some(Ok(SubagentOp::Wait {
-            targets: vec!["a".into()],
-            mode: WaitMode::All,
-            timeout_ms: MAX_WAIT_TIMEOUT_MS,
-        }))
-    );
 }
 
 #[test]
@@ -374,39 +308,6 @@ fn outcome_json_roundtrips() {
             nickname: Some("Turing".into()),
             previous_status: "running".into(),
             queued_count: 2,
-        },
-        SubagentOutcome::Waited {
-            timed_out: true,
-            agents: vec![
-                AgentStatusView {
-                    agent_id: "sub-1".into(),
-                    nickname: Some("Turing".into()),
-                    agent_path: Some("/root/turing".into()),
-                    title: "compact entry".into(),
-                    role: AgentRole::Explorer,
-                    status: "completed".into(),
-                    stopped_by_user: false,
-                    report: Some("found it".into()),
-                    progress: None,
-                },
-                AgentStatusView {
-                    agent_id: "sub-2".into(),
-                    nickname: None,
-                    agent_path: None,
-                    title: "fix tests".into(),
-                    role: AgentRole::Executor,
-                    status: "running".into(),
-                    stopped_by_user: false,
-                    report: None,
-                    progress: Some(crate::chat::agent::RunningAgentProgress {
-                        tool_steps: 4,
-                        last_tool: Some("read".into()),
-                        elapsed_ms: 12_500,
-                    }),
-                },
-            ],
-            all: false,
-            mode: WaitMode::All,
         },
         SubagentOutcome::Closed {
             agent_id: "sub-3".into(),
@@ -768,6 +669,7 @@ fn executor_coordinator_surface_and_depth_gating() {
         &[
             "read",
             "search",
+            "glob",
             "web_search",
             "edit",
             "write",
@@ -1380,25 +1282,6 @@ fn outcome_json_is_backward_compatible_with_optional_agent_fields() {
             ..
         }
     ));
-
-    let legacy_status = json!({
-        "tool": "wait_agent",
-        "timed_out": false,
-        "all": false,
-        "wait_for": "all",
-        "agents": [{
-            "agent_id": "sub-1",
-            "title": "legacy",
-            "role": "executor",
-            "status": "completed",
-            "report": null,
-        }],
-    });
-    let parsed = SubagentOutcome::from_json(&legacy_status).expect("legacy wait");
-    let SubagentOutcome::Waited { agents, .. } = parsed else {
-        panic!("expected wait outcome");
-    };
-    assert_eq!(agents[0].agent_path, None);
 }
 
 #[test]

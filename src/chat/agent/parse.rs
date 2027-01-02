@@ -7,21 +7,19 @@
 use serde_json::Value;
 
 use super::{
-    AgentRole, DEFAULT_WAIT_TIMEOUT_MS, ExplorerThoroughness, MAX_FORK_TURNS, MAX_INPUT_ITEMS,
-    MAX_TASK_CHARS, MAX_TITLE_CHARS, MAX_WAIT_TARGETS, MAX_WAIT_TIMEOUT_MS, SubagentInputItem,
-    SubagentOp, WaitMode, is_valid_path_segment, joined_input_text,
+    AgentRole, ExplorerThoroughness, MAX_FORK_TURNS, MAX_INPUT_ITEMS, MAX_TASK_CHARS,
+    MAX_TITLE_CHARS, SubagentInputItem, SubagentOp, is_valid_path_segment, joined_input_text,
 };
 use crate::chat::tools::{ToolErrorCode, ToolFailure};
 use crate::config::subagents::MIN_SUBAGENT_MAX_TOKENS;
 
-/// 八个子 agent 控制工具之一；非控制工具返回 None，参数非法返回 Err。
+/// 七个子 agent 控制工具之一；非控制工具返回 None，参数非法返回 Err。
 pub fn parse_control(name: &str, arguments_json: &str) -> Option<Result<SubagentOp, ToolFailure>> {
     match name {
         "spawn_agent" => Some(checked_size(arguments_json).and_then(parse_spawn)),
         "send_input" => Some(checked_size(arguments_json).and_then(parse_send_input)),
         "interrupt_agent" => Some(checked_size(arguments_json).and_then(parse_interrupt)),
         "resume_agent" => Some(checked_size(arguments_json).and_then(parse_resume)),
-        "wait_agent" => Some(checked_size(arguments_json).and_then(parse_wait)),
         "close_agent" => Some(checked_size(arguments_json).and_then(parse_close)),
         "list_agents" => Some(checked_size(arguments_json).and_then(parse_list)),
         "cancel_agent_input" => Some(checked_size(arguments_json).and_then(parse_cancel_input)),
@@ -383,65 +381,6 @@ fn parse_cancel_input(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
     reject_unknown(&object, &["submission_id"])?;
     let submission_id = parse_id_field(object.get("submission_id"), "submission_id")?;
     Ok(SubagentOp::CancelInput { submission_id })
-}
-
-/// `wait_agent` 的参数解析。
-fn parse_wait(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
-    let object = object_of(arguments_json)?;
-    reject_unknown(&object, &["targets", "wait_for", "timeout_ms"])?;
-    let mut parsed = Vec::new();
-    if let Some(targets) = object.get("targets").filter(|value| !value.is_null()) {
-        let targets = targets
-            .as_array()
-            .ok_or_else(|| ToolFailure::invalid("`targets` must be an array of agent ids"))?;
-        if targets.len() > MAX_WAIT_TARGETS {
-            return Err(ToolFailure::invalid(format!(
-                "`targets` must contain at most {MAX_WAIT_TARGETS} agent ids"
-            )));
-        }
-        for target in targets {
-            let target = target
-                .as_str()
-                .ok_or_else(|| ToolFailure::invalid("`targets` must contain only strings"))?;
-            if target.trim().is_empty() {
-                return Err(ToolFailure::invalid("`targets` must not contain empty ids"));
-            }
-            if !parsed.iter().any(|item: &String| item == target) {
-                parsed.push(target.to_string());
-            }
-        }
-    }
-    let mode = match object.get("wait_for") {
-        None | Some(Value::Null) => WaitMode::All,
-        Some(value) => {
-            let text = value
-                .as_str()
-                .ok_or_else(|| ToolFailure::invalid("`wait_for` must be \"all\" or \"any\""))?;
-            match text {
-                "all" => WaitMode::All,
-                "any" => WaitMode::Any,
-                _ => {
-                    return Err(ToolFailure::invalid(
-                        "`wait_for` must be \"all\" or \"any\"",
-                    ));
-                }
-            }
-        }
-    };
-    let timeout_ms = match object.get("timeout_ms") {
-        None | Some(Value::Null) => DEFAULT_WAIT_TIMEOUT_MS,
-        Some(value) => {
-            let raw = value
-                .as_i64()
-                .ok_or_else(|| ToolFailure::invalid("`timeout_ms` must be an integer"))?;
-            raw.clamp(1, MAX_WAIT_TIMEOUT_MS as i64) as u64
-        }
-    };
-    Ok(SubagentOp::Wait {
-        targets: parsed,
-        mode,
-        timeout_ms: timeout_ms.clamp(1, MAX_WAIT_TIMEOUT_MS),
-    })
 }
 
 /// `close_agent` 的参数解析。

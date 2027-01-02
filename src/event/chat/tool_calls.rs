@@ -787,7 +787,6 @@ fn is_mutating_tool(name: Option<&str>, outcome: &ToolOutcome) -> bool {
                     | "exec_command"
                     | "write_stdin"
                     | "spawn_agent"
-                    | "wait_agent"
                     | "hybrid_agent"
             )
         })

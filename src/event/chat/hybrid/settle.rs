@@ -7,12 +7,8 @@
 
 use std::collections::HashSet;
 
-use crate::app::state::{AppState, RequestState};
-use crate::app::update;
-use crate::chat::agent::{AgentRole, SubagentReportView, reports_to_json};
+use crate::app::state::AppState;
 use crate::chat::hybrid::{ExternalAgentStatus, truncate_report};
-use crate::db::chat::ModelSnapshot;
-use crate::db::now_ms;
 use crate::db::service::Persistence;
 use crate::tiling::PaneId;
 
@@ -136,134 +132,8 @@ pub(crate) fn drain_external_reports(
     super::super::background_reports::drain_if_idle(state, streams, persistence, pane)
 }
 
-#[allow(dead_code)]
-fn _legacy_drain_external_reports_unused(
-    state: &mut AppState,
-    streams: &mut ChatStreams,
-    persistence: &Persistence,
-    pane: PaneId,
-) -> bool {
-    if !parent_idle(state, pane) {
-        return false;
-    }
-    let Some((session_id, main_stopped)) = state.pane_anywhere(pane).and_then(|target| {
-        Some((
-            target.lx.chat.session_id.clone()?,
-            target.lx.chat.main_stopped,
-        ))
-    }) else {
-        return false;
-    };
-    if main_stopped {
-        return false;
-    }
-    // 若模型正在显式执行 `hybrid_agent(action="wait")`，把结果留给 `wait` 消费。
-    if streams
-        .hybrid
-        .pending_waits
-        .values()
-        .any(|w| w.key.session == session_id)
-    {
-        return false;
-    }
-
-    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
-        return false;
-    };
-    let Some(database) = persistence.database() else {
-        return false;
-    };
-    let Some(selection) = state.pane_anywhere(pane).and_then(|target| {
-        target
-            .lx
-            .chat
-            .effective_selection(&state.models)
-            .or_else(|| state.models.default_selection())
-    }) else {
-        return false;
-    };
-
-    let pending = collect_undelivered_reports(streams, database, &workspace, &session_id);
-    if pending.is_empty() {
-        return false;
-    }
-
-    let delivered_ids: Vec<String> = pending.iter().map(|item| item.agent_id.clone()).collect();
-
-    let now = now_ms();
-    let mut envelope = format!(
-        "[local runtime] external agent reports:\n{}",
-        pending
-            .iter()
-            .map(format_external_report_envelope)
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    );
-    let still_running = collect_all_running_siblings(streams, &session_id);
-    if !still_running.is_empty() {
-        envelope.push_str("\n\nBackground agents still running:\n");
-        envelope.push_str(&still_running.join("\n"));
-        envelope.push_str(
-            "\n\nNote: If any external agent above failed and needs retry, use \
-             `hybrid_agent(action=\"send\"|\"resume\"|\"spawn\")`. If you are waiting for the \
-             remaining running agents above, do NOT call `wait` — briefly note your status and \
-             end your response to stay paused; you will be woken automatically when they finish.",
-        );
-    }
-
-    let reports: Vec<SubagentReportView> = pending
-        .into_iter()
-        .map(|item| SubagentReportView {
-            agent_id: item.agent_id,
-            nickname: Some(item.provider),
-            title: item.title,
-            role: AgentRole::Executor,
-            status: match item.status {
-                ExternalAgentStatus::Failed => "failed".to_string(),
-                ExternalAgentStatus::Cancelled => "cancelled".to_string(),
-                _ => "completed".to_string(),
-            },
-            files_changed: 0,
-            changed_paths: Vec::new(),
-            duration_ms: item.duration_ms,
-            body: item.body,
-            output_truncated: false,
-            delivered_at_ms: now,
-        })
-        .collect();
-    let reports_json = reports_to_json(&reports);
-    let model = ModelSnapshot {
-        provider: selection.provider,
-        model: selection.model,
-        variant: selection.variant,
-    };
-    let committed = match database.begin_report_batch_with_ids(
-        &workspace,
-        &session_id,
-        &envelope,
-        &reports_json,
-        &[],
-        &[],
-        &model,
-    ) {
-        Ok(committed) => committed,
-        Err(error) => {
-            tracing::warn!(target: "lx::hybrid", %error, "external agent report batch not started");
-            return false;
-        }
-    };
-    // 仅在 DB 汇报批次提交成功后才标记已交付，避免写库失败时汇报永久丢失。
-    for id in &delivered_ids {
-        if let Some(handle) = streams.hybrid.runs.get_mut(id) {
-            handle.wait_result_delivered = true;
-        }
-        streams.hybrid.undelivered_terminal_runs.remove(id);
-    }
-    mark_ui_delivered(state, &session_id, &delivered_ids);
-    update::on_report_batch_committed(state, pane, &committed, envelope, reports)
-}
-
-/// 收集同一父会话下仍在运行的外部 ACP 代理描述行（供 `hybrid::settle` 与 `subagent::settle` 共用）。
+/// 收集同一父会话下仍在运行的外部 ACP 代理描述行（供 `hybrid::settle` 与 `subagent::settle` 测试共用）。
+#[cfg(test)]
 pub(crate) fn collect_running_external_siblings(
     streams: &ChatStreams,
     session_id: &str,
@@ -286,16 +156,6 @@ pub(crate) fn collect_running_external_siblings(
             format!("- external `{provider}` (id={id}, status=running): {title}")
         })
         .collect()
-}
-
-fn parent_idle(state: &AppState, pane: PaneId) -> bool {
-    state.pane_anywhere(pane).is_some_and(|target| {
-        matches!(target.lx.chat.request, RequestState::Idle)
-            && target.lx.chat.queue.is_empty()
-            && !target.lx.chat.has_running_shell()
-            && target.lx.pending_actions.is_empty()
-            && target.lx.chat.pending_steers.is_empty()
-    })
 }
 
 fn collect_undelivered_reports(
@@ -393,44 +253,6 @@ fn collect_undelivered_reports(
     }
 
     out
-}
-
-fn collect_all_running_siblings(streams: &ChatStreams, session_id: &str) -> Vec<String> {
-    let mut lines = collect_running_external_siblings(streams, session_id);
-    for handle in streams.subagents.values() {
-        if handle.parent.session != session_id
-            || handle.status != crate::event::chat::subagent::STATUS_RUNNING
-            || handle.closed_without_report
-            || handle.stopped_by_user
-            || streams.user_stopped.contains(&handle.agent_id)
-        {
-            continue;
-        }
-        let name = handle
-            .nickname
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&handle.agent_id);
-        lines.push(format!(
-            "- {name} (id={}, role={}, status=running): {}",
-            handle.agent_id,
-            handle.role.as_str(),
-            handle.title
-        ));
-    }
-    lines
-}
-
-fn format_external_report_envelope(item: &PendingExternalReport) -> String {
-    format!(
-        "<external_agent_report agent_id=\"{}\" provider=\"{}\" title=\"{}\" status=\"{}\">\n{}\n</external_agent_report>",
-        item.agent_id,
-        item.provider,
-        item.title,
-        item.status.as_str(),
-        item.body
-    )
 }
 
 fn mark_ui_delivered(state: &mut AppState, session_id: &str, delivered_ids: &[String]) {

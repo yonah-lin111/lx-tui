@@ -97,7 +97,7 @@ fn truncated_card_places_marker_in_result_body_not_title() {
     view.result_more = 5;
     let folded = render_with(&call_with_json, &view, 100, Folds::default());
     let header = folded.lines().next().unwrap_or("");
-    assert!(!header.contains(text::agent::SEARCH_TRUNCATED), "{header}");
+    assert!(!header.contains("results truncated"), "{header}");
     assert!(!header.contains("truncated"), "{header}");
     assert!(folded.contains("more lines [truncated]"), "{folded}");
     assert_eq!(

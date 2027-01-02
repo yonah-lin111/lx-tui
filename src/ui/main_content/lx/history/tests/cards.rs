@@ -325,7 +325,6 @@ fn agent_link_wins_over_the_whole_card_fold_region() {
     use crate::app::state::{
         CardTarget, SubagentDetailView, SubagentReportView, ToolDetailView, ToolStatus,
     };
-    use crate::chat::agent::WaitMode;
     use crate::ui::main_content::lx::history::CardKind;
 
     let report = SubagentReportView {
@@ -356,11 +355,6 @@ fn agent_link_wins_over_the_whole_card_fold_region() {
         agent_status: Some("completed".into()),
         model_label: None,
         fork_context: false,
-        targets: Vec::new(),
-        all: false,
-        mode: WaitMode::All,
-        timeout_ms: None,
-        timed_out: false,
         agents: Vec::new(),
         report: Some(report),
         closed_status: None,

@@ -275,11 +275,12 @@ async fn form_elicitation_cancel_and_agent_close_send_cancel_and_clear_ui() {
 
     let p = state.pane_anywhere(pane).expect("pane");
     assert_eq!(p.lx.ask_total_count(), 2);
-    let active_key = p.lx.ask.as_ref().expect("active").key.clone();
-    assert!(elicitation::try_cancel_external_ask_by_key(
+    let active_call_id = p.lx.ask.as_ref().expect("active").call_id.clone();
+    assert!(elicitation::try_cancel_external_ask(
         &mut state,
         &mut streams,
-        &active_key,
+        pane,
+        &active_call_id,
     ));
     assert_eq!(
         reply_a_rx.await.expect("cancel a"),

@@ -44,9 +44,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// 当前 Schema 版本；v61 增量新增 `agent_session.cd_project_cwd`、
-/// `agent_message.is_prompt_turn` 与 `agent_model_switch.after_user_sequence` 及其唯一锚点索引。
-pub const SCHEMA_VERSION: i64 = 61;
+/// 当前 Schema 版本；v62 增量删除已废弃的 `agent_turn_compact_cursor` 死表及其索引。
+pub const SCHEMA_VERSION: i64 = 62;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]

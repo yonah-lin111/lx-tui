@@ -327,16 +327,15 @@ pub(super) fn load_context_injections_by_session(
 /// 仅含 `<reviews>` 块的独立注入不与其他类型合并，确保始终以 `◆ Code review` 卡片常显且可点击跳转。
 fn is_reviews_only_xml(xml: &str) -> bool {
     extract_inner_xml(xml, "reviews").is_some()
-        && extract_inner_xml(xml, "previews").is_none()
         && extract_inner_xml(xml, "subagents").is_none()
         && extract_inner_xml(xml, "external_agents").is_none()
 }
 
-/// 合并两段 `<turn_context><runtime_context>` XML 块，按 `previews` / `subagents` / `external_agents` / `reviews`
+/// 合并两段 `<turn_context><runtime_context>` XML 块，按 `subagents` / `external_agents` / `reviews`
 /// 分组并逐行去重保序。
 pub(crate) fn merge_context_injection_xml(existing: &str, incoming: &str) -> String {
     let mut blocks = Vec::new();
-    for tag in ["previews", "subagents", "external_agents", "reviews"] {
+    for tag in ["subagents", "external_agents", "reviews"] {
         let mut lines: Vec<String> = Vec::new();
         for source in [existing, incoming] {
             if let Some(inner) = extract_inner_xml(source, tag) {

@@ -25,9 +25,9 @@ pub(super) struct InjectedSection {
 }
 
 /// 从 `<turn_context>` 或单段注入文本中仅提取用户侧/异常状态注入块：
-/// - `<previews>`：仅当包含 `status=cancelled` 或 `status=pending` 时展示；
 /// - `<subagents>`：仅当包含 `stopped_by_user=true` 时展示（常规运行/完成名册不弹卡片）；
-/// - `<external_agents>`：仅当包含 `stopped_by_user=true` 时展示。
+/// - `<external_agents>`：仅当包含 `stopped_by_user=true` 时展示；
+/// - `<reviews>`：非空时展示。
 pub(super) fn collect_sections_from_text(raw: &str) -> Vec<InjectedSection> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -35,7 +35,6 @@ pub(super) fn collect_sections_from_text(raw: &str) -> Vec<InjectedSection> {
     }
     let mut sections = Vec::new();
     for (tag, label) in [
-        ("previews", "Preview"),
         ("subagents", "Subagent"),
         ("external_agents", "External"),
         ("reviews", "Code review"),
@@ -61,7 +60,6 @@ pub(super) fn collect_sections(message: &ChatMessageView) -> Vec<InjectedSection
 
 fn is_user_visible_section(tag: &str, body: &str) -> bool {
     match tag {
-        "previews" => body.contains("status=cancelled") || body.contains("status=pending"),
         "subagents" | "external_agents" => body.contains("stopped_by_user=true"),
         "reviews" => !body.trim().is_empty(),
         _ => false,
@@ -69,9 +67,9 @@ fn is_user_visible_section(tag: &str, body: &str) -> bool {
 }
 
 /// 提取一段上下文注入文本中所有用户可见状态事件的稳定去重键：
-/// - `<previews>`：`preview:<round>:<status>`（仅 `cancelled` / `pending`）
 /// - `<subagents>`：`subagent:<id>`（仅 `stopped_by_user=true`）
 /// - `<external_agents>`：`external:<id>`（仅 `stopped_by_user=true`）
+/// - `<reviews>`：`review:<id>`
 pub(super) fn record_announced_event_keys(raw: &str, announced: &mut HashSet<String>) {
     for section in collect_sections_from_text(raw) {
         collect_section_event_keys(&section, announced);
@@ -86,7 +84,6 @@ pub(super) fn collect_unannounced_sections_from_text(
     let mut filtered = Vec::new();
     for section in collect_sections_from_text(raw) {
         let tag = match section.label {
-            "Preview" => "previews",
             "Subagent" => "subagents",
             "External" => "external_agents",
             "Code review" => "reviews",
@@ -129,7 +126,6 @@ pub(super) fn has_unannounced_sections(
 
 fn is_user_visible_line(label: &str, line: &str) -> bool {
     match label {
-        "Preview" => line.contains("status=cancelled") || line.contains("status=pending"),
         "Subagent" | "External" => line.contains("stopped_by_user=true"),
         "Code review" => !line.is_empty(),
         _ => false,
@@ -138,15 +134,6 @@ fn is_user_visible_line(label: &str, line: &str) -> bool {
 
 fn line_event_key(label: &str, line: &str) -> Option<String> {
     match label {
-        "Preview" => {
-            let status = extract_token(line, "status=")?;
-            if matches!(status, "cancelled" | "pending") {
-                let round = extract_token(line, "round=")?;
-                Some(format!("preview:{round}:{status}"))
-            } else {
-                None
-            }
-        }
         "Subagent" if line.contains("stopped_by_user=true") => {
             let id = extract_token(line, "id=")?;
             Some(format!("subagent:{id}"))
@@ -199,7 +186,7 @@ pub(super) fn block_signature(sections: &[InjectedSection], expanded: bool) -> u
     hasher.finish()
 }
 
-/// 标题后缀文案：单项显示类型名（`Preview` / `Subagent` / `External`），多项显示 `N updates`。
+/// 标题后缀文案：单项显示类型名（`Subagent` / `External` / `Code review`），多项显示 `N updates`。
 fn header_suffix(sections: &[InjectedSection]) -> String {
     match sections {
         [single] => single.label.to_string(),

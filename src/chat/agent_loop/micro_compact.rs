@@ -76,7 +76,6 @@ pub fn is_micro_compact_exempt(tool_name: &str) -> bool {
                 | "ask"
                 | "ask_async"
                 | "spawn_agent"
-                | "wait_agent"
                 | "mcp_search"
         )
 }

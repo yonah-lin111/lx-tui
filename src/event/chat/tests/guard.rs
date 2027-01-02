@@ -130,19 +130,18 @@ fn unfinished_rewind_blocks_sending() {
         )
         .expect("finish");
     let persistence = Persistence::with_database(database);
-    persistence
-        .begin_rewind_operation(
-            fixture.workspace(),
-            "op-block",
-            &committed.session_id,
-            &committed.user_message_id,
-            committed.revision,
-            "revert_only",
-            "",
-        )
-        .expect("operation");
-    persistence
-        .set_rewind_operation_phase("op-block", "restoring", None)
+    let db = persistence.database().expect("db");
+    db.begin_operation(
+        fixture.workspace(),
+        "op-block",
+        &committed.session_id,
+        &committed.user_message_id,
+        committed.revision,
+        "revert_only",
+        "",
+    )
+    .expect("operation");
+    db.set_operation_phase("op-block", "restoring", None)
         .expect("phase");
     let (mut state, pane, _) = sending_state(&fixture, &committed.session_id);
     let mut streams = crate::event::chat::ChatStreams::default();

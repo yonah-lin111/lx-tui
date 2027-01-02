@@ -1,12 +1,12 @@
-//! 子 agent 卡片状态回填：`spawn_agent` 跟随 run 状态，`wait_agent` 目标实时结算。
+//! 子 agent 卡片状态回填：`spawn_agent` 跟随 run 状态。
 //!
 //! 主会话与每个 run 自己的消息流都要刷新：depth-1 子 agent 的消息里可能嵌着
-//! 孙 agent 的 `spawn_agent` / `wait_agent` 卡片。
+//! 孙 agent 的 `spawn_agent` 卡片。
 
 use crate::app::state::{
-    AppState, AssistantStepView, ChatMessageView, SubagentReportView, ToolDetailView, ToolStatus,
+    AppState, AssistantStepView, ChatMessageView, SubagentReportView, ToolDetailView,
 };
-use crate::chat::agent::{AgentRole, AgentStatusView};
+use crate::chat::agent::AgentRole;
 use crate::tiling::PaneId;
 
 /// 刷新时使用的 run 元数据快照（借用期内不再读 `AgentsState`）。
@@ -18,54 +18,11 @@ struct RunCardSnapshot {
     title: String,
     model_label: Option<String>,
     status: String,
-    queued_count: usize,
-    has_undelivered_report: bool,
     report: Option<SubagentReportView>,
     live_activity: Option<String>,
 }
 
-impl RunCardSnapshot {
-    /// 空 `targets` `wait_agent` 新补入卡片的判定：
-    /// 仅纳入正在运行、有排队输入或存在尚未投递给当前调用者报告的严格后代。
-    fn is_wait_all_candidate(&self, caller_path: &str) -> bool {
-        if self.status == "stopped" {
-            return false;
-        }
-        let is_running = self.status == "running";
-        let is_direct_child = crate::chat::agent::path_depth(&self.agent_path)
-            == crate::chat::agent::path_depth(caller_path).saturating_add(1);
-        is_running || self.queued_count > 0 || (is_direct_child && self.has_undelivered_report)
-    }
-
-    /// 由当前 run 快照生成 wait/list 共用的结算视图。
-    fn status_view(&self, reports: &[SubagentReportView]) -> AgentStatusView {
-        AgentStatusView {
-            agent_id: self.agent_id.clone(),
-            nickname: self.nickname.clone(),
-            agent_path: Some(self.agent_path.clone()),
-            title: self.title.clone(),
-            role: self.role,
-            status: self.status.clone(),
-            // 实时刷新同样保留“用户停止”语义，等待标题才能在结算前就显示 stopped。
-            stopped_by_user: self.status == "stopped",
-            report: self
-                .report
-                .as_ref()
-                .map(|report| report.body.clone())
-                .or_else(|| {
-                    reports
-                        .iter()
-                        .find(|report| report.agent_id == self.agent_id)
-                        .map(|report| report.body.clone())
-                }),
-            progress: None,
-        }
-    }
-}
-
-/// 子 agent 卡片状态回填：
-/// - `spawn_agent` 标题状态跟对应 run 的 running/completed 走；
-/// - 运行中的 `wait_agent` 目标状态用当前 run 快照实时填充。
+/// 子 agent 卡片状态回填：`spawn_agent` 标题状态跟对应 run 的 running/completed 走。
 ///
 /// spawn 的工具调用在子 agent 启动时就已经返回，不能拿工具状态冒充运行状态。
 ///
@@ -89,8 +46,6 @@ pub fn refresh_subagent_cards(state: &mut AppState, pane: PaneId) -> bool {
             model_label: run.model_label.clone(),
             // 用户主动停止立即投影为 `stopped`，不等子轮结算完成。
             status: run.display_status().to_string(),
-            queued_count: run.queued_count,
-            has_undelivered_report: run.has_undelivered_report,
             report: run.report.clone(),
             live_activity: run.live_activity(),
         })
@@ -243,72 +198,7 @@ fn refresh_messages_with_runs(
                     changed = true;
                 }
             }
-            if call.name != "wait_agent"
-                || !matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
-            {
-                continue;
-            }
-            let mut agents: Vec<AgentStatusView> = Vec::new();
-            if view.all || view.targets.is_empty() {
-                // 全量等待只覆盖调用者的严格后代：子 agent 自己的 `wait_for=all`
-                // 不能把兄弟/叔伯甚至自己列进卡片；主 agent（/root）则天然覆盖全部 run。
-                let scoped: Vec<&RunCardSnapshot> = runs
-                    .iter()
-                    .filter(|run| {
-                        crate::chat::agent::is_strict_descendant_path(caller_path, &run.agent_path)
-                    })
-                    .collect();
-                // 先刷新已有条目，再补上等待期间新派发的 run。
-                for existing in &view.agents {
-                    if let Some(run) = scoped.iter().find(|run| run.agent_id == existing.agent_id) {
-                        agents.push(run.status_view(&reports));
-                    } else {
-                        agents.push(existing.clone());
-                    }
-                }
-                for run in scoped {
-                    if run.is_wait_all_candidate(caller_path)
-                        && !agents.iter().any(|agent| agent.agent_id == run.agent_id)
-                    {
-                        agents.push(run.status_view(&reports));
-                    }
-                }
-            } else {
-                for target_key in &view.targets {
-                    if let Some(run) = runs.iter().find(|run| {
-                        crate::chat::agent::matches_agent_target(
-                            &run.agent_id,
-                            run.nickname.as_deref(),
-                            Some(run.agent_path.as_str()),
-                            caller_path,
-                            target_key,
-                        )
-                    }) {
-                        agents.push(run.status_view(&reports));
-                        continue;
-                    }
-                    // 目标已结束且不在活动列表里：保留上一次结算的快照。
-                    if let Some(existing) = view.agents.iter().find(|agent| {
-                        crate::chat::agent::matches_agent_target(
-                            &agent.agent_id,
-                            agent.nickname.as_deref(),
-                            agent.agent_path.as_deref(),
-                            caller_path,
-                            target_key,
-                        )
-                    }) {
-                        agents.push(existing.clone());
-                    }
-                }
-            }
-            if view.agents != agents {
-                view.agents = agents;
-                changed = true;
-            }
         }
     }
     changed
 }
-
-#[cfg(test)]
-mod tests;

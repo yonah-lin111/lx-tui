@@ -818,8 +818,8 @@ impl ToolDetailView {
                 }))
             }
             "ask" | "ask_async" => Some(Self::Ask(AskDetailView::from_value(&value)?)),
-            "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "wait_agent"
-            | "close_agent" | "list_agents" | "cancel_agent_input" => Some(Self::Subagent(
+            "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "close_agent"
+            | "list_agents" | "cancel_agent_input" => Some(Self::Subagent(
                 SubagentDetailView::from_outcome_value(&value)?,
             )),
             crate::chat::hybrid::HYBRID_TOOL_NAME => Some(Self::Hybrid(
