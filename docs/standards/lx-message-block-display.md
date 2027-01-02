@@ -11,7 +11,7 @@
 本文覆盖 lx 聊天历史区（消息列表）里的全部非正文块：
 
 - 全部工具调用：`read` / `search` / `web_search` / `edit` / `write` / `exec_command` / `write_stdin` / `update_todo` / `ask` / `curr_time` / `change_directory`；
-- 八个子 agent 控制工具：`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`；
+- 七个子 agent 控制工具：`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `close_agent` / `list_agents` / `cancel_agent_input`；
 - MCP 工具与 MCP resources 桥接工具；
 - 未知工具名的兜底卡片；
 - 用户消息、助手正文、思考块；
@@ -77,7 +77,7 @@
 - 同一条 assistant 消息内、相邻的 `Tool` 步骤。
 - 精确工具名相同（`call.name`）才合并；`edit` 与 `write` 不合并，`read` 与 `search` 不合并。
 - **MCP 例外**：所有相邻 MCP 工具与 resources 桥接工具统一按常量键 `mcp` 合并，不区分 server / tool。
-- `wait_agent` 不合并：每次等待的目标集合与条件独立，各自成卡。
+- `ask` / `change_directory` 不合并：每次调用独立成卡。
 - `change_directory` 不合并：每次工作目录切换都有独立的原因与起止路径，各自成卡。
 - `write_stdin` 额外按**显示动词**区分：`Send input` / `Read command output` / `Stop command` 不同动词不合并。
 - 正文、思考、消息结束打断分组；跨消息不合并。
@@ -110,7 +110,7 @@
 | --- | --- | --- |
 | 列表合并 | 组头下按顺序显示每个调用 | 大多数工具 |
 | 快照合并 | 组头下只显示**最后一次**调用，组头标注更新次数 | 状态快照类工具 |
-| 不合并 | 每个调用/块独立显示，中间空一行 | `ask`、`wait_agent`、`change_directory`、系统事件、消息级块 |
+| 不合并 | 每个调用/块独立显示，中间空一行 | `ask`、`change_directory`、系统事件、消息级块 |
 
 ### 3.5 工具折叠摘要组（Tool Summary Collapse）
 
@@ -124,7 +124,7 @@
 | --- | --- | --- |
 | 纳入折叠 | `read` / `search` / `web_search` / `curr_time` / `exec_command` / `write_stdin` / MCP（含 resources 桥接）/ 未知工具 | 计入摘要组 |
 | 条件纳入 | 未手动展开的 `Thought`（`PartKind::Reasoning`），且与至少 1 个可折叠工具相邻；**夹在可折叠工具之间的短非结构化过程独白**（`PartKind::Text`，非流式末尾、非空行数 `<= 2`、字符数 `<= 220`、无标题/列表/代码块/表格/引用/流程图干线） | 思考计入摘要头（`Thought for 900ms`）；短独白折叠态不污染摘要头计数，展开态按 `style::muted()` 压暗渲染并共享 `chat_summary_expanded_bg()` 浅灰底 |
-| 保持展开（打断分组） | 首句方向说明、多行/结构化关键发现与末尾/非折叠工具前的助手正文 `Text`、`edit`、`write`、`ask`、`update_todo`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
+| 保持展开（打断分组） | 首句方向说明、多行/结构化关键发现与末尾/非折叠工具前的助手正文 `Text`、`edit`、`write`、`ask`、`update_todo`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
 
 - 门槛：组内 **>= 1** 个可折叠工具即折叠（`» Ran 1 shell command`），不需要满 2 个调用。
 - 尾部 `Thought` 吸收：未手动展开且前序无挂起短独白时，紧随可折叠工具之后的 `Thought`（流式中或已完成）立即并入组尾，避免先在折叠行下方跳出再被下一工具吸回导致滚动条抖动；手动展开的思考块或紧跟挂起短独白后的思考块保持独立。
@@ -177,7 +177,6 @@
 | `send_input` | `■ Send agent input · status` | 列表合并 | `send_input` | `tool/subagent.rs` |
 | `interrupt_agent` | `■ Interrupt agent` | 列表合并 | `interrupt_agent` | `tool/subagent.rs` |
 | `resume_agent` | `■ Resume agent · status` | 列表合并 | `resume_agent` | `tool/subagent.rs` |
-| `wait_agent` | `■ Wait agents · 条件` | **不合并**；每次等待独立 | — | `tool/subagent.rs` |
 | `close_agent` | `■ Close agent` | 列表合并 | `close_agent` | `tool/subagent.rs` |
 | `list_agents` | `■ List agents` | **快照合并**：只显示最新列表，组头 `· N updates` | `list_agents` | `tool/subagent.rs` |
 | `cancel_agent_input` | `■ Cancel agent input · status` | 列表合并 | `cancel_agent_input` | `tool/subagent.rs` |
@@ -453,7 +452,6 @@
 | `send_input` | Send agent input |
 | `interrupt_agent` | Interrupt agent |
 | `resume_agent` | Resume agent |
-| `wait_agent` | Wait agents |
 | `close_agent` | Close agent |
 | `list_agents` | List agents |
 | `cancel_agent_input` | Cancel agent input |
@@ -476,25 +474,12 @@
      └─ Report: ...
 ```
 
-`wait_agent`（**不合并**，每次等待独立成卡）：
-
-```text
-■ Wait agents · 2 targets · all · until done
-  ├─ ■ explorer · completed
-  └─ ■ executor · running
-
-■ Wait agents · 1 target · any · until done
-  └─ ■ explorer · running
-```
-
 规则：
 
 - 目标行是链接，点击打开 Agents 面板并定位；链接偏移按每张卡自己的树体重新计算。
-- `spawn_agent` / `send_input` / `resume_agent` / `cancel_agent_input` 的状态在首节点尾部；`wait_agent` 的等待条件在首节点尾部；`close_agent` 无状态。
+- `spawn_agent` / `send_input` / `resume_agent` / `cancel_agent_input` 的状态在首节点尾部；`close_agent` 无状态。
 - `list_agents` 连续调用是状态快照：**快照合并**，只显示最新列表，组头 `· N updates`。
 - 其他子 agent 工具列表合并；`spawn_agent` 重复调用是多个独立委派，不折叠。
-- `wait_agent` 退出列表合并：等待目标集合与条件属于每次调用自己的语义，合并会丢失“这一次等了谁”；连续等待之间走普通块间空行。
-- `wait_agent` 不用呼吸动画，目标状态只用静态绿/黄/红。
 
 ### 5.11 MCP 工具与 resources
 
@@ -797,7 +782,7 @@ for step in message.steps:
 
 - 组大小 >= 2 才渲染组头；否则按单体。
 - 快照合并工具（`update_todo` / `list_agents`）在组内只保留最后一次调用的正文，组头计数为调用次数。
-- 不合并工具（`ask` / `wait_agent` / `change_directory`）遇到同种调用也各自成块。
+- 不合并工具（`ask` / `change_directory`）遇到同种调用也各自成块。
 - 非工具块不参与工具分组。
 - 组合并键在 `write_stdin` 上为 `(name, display verb)`；MCP 工具与 resources 桥接工具统一为常量 `mcp`。
 

@@ -17,7 +17,7 @@ On submission, `lx` stores the reference as plain text in the user message and i
 - For an active instance reference, the block contains `kind: active_instance`, `agent_id`, `nickname`, `role`, `status`, `agent_path`, `title`, `task`, and `latest_report` when available.
 - For a finished instance (`completed`, `failed`, or `interrupted`), the block contains `kind: finished_instance` with the same identifying fields and its `latest_report`. Resume it with `resume_agent`, then continue it with `send_input`.
 
-The guidance in the block distinguishes two intents: if the user is asking what the role or instance is, the main agent answers directly from the injected specification without searching the workspace; if the user is delegating a task, the main agent calls `spawn_agent` for the role, `send_input` / `wait_agent` for the active instance, or `resume_agent` followed by `send_input` for a finished instance.
+The guidance in the block distinguishes two intents: if the user is asking what the role or instance is, the main agent answers directly from the injected specification without searching the workspace; if the user is delegating a task, the main agent calls `spawn_agent` for the role, `send_input` for the active instance (completed results arrive automatically via `<background-result kind="subagent">`), or `resume_agent` followed by `send_input` for a finished instance.
 
 Referencing a subagent does not bypass the main agent and does not send a private message to the child. Direct conversation with a child is done from the `/subagents` panel (`TaskPage::Agents`), where `Enter` opens an inline reply box.
 
@@ -108,7 +108,7 @@ Fields:
 
 ## Subagent control tools
 
-The main agent has 8 control tools:
+The main agent has 7 control tools:
 
 | Tool | Purpose |
 | --- | --- |
@@ -116,7 +116,6 @@ The main agent has 8 control tools:
 | `send_input` | Send follow-up input to an existing subagent; queues when it is busy. |
 | `interrupt_agent` | Stop the current turn of a subagent and its running descendants, keeping partial output and leaving it `idle`. |
 | `resume_agent` | Resume a paused, closed, or completed subagent and consume queued input. |
-| `wait_agent` | Block until a subagent finishes its current turn or times out. |
 | `close_agent` | Close a subagent and its whole subtree without a partial report; history and queue are kept for a later resume. |
 | `list_agents` | List the subagent tree of the root session, optionally filtered by `agent_path` prefix. |
 | `cancel_agent_input` | Cancel queued (including `blocked`) input without touching a running turn or terminal state. |
